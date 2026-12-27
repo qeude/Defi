@@ -1,0 +1,85 @@
+namespace defi
+
+priv fn rect(x: f64, y: f64, width: f64, height: f64) -> Rect { Rect { x, y, width, height } }
+
+priv fn column(ids: [u64], share: f64) -> Column {
+    Column { rows: [Row { id } for id in ids], width: .Fraction(share) }
+}
+
+priv fn screen(viewport: Rect, gaps: Gaps, move windows: Vec<Window>) -> Screen {
+    Screen { viewport, windows: move windows, settings: Settings { gaps } }
+}
+
+const NO_GAPS: Gaps = Gaps {
+    inner_horizontal: 0.0, inner_vertical: 0.0, top: 0.0, right: 0.0, bottom: 0.0, left: 0.0
+}
+
+priv fn frames(columns: Vec<Column>, s: Screen) -> Vec<Rect> {
+    [p.frame for p in compute_layout(columns, 0.0, s)]
+}
+
+priv fn sized(id: u64) -> Window { Window { id, frame: rect(0.0, 0.0, 500.0, 500.0) } }
+
+test "an intrinsic window stays centered in its tile" {
+    let w = Window { id: 1, frame: rect(0.0, 0.0, 320.0, 640.0), intrinsic: true }
+    let s = screen(rect(0.0, 0.0, 1000.0, 800.0), Gaps {}, [w])
+    assert frames([Column { rows: [Row { id: 1 }], width: .Pixels(500.0) }], s)[0] == rect(8.0, 88.0, 312.0, 624.0)
+}
+
+test "a window is asked for exactly its own bounds, with its gaps outside" {
+    let s = screen(rect(0.0, 0.0, 2560.0, 1400.0), Gaps {}, [
+        Window { min_width: .Some(1500.0), ..sized(1) },
+        Window { max_width: .Some(740.0), ..sized(2) },
+        Window { min_width: .Some(1500.0), ..sized(3) },
+    ])
+    let got = frames([column([1], 0.5), column([2], 0.5), column([3], 0.5)], s)
+    assert got[0] == rect(8.0, 8.0, 1500.0, 1384.0)
+    assert got[1] == rect(1516.0, 8.0, 740.0, 1384.0)
+    assert got[2] == rect(2264.0, 8.0, 1500.0, 1384.0)
+}
+
+test "a column that snaps keeps its gaps and its neighbour absorbs the difference" {
+    let settled = Acceptance { requested: rect(8.0, 8.0, 1268.0, 1384.0), accepted: rect(8.0, 8.0, 1266.0, 1384.0) }
+    let s = screen(rect(0.0, 0.0, 2560.0, 1400.0), Gaps {}, [
+        Window { acceptance: .Some(settled), ..sized(1) }, sized(2),
+    ])
+    let got = frames([column([1], 0.5), column([2], 0.5)], s)
+    assert got[0] == rect(8.0, 8.0, 1266.0, 1384.0)
+    assert got[1] == rect(1282.0, 8.0, 1270.0, 1384.0)
+}
+
+test "a pinned column stays at its edge while the strip scrolls" {
+    let columns: Vec<Column> = [Column { pin: .Some(.Left), ..column([1], 0.25) }, column([2], 0.5), column([3], 0.3)]
+    let s = screen(rect(0.0, 0.0, 1000.0, 800.0), Gaps {}, [])
+    let still = compute_layout(columns, 0.0, s)
+    let scrolled = compute_layout(columns, 0.2, s)
+    assert still[0].frame == rect(8.0, 8.0, 240.0, 784.0)
+    assert scrolled[0].frame == still[0].frame
+    assert still[1].frame.x == 256.0
+    assert scrolled[1].frame.x < still[1].frame.x
+}
+
+test "stack heights honour proportions and bounds" {
+    let viewport = rect(0.0, 0.0, 1000.0, 1000.0)
+    let rows = [
+        Row { id: 1, height: .Some(0.6) }, Row { id: 2, height: .Some(0.2) }, Row { id: 3, height: .Some(0.2) },
+    ]
+    let s = screen(viewport, NO_GAPS, [Window { min_height: .Some(400.0), ..sized(2) }])
+    let heights = slot_heights(rows, 1000.0, s)
+    assert heights[0] == 450.0 && heights[1] == 400.0
+    assert std.f64.abs(heights[2] - 150.0) < 0.001
+
+    let capped = screen(viewport, NO_GAPS, [
+        Window { max_height: .Some(300.0), ..sized(1) }, Window { max_height: .Some(300.0), ..sized(2) },
+    ])
+    let got = frames([column([1, 2], 0.5)], capped)
+    assert got[0].y == 100.0 && got[1].y == 600.0
+    assert got[0].height == 300.0 && got[1].height == 300.0
+}
+
+test "each tab takes the full height" {
+    let s = screen(rect(0.0, 0.0, 1000.0, 800.0), NO_GAPS, [])
+    let got = frames([Column { tabbed: true, ..column([1, 2], 1.0) }], s)
+    assert got[0] == rect(24.0, 0.0, 976.0, 800.0)
+    assert got[1] == got[0]
+}

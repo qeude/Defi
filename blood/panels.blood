@@ -1,0 +1,216 @@
+namespace defi
+
+// The panels that never take focus: cheatsheet, recent windows, workspace name, the pill of a fullscreen swipe, and
+// the alerts. The daemon keeps one of each driver:
+// - `SheetHost.handle` for each `CheatsheetInput`, `SheetHost.due` when `due_at` passes; both return whether the sheet
+//   just showed or hid, which the hotkeys must know. `Panels.sheet` takes `sheet_text` first, and after a change.
+// - `RecentHost.run` for `recent-windows` commands, `due` when `due_at` passes, and `refresh` after each change of state. The hotkeys must
+//   know `is_open`.
+// - `NameHost.announce` after each change of state.
+// - `Panels.pill` when a swipe starts over a fullscreen window and `close_pill` when it ends; between them the shim
+//   moves the pill with `defi_pill_move`, without the brain.
+
+pub shareable extern service Panels {
+    /// The groups of `sheet_text`. Measures them at once, so the sheet opens without a wait.
+    fn sheet(text: [u8]) = "defi_sheet_set"
+    fn show_sheet(monitor: u64, animates: u64) = "defi_sheet_show"
+    fn close_sheet(animates: u64) = "defi_sheet_close"
+    /// A row for each window: its id, process and title.
+    fn recent(rows: [u8], selection: u64, monitor: u64, previews: u64) = "defi_recent_show"
+    fn close_recent() = "defi_recent_close"
+    fn name(name: [u8], monitor: u64, animates: u64) = "defi_name_show"
+    fn close_name() = "defi_name_close"
+    /// What lies one step back and one forward, as rows: `left`, `right`, `up` or `down`, a label, the process of a
+    /// window, and the position of a workspace without a name.
+    fn pill(targets: [u8], monitor: u64) = "defi_pill_set"
+    fn close_pill() = "defi_pill_close"
+    fn alert(title: [u8], text: [u8]) = "defi_alert_show"
+    /// Waits until the user closed it, before Defi quits. Does nothing outside the app.
+    fn startup_error(text: [u8]) = "defi_alert_startup"
+    /// macOS tiled a window that was dropped at a screen edge.
+    fn tiling_notice() = "defi_alert_tiling"
+}
+
+pub const HOTKEYS_ALERT: str = "Defi Hotkeys Are Disabled"
+
+priv fn as_flag(on: bool) -> u64 { if on { 1 } else { 0 } }
+
+// The cheatsheet
+
+priv const SHEET_HOLD: f64 = 0.6
+
+pub struct SheetHost { state: Cheatsheet = Cheatsheet {}, hold_until: Option<f64> = .None, input_at: f64 = 0.0 }
+
+/// What the sheet depends on, as the input comes.
+@derive(Copy)
+pub struct SheetScene {
+    pub hold_enabled: bool
+    /// False while another user's session, or the lock screen, is in front.
+    pub session_active: bool = true
+    pub monitor: Option<u64> = .None
+    pub animates: bool = true
+    pub now: f64
+    /// When the user last pressed or moved something, as the event tap saw it.
+    pub last_input: f64
+}
+
+pub fn SheetHost.is_visible(h: SheetHost) -> bool { h.state.visible }
+
+pub fn SheetHost.due_at(h: SheetHost) -> Option<f64> { h.hold_until }
+
+/// Whether the sheet now shows, when that changed.
+fn SheetHost.take(mut h: SheetHost, input: CheatsheetInput, at: SheetScene) -> Option<bool> {
+    let (was_pending, was_visible) = (h.state.hold_pending, h.state.visible)
+    h.state.handle(if at.session_active { input } else { .Dismiss }, at.hold_enabled)
+    if !h.state.hold_pending {
+        h.hold_until = .None
+    } else if !was_pending {
+        h.hold_until = .Some(at.now + SHEET_HOLD)
+        h.input_at = at.last_input
+    }
+    if h.state.visible == was_visible { .None } else { .Some(h.state.visible) }
+}
+
+fn SheetHost.elapsed(mut h: SheetHost, at: SheetScene) -> Option<bool> {
+    if at.now < (h.hold_until ?? { return .None }) { return .None }
+    // A newer key or release waits already: the sheet must not flash before it.
+    h.take(if at.last_input == h.input_at { .HoldElapsed } else { .KeyDown { modifiers_held: true } }, at)
+}
+
+pub fn SheetHost.handle(mut h: SheetHost, input: CheatsheetInput, at: SheetScene) -> Option<bool> needs { Panels } { drawn(h.take(input, at), at) }
+
+pub fn SheetHost.due(mut h: SheetHost, at: SheetScene) -> Option<bool> needs { Panels } { drawn(h.elapsed(at), at) }
+
+priv fn drawn(change: Option<bool>, at: SheetScene) -> Option<bool> needs { Panels } {
+    if change is .Some(shows) {
+        if shows { Panels.show_sheet(at.monitor ?? 0, as_flag(at.animates)) } else { Panels.close_sheet(as_flag(at.animates)) }
+    }
+    change
+}
+
+// Recent windows
+
+/// Like Niri: a brief press switches without drawing anything.
+priv const RECENT_DELAY: f64 = 0.15
+
+pub struct RecentHost { list: Switcher = Switcher {}, show_at: Option<f64> = .None, shown: bool = false }
+
+@derive(Eq)
+pub enum RecentOutcome { Done, Focus(u64), Refused(str) }
+
+/// The daemon's side of a step.
+@derive(Copy)
+pub struct RecentScene {
+    pub monitor: Option<u64> = .None
+    pub overview_open: bool = false
+    /// `overview.window_previews`.
+    pub previews: bool = true
+    pub now: f64
+}
+
+pub fn RecentHost.is_open(h: RecentHost) -> bool { h.list.is_open() }
+
+pub fn RecentHost.due_at(h: RecentHost) -> Option<f64> { h.show_at }
+
+fn RecentHost.take(mut h: RecentHost, action: RecentAction, s: State, at: RecentScene) -> RecentOutcome {
+    match action {
+        .Next | .Previous | .NextInApp | .PreviousInApp => {
+            if at.overview_open { return .Refused("recent windows are unavailable while the Overview is open") }
+            let opening = !h.is_open()
+            h.list.step(action == .Next || action == .NextInApp, action == .NextInApp || action == .PreviousInApp, at.monitor, s)
+            if !h.is_open() { return .Refused("no managed window to switch to") }
+            if opening { h.show_at = .Some(at.now + RECENT_DELAY) }
+        }
+        .ShowAll => h.list.set_scope(.Some(.All), s)
+        .ShowMonitor => h.list.set_scope(.Some(.Monitor), s)
+        .ShowWorkspace => h.list.set_scope(.Some(.Workspace), s)
+        .ShowNext => h.list.set_scope(.None, s)
+        .Confirm => { if h.end() is .Some(id) { return .Focus(id) } }
+        .Cancel => { let _ = h.end() }
+    }
+    .Done
+}
+
+priv fn RecentHost.end(mut h: RecentHost) -> Option<u64> {
+    h.show_at = .None
+    h.shown = false
+    h.list.close()
+}
+
+/// Windows that close leave the open switcher; the Overview closes it.
+fn RecentHost.settle(mut h: RecentHost, s: State, overview_open: bool) {
+    if !h.is_open() { return }
+    h.list.retain_managed(s)
+    if overview_open || !h.is_open() { let _ = h.end() }
+}
+
+pub fn RecentHost.run(mut h: RecentHost, action: RecentAction, s: State, at: RecentScene) -> RecentOutcome needs { Panels } {
+    let was = h.shown
+    let outcome = h.take(action, s, at)
+    h.draw(was, s, at)
+    outcome
+}
+
+pub fn RecentHost.due(mut h: RecentHost, s: State, at: RecentScene) needs { Panels } {
+    if at.now < (h.show_at ?? { return }) { return }
+    h.show_at = .None
+    h.shown = true
+    h.draw(true, s, at)
+}
+
+pub fn RecentHost.refresh(mut h: RecentHost, s: State, at: RecentScene) needs { Panels } {
+    let was = h.shown
+    h.settle(s, at.overview_open)
+    h.draw(was, s, at)
+}
+
+/// Closes the switcher without focusing anything, as when the session leaves the front.
+pub fn RecentHost.close(mut h: RecentHost) needs { Panels } {
+    if h.shown { Panels.close_recent() }
+    let _ = h.end()
+}
+
+priv fn RecentHost.draw(h: RecentHost, was: bool, s: State, at: RecentScene) needs { Panels } {
+    if !h.shown {
+        if was { Panels.close_recent() }
+        return
+    }
+    let rows: Vec<str> = []
+    for id in h.list.windows {
+        let w = s.windows.get(id)
+        rows.push("$id$FIELD${if w is .Some(m) { m.process ?? 0 } else { 0 }}$FIELD${if w is .Some(m) { one_field(m.subject.title) } else { "" }}")
+    }
+    Panels.recent(std.text.join(rows, ROW), h.list.selection, h.list.monitor ?? 0, as_flag(at.previews))
+}
+
+/// A title holds anything.
+priv fn one_field(text: str) -> str {
+    if !text.contains(FIELD) && !text.contains(ROW) { return text.clone() }
+    std.text.replace(std.text.replace(text, FIELD, " "), ROW, " ")
+}
+
+// The workspace's name
+
+pub struct NameHost { last: Table<str> = Table {} }
+
+/// The display whose workspace changed since the last call, the focused one first. A display new since then, at start
+/// or after a reconnection, did not switch.
+pub fn NameHost.switched(mut h: NameHost, s: State, focused: Option<u64>) -> Option<u64> {
+    let found: Option<u64> = .None
+    for m in s.monitors {
+        let changed = if h.last.get(m.id) is .Some(before) { before != m.active } else { false }
+        if changed && (found.is_none() || focused == .Some(m.id)) { found = .Some(m.id) }
+    }
+    h.last = Table {}
+    for m in s.monitors { h.last.put(m.id, m.active.clone()) }
+    found
+}
+
+/// `quiet` while the session is not in front, or the Overview shows.
+pub fn NameHost.announce(mut h: NameHost, s: State, focused: Option<u64>, quiet: bool, animates: bool) needs { Panels } {
+    let id = h.switched(s, focused) ?? { return }
+    if quiet || !s.workspaces.show_name_on_switch { return }
+    let m = s.monitors[s.monitor_index(id) ?? { return }].clone()
+    let at = m.index_of(m.active) ?? { return }
+    Panels.name(m.workspaces[at].name.clone() ?? "${at + 1}", id, as_flag(animates))
+}

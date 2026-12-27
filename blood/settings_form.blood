@@ -1,0 +1,192 @@
+namespace defi
+
+// What a page is made of. The shim draws any page from this, and keeps its views from one push to the next by
+// the ids of cards and rows.
+
+@derive(Eq)
+pub struct Choice { pub value: str, pub title: str, pub enabled: bool = true }
+
+/// One native control. `kind` is what the shim builds: switch, number, popup, segmented, color, field, button, menu,
+/// icon, name, displays, text, badge, toggle, chevron, advanced.
+@derive(Eq)
+pub struct Control {
+    pub kind: str
+    /// What the window sends back with the new value; see `SettingsState.perform`.
+    pub edit: str = ""
+    pub subject: str = ""
+    pub title: str = ""
+    pub symbol: str = ""
+    pub value: str = ""
+    pub choices: Vec<Choice> = []
+    pub low: f64 = 0.0
+    pub high: f64 = 0.0
+    pub step: f64 = 0.0
+    pub unit: str = ""
+    pub help: str = ""
+    /// For VoiceOver, when the row's title does not say it.
+    pub label: str = ""
+    pub enabled: bool = true
+    /// "prominent", "destructive", "plain", "default" or "cancel".
+    pub style: str = ""
+}
+
+@derive(Eq)
+pub struct FormRow {
+    /// Stable across pushes; search scrolls to it.
+    pub id: str
+    pub title: str = ""
+    /// Behind the info button, then its fainter note.
+    pub info: str = ""
+    pub note: str = ""
+    /// Captions under the title.
+    pub lines: Vec<str> = []
+    /// "", "add", "open", "note" (drawn under the row above), "faint", "warning", "buttons" (controls lead),
+    /// "medium", or the custom view of `data`.
+    pub style: str = ""
+    /// A symbol, `file:` with a path, or `app:` with an app's path.
+    pub icon: str = ""
+    pub controls: Vec<Control> = []
+    /// A click on the row.
+    pub edit: str = ""
+    pub subject: str = ""
+    pub help: str = ""
+    pub label: str = ""
+    /// Its context menu, and its other actions for VoiceOver.
+    pub menu: Vec<Control> = []
+    /// Rows with the same group can be dragged among themselves; `edit` "move" gets the group and the order.
+    pub drag: str = ""
+    /// The demo a hover plays.
+    pub demo: str = ""
+    /// JSON for a custom view.
+    pub data: str = ""
+}
+
+@derive(Eq)
+pub struct FormCard {
+    pub id: str
+    pub title: str = ""
+    pub symbol: str = ""
+    pub color: str = ""
+    pub info: str = ""
+    pub badge: str = ""
+    pub controls: Vec<Control> = []
+    pub rows: Vec<FormRow> = []
+    pub footer: str = ""
+}
+
+pub fn JsonWriter.word(mut j: JsonWriter, name: str, v: str) { if !v.is_empty() { j.text_field(name, .Some(v.clone())) } }
+
+pub fn JsonWriter.control(mut j: JsonWriter, c: Control) {
+    j.open("{")
+    for (name, v) in [
+        ("kind", c.kind.clone()), ("edit", c.edit.clone()), ("subject", c.subject.clone()), ("title", c.title.clone()), ("symbol", c.symbol.clone())
+        ("value", c.value.clone()), ("unit", c.unit.clone()), ("help", c.help.clone()), ("label", c.label.clone()), ("style", c.style.clone())
+    ] { j.word(name, v) }
+    if c.step != 0.0 {
+        j.real_field("low", .Some(c.low))
+        j.real_field("high", .Some(c.high))
+        j.real_field("step", .Some(c.step))
+    }
+    if !c.enabled { j.flag_field("off", true) }
+    if !c.choices.is_empty() {
+        j.key("choices")
+        j.open("[")
+        for x in c.choices {
+            j.open("{")
+            j.text_field("value", .Some(x.value.clone()))
+            j.text_field("title", .Some(x.title.clone()))
+            if !x.enabled { j.flag_field("off", true) }
+            j.close("}")
+        }
+        j.close("]")
+    }
+    j.close("}")
+}
+
+pub fn JsonWriter.controls(mut j: JsonWriter, name: str, controls: Vec<Control>) {
+    if controls.is_empty() { return }
+    j.key(name)
+    j.open("[")
+    for c in controls { j.control(c) }
+    j.close("]")
+}
+
+pub fn JsonWriter.cards(mut j: JsonWriter, cards: Vec<FormCard>) {
+    j.key("cards")
+    j.open("[")
+    for c in cards {
+        j.open("{")
+        for (name, v) in [
+            ("id", c.id.clone()), ("title", c.title.clone()), ("symbol", c.symbol.clone()), ("color", c.color.clone()), ("info", c.info.clone()), ("badge", c.badge.clone()), ("footer", c.footer.clone())
+        ] { j.word(name, v) }
+        j.controls("controls", c.controls)
+        j.key("rows")
+        j.open("[")
+        for r in c.rows {
+            j.open("{")
+            for (name, v) in [
+                ("id", r.id.clone()), ("title", r.title.clone()), ("info", r.info.clone()), ("note", r.note.clone()), ("style", r.style.clone()), ("icon", r.icon.clone()), ("edit", r.edit.clone())
+                ("subject", r.subject.clone()), ("help", r.help.clone()), ("label", r.label.clone()), ("drag", r.drag.clone()), ("demo", r.demo.clone())
+            ] { j.word(name, v) }
+            if !r.lines.is_empty() { j.key("lines"); j.texts(r.lines) }
+            j.controls("controls", r.controls)
+            j.controls("menu", r.menu)
+            if !r.data.is_empty() { j.key("data"); j.raw(r.data) }
+            j.close("}")
+        }
+        j.close("]")
+        j.close("}")
+    }
+    j.close("]")
+}
+
+// Rows of one option of the configuration
+
+/// The option's row, titled as search titles it.
+pub fn SettingsState.option(s: SettingsState, id: str, info: str) -> FormRow {
+    FormRow { id: id.clone(), title: s.t(s.titles.get_cloned_str(id) ?? id.clone()), info: if info.is_empty() { "" } else { s.t(info) } }
+}
+
+/// `place` is the table and key, split by "|".
+pub fn SettingsState.toggle(s: SettingsState, id: str, info: str, place: str, on: bool) -> FormRow {
+    FormRow { controls: [Control { kind: "switch", edit: "set", subject: "bool|$place", value: flag_text(on) }], ..s.option(id, info) }
+}
+
+priv fn flag_text(on: bool) -> str { if on { "1" } else { "0" } }
+
+priv fn stepper(edit: str, subject: str, value: f64, low: f64, high: f64, step: f64, unit: str) -> Control {
+    Control { kind: "number", edit: edit.clone(), subject: subject.clone(), value: "$value", low, high, step, unit: unit.clone() }
+}
+
+/// `place` leads with how the number is written: number, whole, or percent of what is stored.
+pub fn SettingsState.numeric(s: SettingsState, id: str, info: str, place: str, value: f64, low: f64, high: f64, step: f64, unit: str) -> FormRow {
+    let shown = if place.starts_with("percent") { value * 100.0 } else { value }
+    FormRow { controls: [stepper("set", place, shown, low, high, step, unit)], ..s.option(id, info) }
+}
+
+/// The choices are values and their titles.
+pub fn SettingsState.choice(s: SettingsState, id: str, place: str, value: str, choices: Vec<(str, str)>) -> FormRow {
+    FormRow { controls: [Control { kind: "popup", edit: "set", subject: "word|$place", value: value.clone(), choices: s.choices(choices) }], ..s.option(id, "") }
+}
+
+pub fn SettingsState.choices(s: SettingsState, choices: Vec<(str, str)>) -> Vec<Choice> { [Choice { value: v.clone(), title: s.t(t) } for (v, t) in choices] }
+
+pub fn SettingsState.color(s: SettingsState, id: str, key: str) -> FormRow {
+    FormRow { controls: [Control { kind: "color", edit: "color", subject: key.clone(), value: s.border_color(key) }], ..s.option(id, "") }
+}
+
+pub fn SettingsState.button(s: SettingsState, title: str, edit: str, subject: str) -> Control {
+    Control { kind: "button", edit: edit.clone(), subject: subject.clone(), title: s.t(title) }
+}
+
+pub fn SettingsState.note(s: SettingsState, id: str, text: str) -> FormRow { FormRow { id: id.clone(), title: s.t(text), style: "note" } }
+
+pub fn SettingsState.advanced(s: SettingsState, id: str, open: bool) -> FormRow {
+    FormRow {
+        id: id.clone(), title: s.t("Advanced"), style: "advanced", edit: "advanced", subject: id.clone(), data: if open { "true" } else { "false" }
+        label: s.t(if open { "Hide advanced settings" } else { "Show advanced settings" })
+    }
+}
+
+/// A search result points at one of these options, so it shows even where its switch hides it.
+pub fn SettingsState.reveals(s: SettingsState, options: Vec<str>) -> bool { s.reveal is .Option(o) && options.contains(o) }

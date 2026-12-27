@@ -1,0 +1,153 @@
+namespace defi
+
+/// A width a command asked for, narrower than the window has refused before. Only the app knows whether
+/// it still refuses, so the window is asked once while the layout stays.
+@derive(Eq)
+pub struct WidthRetry {
+    pub window: u64
+    pub workspace: str
+    /// The window's own width, as the command would lay it out without the refused bound.
+    pub width: f64
+    pub refused: f64
+    /// The column's width once the app accepts, and the one the command left it.
+    pub column_width: ColumnWidth
+    pub current_width: ColumnWidth
+    /// False for a width refused while the window opened: its column keeps its own, focused or not.
+    pub follows_command: bool = true
+}
+
+/// A minimum the window refused to go below, beyond what its app declares.
+priv fn Managed.refused_width(w: Managed) -> Option<f64> {
+    let refused = w.tile.min_width ?? { return .None }
+    if refused > (w.declared_min_width ?? 0.0) + 0.5 { .Some(refused) } else { .None }
+}
+
+/// The active workspace of a monitor, when its strip holds the selection.
+priv fn State.focused_strip(s: State, monitor: u64) -> Option<view Workspace> {
+    let w = s.active_workspace(monitor) ?? { return .None }
+    if w.layer != .Tiled || w.focused >= w.columns.len() { return .None }
+    .Some(w)
+}
+
+priv fn State.tiled_width(s: State, id: u64, monitor: u64, viewport: Rect) -> Option<f64> {
+    let w = s.active_workspace(monitor) ?? { return .None }
+    for p in compute_layout(w.columns, w.scroll, s.screen(w.columns, viewport, s.settings_on(monitor))) {
+        if p.id == id { return .Some(p.frame.width) }
+    }
+    .None
+}
+
+/// Lets a window be as narrow as its app declares it can be.
+priv fn State.relax(mut s: State, id: u64) {
+    if s.windows.at(id) is .Some(i) { s.windows.values[i].tile.min_width = s.windows.values[i].declared_min_width }
+}
+
+/// The retry `c` calls for, given the state before it; `s` is the one after. None unless a learned
+/// minimum alone stopped it. Of a stack, only the window with the largest minimum is asked, down to
+/// what the others are known to accept.
+pub fn State.width_retry(s: State, c: Command, monitor: Option<u64>, before: State, viewports: Vec<MonitorFrame>) -> Option<WidthRetry> needs { Text } {
+    if !(c is .SetColumnWidth(_) | .CycleWidth(_)) || s.monitors.is_empty() { return .None }
+    let m = monitor ?? s.monitors[0].id
+    let viewport = frame_of(viewports, m) ?? { return .None }
+    let w = s.focused_strip(m) ?? { return .None }
+    let column = w.columns[w.focused]
+    let widest: Option<u64> = .None
+    let most = -1.0
+    for r in column.rows {
+        let window = s.windows.get(r.id) ?? { continue }
+        let minimum = window.tile.min_width ?? 0.0
+        if minimum > most {
+            most = minimum
+            widest = .Some(r.id)
+        }
+    }
+    let id = widest ?? { return .None }
+    let window = s.windows.find(id) ?? { return .None }
+    let refused = window.refused_width() ?? { return .None }
+    if s.fullscreen.contains(id) || window.tile.intrinsic { return .None }
+    let kept = s.tiled_width(id, m, viewport) ?? { return .None }
+    if std.f64.abs(kept - refused) >= 1.0 { return .None }
+
+    let relaxed = before.clone()
+    // A relative change counts from the width on screen, not the stored one the bound overrides.
+    if c is .SetColumnWidth(.Adjust(_)) && before.tiled_width(id, m, viewport) is .Some(drawn)
+        && relaxed.workspace_named(w.id) is .Some(at)
+    {
+        relaxed.monitors[at.monitor].workspaces[at.workspace].columns[w.focused].width =
+            .Pixels(drawn + column.gaps(before.settings_on(m).gaps))
+    }
+    relaxed.relax(id)
+    if relaxed.windows.at(id) is .Some(i) { relaxed.windows.values[i].tile.acceptance = .None }
+    let ran = try relaxed.run(c, .Some(m), Desk { viewports: viewports.clone() })
+    if ran is .Err(_) { return .None }
+    let asked = relaxed.tiled_width(id, m, viewport) ?? { return .None }
+    if asked >= refused - 1.0 { return .None }
+    let after = relaxed.focused_strip(m) ?? { return .None }
+    .Some(WidthRetry {
+        window: id, workspace: w.id.clone(), width: asked, refused
+        column_width: after.columns[after.focused].width, current_width: column.width
+    })
+}
+
+/// The question for a width a window refused while it opened, as its app may only have been loading.
+/// None once another width, workspace or neighbour in its column decides.
+pub fn State.opening_width_retry(s: State, id: u64, viewports: Vec<MonitorFrame>) -> Option<WidthRetry> {
+    let at = s.spot_of(id) ?? { return .None }
+    let monitor = s.monitors[at.monitor].id
+    let viewport = frame_of(viewports, monitor) ?? { return .None }
+    let shown = s.active_workspace(monitor) ?? { return .None }
+    let ci = shown.column_of(id) ?? { return .None }
+    let window = s.windows.get(id) ?? { return .None }
+    let refused = window.refused_width() ?? { return .None }
+    let relaxed = s.clone()
+    relaxed.relax(id)
+    let asked = relaxed.tiled_width(id, monitor, viewport) ?? { return .None }
+    if asked >= refused - 1.0 { return .None }
+    let width = shown.columns[ci].width
+    let r = WidthRetry {
+        window: id, workspace: shown.id.clone(), width: asked, refused
+        column_width: width, current_width: width, follows_command: false
+    }
+    if s.retry_is_current(r) { .Some(r) } else { .None }
+}
+
+/// Whether the column still waits for this answer: on screen, at the width it had when asked, and
+/// focused if a command asked.
+pub fn State.retry_is_current(s: State, r: WidthRetry) -> bool {
+    let at = s.workspace_named(r.workspace) ?? { return false }
+    let m = s.monitors[at.monitor]
+    if m.active != r.workspace || s.fullscreen.contains(r.window) { return false }
+    let w = s.workspace_at(at)
+    let ci = w.column_of(r.window) ?? { return false }
+    if r.follows_command && (w.layer != .Tiled || w.focused != ci) { return false }
+    let window = s.windows.get(r.window) ?? { return false }
+    w.columns[ci].width == r.current_width && w.columns[ci].restore_width.is_none() && window.tile.min_width == .Some(r.refused)
+}
+
+/// Gives the column its new width once the app took a narrower one. A width between the asked and the
+/// refused one is the new minimum. Returns false, changing nothing, on a refusal.
+pub fn State.accept_retry(mut s: State, r: WidthRetry, actual: f64, viewports: Vec<MonitorFrame>) -> bool {
+    if actual >= r.refused - 0.5 || !s.retry_is_current(r) { return false }
+    let at = s.workspace_named(r.workspace) ?? { return false }
+    let i = s.windows.at(r.window) ?? { return false }
+    let declared = s.windows.values[i].declared_min_width
+    // A few points off is the app snapping to its grid, not a bound.
+    s.windows.values[i].tile.min_width = if actual <= r.width + SNAP_LIMIT {
+        declared
+    } else {
+        .Some(std.f64.max(declared ?? 0.0, actual))
+    }
+    s.windows.values[i].tile.acceptance = .None
+    if r.follows_command {
+        let monitor = s.monitors[at.monitor].id
+        let viewport = frame_of(viewports, monitor)
+        let w = s.workspace_at(at).to_owned()
+        let before = w.clone()
+        w.columns[w.focused].width = r.column_width
+        let screen = s.screen(w.columns, viewport ?? ANY_VIEWPORT, s.settings_on(monitor))
+        w.follow_resize(before, viewport, screen)
+        s.monitors[at.monitor].workspaces[at.workspace] = w
+    }
+    s.aim_strips(viewports)
+    true
+}

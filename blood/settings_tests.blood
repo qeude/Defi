@@ -1,0 +1,592 @@
+namespace defi
+
+const TEST_CONFIG: str = "/home/config.toml"
+
+priv fn settings_on(toml: str) -> SettingsState needs { Text, std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/home")?
+    put_config(toml)?
+    fresh_settings()
+}
+
+priv fn put_config(toml: str) needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.write(TEST_CONFIG, bytes_of(toml))? }
+
+priv fn fresh_settings() -> SettingsState needs { Text, std.sys.Fs } {
+    let s = SettingsState.new(TEST_CONFIG, "/home")
+    s.load(.None)
+    s
+}
+
+priv fn written_toml() -> str needs { std.sys.Fs } fails { std.sys.IoError } { std.text.from_utf8_lossy(std.sys.Fs.read(TEST_CONFIG)?.view_of()) }
+
+priv fn row_on(s: SettingsState, keys: str) -> ShortcutRow {
+    s.shortcut(keys) ?? ShortcutRow { keys: "missing", command: "missing" }
+}
+
+/// The French layout, for what its keys print alone and with Shift.
+priv fn french_caps() -> KeyCaps {
+    let plain = ["q", "s", "d", "f", "h", "g", "w", "x", "c", "v", "@", "b", "a", "z", "e", "r", "y", "t", "&", "é", "\"", "'", "§", "(", "-", "ç", "è", ")", "!", "à", "$$", "o", "u", "^", "i", "p", "", "l", "j", "ù", "k", "m", "`", ";", "=", "n", ",", ":", "", " ", "<"]
+    let shifted = ["Q", "S", "D", "F", "H", "G", "W", "X", "C", "V", "#", "B", "A", "Z", "E", "R", "Y", "T", "1", "2", "3", "4", "6", "5", "_", "9", "7", "°", "8", "0", "*", "O", "U", "¨", "I", "P", "", "L", "J", "%", "K", "M", "£", ".", "+", "N", "?", "/", "", " ", ">"]
+    let a: Vec<str> = [k.clone() for k in plain]
+    let b: Vec<str> = [k.clone() for k in shifted]
+    KeyCaps { layers: [a.clone(), b.clone(), [], [], a.clone(), b.clone(), [], []] }
+}
+
+test "only exact identifiers of missing apps count as uninstalled" {
+    let rules: Vec<Rule> = [Rule { app_id: .Some("com.example.gone") }, Rule { app_id: .Some("com.example.here") }, Rule { app_id: .Some(".suffix") }, Rule { app_id: .Some("noDot") }, Rule { title: .Some("Untitled") }]
+    assert uninstalled_rules(rules, ["com.example.here"]) == [0]
+    assert uninstalled_rules([Rule { app_id: .Some("apple.Notes") }], ["com.apple.Notes"]).is_empty()
+}
+
+test "the window gap keeps screen edges where they were" {
+    provide { Text, std.sys.MemFs } {
+        let source = "[layout]\ngaps = 6\nouter_left_gap = 10\n"
+        let s = settings_on(source)?
+        s.set_window_gap(6.0)
+        assert written_toml()? == source
+        s.set_window_gap(20.0)
+        let l = fresh_settings().config.layout
+        assert l.gaps == 20.0 && l.outer.left == .Some(10.0) && l.outer.top == .Some(6.0) && l.outer.right == .Some(6.0) && l.outer.bottom == .Some(6.0)
+        s.set_screen_margin(.Some(12.0), [.Left, .Right])
+        assert s.config.layout.outer.left == .Some(12.0) && s.config.layout.outer.right == .Some(12.0)
+        s.set_screen_margin(.None, screen_edges())
+        assert s.config.layout.outer.top.is_none() && s.config.layout.outer.left.is_none() && s.message.is_none()
+    }
+}
+
+test "linked edges change together, and linking aligns them" {
+    provide { Text, std.sys.MemFs, SettingsWindow, Host, Permits, BarItems, Mac } {
+        let s = settings_on("[layout]\ngaps = 8\nouter_left_gap = 10\n")?
+        assert s.linked_edges(.Top).len() == 2 && s.linked_edges(.Left).len() == 1
+        s.perform("spacing", "top", "14")
+        assert s.config.layout.outer.top == .Some(14.0) && s.config.layout.outer.bottom == .Some(14.0)
+        s.perform("spacing", "link sides", "")
+        assert s.config.layout.outer.right == .Some(10.0) && s.linked_edges(.Right).len() == 2
+        s.perform("spacing", "link sides", "")
+        s.perform("spacing", "right", "900")
+        assert s.config.layout.outer.right == .Some(256.0) && s.config.layout.outer.left == .Some(10.0)
+    }
+}
+
+test "a display override edits the table the file already names" {
+    provide { Text, std.sys.MemFs } {
+        let s = settings_on("[layout]\ndefault_column_width = 0.7\n\n[layout.monitors.LG]\ndefault_column_width = 0.6\n")?
+        s.set_display_layout("lg", "preset_column_widths", .Some("[0.3, 0.6]"))
+        s.set_display_layout("DELL U3818DW", "default_column_width", .Some("0.7"))
+        assert s.message.is_none() && s.config.layout.monitors.len() == 2
+        assert written_toml()?.contains("[layout.monitors.\"DELL U3818DW\"]")
+        s.set_display_layout("LG", "default_column_width", .None)
+        assert s.display_layout("lg") == .Some(DisplayLayout { name: "LG", preset_column_widths: .Some([0.3, 0.6]) })
+        s.set_display_layout("LG", "preset_column_widths", .None)
+        s.set_display_layout("DELL U3818DW", "outer_left_gap", .Some("64"))
+        s.set_display_layout("DELL U3818DW", "default_column_width", .None)
+        assert s.config.layout.monitors.len() == 1
+        s.set_display_layout("DELL U3818DW", "outer_left_gap", .None)
+        assert s.config.layout.monitors.is_empty() && !written_toml()?.contains("layout.monitors")
+    }
+}
+
+test "presets never repeat, and one always stays" {
+    assert edited_presets([0.5], "add", 50.0) == .None
+    assert edited_presets([0.5], "drop", 0.0) == .None
+    assert edited_presets([0.5], "add", 75.0) == .Some([0.5, 0.75])
+    assert edited_presets([0.5, 0.75], "1", 50.0) == .None
+    assert edited_presets([0.5, 0.75], "1", 80.0) == .Some([0.5, 0.8])
+    assert edited_presets([0.5, 0.75], "drop", 0.0) == .Some([0.75])
+}
+
+test "renaming a workspace leaves directional and positional shortcuts" {
+    provide { Text, std.sys.MemFs } {
+        for (name, relative) in [("up", "move-window-to-workspace up"), ("down", "move-window-to-workspace down"), ("1", "move-window-to-workspace-position 1")] {
+            let s = settings_on("[workspaces]\nnames = [\"$name\"]\n[keys]\nctrl-alt-a = \"$relative\"\nctrl-alt-b = \"focus-workspace-name $name\"\nmouseback = \"focus-workspace-name $name\"\n")?
+            s.rename_workspace(name, "renamed")
+            assert s.message.is_none()
+            for (keys, wanted) in [("ctrl-alt-a", relative.clone()), ("ctrl-alt-b", "focus-workspace-name renamed"), ("mouseback", "focus-workspace-name renamed")] {
+                assert s.config.key_overrides.any({ b => b.keys == keys && b.command == wanted })
+            }
+            s.set("keys", "ctrl-alt-b", .None)
+            s.remove_workspace("renamed")
+            assert s.message.is_some() && s.config.workspaces.names() == ["renamed"]
+        }
+    }
+}
+
+test "a removed or moved shortcut goes back to the default it came from" {
+    provide { Text, std.sys.MemFs } {
+        let s = settings_on("")?
+        let row = row_on(s, "mod-left")
+        s.remove_shortcut(row)
+        let gone = row_on(s, "mod-left")
+        assert !gone.enabled && gone.can_restore
+        s.restore_shortcut(gone)
+        assert s.shortcut("mod-left") == .Some(row) && s.config.key_overrides.is_empty()
+        for keys in ["mod-left", "mod-h"] {
+            let before = s.shortcuts.clone()
+            s.save_shortcut(s.shortcut(keys), "mod-y", row_on(s, keys).command)
+            for r in s.shortcuts.clone() {
+                if r.enabled && !before.contains(r) { s.restore_shortcut(r) }
+            }
+            assert s.config.disabled_keys.is_empty() && s.shortcuts == before
+        }
+    }
+}
+
+test "border colors save once with the latest value" {
+    provide { Text, std.sys.MemFs, SettingsWindow, BarItems, Mac } {
+        let s = settings_on("")?
+        s.set_border_color("color", "#FF112233")
+        s.set_border_color("color", "#FF445566")
+        assert s.border_color("color") == "#FF445566" && std.text.trim(written_toml()?) == ""
+        s.save_colors()
+        assert s.colors.is_empty() && fresh_settings().config.borders.color == "#FF445566"
+    }
+}
+
+test "workspace icons and positions follow renames and removals" {
+    provide { Text, std.sys.MemFs } {
+        for tables in ["", "\n# mine\n[workspaces.icons]\nother = \"globe\" # keep\n\n[workspaces.monitors]\nother = 2\n"] {
+            let s = settings_on("[workspaces]\nnames = [\"dev\", \"other\"]\n$tables")?
+            s.set_workspace_icon("dev", .Some("terminal"))
+            s.set("menu_bar", "workspace_style", .Some("\"icon_and_name\""))
+            assert fresh_settings().config.menu_bar.workspace_style == .IconAndName
+            s.edit_workspace_displays("dev", "position", "1")
+            s.rename_workspace("dev", "code")
+            let code = s.workspace("code") ?? NamedWorkspace { name: "" }
+            assert code.icon == .Some("terminal") && code.monitor == .Some(1) && s.workspace("dev").is_none()
+            assert(tables.is_empty() || written_toml()?.contains("other = \"globe\" # keep"))
+            s.remove_workspace("code")
+            s.remove_workspace("other")
+            assert s.config.workspaces.named.is_empty() && s.message.is_none()
+        }
+    }
+}
+
+test "every command with choices is offered" {
+    for v in verb_specs() {
+        if v.daemon || v.argument is .Text(words) && words.is_empty() { continue }
+        assert v.configurable
+    }
+}
+
+priv fn listed_displays(s: SettingsState, name: str) -> Vec<str> { (s.workspace(name) ?? NamedWorkspace { name: "" }).monitor_ids.clone() }
+
+test "the displays of a workspace keep their order in the file" {
+    provide { Text, std.sys.MemFs } {
+        let s = settings_on("[workspaces]\nnames = [\"chat\", \"dev\", \"tools\"]\nmonitors = { tools = 2 }\nmonitor_ids = { dev = \"display-single\" }\n")?
+        for id in ["display-a", "display-b", "display-c", "display-b"] { s.edit_workspace_displays("chat", "add", id) }
+        assert listed_displays(s, "chat") == ["display-a", "display-b", "display-c"]
+        s.edit_workspace_displays("chat", "order", "display-b,display-c,display-a")
+        s.edit_workspace_displays("chat", "earlier", "display-a")
+        assert listed_displays(s, "chat") == ["display-b", "display-a", "display-c"]
+        s.edit_workspace_displays("chat", "remove", "display-a")
+        s.edit_workspace_displays("chat", "add", "display-a")
+        assert listed_displays(s, "chat") == ["display-b", "display-c", "display-a"] && s.message.is_none()
+        assert written_toml()?.contains("monitor_ids = { \"chat\" = [\"display-b\", \"display-c\", \"display-a\"], \"dev\" = \"display-single\" }")
+        s.edit_workspace_displays("tools", "add", "display-x")
+        assert (s.workspace("tools") ?? NamedWorkspace { name: "" }).monitor == .None && listed_displays(s, "tools") == ["display-x"]
+        s.edit_workspace_displays("dev", "position", "3")
+        assert (s.workspace("dev") ?? NamedWorkspace { name: "" }).monitor == .Some(3) && listed_displays(s, "dev").is_empty()
+        s.edit_workspace_displays("dev", "position", "0")
+        assert s.message.is_some()
+        s.message = .None
+        s.edit_workspace_displays("dev", "position", "")
+        assert (s.workspace("dev") ?? NamedWorkspace { name: "" }).monitor == .None
+        s.rename_workspace("chat", "talk")
+        assert listed_displays(s, "talk") == ["display-b", "display-c", "display-a"]
+    }
+}
+
+test "the actions are valid commands, with the named workspaces" {
+    provide { Text, std.sys.MemFs } {
+        let s = settings_on("[workspaces]\nnames = [\"dev\", \"web\"]\n")?
+        let commands = s.commands()
+        for wanted in ["focus-column first", "focus-workspace-name dev", "send-window-to-workspace-name web", "focus-workspace-position 9", "toggle-overview", "center-column", "focus-window-or-workspace up", "focus-workspace-previous", "set-column-width +10%", "expand-column-to-available-width"] {
+            assert commands.contains(wanted)
+        }
+        for c in commands { assert c == "diagnostic-mark" || (try parse_command(c)).is_ok() }
+        assert !settings_on("")?.commands().contains("focus-workspace-name dev")
+    }
+}
+
+test "editing a rule writes only what changed" {
+    provide { Text, std.sys.MemFs } {
+        let s = settings_on("[workspaces]\nnames = [\"chat\"]\n\n[[rules]]\napp_id = \"slack\"\nworkspace = \"chat\"\n")?
+        let original = s.config.rules[0].clone()
+        let edited = Rule { workspace: .None, monitor: .Some("DELL U2720Q"), open_focused: .Some(false), title_regex: .Some("^General$$"), subrole: .Some("AXStandardWindow"), ..original.clone() }
+        s.save_rules([RuleEdit { original: .Some(original), rule: .Some(edited.clone()) }], [])
+        assert s.message.is_none() && fresh_settings().config.rules == [edited.clone()]
+        let cleared = Rule { app_id: .Some("slack"), follow_focus: true }
+        s.save_rules([RuleEdit { original: .Some(edited), rule: .Some(cleared.clone()) }], [])
+        assert fresh_settings().config.rules == [cleared]
+    }
+}
+
+test "editing an app groups its rules and keeps the others" {
+    provide { Text, std.sys.MemFs } {
+        let s = settings_on("[workspaces]\nnames = [\"others\"]\n[[rules]]\napp_id = \"Spotify\" # mine\nmonitor = \"toto\"\npin = \"left\"\n[[rules]]\napp_id = \"firefox\"\ntitle = \"Picture-in-Picture\"\nwindow = \"force-floating\"\n[[rules]]\napp_id = \"spotify\"\nmonitor = \"TOTO\"\ninitial_column_width = 0.25\n")?
+        let groups = s.rule_groups()
+        assert groups.len() == 2 && groups[0].rules == [0, 2]
+        let d = RuleDraft.of(s.rules_of(groups[0]))
+        assert d.parts.len() == 2 && d.parts[1].rule.pin == .Some(.Left) && d.parts[1].rule.initial_width == .Some(0.25)
+        assert d.active_part(["Toto"]) == 1 && d.active_part(["Other"]) == 0
+        d.choose_workspace(0, "music")
+        s.save_rules(d.edits(), ["music"])
+        let saved = fresh_settings().config
+        assert s.message.is_none() && saved.workspaces.names() == ["others", "music"]
+        assert saved.rules == [
+            Rule { app_id: .Some("Spotify"), workspace: .Some("music") }
+            Rule { app_id: .Some("Spotify"), monitor: .Some("toto"), initial_width: .Some(0.25), pin: .Some(.Left) }
+            Rule { app_id: .Some("firefox"), title: .Some("Picture-in-Picture"), window: .Some(.ForceFloating) }
+        ]
+        assert written_toml()?.contains("# mine")
+        let mine: Vec<Rule> = [saved.rules[0].clone(), saved.rules[1].clone()]
+        let emptied = RuleDraft.of(mine)
+        emptied.parts[0].rule = Rule {}
+        emptied.remove_part(1)
+        assert !emptied.is_valid()
+        s.save_rules(emptied.edits(), [])
+        assert s.message.is_some() && s.config.rules == saved.rules
+        let undisplayed = RuleDraft.of(mine)
+        undisplayed.remove_part(1)
+        s.save_rules(undisplayed.edits(), [])
+        assert fresh_settings().config.rules == [saved.rules[0].clone(), saved.rules[2].clone()]
+    }
+}
+
+test "the rule editor follows its file, or says its rule is gone" {
+    provide { Text, std.sys.MemFs, SettingsWindow, Host, Permits, BarItems, Mac } {
+        let s = settings_on("[[rules]]\napp_id = \"slack\"\npin = \"left\"\n")?
+        s.perform("edit-rule", "${s.rule_ids[0]}", "")
+        assert s.editor is .Rule(d) && d.custom_app && d.advanced
+        s.perform("draft", "0|width", "custom")
+        s.perform("draft", "0|typed", "42")
+        assert s.editor is .Rule(d) && d.parts[0].rule.initial_width == .Some(0.42) && d.is_valid()
+        put_config("[[rules]]\napp_id = \"Slack\"\npin = \"right\"\n")?
+        s.file_changed()
+        assert s.editor is .Rule(d) && d.parts[0].rule.pin == .Some(.Right) && !d.gone
+        put_config("")?
+        s.file_changed()
+        assert s.editor is .Rule(d) && d.gone && !d.is_valid()
+        assert !s.rule_error.is_empty()
+    }
+}
+
+test "reordering keeps comments, ids and assignments" {
+    provide { Text, std.sys.MemFs } {
+        let s = settings_on("[workspaces]\nnames = [\"dev\", \"web\", \"tools\"]\nmonitors = { dev = 2 }\n[[rules]]\napp_id = \"first\" # keep first comment\nworkspace = \"dev\"\n[[rules]]\napp_id = \"second\" # keep second comment\nwindow = \"force-floating\"\n[[rules]]\napp_id = \"third\"\nwindow = \"force-tiled\"\n")?
+        let ids = s.rule_ids.clone()
+        s.move_rules([ids[0]], .None)
+        assert s.rule_ids == [ids[1], ids[2], ids[0]] && s.config.rules[2].app_id == .Some("first")
+        s.move_rules([ids[2], ids[0]], .Some(ids[1]))
+        assert s.rule_ids == [ids[2], ids[0], ids[1]]
+        assert written_toml()?.contains("app_id = \"first\" # keep first comment") && written_toml()?.contains("app_id = \"second\" # keep second comment")
+        s.move_workspace("dev", .None)
+        assert s.config.workspaces.names() == ["web", "tools", "dev"] && (s.workspace("dev") ?? NamedWorkspace { name: "" }).monitor == .Some(2)
+        let saved = written_toml()?
+        s.move_workspace("dev", .None)
+        s.move_rules([999u64], .Some(ids[0]))
+        assert written_toml()? == saved && s.message.is_none()
+    }
+}
+
+priv fn label_on(mod_keys: str, keys: str, symbol: bool) -> str needs { Text } {
+    let s = SettingsState.new("", "")
+    s.config.mod_keys = mod_keys.clone()
+    s.config.keys = []
+    s.resolve_shortcuts()
+    s.key_label_with(keys, symbol)
+}
+
+test "the mod symbol changes only how shortcuts read" {
+    provide { Text } {
+        assert label_on("ctrl+alt+cmd", "mod-shift-k", true) == "✧⇧K"
+        assert label_on("ctrl+alt+cmd", "ctrl-alt-cmd-k", true) == "✧K"
+        assert label_on("ctrl+alt+cmd", "mod-k", false) == "⌃⌥⌘K"
+        assert label_on("ctrl+alt", "ctrl-alt-cmd-k", true) == "✧⌘K"
+        assert label_on("ctrl+alt", "ctrl-k", true) == "⌃K"
+        assert label_on("lalt", "mod-h", false) == "ʟ⌥H"
+        assert label_on("lalt+ralt", "mod-h", false) == "ʟ⌥\u{2009}ʀ⌥H"
+        assert label_on("ctrl+ralt", "mod-l", false) == "⌃\u{2009}ʀ⌥L"
+    }
+}
+
+test "a recorder names the keys it caught" {
+    provide { Text } {
+        let m = ShortcutMap.of(Config.default(), .None, [])
+        assert m.recorded(0, 0) == .None && m.recorded(0, 4) == .None && m.recorded(53, 8) == .None
+        // Right Option.
+        assert m.recorded(0, 2 | 512) == .Some("alt-a")
+        let sided = ShortcutMap.of(Config { mod_keys: "lalt", ..Config.default() }, .None, [])
+        assert sided.recorded(0, 2 | 512) == .Some("ralt-a")
+        assert sided.recorded(0, 2 | 512 | 32) == .Some("lalt-ralt-a")
+        assert m.recorded_button(2, 0) == .Some("mousemiddle") && m.recorded_button(3, 0) == .Some("mouseback")
+        assert m.recorded_button(4, 3) == .Some("alt-ctrl-mouseforward") && m.recorded_button(31, 0) == .Some("mouse32") && m.recorded_button(1, 0) == .None
+    }
+}
+
+test "a shortcut takes a side and goes back to its default" {
+    provide { Text, std.sys.MemFs } {
+        let s = settings_on("")?
+        s.set_shortcut_side(row_on(s, "mod-o"), .Alt, "right")
+        assert row_on(s, "ctrl-ralt-o").command == "toggle-overview" && !s.config.keys.any({ b => b.keys == "mod-o" })
+        s.set_shortcut_side(row_on(s, "ctrl-ralt-o"), .Alt, "either")
+        assert s.config.keys.any({ b => b.keys == "mod-o" }) && !s.config.keys.any({ b => b.keys == "ctrl-ralt-o" })
+    }
+}
+
+test "each modifier of mod keeps its own side" {
+    provide { Text, std.sys.MemFs, SettingsWindow, Host, Permits, BarItems, Mac } {
+        let s = settings_on("mod = \"ctrl+lalt\"\n")?
+        s.perform("mod-side", "ctrl", "right")
+        assert s.config.mod_keys == "rctrl+lalt"
+        s.perform("mod-key", "cmd", "1")
+        assert s.config.mod_keys == "rctrl+lalt+cmd"
+        s.perform("mod-side", "alt", "either")
+        s.perform("mod-key", "cmd", "0")
+        s.perform("mod-side", "ctrl", "either")
+        assert s.config.mod_keys == "ctrl+alt" && std.text.trim(written_toml()?) == ""
+    }
+}
+
+test "a taken shortcut is refused and leaves the file" {
+    provide { Text, std.sys.MemFs } {
+        let s = settings_on("# Keep my settings\n")?
+        let first = s.shortcuts[0].clone()
+        let other = s.shortcuts[1].keys.clone()
+        s.save_shortcut(.Some(first.clone()), other, first.command)
+        assert written_toml()? == "# Keep my settings\n" && (s.message.clone() ?? "").contains("already used")
+        s.save_shortcut(.Some(first.clone()), "ctrl-alt-x", first.command)
+        assert row_on(s, "alt-ctrl-x").command == first.command
+        s.restore_shortcut(row_on(s, "alt-ctrl-x"))
+        assert row_on(s, first.keys).enabled && !s.config.keys.any({ b => b.keys == "alt-ctrl-x" })
+    }
+}
+
+test "a chord held under another name is refused on its layout" {
+    provide { Text, std.sys.MemFs } {
+        let s = settings_on("")?
+        s.layout = .Some(french_caps())
+        s.resolve_shortcuts()
+        let row = row_on(s, "mod-f")
+        s.save_shortcut(.Some(row.clone()), "ctrl-alt-^", row.command)
+        assert (s.message.clone() ?? "").contains("already used") && !s.config.keys.any({ b => b.keys == "ctrl-alt-^" })
+        let dot = row_on(s, "mod-shift-period")
+        s.save_shortcut(.Some(dot.clone()), dot.keys, "center-column")
+        assert s.message.is_none() && s.config.keys.any({ b => b.command == "center-column" && b.keys == "alt-ctrl-shift-period" })
+    }
+}
+
+test "recording the same shortcut again writes nothing" {
+    provide { Text, std.sys.MemFs } {
+        let s = settings_on("")?
+        let first = s.shortcuts[0].clone()
+        s.save_shortcut(.Some(first.clone()), "ctrl-alt-x", first.command)
+        let saved = written_toml()?
+        for keys in ["option-control-x", "ctrl-alt-x"] {
+            s.save_shortcut(s.shortcut("alt-ctrl-x"), keys, first.command)
+            assert s.message.is_none() && written_toml()? == saved
+        }
+        s.save_shortcut(s.shortcut("alt-ctrl-x"), first.keys, first.command)
+        assert s.message.is_none() && s.config.key_overrides.is_empty() && s.config.disabled_keys.is_empty()
+    }
+}
+
+test "search follows every change" {
+    provide { Text, std.sys.MemFs } {
+        let s = settings_on("")?
+        assert s.found("").is_empty() && s.found("---").is_empty() && s.found("unfindable-value").is_empty()
+        assert s.found("layout.reserved_top").len() == 1
+        assert !s.found("mod-left").is_empty() && !s.found("control+option").is_empty() && !s.found("✧←").is_empty()
+        assert s.found("design").is_empty()
+        s.add_workspace("design")
+        assert !s.found("design").is_empty()
+        s.rename_workspace("design", "code")
+        assert s.found("design").is_empty()
+        let before = s.found("display number code").len()
+        s.edit_workspace_displays("code", "position", "2")
+        assert s.found("display number code").len() == before + 1
+        assert s.found("⌃⇧Y").is_empty()
+        let row = row_on(s, "mod-f")
+        s.save_shortcut(.Some(row.clone()), "ctrl-shift-y", row.command)
+        assert s.found("⌃⇧Y").len() == 1
+        let disabled = s.found("(Disabled)").len()
+        s.remove_shortcut(row_on(s, "mod-left"))
+        assert s.found("(Disabled)").len() == disabled + 1
+    }
+}
+
+test "search results lead to their page, and a removed target to its page" {
+    provide { Text, std.sys.MemFs } {
+        let s = settings_on("[workspaces]\nnames = [\"a|b\"]\n")?
+        for t in [SettingsTarget.Page("layout"), .Option("modKey"), .Shortcut("spawn-sh a | b"), .Workspace { name: "a|b", field: "name" }] {
+            assert settings_target(t.id()) == t
+        }
+        assert SettingsTarget.Option("modKey").page() == "keyboard"
+        s.select(.Workspace { name: "a|b", field: "name" })
+        assert s.reveal.anchor() == "workspace|a|b"
+        s.select(.Workspace { name: "gone", field: "name" })
+        assert s.reveal == .Page("workspaces")
+        s.select(.Shortcut("toggle-overview"))
+        assert s.shortcut_filter == .Command("toggle-overview")
+        s.select(.Page("keyboard"))
+        assert s.shortcut_filter == .Query("")
+    }
+}
+
+test "mouse bindings save, refuse conflicts and leave shortcuts alone" {
+    provide { Text, std.sys.MemFs } {
+        let s = settings_on("# keep\n[layout]\ngaps = 8\n")?
+        let rows = s.shortcuts.clone()
+        s.save_mouse_binding(.None, "mouseback", "focus-column left")
+        s.save_mouse_binding(.None, "mod-mouseforward", "focus-column right")
+        assert s.message.is_none() && s.mouse_bindings().len() == 2
+        let saved = written_toml()?
+        s.save_mouse_binding(.None, "ctrl-alt-mouseforward", "toggle-overview")
+        assert s.message.is_some() && written_toml()? == saved
+        s.save_mouse_binding(.Some("mouseback"), "shift-mouseback", "toggle-overview")
+        assert s.message.is_none() && s.mouse_bindings().any({ b => b.keys == "shift-mouseback" }) && !s.mouse_bindings().any({ b => b.keys == "mouseback" })
+        s.set("keys", "shift-mouseback", .None)
+        s.save_mouse_binding(.None, "mouse6", "not-a-command")
+        assert s.message.is_some() && s.mouse_bindings().len() == 1 && s.shortcuts == rows
+        assert written_toml()?.starts_with("# keep\n")
+    }
+}
+
+test "the pickers show only commands they keep as written" {
+    provide { Text } {
+        for (command, shown) in [("focus-column left", true), ("toggle-overview", true), ("focus-workspace-name dev", true), ("recent-windows cancel", false), ("close-window 123", false), ("focus-monitor prev", false), ("focus-workspace-name gone", false)] {
+            assert (try parse_command(command)).is_ok()
+            let p = picked_action(command, ["dev"])
+            assert p.is_some() == shown
+            if p is .Some((action, argument)) { assert std.text.trim("$action $argument") == command }
+        }
+    }
+}
+
+test "only a valid configuration is written, and only a write is reported" {
+    provide { Text, std.sys.MemFs } {
+        let s = settings_on("[layout]\ngaps = 8 # keep\n")?
+        s.set("layout", "gaps", .Some("300"))
+        assert written_toml()? == "[layout]\ngaps = 8 # keep\n" && s.config.layout.gaps == 8.0 && s.take_saved().is_none()
+        assert (s.message.clone() ?? "").starts_with("Settings could not be saved")
+        s.set_window_gap(20.0)
+        assert s.take_saved().is_some() && s.take_saved().is_none()
+        s.set("layout", "gaps", .Some("20.0"))
+        assert s.take_saved().is_none()
+        put_config("[layout]\ngaps = 12\n")?
+        s.set("layout", "outer_top_gap", .Some("20"))
+        assert written_toml()? == "[layout]\ngaps = 12\n" && s.config.layout.gaps == 12.0 && s.take_saved().is_none()
+        assert (s.message.clone() ?? "").contains("changed outside Settings")
+        put_config("mod = 3\n")?
+        assert s.read_changes() && s.config.layout.gaps == 12.0 && s.message.is_some()
+    }
+}
+
+test "a number too large to store is refused with the range it must be in" {
+    provide { Text, std.sys.MemFs, SettingsWindow, Host, Permits, BarItems, Mac } {
+        for typed in ["1e20", "-1e20"] {
+            let s = settings_on("")?
+            s.perform("set", "whole|input|focus_follows_mouse_delay_ms", typed)
+            assert (s.message.clone() ?? "").contains("focus_follows_mouse_delay_ms") && std.text.trim(written_toml()?) == ""
+        }
+        assert toml_whole(119.6) == "120"
+    }
+}
+
+test "gesture settings prevent and resolve conflicts" {
+    provide { Text, std.sys.MemFs } {
+        let s = settings_on("[input]\nscroll_gestures = true\nscroll_gesture_fingers = 4\nscroll_gesture_modifier = \"none\"\noverview_gesture = true\noverview_gesture_fingers = 4\n")?
+        assert s.config.input.overview_swipes_move_strip()
+        s.enable_scroll_gestures(false)
+        s.enable_scroll_gestures(true)
+        assert !s.config.input.scroll_gestures
+        s.set_scroll_fingers(2)
+        s.enable_scroll_gestures(true)
+        s.set_scroll_fingers(4)
+        assert s.config.input.scroll_gestures && s.config.input.scroll_gesture_fingers == 2
+        assert s.config.scroll_modifier() != "none" && s.config.input.overview_gesture_active()
+        s.set_scroll_fingers(3)
+        s.set_overview_fingers(.Some(3))
+        assert s.config.input.overview_gesture_fingers == 4
+        s.set_overview_fingers(.None)
+        s.set_scroll_fingers(4)
+        s.set_overview_fingers(.Some(3))
+        assert s.config.input.overview_gesture_active()
+    }
+}
+
+test "the window gets a page once, then only when it changes" {
+    provide { Text, Mac, BarItems, Host, Permits, std.sys.MemFs, SettingsWindow } {
+        let s = settings_on("[workspaces]\nnames = [\"code\"]\n")?
+        s.open(.None)
+        for page in PAGES { s.handle(SettingsEvent { name: "hold", rows: [[page.clone()]] }) }
+        let keyboard = s.pushed.get_cloned_str("keyboard") ?? ""
+        for page in PAGES { assert (s.pushed.get_cloned_str(page) ?? "").len() > 200 }
+        let layout = s.pushed.get_cloned_str("layout") ?? ""
+        s.handle(SettingsEvent { name: "edit", rows: [["spacing", "gap", "20"]] })
+        assert s.pushed.get_cloned_str("layout") != .Some(layout) && s.pushed.get_cloned_str("keyboard") == .Some(keyboard.clone())
+        s.handle(SettingsEvent { name: "edit", rows: [["mod-key", "cmd", "1"]] })
+        assert s.pushed.get_cloned_str("keyboard") != .Some(keyboard)
+        s.handle(SettingsEvent { name: "filter", rows: [["overview"]] })
+        assert (s.pushed.get_cloned_str(SHORTCUT_RESULTS) ?? "").contains("toggle-overview")
+        s.handle(SettingsEvent { name: "edit", rows: [["new-shortcut", "", ""]] })
+        // Control and Option with X.
+        s.handle(SettingsEvent { name: "key", rows: [["draft", "7", "3"]] })
+        s.handle(SettingsEvent { name: "edit", rows: [["draft", "action", "center-column"]] })
+        s.handle(SettingsEvent { name: "edit", rows: [["save-editor", "", ""]] })
+        assert s.editor is .Nothing && s.message.is_none()
+        // The same keys for another command are refused, keys without a modifier make none.
+        let other = s.shortcuts.filter({ r => r.command == "toggle-overview" })[0].clone()
+        let row = "${other.keys}|${other.command}"
+        assert s.record(row, 7, 3) == .Some(false) && s.message.is_some()
+        s.message = .None
+        assert s.record(row, 7, 0).is_none() && s.record(row, 16, 7) == .Some(true)
+    }
+}
+
+test "a save applies at once, then at most five times a second" {
+    provide { Text } {
+    let t = SaveThrottle {}
+    let a = Config { mod_keys: "a", ..Config.default() }
+    let b = Config { mod_keys: "b", ..Config.default() }
+    assert t.submit(a, 10.0).is_some() && t.submit(a, 10.05).is_none() && t.submit(b, 10.1).is_none()
+    assert t.due(10.15).is_none()
+    assert (t.due(10.2) ?? Config.default()).mod_keys == "b"
+    assert t.due(10.4).is_none() && t.wake_at.is_none()
+    let c = Config.default()
+    let centered = Config.default()
+    centered.layout.centering = .Always
+    assert waits_for_watcher(c, centered, true, false) && !waits_for_watcher(c, centered, false, true) && waits_for_watcher(c, a, false, false)
+    }
+}
+
+test "a rule's app counts as uninstalled only once every app was looked up for the present rules" {
+    provide { Text, Mac, BarItems, Host, Permits, std.sys.MemFs, SettingsWindow } {
+        let s = settings_on("[[rules]]\napp_id = \"dev.gone\"\n\n[[rules]]\napp_id = \"com.apple.TextEdit\"\n")?
+        s.open(.Some("appRules"))
+        let found: Vec<Vec<str>> = [["1"], ["com.apple.TextEdit", "TextEdit", "/System/Applications/TextEdit.app", "0"]]
+        s.handle(SettingsEvent { name: "apps", rows: [["0"]] })
+        assert s.uninstalled().is_empty()
+        s.handle(SettingsEvent { name: "apps", rows: found.clone() })
+        assert s.uninstalled() == [0] && s.rule_name(1) == "TextEdit"
+        put_config("[[rules]]\napp_id = \"dev.other\"\n")?
+        s.file_changed()
+        assert s.uninstalled().is_empty()
+        s.handle(SettingsEvent { name: "apps", rows: found })
+        assert s.uninstalled() == [0]
+    }
+}
+
+test "the menu bar preview morphs when an option changes" {
+    provide { Text, Mac, BarItems, Host, Permits, std.sys.MemFs, SettingsWindow } {
+        let s = settings_on("")?
+        s.open(.None)
+        s.handle(SettingsEvent { name: "hold", rows: [["menuBar"]] })
+        assert s.bar_data.contains("\"frames\":1,") && !s.bar_data.contains("\"bars\"")
+        put_config("[menu_bar]\nindicator = \"box\"\ncolumns = true\n")?
+        s.file_changed()
+        let first = s.bar_data.clone()
+        assert first.contains("\"frames\":30,") && first.contains("\"bars\"")
+        s.handle(SettingsEvent { name: "filter", rows: [["x"]] })
+        assert s.bar_data == first
+    }
+}

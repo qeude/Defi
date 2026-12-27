@@ -1,0 +1,190 @@
+namespace defi
+
+@derive(Copy, Eq)
+pub struct MonitorFrame { pub id: u64, pub frame: Rect }
+
+pub fn frame_of(frames: Vec<MonitorFrame>, id: u64) -> Option<Rect> {
+    for m in frames {
+        if m.id == id { return .Some(m.frame) }
+    }
+    .None
+}
+
+/// Technical coordinates only: commands and pointer navigation keep the desk map. Displays that share
+/// rows are laid out as a staircase, so partly visible columns never spill onto another one.
+pub fn isolated_arrangement(frames: Vec<MonitorFrame>, primary: u64) -> Vec<MonitorFrame> {
+    if frame_of(frames, primary) is .None { return frames.clone() }
+    for a in frames {
+        for b in frames {
+            if a.id != b.id && a.frame.y <= b.frame.y && a.frame.bottom() > b.frame.y {
+                return staircase(frames, primary)
+            }
+        }
+    }
+    frames.clone()
+}
+
+/// Whether the frames already have the shape `isolated_arrangement` applies.
+pub fn is_staircase(frames: Vec<MonitorFrame>, primary: u64) -> bool {
+    if frames.len() <= 1 || frame_of(frames, primary) is .None { return false }
+    staircase(frames, primary) == frames
+}
+
+/// Widest first along x, each top at the previous bottom, anchored on the primary.
+priv fn staircase(frames: Vec<MonitorFrame>, primary: u64) -> Vec<MonitorFrame> {
+    let order = [i for i in 0..frames.len()]
+    order.sort_by { a, b =>
+        let l = frames[a]
+        let r = frames[b]
+        if l.frame.width > r.frame.width || (l.frame.width == r.frame.width && l.id < r.id) { Ordering.Less } else { Ordering.Greater }
+    }
+    let out = frames.clone()
+    let x: f64 = 0.0
+    let y: f64 = 0.0
+    for k in 0..order.len() {
+        let i = order[k]
+        if k > 0 { y -= frames[i].frame.height }
+        out[i].frame.x = x
+        out[i].frame.y = y
+        x += frames[i].frame.width
+    }
+    let (.Some(home), .Some(anchor)) = (frame_of(frames, primary), frame_of(out, primary)) else { return out }
+    for i in 0..out.len() {
+        out[i].frame.x += home.x - anchor.x
+        out[i].frame.y += home.y - anchor.y
+    }
+    out
+}
+
+@derive(Copy, Eq)
+pub struct PointerDestination { pub monitor: u64, pub x: f64, pub y: f64 }
+
+priv fn lowest_containing(frames: Vec<MonitorFrame>, x: f64, y: f64) -> Option<u64> {
+    let found: Option<u64> = .None
+    for m in frames {
+        let f = m.frame
+        if x >= f.x && x < f.right() && y >= f.y && y < f.bottom() && m.id <= (found ?? m.id) { found = .Some(m.id) }
+    }
+    found
+}
+
+/// Crosses a desk edge at the same desk coordinate, never through a part of an edge with no
+/// neighbouring display.
+pub fn pointer_destination(
+    x: f64, y: f64, dx: f64, dy: f64, technical: Vec<MonitorFrame>, desk: Vec<MonitorFrame>,
+) -> Option<PointerDestination> {
+    if technical == desk { return .None }
+    let here = lowest_containing(technical, x, y)
+    // A single event can overshoot into the technical gap before macOS clamps it.
+    let from = if here.is_some() { here } else { lowest_containing(technical, x - dx, y - dy) }
+    let .Some(source_id) = from else { return .None }
+    let .Some(source) = frame_of(technical, source_id) else { return .None }
+    let .Some(logical) = frame_of(desk, source_id) else { return .None }
+    let local_x = x - source.x
+    let local_y = y - source.y
+    let ids = [m.id for m in technical if m.id != source_id]
+    ids.sort()
+    for direction in [Direction.Left, Direction.Right, Direction.Up, Direction.Down] {
+        let sideways = direction == .Left || direction == .Right
+        // Only from the edge pixel itself, pushed past it: the pixel beside it stays reachable.
+        let crossing = match direction {
+            .Left => local_x < 1.0 && local_x + dx < 0.0
+            .Right => local_x >= source.width - 1.0 && local_x + dx > source.width - 1.0
+            .Up => local_y < 1.0 && local_y + dy < 0.0
+            _ => local_y >= source.height - 1.0 && local_y + dy > source.height - 1.0
+        }
+        if !crossing { continue }
+        let edge_x = x
+        let edge_y = y
+        if here is .None {
+            let px = x - dx
+            let py = y - dy
+            let fraction = match direction {
+                .Left => (source.x - px) / dx
+                .Right => (source.right() - px) / dx
+                .Up => (source.y - py) / dy
+                _ => (source.bottom() - py) / dy
+            }
+            if !(fraction >= 0.0 && fraction <= 1.0) { continue }
+            edge_x = px + dx * fraction
+            edge_y = py + dy * fraction
+            if sideways && !(edge_y >= source.y && edge_y < source.bottom()) { continue }
+            if !sideways && !(edge_x >= source.x && edge_x < source.right()) { continue }
+        }
+        let desk_x = logical.x + (edge_x - source.x) / source.width * logical.width
+        let desk_y = logical.y + (edge_y - source.y) / source.height * logical.height
+        for id in ids {
+            let .Some(target) = frame_of(desk, id) else { continue }
+            let .Some(native) = frame_of(technical, id) else { continue }
+            let gap = match direction {
+                .Left => target.right() - logical.x
+                .Right => target.x - logical.x - logical.width
+                .Up => target.bottom() - logical.y
+                _ => target.y - logical.y - logical.height
+            }
+            if std.f64.abs(gap) > 1.0 { continue }
+            if sideways {
+                if !(desk_y >= target.y && desk_y < target.bottom()) { continue }
+                let entry = if direction == .Left {
+                    std.f64.max(native.x, native.right() + std.f64.min(local_x, -3.0))
+                } else {
+                    std.f64.min(native.right() - 1.0, native.x + std.f64.max(local_x - source.width, 2.0))
+                }
+                return .Some(PointerDestination {
+                    monitor: id, x: entry, y: native.y + (desk_y - target.y) / target.height * native.height
+                })
+            }
+            if !(desk_x >= target.x && desk_x < target.right()) { continue }
+            let entry = if direction == .Up {
+                std.f64.max(native.y, native.bottom() + std.f64.min(local_y, -3.0))
+            } else {
+                std.f64.min(native.bottom() - 1.0, native.y + std.f64.max(local_y - source.height, 2.0))
+            }
+            return .Some(PointerDestination {
+                monitor: id, x: native.x + (desk_x - target.x) / target.width * native.width, y: entry
+            })
+        }
+    }
+    .None
+}
+
+/// The monitor a command reaches from `source`: the nearest one lying mostly that way, or the next in
+/// desk order, whose ends wrap around.
+pub fn spatial_monitor(source: u64, direction: Direction, frames: Vec<MonitorFrame>) -> Option<u64> {
+    let .Some(home) = frame_of(frames, source) else { return .None }
+    if direction == .Next || direction == .Previous {
+        let order = frames.clone()
+        order.sort_by { a, b =>
+            let before = a.frame.x < b.frame.x || (a.frame.x == b.frame.x
+                && (a.frame.y < b.frame.y || (a.frame.y == b.frame.y && a.id < b.id)))
+            if before { Ordering.Less } else { Ordering.Greater }
+        }
+        let count = order.len()
+        if count <= 1 { return .None }
+        let at = order.find_index({ m => m.id == source }) ?? 0
+        return .Some(order[(at + (if direction == .Next { 1u64 } else { count - 1 })) % count].id)
+    }
+    let best: Option<u64> = .None
+    let least: f64 = 0.0
+    for m in frames {
+        if m.id == source { continue }
+        let dx = m.frame.x + m.frame.width / 2.0 - (home.x + home.width / 2.0)
+        let dy = m.frame.y + m.frame.height / 2.0 - (home.y + home.height / 2.0)
+        let sideways = std.f64.abs(dx) >= std.f64.abs(dy)
+        let upright = std.f64.abs(dy) >= std.f64.abs(dx)
+        let ahead = match direction {
+            .Left => dx < 0.0 && sideways
+            .Right => dx > 0.0 && sideways
+            .Up => dy < 0.0 && upright
+            .Down => dy > 0.0 && upright
+            _ => false
+        }
+        if !ahead { continue }
+        let distance = dx * dx + dy * dy
+        if best is .None || distance < least || (distance == least && m.id < (best ?? 0)) {
+            best = .Some(m.id)
+            least = distance
+        }
+    }
+    best
+}

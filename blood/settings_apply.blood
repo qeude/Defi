@@ -1,0 +1,46 @@
+namespace defi
+
+// When a Settings save reaches the windows. For each configuration `take_saved` gives, the daemon calls
+// `submit`; what it returns applies now unless `waits_for_watcher`, and `due` gives the rest after a wake
+// at `wake_at`. Applying it is what a changed file does: rules, borders and layout follow at once, new event
+// taps only when `hot_keys_change`.
+
+priv const SAVE_INTERVAL: f64 = 0.2
+
+/// Applies saves at most five times a second, each layout writes to every visible window: the first at once,
+/// then the newest.
+pub struct SaveThrottle { waiting: Option<Config> = .None, pub wake_at: Option<f64> = .None }
+
+pub fn SaveThrottle.submit(mut t: SaveThrottle, saved: Config, now: f64) -> Option<Config> {
+    if t.wake_at.is_some() { t.waiting = .Some(saved.clone()); return .None }
+    t.wake_at = .Some(now + SAVE_INTERVAL)
+    .Some(saved.clone())
+}
+
+pub fn SaveThrottle.due(mut t: SaveThrottle, now: f64) -> Option<Config> {
+    let at = t.wake_at ?? { return .None }
+    if now < at { return .None }
+    let next = t.waiting.clone()
+    t.waiting = .None
+    t.wake_at = if next.is_some() { .Some(now + SAVE_INTERVAL) } else { .None }
+    next
+}
+
+/// Two kinds of save are left to the watcher of the file: new event taps, since a recorded shortcut is still held
+/// when it is saved, and a reflow while a button is held, which would move the tiled Settings window under the
+/// pointer and look like a resize by hand. `reflows` is what applying it to the state would say.
+pub fn waits_for_watcher(now: Config, saved: Config, button_down: bool, reflows: bool) -> bool {
+    hot_keys_change(now, saved) || button_down && (saved.layout != now.layout || reflows)
+}
+
+/// Whether the event tap has to be built again.
+pub fn hot_keys_change(a: Config, b: Config) -> bool {
+    let x = a.input
+    let y = b.input
+    a.keys != b.keys || a.mod_keys != b.mod_keys || a.cheatsheet_on_hold != b.cheatsheet_on_hold
+        || x.focus_follows_mouse != y.focus_follows_mouse || x.mouse_follows_focus != y.mouse_follows_focus
+        || x.mod_drag_moves_windows != y.mod_drag_moves_windows || x.scroll_gestures != y.scroll_gestures
+        || a.scroll_modifier() != b.scroll_modifier() || x.scroll_gesture_fingers != y.scroll_gesture_fingers
+        || x.scroll_gesture_speed != y.scroll_gesture_speed || x.overview_gesture_active() != y.overview_gesture_active()
+        || x.overview_gesture_fingers != y.overview_gesture_fingers || a.overview.pinch_zoom != b.overview.pinch_zoom
+}

@@ -50,6 +50,21 @@ jobs:
           fi
           echo "swift=$swift" | tee -a "$GITHUB_OUTPUT"
 
+  blood:
+    name: Blood
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.swift != 'false' }}
+    runs-on: xcode-27
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - run: script/blood.sh check
+      - run: script/blood.sh test
+      - run: script/blood.sh build defi.daemon.main --release -o build/defi-daemon
+      - run: script/blood.sh build defi.cli.main --release -o build/defi
+      - name: Same decisions as the Swift engine
+        run: blood/parity.sh 4000
+
   swift:
     name: SwiftPM
     needs: changes

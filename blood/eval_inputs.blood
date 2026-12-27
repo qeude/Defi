@@ -1,0 +1,168 @@
+namespace defi
+
+/// The two languages round `hypot` differently in its last bit.
+fn rough(v: f64) -> f64 { std.f64.round(v * 10000.0) / 10000.0 + 0.0 }
+
+/// The taps on random input, for `parity/`. Steps come one to a field, as `InputsEval.swift` writes them.
+struct InputsRun {
+    taps: Taps
+    keys: Keys
+    intents: Intents = Intents {}
+    start: u64
+    now: f64 = 0.0
+    waits: Vec<(f64, HandWait)> = []
+    out: Vec<str> = []
+}
+
+fn InputsRun.uptime(r: InputsRun) -> f64 { (r.start + (r.now * 1000000000.0).to_u64()).to_f64() / 1000000000.0 }
+
+fn InputsRun.take(mut r: InputsRun, h: Hearing) {
+    for i in 0..h.count {
+        if h.at[i] is .Swipe(.Wait { what, delay }) {
+            r.waits.push((r.now + delay, what))
+            continue
+        }
+        let row = h.at[i].row()
+        let one = heard([row[j] for j in 0u64..10]) ?? { continue }
+        let told = r.keys.told(one, mut r.intents)
+        let line = match told {
+            .Run { line, at, source } => "run $line $at ${source ?? 0}"
+            .Overview { key, at } => "overview $key"
+            .Sheet(.Dismiss) => "sheet dismiss"
+            .Sheet(.KeyDown { modifiers_held }) => "sheet key $modifiers_held"
+            .Sheet(.ModifiersChanged { matches, released }) => "sheet held $matches $released"
+            .Closes { pid, at } => "closes ${pid ?? 0} $at"
+            .Drag { what, .. } => match what {
+                .Pressed { window, at, input_at } => "drag $window ${at.x} ${at.y} $input_at"
+                .Began => "drag began"
+                .Ended(p) => "drag ended ${p.x} ${p.y}"
+                .Cancelled => "drag cancelled"
+            }
+            .Recorded { code, held, repeats } => "recorded $code $repeats"
+            .RecordedButton { button, .. } => "recorded button $button"
+            .Swipe(s) => match s {
+                .Began { id, vertical, x, y, at } => "pan $id $vertical $x $y $at"
+                .Ended { id, travel, velocity, at } => "pan ended $id ${rough(travel)} ${rough(velocity)} $at"
+                .Cancelled { id } => "pan cancelled $id"
+                .Column { right, at } => "column $right $at"
+                .Workspace { down, at } => "workspace $down $at"
+                .OverviewBegan { opening, at } => if opening { "swipe true\nrun toggle-overview $at 0" } else { "swipe false" }
+                .OverviewMoved { progress } => "swipe at ${rough(progress)}"
+                .OverviewEnded { commit, velocity } => "swipe ended $commit ${rough(velocity)}"
+                .OverviewScrolled { dx, dy, .. } => "swipe scrolled ${rough(dx)} ${rough(dy)}"
+                _ => ""
+            }
+            _ => ""
+        }
+        if line != "" { r.out.push(line) }
+    }
+}
+
+/// Runs what waits until then, as `parity/`'s own clock does.
+fn InputsRun.advance(mut r: InputsRun, by: f64) {
+    let end = r.now + by
+    loop {
+        let next: Option<u64> = .None
+        for i in 0..r.waits.len() {
+            if r.waits[i].0 <= end && (next.is_none() || r.waits[i].0 < r.waits[next ?? 0].0) { next = .Some(i) }
+        }
+        let at = next ?? { break }
+        let (due, what) = r.waits[at]
+        r.waits = [r.waits[i] for i in 0..r.waits.len() if i != at]
+        r.now = std.f64.max(r.now, due)
+        let h = Hearing {}
+        r.taps.waited(what, r.uptime(), mut h)
+        r.take(h)
+    }
+    r.now = end
+}
+
+fn InputsRun.event(mut r: InputsRun, f: Vec<str>) {
+    let n = [std.num.parse_f64(x) ?? 0.0 for x in f]
+    let text: [u64; 4] = [0; 4]
+    for i in 19..n.len() {
+        let c = i - 19
+        text[c / 2] = text[c / 2] | (n[i].to_u64() << (if c % 2 == 1 { 21u64 } else { 0 }))
+    }
+    let e = Tapped {
+        kind: n[1].to_u64(), at: n[2], clock: n[2], now: r.uptime(), flags: n[3].to_u64(), code: n[4].to_u64(), repeats: n[5].to_u64(), source: n[6].to_u64(), target: n[7].to_u64()
+        window: n[8].to_u64(), x: n[9], y: n[10], phase: n[11].to_i64(), momentum: n[12].to_i64(), dx: n[13], dy: n[14], line_x: n[15].to_i64(), line_y: n[16].to_i64()
+        secure: n[17].to_u64(), captured: n[18].to_u64(), text
+    }
+    let h = Hearing {}
+    if e.kind == POINTER_MOVED {
+        r.taps.pointer(e, mut h)
+        r.take(h)
+        return
+    }
+    let kept = if e.kind == LEFT_DOWN || e.kind == LEFT_UP || e.kind == LEFT_DRAGGED { r.taps.press(e, mut h) } else { r.taps.intercept(e, mut h) }
+    if !kept && e.kind != LEFT_UP && e.kind != LEFT_DRAGGED && e.kind != OTHER_UP { r.taps.observe(e, mut h) }
+    r.take(h)
+    r.out.push(if kept { "kept" } else { "passed" })
+}
+
+fn InputsRun.step(mut r: InputsRun, step: str) {
+    let f = std.text.split(step, " ")
+    let n = [std.num.parse_f64(x) ?? 0.0 for x in f]
+    let h = Hearing {}
+    match f[0] {
+        "wait" => r.advance(n[1])
+        "event" => r.event(f)
+        "touch" => {
+            let now = Contacts {}
+            for i in 0..((f.len() - 6) / 3) { now.put(Contact { id: n[6 + i * 3].to_i64(), x: n[7 + i * 3], y: n[8 + i * 3] }) }
+            r.taps.touched(now, Tapped { at: n[1], clock: n[1], now: r.uptime(), flags: n[2].to_u64(), x: n[4], y: n[5] }, 0.625, n[3].to_u64(), mut h)
+            r.take(h)
+        }
+        "mode" => {
+            r.taps.set(n[1].to_u64(), n[2] != 0.0, mut h)
+            r.take(h)
+        }
+        "carbon" => {
+            for i in 0..r.keys.plan.rows.len() {
+                if r.keys.plan.rows[i].code == n[1].to_u64() && r.keys.plan.rows[i].held == n[2].to_u64() { r.taps.carbon(i, r.uptime(), true, false, mut h) }
+            }
+            r.take(h)
+        }
+        _ => {
+            r.taps.forget(mut h)
+            r.take(h)
+        }
+    }
+    let t = r.intents
+    let focus = if t.focus is .Some(i) { match i.source { .Keyboard => "${i.at} key", .Mouse(w) => "${i.at} ${w ?? 0}" } } else { "-" }
+    r.out.push("${r.taps.latest} ${t.latest_command} $focus ${t.latest_close} ${t.latest_typing} ${t.latest_press}")
+}
+
+/// `fields`: the question, a configuration, this process, the clock's start, whether scrolling is natural, then the steps.
+pub fn describe_inputs(fields: Vec<str>) -> str needs { Text } {
+    let c = match try parse_config(std.bytes.of_str(fields[1])) {
+        .Ok(c) => c
+        .Err(e) => { return "refused ${e.message()}" }
+    }
+    let plan = KeyPlan.of(c, .None) ?? { return "bad" }
+    let words = plan.pack(c)
+    words[0] = 1
+    let r = InputsRun { taps: Taps { own: std.text.parse_u64(fields[2]) ?? 0 }, keys: Keys { plan: plan.clone(), sent: 1 }, start: std.text.parse_u64(fields[3]) ?? 0 }
+    let h = Hearing {}
+    r.taps.adopt(words, mut h)
+    r.taps.hand.adopt(fields[4] == "1", true, true, true)
+    let rows = ["${plan.rows[i].code} ${plan.rows[i].held} ${plan.commands[i]}" for i in 0..plan.rows.len()]
+    rows.sort()
+    r.out = [std.text.join(rows, "\n")]
+    for i in 5..fields.len() { r.step(fields[i]) }
+    std.text.join(r.out, "\n")
+}
+
+/// Under the pointer, and where a warp goes: the displays and the managed windows as rows of numbers, then an `under` message.
+pub fn describe_cursor(fields: Vec<str>) -> str {
+    let u = read_under(std.text.replace(fields[4], "\x1d", "\x1f")) ?? { return "unread" }
+    let managed: Table<Option<Rect>> = Table {}
+    for row in number_rows(fields[2]) { managed.put(row[0].to_u64(), if row.len() > 1 { .Some(Rect { x: row[1], y: row[2], width: row[3], height: row[4] }) } else { .None }) }
+    let w = number_rows(fields[3])[0]
+    let to = warp_target(Rect { x: w[0], y: w[1], width: w[2], height: w[3] }, u.at)
+    let found = u.window(managed, [Rect { x: r[0], y: r[1], width: r[2], height: r[3] } for r in number_rows(fields[1])], .None, .None)
+    "${found ?? 0} ${if to is .Some(p) { "${p.x} ${p.y}" } else { "-" }}"
+}
+
+fn number_rows(text: str) -> Vec<Vec<f64>> { [[std.num.parse_f64(x) ?? 0.0 for x in std.text.split(row, " ")] for row in std.text.split(text, ";") if row != ""] }

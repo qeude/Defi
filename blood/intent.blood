@@ -1,0 +1,248 @@
+namespace defi
+
+/// What the user last asked the focus to follow.
+@derive(Copy, Eq)
+pub enum IntentSource { Keyboard, Mouse(Option<u64>) }
+
+@derive(Copy, Eq)
+pub struct FocusIntent { pub at: f64, pub source: IntentSource }
+
+@derive(Copy, Eq)
+pub struct Activation { pub pid: u64, pub at: f64 }
+
+/// A window or an app that had the focus. Without either, there is nothing to go back to.
+@derive(Copy, Eq)
+pub struct FocusTarget { pub window: Option<u64>, pub pid: Option<u64> }
+
+@derive(Copy, Eq)
+pub struct RecoveryTarget { pub at: f64, pub window: Option<u64>, pub pid: Option<u64> }
+
+@derive(Copy)
+pub struct InputEvent {
+    pub at: f64
+    pub focus: Option<IntentSource> = .None
+    pub closes: bool = false
+    /// A key typed without Command: text being entered, not a shortcut.
+    pub typing: bool = false
+    /// A key or a mouse button pressed: pointer motion and scrolling are left out.
+    pub press: bool = false
+}
+
+/// How long an activation waits for its window.
+priv const ACTIVATION_LASTS: f64 = 2.0
+priv const REMEMBERED_TARGETS: u64 = 8
+
+/// When the user last did what, so that late events of macOS never pass for a request.
+pub struct Intents {
+    pub latest: f64 = 0.0
+    /// The latest switch gesture, click, close shortcut or command.
+    pub latest_request: f64 = 0.0
+    pub latest_command: f64 = 0.0
+    pub focus: Option<FocusIntent> = .None
+    pub latest_close: f64 = 0.0
+    pub latest_typing: f64 = 0.0
+    pub latest_press: f64 = 0.0
+    observed_at: f64 = 0.0
+    observed: Vec<FocusTarget> = []
+    pub activation: Option<Activation> = .None
+    pub active: Option<u64> = .None
+    /// Outlives `active`, which a termination clears before the next activation.
+    last_active: Option<u64> = .None
+    /// The app that was active before the current one, and when the current one took over.
+    pub replaced: Option<u64> = .None
+    pub replaced_at: f64 = 0.0
+    pub active_since: Table<f64> = Table {}
+}
+
+priv fn Intents.forget_observed(mut t: Intents) {
+    t.observed_at = 0.0
+    t.observed = []
+}
+
+pub fn Intents.activate(mut t: Intents, pid: u64, now: f64) {
+    t.active = .Some(pid)
+    if t.last_active == .Some(pid) { return }
+    t.replaced = t.last_active
+    t.last_active = .Some(pid)
+    t.replaced_at = now
+    t.active_since.put(pid, now)
+}
+
+pub fn Intents.forget_app(mut t: Intents, pid: u64) { if t.active == .Some(pid) { t.active = .None } }
+
+pub fn Intents.record(mut t: Intents, e: InputEvent) {
+    let asks = e.focus.is_some() || e.closes
+    if e.at > t.latest && asks { t.activation = .None }
+    t.latest = std.f64.max(t.latest, e.at)
+    if asks { t.latest_request = std.f64.max(t.latest_request, e.at) }
+    if e.focus is .Some(source) {
+        let before: Option<f64> = if t.focus is .Some(f) { .Some(f.at) } else { .None }
+        if before.map_or(true, { move at => e.at >= at }) {
+            if before.map_or(true, { move at => e.at > at }) { t.forget_observed() }
+            t.focus = .Some(FocusIntent { at: e.at, source })
+        }
+    }
+    if e.closes { t.latest_close = std.f64.max(t.latest_close, e.at) }
+    if e.typing { t.latest_typing = std.f64.max(t.latest_typing, e.at) }
+    if e.press { t.latest_press = std.f64.max(t.latest_press, e.at) }
+}
+
+pub fn Intents.record_command(mut t: Intents, at: f64) {
+    if t.activation is .Some(a) && at >= a.at { t.activation = .None }
+    t.latest = std.f64.max(t.latest, at)
+    t.latest_request = std.f64.max(t.latest_request, at)
+    t.latest_command = std.f64.max(t.latest_command, at)
+}
+
+/// Retires every earlier intent, those of the same instant included.
+pub fn Intents.invalidate(mut t: Intents, at: f64) {
+    let last = std.f64.max(t.latest, at)
+    t.latest = f64.from_bits(last.to_bits() + 1)
+    t.latest_request = t.latest
+    t.focus = .None
+    t.activation = .None
+    t.forget_observed()
+}
+
+pub fn Intents.observe_focus(mut t: Intents, window: Option<u64>, pid: Option<u64>) {
+    let intent = t.focus ?? { return }
+    if intent.at <= t.latest_close || (window.is_none() && pid.is_none()) { return }
+    if t.observed_at != intent.at {
+        t.forget_observed()
+        t.observed_at = intent.at
+    }
+    let target = FocusTarget { window, pid }
+    if window.is_some() {
+        for i in 0..t.observed.len() {
+            let at = t.observed.len() - 1 - i
+            if t.observed[at].window.is_none() && t.observed[at].pid == pid {
+                t.observed[at] = target
+                return
+            }
+        }
+    }
+    if t.observed.contains(target) { return }
+    t.observed.push(target)
+    if t.observed.len() > REMEMBERED_TARGETS { let _ = t.observed.try_remove(0) }
+}
+
+pub fn Intents.record_activation(mut t: Intents, pid: u64, at: f64) {
+    let last: f64 = if t.activation is .Some(a) { a.at } else { 0.0 }
+    if at >= t.latest && at > last { t.activation = .Some(Activation { pid, at }) }
+}
+
+/// The activation still waiting for its window; it belongs only to the frontmost app.
+pub fn Intents.pending_activation(mut t: Intents, frontmost: Option<u64>, now: f64) -> Option<Activation> {
+    let a = t.activation ?? { return .None }
+    if now < a.at || now - a.at > ACTIVATION_LASTS {
+        t.activation = .None
+        return .None
+    }
+    if frontmost == .Some(a.pid) { .Some(a) } else { .None }
+}
+
+pub fn Intents.consume_activation(mut t: Intents, a: Activation) { if t.activation == .Some(a) { t.activation = .None } }
+
+pub fn Intents.consume_focus(mut t: Intents, at: f64) {
+    let intent = t.focus ?? { return }
+    if intent.at != at { return }
+    t.focus = .None
+    t.activation = .None
+    t.forget_observed()
+}
+
+/// Where the focus was, with the window and the app a failed focus must not go back to.
+@derive(Copy)
+pub struct Fallback {
+    pub not_window: Option<u64> = .None
+    pub not_pid: Option<u64> = .None
+    pub window: Option<u64> = .None
+    pub pid: Option<u64> = .None
+}
+
+priv fn Intents.last_observed(t: Intents, intent: FocusIntent, f: Fallback) -> Option<FocusTarget> {
+    if t.observed_at != intent.at { return .None }
+    for i in 0..t.observed.len() {
+        let o = t.observed[t.observed.len() - 1 - i]
+        if f.not_window.is_some() && o.window == f.not_window { continue }
+        if o.window.is_none() && f.not_pid.is_some() && o.pid == f.not_pid { continue }
+        return .Some(o)
+    }
+    .None
+}
+
+/// What newer input than `after` left focused, when a focus write must be undone.
+pub fn Intents.recovery(t: Intents, after: f64, f: Fallback) -> Option<RecoveryTarget> {
+    if t.latest <= after { return .None }
+    if t.focus is .Some(intent) && intent.at > after {
+        if intent.at <= t.latest_close { return .None }
+        let seen = t.last_observed(intent, f)
+        if intent.source is .Mouse(clicked) && clicked.is_some() {
+            let elsewhere = if seen is .Some(o) { o.window != clicked } else { false }
+            if !elsewhere { return .Some(RecoveryTarget { at: t.latest, window: clicked, pid: .None }) }
+        }
+        let o = seen ?? { return .None }
+        return .Some(RecoveryTarget { at: t.latest, window: o.window, pid: o.pid })
+    }
+    // A command as the newest input owns native focus: falling back would undo its target.
+    if t.latest_close > after || t.latest_command >= t.latest { return .None }
+    if f.window.is_some() && f.window == f.not_window { return .None }
+    if f.window.is_none() && (f.pid.is_none() || f.pid == f.not_pid) { return .None }
+    .Some(RecoveryTarget { at: t.latest, window: f.window, pid: f.pid })
+}
+
+/// A focus Defi wrote: until `deadline`, the events it causes are its echo, not a request.
+@derive(Copy, Eq)
+pub struct Echo {
+    pub request: u64
+    pub deadline: f64
+    pub input_at: f64
+    pub completed_at: Option<f64> = .None
+}
+
+/// Whether an event about the focus of `window` is the echo of Defi's own.
+pub fn Echo.consumes(e: Echo, window: u64, focus: Option<FocusIntent>, activation: bool) -> bool {
+    let intent = focus ?? { return true }
+    if intent.at <= e.input_at { return true }
+    match intent.source {
+        // Only input after a successful focus can supersede an activation echo.
+        .Keyboard => activation && e.completed_at.map_or(true, { move at => intent.at <= at })
+        .Mouse(clicked) => clicked != .Some(window)
+    }
+}
+
+pub fn Echo.extended(e: Echo, input_at: f64, deadline: f64) -> Echo {
+    Echo { request: e.request, deadline: std.f64.max(e.deadline, deadline), input_at: std.f64.max(e.input_at, input_at), completed_at: e.completed_at }
+}
+
+/// The echo once its write came to `result`.
+pub fn Echo.after(e: Echo, request: u64, result: FocusResult, now: f64) -> Option<Echo> {
+    if e.request != request { return .Some(e) }
+    match result {
+        .CompletedWithoutMutation => .None
+        .FrameSuperseded => .None
+        .Superseded => .None
+        .Cancelled => .None
+        .Completed => .Some(Echo { request: e.request, deadline: e.deadline, input_at: e.input_at, completed_at: .Some(now) })
+        _ => .Some(e)
+    }
+}
+
+/// The echoes left once a recovery is called off.
+pub fn echoes_after_recovery(echoes: Table<Echo>, now: f64, keep_completed: bool) -> Table<Echo> {
+    let out: Table<Echo> = Table {}
+    for i in 0..echoes.keys.len() {
+        let e = echoes.values[i]
+        if e.deadline >= now && (keep_completed || e.completed_at.is_none()) { out.put(echoes.keys[i], e) }
+    }
+    out
+}
+
+/// Whether the activation of `pid` comes from a focus Defi wrote.
+pub fn activation_is_echo(pid: u64, echoes: Table<Echo>, owners: Table<u64>, focus: Option<FocusIntent>, now: f64) -> bool {
+    for i in 0..echoes.keys.len() {
+        let id = echoes.keys[i]
+        if echoes.values[i].deadline >= now && owners.value_of(id) == .Some(pid) && echoes.values[i].consumes(id, focus, true) { return true }
+    }
+    false
+}

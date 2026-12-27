@@ -1,0 +1,448 @@
+namespace defi
+
+/// A place in a column: the border above the window now at `row`.
+@derive(Eq)
+pub struct StackPlace { pub monitor: u64, pub workspace: str, pub column: u64, pub row: u64 }
+
+/// Where a dragged tiled window would land if released at the pointer.
+@derive(Eq)
+pub enum MouseDrop {
+    /// A column of its own, counted without the column it leaves empty.
+    Column(u64)
+    Stack(StackPlace)
+    /// A stack the window's constraints forbid: the drop changes nothing.
+    Rejected(StackPlace)
+    /// A gap in another display's active workspace, counted in its current columns.
+    Display { monitor: u64, workspace: str, gap: u64 }
+}
+
+/// Without `id`: its column closes when it was the only window.
+fn Workspace.without_held(w: Workspace, id: u64) -> Workspace {
+    let out = w.clone()
+    for i in 0..out.columns.len() { out.columns[i].release(id) }
+    out.columns.retain({ c => !c.rows.is_empty() })
+    out.focused = std.num.min(out.focused, out.columns.len().saturating_sub(1))
+    out
+}
+
+/// The state the overlay draws while a window is held: that window out of its strip.
+pub fn State.holding(s: State, id: u64) -> State {
+    let out = s.clone()
+    for mi in 0..out.monitors.len() {
+        for wi in 0..out.monitors[mi].workspaces.len() {
+            if out.monitors[mi].workspaces[wi].column_of(id).is_none() { continue }
+            out.monitors[mi].workspaces[wi] = out.monitors[mi].workspaces[wi].without_held(id)
+        }
+    }
+    out
+}
+
+priv fn column_tiles(c: Column, frames: Table<Rect>) -> Vec<Rect> {
+    let out: Vec<Rect> = []
+    for r in c.rows {
+        if frames.find(r.id) is .Some(f) { out.push(f) }
+    }
+    out
+}
+
+/// The x of each gap a new column can open in, centred between columns and just past either end; the
+/// spacing between columns comes from the layout.
+priv fn gap_centers(columns: Vec<Column>, frames: Table<Rect>, settings: Settings) -> Vec<f64> {
+    let spans: Vec<Rect> = []
+    for c in columns {
+        let tiles = column_tiles(c, frames)
+        if !tiles.is_empty() { spans.push(tiles[0]) }
+    }
+    if spans.is_empty() { return [] }
+    let spacing = if spans.len() > 1 { spans[1].x - spans[0].x - spans[0].width } else { 2.0 * std.f64.max(settings.gaps.inner_horizontal, 0.0) }
+    let out = [f.x - spacing / 2.0 for f in spans]
+    out.push(spans[spans.len() - 1].right() + spacing / 2.0)
+    out
+}
+
+/// The y of each border a window can join a column at: its top, between windows, its bottom.
+priv fn row_borders(tiles: Vec<Rect>, settings: Settings) -> Vec<f64> {
+    if tiles.is_empty() { return [] }
+    let between = if tiles.len() > 1 { tiles[1].y - tiles[0].y - tiles[0].height } else { 2.0 * std.f64.max(settings.gaps.inner_horizontal, 0.0) }
+    let out = [f.y - between / 2.0 for f in tiles]
+    out.push(tiles[tiles.len() - 1].bottom() + between / 2.0)
+    out
+}
+
+priv fn closest(values: Vec<f64>, x: f64) -> Option<u64> {
+    let best: Option<u64> = .None
+    let least = std.f64.INFINITY
+    for i in 0..values.len() {
+        let distance = std.f64.abs(values[i] - x)
+        if best.is_none() || distance < least {
+            best = .Some(i)
+            least = distance
+        }
+    }
+    best
+}
+
+/// The strip as the overlay shows it while a window is held, read once per drag: it stays the same
+/// until the drop.
+pub struct HeldStrip {
+    window: u64
+    monitor: u64
+    workspace: str
+    viewport: Rect
+    source_column: u64
+    leaves_column: bool
+    /// The workspace's columns without the held window.
+    columns: Vec<Column>
+    frames: Table<Rect>
+    gaps: Vec<f64>
+}
+
+pub fn HeldStrip.of(id: u64, s: State, viewports: Vec<MonitorFrame>) -> Option<HeldStrip> {
+    let at = s.active_column(id) ?? { return .None }
+    let monitor = s.monitors[at.monitor].id
+    let viewport = frame_of(viewports, monitor) ?? { return .None }
+    let w = s.monitors[at.monitor].workspaces[at.workspace]
+    let closed = w.without_held(id)
+    let frames = s.frames_in(closed, monitor, viewport)
+    .Some(HeldStrip {
+        window: id
+        monitor
+        workspace: w.id.clone()
+        viewport
+        source_column: at.column
+        leaves_column: w.columns[at.column].rows.len() == 1
+        gaps: gap_centers(closed.columns, frames, s.settings_on(monitor))
+        columns: closed.columns.clone()
+        frames
+    })
+}
+
+/// Keeps a pointer resting on a boundary from flipping the target, and the preview with it.
+priv const HYSTERESIS: f64 = 8.0
+
+/// The drop at the pointer. Off every display there is none, which leaves the drop to the native path.
+pub fn HeldStrip.drop_at(
+    h: HeldStrip, pointer: Point, previous: Option<MouseDrop>, stacking: bool, s: State, viewports: Vec<MonitorFrame>, frames: Vec<MonitorFrame>,
+) -> Option<MouseDrop> {
+    let target = h.raw_drop(pointer, stacking, s, viewports, frames)
+    if previous.is_none() || target.is_none() || target == previous { return target }
+    // Both axes: displays can sit side by side or stacked.
+    let nearby = [
+        Point { x: pointer.x - HYSTERESIS, y: pointer.y }
+        Point { x: pointer.x + HYSTERESIS, y: pointer.y }
+        Point { x: pointer.x, y: pointer.y - HYSTERESIS }
+        Point { x: pointer.x, y: pointer.y + HYSTERESIS }
+    ]
+    for p in nearby {
+        if h.raw_drop(p, stacking, s, viewports, frames) == previous { return previous.clone() }
+    }
+    target
+}
+
+/// A column counted without the held window back among the workspace's columns.
+priv fn HeldStrip.real_column(h: HeldStrip, i: u64) -> u64 { if h.leaves_column && i >= h.source_column { i + 1 } else { i } }
+
+/// The closest edge wins: a gap between two columns, or a border between two windows of the column
+/// under the pointer, its top and bottom included.
+priv fn HeldStrip.raw_drop(
+    h: HeldStrip, reported: Point, stacking: bool, s: State, viewports: Vec<MonitorFrame>, frames: Vec<MonitorFrame>,
+) -> Option<MouseDrop> {
+    let v = h.viewport
+    let screen = frame_of(frames, h.monitor)
+    let p = reported
+    // Under the menu bar or beside the Dock the pointer is still on this display's strip: a title bar
+    // dragged across drifts up there, and a hand pushes up there to mean above.
+    if screen is .Some(f) && f.contains_center(Rect { x: p.x, y: p.y, width: 0.0, height: 0.0 }) {
+        p = Point { x: held(p.x, v.x, v.right()), y: held(p.y, v.y, v.bottom()) }
+    }
+    if p.x < v.x || p.x > v.right() || p.y < v.y || p.y > v.bottom() { return drop_on_display(p, h.monitor, s, viewports, frames) }
+    let gap = closest(h.gaps, p.x) ?? { return .Some(.Column(0)) }
+    // At a strip's edge every column passes under the pointer: only new columns are offered.
+    if !stacking { return .Some(.Column(gap)) }
+    let under: Option<u64> = .None
+    for i in 0..h.gaps.len() - 1 {
+        if under.is_none() && p.x >= h.gaps[i] && p.x <= h.gaps[i + 1] { under = .Some(i) }
+    }
+    let i = under ?? { return .Some(.Column(gap)) }
+    let c = h.columns[i]
+    // A fullscreen window's placeholder keeps its own column.
+    if c.rows.any({ r => s.fullscreen.contains(r.id) }) { return .Some(.Column(gap)) }
+    let settings = s.settings_on(h.monitor)
+    let column = h.real_column(i)
+    let place = StackPlace { monitor: h.monitor, workspace: h.workspace.clone(), column, row: c.rows.len() }
+    let own = !h.leaves_column && column == h.source_column
+    if c.tabbed {
+        // Tabs share one frame: the middle half of the column adds a tab, its sides a column.
+        let span = h.gaps[i + 1] - h.gaps[i]
+        let inset = p.x - h.gaps[i]
+        if inset <= span / 4.0 || inset >= span * 3.0 / 4.0 { return .Some(.Column(gap)) }
+        if own && s.workspace_named(h.workspace) is .Some(at) && s.workspace_at(at).columns[column].row_of(h.window) is .Some(row) {
+            place.row = row
+        }
+        return .Some(.Stack(place))
+    }
+    let borders = row_borders(column_tiles(c, h.frames), settings)
+    // A held title bar runs along every other column's top while it crosses: that top counts only once
+    // the hand pushes the window above it. In its own stack it counts as any border. Pushed above, the
+    // pointer's own height measures how far: a crossing hand drifts a few points, a hand meaning above
+    // pushes well past. The whole menu bar is above the strip, and the screen's top edge, where a thrown
+    // pointer stops, counts even with the menu bar hidden.
+    let top = if screen is .Some(f) { f.y } else { v.y }
+    let pushed = reported.y < v.y || reported.y <= top + 1.0
+    let best: Option<u64> = .None
+    let least = std.f64.INFINITY
+    for row in 0..borders.len() {
+        if row == 0 && !own && !pushed { continue }
+        let distance = std.f64.abs(borders[row] - (if row == 0 && pushed { reported.y } else { p.y }))
+        if best.is_none() || distance < least {
+            best = .Some(row)
+            least = distance
+        }
+    }
+    let row = best ?? { return .Some(.Column(gap)) }
+    if least >= std.f64.abs(p.x - h.gaps[gap]) { return .Some(.Column(gap)) }
+    place.row = row
+    let rows = [Row { id: r.id } for r in c.rows]
+    insert_at(mut rows, row, Row { id: h.window })
+    let windows: Vec<Window> = []
+    for r in rows {
+        if s.windows.get(r.id) is .Some(w) { windows.push(w.tile) }
+    }
+    if stack_overflow(rows, Screen { viewport: v, windows, settings }).is_none() { .Some(.Stack(place)) } else { .Some(.Rejected(place)) }
+}
+
+/// The gap under the pointer on another display; none when the pointer is on none.
+priv fn drop_on_display(p: Point, source: u64, s: State, viewports: Vec<MonitorFrame>, frames: Vec<MonitorFrame>) -> Option<MouseDrop> {
+    let monitor = monitor_under(Rect { x: p.x, y: p.y, width: 0.0, height: 0.0 }, frames) ?? { return .None }
+    if monitor == source { return .None }
+    let w = s.active_workspace(monitor) ?? { return .None }
+    let viewport = frame_of(viewports, monitor) ?? { return .None }
+    let tiles = s.frames_in(w, monitor, viewport)
+    let gap = w.columns.len()
+    for i in 0..w.columns.len() {
+        let own = column_tiles(w.columns[i], tiles)
+        if gap == w.columns.len() && !own.is_empty() && own[0].x + own[0].width / 2.0 >= p.x { gap = i }
+    }
+    .Some(.Display { monitor, workspace: w.id.clone(), gap })
+}
+
+/// Whether a target change moves the slot shown during a drag: either target, old or new, sits away
+/// from the window's own place. The first target of a drag is usually that place, and leaving it for no
+/// target changes nothing either.
+pub fn State.slot_moved(
+    s: State, id: u64, previous: Option<MouseDrop>, next: Option<MouseDrop>, viewports: Vec<MonitorFrame>, frames: Vec<MonitorFrame>,
+) -> bool {
+    if previous == next { return false }
+    let moves = false
+    if previous is .Some(d) {
+        let after = s.clone()
+        moves = after.drop_window(id, d, viewports, frames)
+    }
+    if !moves && next is .Some(d) {
+        let after = s.clone()
+        moves = after.drop_window(id, d, viewports, frames)
+    }
+    moves
+}
+
+/// Lands a dragged tiled window. Returns false, changing nothing, when the drop leaves it in place.
+pub fn State.drop_window(mut s: State, id: u64, target: MouseDrop, viewports: Vec<MonitorFrame>, frames: Vec<MonitorFrame>) -> bool {
+    match target {
+        .Stack(place) => s.stack_window(id, place, viewports)
+        .Rejected(_) => false
+        .Display { monitor, workspace, gap } => s.drop_across(id, monitor, workspace, gap, viewports, frames)
+        .Column(index) => {
+            let at = s.active_column(id) ?? { return false }
+            let w = s.monitors[at.monitor].workspaces[at.workspace].clone()
+            let column = w.columns[at.column].clone()
+            if column.rows.len() == 1 {
+                if index == at.column && column.pin.is_none() { return false }
+                let _ = w.columns.try_remove(at.column)
+                // Dropped into the strip, a pinned column scrolls with it again.
+                column.pin = .None
+            } else {
+                column = column.splitting_off(id, s.settings_on(s.monitors[at.monitor].id))
+                w.columns[at.column].release(id)
+            }
+            let place = std.num.min(index, w.columns.len())
+            insert_at(mut w.columns, place, move column)
+            s.place_column(at, w, place, viewports)
+            true
+        }
+    }
+}
+
+/// Moves a window into the target column, or to another row of its own; an emptied source column
+/// disappears.
+pub fn State.stack_window(mut s: State, id: u64, place: StackPlace, viewports: Vec<MonitorFrame>) -> bool {
+    let mi = s.monitor_index(place.monitor) ?? { return false }
+    let wi = s.monitors[mi].index_of(place.workspace) ?? { return false }
+    let w = s.monitors[mi].workspaces[wi].clone()
+    let source = w.column_of(id) ?? { return false }
+    if place.column >= w.columns.len() { return false }
+    let target = place.column
+    let moved = Row { id }
+    if source == target {
+        let row = w.columns[target].row_of(id) ?? { return false }
+        if row == place.row { return false }
+        moved = w.columns[target].rows[row]
+        let _ = w.columns[target].rows.try_remove(row)
+    } else {
+        w.columns[source].release(id)
+        if w.columns[source].rows.is_empty() {
+            let _ = w.columns.try_remove(source)
+            if source < target { target -= 1 }
+        }
+    }
+    let row = std.num.min(place.row, w.columns[target].rows.len())
+    insert_at(mut w.columns[target].rows, row, moved)
+    w.columns[target].focused = row
+    s.place_column(ActiveColumn { monitor: mi, workspace: wi, column: target }, w, target, viewports)
+    true
+}
+
+/// Moves a tiled window into another display's active workspace at `gap`; false and no change when the
+/// destination is no longer active or the gap is out of range.
+priv fn State.drop_across(
+    mut s: State, id: u64, monitor: u64, workspace: str, gap: u64, viewports: Vec<MonitorFrame>, frames: Vec<MonitorFrame>,
+) -> bool {
+    let window = s.windows.get(id) ?? { return false }
+    if window.floating || s.fullscreen.contains(id) || s.active_column(id).is_none() || s.monitor_of(id) == .Some(monitor) { return false }
+    let there = s.active_workspace(monitor) ?? { return false }
+    if there.id != workspace || gap > there.columns.len() { return false }
+    // Transient columns move along and shift indices: the gap follows the column after it.
+    let anchor: Option<u64> = if gap < there.columns.len() { .Some(there.columns[gap].rows[0].id) } else { .None }
+    // Focus can prune empty workspaces, so indices resolve afterward.
+    let mi = s.send_window(id, monitor, .Some(workspace.clone()), viewports, frames) ?? { return false }
+    let wi = s.monitors[mi].index_of(workspace) ?? { return false }
+    let w = s.monitors[mi].workspaces[wi].clone()
+    let from = w.column_of(id) ?? { return false }
+    let column = w.columns[from].clone()
+    let _ = w.columns.try_remove(from)
+    let place = w.columns.len()
+    if anchor is .Some(a) && w.column_of(a) is .Some(i) { place = i }
+    insert_at(mut w.columns, place, move column)
+    s.place_column(ActiveColumn { monitor: mi, workspace: wi, column: place }, w, place, viewports)
+    true
+}
+
+/// Every display's active layout, at the scroll it settles on, for the drop preview: a drop on another
+/// display closes the gap on its own and opens the slot on the other.
+pub fn State.preview_frames(s: State, viewports: Vec<MonitorFrame>) -> Table<Rect> {
+    let out: Table<Rect> = Table {}
+    for m in s.monitors {
+        let viewport = frame_of(viewports, m.id) ?? { continue }
+        let w = m.workspaces[m.active_index() ?? { continue }].clone()
+        w.scroll = w.target_scroll
+        let tiles = s.frames_in(w, m.id, viewport)
+        for i in 0..tiles.keys.len() {
+            if !out.holds(tiles.keys[i]) { out.put(tiles.keys[i], tiles.values[i]) }
+        }
+    }
+    out
+}
+
+/// The layout the overlay draws while a window is held: every other window where the strip closes up
+/// without it, still until the drop, and the held window at its landing slot.
+pub fn State.held_frames(
+    s: State, id: u64, target: Option<MouseDrop>, viewports: Vec<MonitorFrame>, frames: Vec<MonitorFrame>,
+) -> Table<Rect> {
+    let out = s.holding(id).preview_frames(viewports)
+    let landed = s.clone()
+    if target is .Some(d) { let _ = landed.drop_window(id, d, viewports, frames) }
+    if landed.preview_frames(viewports).find(id) is .Some(f) { out.put(id, f) } else { out.drop(id) }
+    out
+}
+
+/// Points across the hint that marks a new column's gap.
+priv const COLUMN_HINT: f64 = 300.0
+/// Points down the hint at a column's top or bottom; between two windows it is twice that.
+priv const ROW_HINT: f64 = 150.0
+
+/// Where the overlay marks a drop on the held strip: a band across the gap a new column opens, or
+/// across the column at the border the window joins it.
+pub fn State.drop_hint(s: State, id: u64, target: MouseDrop, viewports: Vec<MonitorFrame>) -> Option<Rect> {
+    let holding = s.holding(id)
+    let frames = holding.preview_frames(viewports)
+    let at = s.spot_of(id)
+    match target {
+        .Rejected(_) => .None
+        .Column(index) => {
+            let home = at ?? { return .None }
+            s.gap_band(s.monitors[home.monitor].id, holding.workspace_at(home).columns, index, frames)
+        }
+        .Display { monitor, workspace, gap } => {
+            let there = holding.workspace_on(monitor, workspace) ?? { return .None }
+            s.gap_band(monitor, there.columns, gap, frames)
+        }
+        .Stack(place) => {
+            let home = at ?? { return .None }
+            let index = place.column
+            // Counted among the held strip's columns, without one the window leaves empty.
+            let source = s.workspace_at(home)
+            if place.monitor == s.monitors[home.monitor].id && place.workspace == source.id && source.column_of(id) is .Some(ci)
+                && source.columns[ci].rows.len() == 1 && index > ci
+            { index -= 1 }
+            let there = holding.workspace_on(place.monitor, place.workspace) ?? { return .None }
+            if index >= there.columns.len() { return .None }
+            let tiles = column_tiles(there.columns[index], frames)
+            if tiles.is_empty() { return .None }
+            if there.columns[index].tabbed { return .Some(tiles[0]) }
+            let borders = row_borders(tiles, s.settings_on(place.monitor))
+            if place.row >= borders.len() { return .None }
+            let y = borders[place.row] - ROW_HINT
+            let height = ROW_HINT * 2.0
+            if place.row == 0 {
+                y = tiles[0].y
+                height = ROW_HINT
+            } else if place.row == tiles.len() {
+                y = tiles[tiles.len() - 1].bottom() - ROW_HINT
+                height = ROW_HINT
+            }
+            .Some(Rect { x: tiles[0].x, y, width: tiles[0].width, height })
+        }
+    }
+}
+
+priv fn State.workspace_on(s: State, monitor: u64, workspace: str) -> Option<view Workspace> {
+    let mi = s.monitor_index(monitor) ?? { return .None }
+    s.monitors[mi].workspaces.get_view(s.monitors[mi].index_of(workspace) ?? { return .None })
+}
+
+priv fn State.gap_band(s: State, monitor: u64, columns: Vec<Column>, gap: u64, frames: Table<Rect>) -> Option<Rect> {
+    let gaps = gap_centers(columns, frames, s.settings_on(monitor))
+    if gap >= gaps.len() { return .None }
+    let top = std.f64.INFINITY
+    let bottom = -std.f64.INFINITY
+    for c in columns {
+        for f in column_tiles(c, frames) {
+            top = std.f64.min(top, f.y)
+            bottom = std.f64.max(bottom, f.bottom())
+        }
+    }
+    // Past either end the band lies outside the strip, as the column it opens will.
+    let x = if gap == 0 {
+        gaps[gap] - COLUMN_HINT
+    } else if gap == gaps.len() - 1 {
+        gaps[gap]
+    } else {
+        gaps[gap] - COLUMN_HINT / 2.0
+    }
+    .Some(Rect { x, y: top, width: COLUMN_HINT, height: bottom - top })
+}
+
+/// The column a rejected drop points at, as the preview draws it.
+pub fn State.rejected_frame(s: State, target: Option<MouseDrop>, viewports: Vec<MonitorFrame>) -> Option<Rect> {
+    if target is .Some(.Rejected(place)) && s.workspace_on(place.monitor, place.workspace) is .Some(w) && place.column < w.columns.len() {
+        let tiles = column_tiles(w.columns[place.column], s.preview_frames(viewports))
+        if tiles.is_empty() { return .None }
+        let top = tiles[0].y
+        let bottom = tiles[0].bottom()
+        for f in tiles {
+            top = std.f64.min(top, f.y)
+            bottom = std.f64.max(bottom, f.bottom())
+        }
+        return .Some(Rect { x: tiles[0].x, y: top, width: tiles[0].width, height: bottom - top })
+    }
+    .None
+}

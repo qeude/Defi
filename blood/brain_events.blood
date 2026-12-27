@@ -1,0 +1,371 @@
+namespace defi
+
+// What the shims post, for the module it belongs to.
+
+/// Takes one event. The caller carries out what it leads to.
+pub fn Brain.hear(mut b: Brain, e: MacEvent) needs { Machine } {
+    let active = b.d.session_active
+    b.happened_at = std.f64.max(b.happened_at, match e {
+        .Read(r) => r.at
+        .App { at, .. } | .Notice { at, .. } | .WindowShown { at, .. } => at
+        .Mouse(m) => m.at
+        _ => b.d.now
+    })
+    match e {
+        .Read(r) => {
+            // Reading them takes milliseconds.
+            if b.surfaces_at <= r.at && (b.d.now - b.surfaces_at > 0.1 || !b.d.desktop.suffices(r)) { b.read_surfaces() }
+            let traits = traits_in(b.ask(.Traits, b.d.desktop.numbers_of(r.pid)))
+            b.d.app_read(r, traits)
+        }
+        .Unknown(text) => b.hear_other(text)
+        .App { change, app, .. } => {
+            if change == .Quit { b.app_names.retain({ n => n.0 != app.pid.to_i64() }) }
+            else if !b.app_names.any({ n => n.0 == app.pid.to_i64() }) { b.app_names.push((app.pid.to_i64(), app.name.clone())) }
+            if change == .Quit { b.overlay.app_quit(app.pid) }
+            if change == .Active {
+                b.read_surfaces()
+                b.rings.restack(b.d.now)
+            }
+            b.d.happened(e)
+        }
+        .Mouse(m) => {
+            b.d.happened(e)
+            b.press_edge(m)
+        }
+        .Wrote(_) => {
+            b.d.happened(e)
+            b.writes_settled()
+        }
+        .Space => {
+            b.covered = .None
+            b.space_until = b.d.now + 1.0
+            b.d.happened(e)
+            b.rings.restack(b.d.now)
+        }
+        .Screens => {
+            invalidate_displays(mut b.arrangement)
+            b.d.happened(e)
+        }
+        _ => b.d.happened(e)
+    }
+    if b.d.session_active != active { b.follow_session() }
+}
+
+/// The overlay stretches the strip with an edge as soon as the pointer moves it, before any look at the desktop.
+priv fn Brain.press_edge(mut b: Brain, m: MouseEvent) needs { Machine } {
+    if !b.overlay.enabled || !b.d.is_open() || b.d.overview { return }
+    let press = m.press == .LeftDown
+    if !press && m.press != .LeftDragged { return }
+    let id = b.d.drag.resizing
+    if press || id.is_none() { id = m.window }
+    let window = id ?? { return }
+    let tiled = b.d.state.windows.holds(window) && !b.d.floats(window) && !b.d.state.fullscreen.contains(window) && !b.d.stage.hidden.contains(window)
+    if !tiled { return }
+    if b.overlay.stretches_from(window, press, Point { x: m.x, y: m.y }) { b.carry_window(window, true, .None) }
+}
+
+/// Someone else's session, or the lock screen, came to the front, or left it.
+priv fn Brain.follow_session(mut b: Brain) needs { Machine } {
+    b.overlay.forget()
+    Input.forget()
+    b.touched = true
+    if !b.d.session_active {
+        b.input_retry = .None
+        b.sheet_input(.Dismiss, .None)
+        b.recent.close()
+        Stairs.route_active(0)
+        return
+    }
+    invalidate_displays(mut b.arrangement)
+    b.d.arrangement_stale = true
+    if !b.keys.works { b.start_input() }
+}
+
+priv fn Brain.hear_other(mut b: Brain, text: str) needs { Machine } {
+    let now = b.d.now
+    match text {
+        "stop" => return b.stop()
+        "config" => return b.reload()
+        "bar-options" => {
+            b.d.reduce_motion = BarItems.options() & 2 != 0
+            b.overlay.enable(b.d.animates())
+            b.touched = true
+        }
+        _ => {}
+    }
+    if b.keys.hear(text, mut b.d.intents) is .Some(told) { return b.told(told) }
+    if overlay_event(text) is .Some(e) {
+        b.hear_overlay(e)
+        // What waited for the motion to end.
+        if e is .Still { b.touched = true }
+        return
+    }
+    if overview_event(text) is .Some(e) {
+        b.overview.hear(e, now)
+        return b.carry_overview_out()
+    }
+    if borders_event(text) is .Some(e) {
+        run_borders(b.rings.heard(e))
+        if e is .Trust(_) { b.access = accessibility() }
+        return
+    }
+    if tab_rail_event(text) is .Some(.Picked(id)) {
+        let _ = b.d.run_line(Call { line: "focus-window-id $id", input_at: .Some(now) }, b.outside(false))
+        return
+    }
+    if card_event(text) is .Some(e) { return b.card_said(e) }
+    if read_under(text) is .Some(u) { return b.d.under_pointer(u) }
+    if displays_event(text) is .Some(e) {
+        match e {
+            .Arranged(done) => {
+                if settle_displays(mut b.arrangement, done, b.desk_path, b.session) { b.desk_changed() }
+                b.took_desk()
+            }
+            .Pane(on) => {
+                if b.arrangement.suspend(on) { b.d.displays_changed() }
+            }
+        }
+        return
+    }
+    if b.tour.is_some() && tour_event(text) is .Some(e) { return b.tour_said(e) }
+    if permits_event(text) is .Some(.Granted) { return b.granted() }
+    if bar_event(text) is .Some(e) {
+        let line = b.bar.taken(e, mut b.updater, now)
+        b.touched = true
+        if line is .Some(l) { b.run_menu(l) }
+        return
+    }
+    if update_event(text) is .Some(e) { return b.update_said(e) }
+    if settings_event(text) is .Some(e) {
+        b.settings.handle(e)
+        return b.follow_settings()
+    }
+    b.note("unknown message ${std.text.split(text, FIELD)[0]}")
+}
+
+/// What the menu asks for, as `defi` would type it.
+pub fn Brain.hear_overlay(mut b: Brain, e: OverlayEvent) needs { Machine } {
+    let read = b.overlay.heard(e, b.d.overlay_view(), b.d.intents)
+    if read is .Some(pid) && b.d.is_open() { Mac.read(pid) }
+    b.follow_overlay()
+}
+
+priv fn Brain.run_menu(mut b: Brain, line: str) needs { Machine } {
+    if line == "quit" { return b.stop() }
+    let _ = b.d.run_line(Call { line: line.clone() }, b.outside(false))
+}
+
+priv fn Brain.card_said(mut b: Brain, e: CardEvent) needs { Machine } {
+    match e {
+        .Opened(card) => {
+            let id = if card.is_some() { card } else { b.d.selected() }
+            let _ = b.d.command(.ActivateWindow, Call { line: "activate-window", input_at: .Some(b.d.now), card: id })
+        }
+        .Picked(id) => {
+            if !b.d.is_open() || b.d.overview || !b.d.state.fullscreen.contains(id) { return }
+            b.d.clicked(id, b.d.now)
+            if b.d.selected() == .Some(id) { FullscreenCards.focus(id, 0) }
+        }
+        .Covered(ids) => Captures.fullscreen(id_list(ids))
+    }
+}
+
+// Keys and gestures.
+
+priv fn Brain.told(mut b: Brain, t: Told) needs { Machine } {
+    let now = b.d.now
+    let listens = b.d.session_active && !b.d.stopping && !b.d.restoring
+    match t {
+        .Nothing => {}
+        .Ready => {
+            b.input_retry = .None
+            b.d.arrangement_stale = true
+            b.d.needs_look = true
+            b.tell_keyboard()
+        }
+        .Unavailable { retry } => {
+            tell("input event tap unavailable: ${trouble_text(b.keys.trouble()) ?? ""}")
+            b.input_retry = if retry is .Some(delay) && b.d.session_active { .Some(now + delay) } else { .None }
+            b.tell_keyboard()
+        }
+        .Trouble => {
+            b.sheet_stale = true
+            if b.keys.trouble() is .BadShortcut(_) | .Refused { .. } {
+                let why = trouble_text(b.keys.trouble()) ?? ""
+                tell("hotkeys unavailable: $why; input observation remains enabled")
+                Panels.alert(std.bytes.of_str(HOTKEYS_ALERT), std.bytes.of_str(why))
+            }
+            b.tell_keyboard()
+            b.touched = true
+        }
+        .Run { line, at, source } => {
+            if !listens { return }
+            if !((try parse_command(line)) is .Ok(.ToggleCheatsheet)) { b.sheet_input(.Dismiss, .None) }
+            b.note("hotkey command=$line sourcePID=${if source is .Some(p) { "$p" } else { "unknown" }}")
+            b.d.counts.hotkeys += 1
+            let _ = b.d.run_line(Call { line: line.clone(), input_at: .Some(at) }, b.outside(false))
+        }
+        .Overview { key, .. } => {
+            b.sheet_input(.Dismiss, .None)
+            b.overview.key(key, now)
+            b.carry_overview_out()
+        }
+        .Sheet(input) => b.sheet_input(input, .None)
+        .Closes { pid, at } => {
+            if !listens { return }
+            let id = b.d.selected()
+            let own: Option<u64> = if id is .Some(w) { b.d.pid_of(w) } else { .None }
+            let target = (if pid.is_some() { pid } else { own }) ?? { return }
+            let tracked: Option<u64> = if own == .Some(target) { id } else { .None }
+            b.d.follow_close(target, at, tracked)
+        }
+        .Drag { what, trackpad } => {
+            b.d.drag.trackpad = trackpad
+            b.d.mod_drag(what)
+        }
+        .Pointed(p) => { if listens { b.d.pointer_moved(p) } }
+        .Lost { at } => b.d.input_was_lost(at)
+        // The shim of Settings hears these itself.
+        .Recorded { .. } => {}
+        .RecordedButton { .. } => {}
+        .Swipe(s) => b.swiped(s)
+    }
+}
+
+priv fn Brain.swiped(mut b: Brain, s: Swiped) needs { Machine } {
+    let now = b.d.now
+    match s {
+        .Began { id, vertical, x, y, at } => {
+            let _ = at
+            b.d.begin_pan(id, vertical, Point { x, y })
+        }
+        .Travelled { .. } => {}
+        .Ended { id, travel, velocity, at } => b.d.end_pan(id, travel, velocity, at)
+        .Cancelled { id } => b.d.pan_returned(id)
+        .Column { right, at } => b.d.step_from_swipe(false, right, at)
+        .Workspace { down, at } => b.d.step_from_swipe(true, down, at)
+        .OverviewBegan { opening, at } => {
+            let _ = at
+            if opening && !b.d.is_open() { return }
+            if opening && !b.overview.open {
+                b.read_surfaces()
+                b.d.cancel_pan()
+                b.sheet_input(.Dismiss, .None)
+                b.overview.refresh(b.d.overview_world(), b.d.overview_options(Program.captures() != 0), .None, now)
+            }
+            b.overview.swipe_began(opening, now)
+            b.carry_overview_out()
+        }
+        .OverviewMoved { progress } => {
+            b.overview.swipe_moved(progress)
+            b.carry_overview_out()
+        }
+        .OverviewEnded { commit, velocity } => {
+            b.overview.swipe_ended(commit, velocity, now)
+            b.carry_overview_out()
+        }
+        .OverviewScrolled { dx, dy, x, y } => {
+            b.overview.swipe_scrolled(dx, dy, Point { x, y }, now)
+            b.carry_overview_out()
+        }
+        .Pinched { by, x, y } => {
+            b.overview.magnify(by, Point { x, y }, now)
+            b.carry_overview_out()
+        }
+        .Wait { .. } => {}
+        .DismissSheet => b.sheet_input(.Dismiss, .None)
+    }
+}
+
+/// Why the shortcuts do not work, in the words of an alert; none when they do.
+pub fn trouble_text(t: KeysTrouble) -> Option<str> {
+    match t {
+        .BadShortcut(keys) => .Some("invalid accelerator: $keys")
+        .NoTap => .Some("global input event tap unavailable")
+        .Refused { code, status } => .Some("hotkey registration failed: key code $code, status $status")
+        _ => .None
+    }
+}
+
+/// What the Keyboard page says of the shortcuts.
+pub fn Brain.tell_keyboard(mut b: Brain) needs { Machine } {
+    let trouble = b.keys.trouble()
+    let held: Vec<str> = if trouble is .Held(names) { names.clone() } else { [] }
+    let w = b.settings.words
+    let message: Option<str> = match trouble {
+        .None => .None
+        .Suspended => .Some(w.of("Keyboard shortcuts suspended"))
+        .Held(names) => .Some(w.fill("Held by another app: %@", [std.text.join(names, ", ")]))
+        _ => .Some(w.fill("Keyboard shortcuts unavailable: %@", [trouble_text(trouble) ?? ""]))
+    }
+    b.settings.set_keyboard(b.keys.caps(), held, message)
+    b.sheet_stale = true
+}
+
+pub fn Brain.start_input(mut b: Brain) needs { Machine } {
+    if !b.d.managing || b.d.stopping || !b.d.session_active { return }
+    b.started_input = true
+    Input.start()
+}
+
+// Permissions, the welcome window and updates.
+
+/// Accessibility was granted. On a first launch, the windows wait for the welcome window to close.
+priv fn Brain.granted(mut b: Brain) needs { Machine } {
+    b.access = accessibility()
+    b.touched = true
+    if b.d.welcoming { return }
+    b.manage()
+}
+
+pub fn Brain.manage(mut b: Brain) needs { Machine } {
+    if b.d.managing || b.d.stopping { return }
+    b.d.begin_managing()
+    // After the other prompt, so that the two never stack. The welcome window explains and asks by itself.
+    if b.tour.is_none() { Permits.ask_screen_recording() }
+    Borders.edges(if b.d.config.layout.hide_parked_edges { 1 } else { 0 })
+    Stairs.watch_pane()
+    b.start_input()
+}
+
+pub fn Brain.open_tour(mut b: Brain) needs { Machine } {
+    if std.mem.take(mut b.tour) is .Some(t) {
+        let open = t
+        open.front(b.d.config)
+        b.tour = .Some(open)
+        return
+    }
+    b.tour = .Some(Onboarding.open(b.d.config))
+    b.sheet_input(.Dismiss, .None)
+    Input.mode(SHORTCUTS_OFF, 1)
+}
+
+priv fn Brain.tour_said(mut b: Brain, e: TourEvent) needs { Machine } {
+    let t = std.mem.take(mut b.tour) ?? { return }
+    let end = t.taken(e, b.d.config) ?? {
+        b.tour = .Some(t)
+        return
+    }
+    Input.mode(SHORTCUTS_OFF, 0)
+    if b.d.welcoming {
+        b.d.welcoming = false
+        b.access = accessibility()
+        if b.access == .Granted { b.manage() }
+    }
+    if end.settings { b.open_settings(.Some("keyboard")) }
+}
+
+priv fn Brain.update_said(mut b: Brain, e: UpdateEvent) needs { Machine } {
+    if e is .Fetched { tag, code, body } && tag == "notes" { return b.whats_new.fetched(code, body) }
+    let quits = update_event_taken(mut b.updater, e, b.d.config.menu_bar.enabled)
+    b.touched = true
+    if b.updater.status != .Checking {
+        let r = match b.updater.reply() {
+            .Ok(text) => Response.success(text)
+            .Err(why) => Response.failure(why)
+        }
+        for peer in std.mem.take(mut b.update_peers) { b.answer(peer, r) }
+    }
+    if quits { b.stop() }
+}

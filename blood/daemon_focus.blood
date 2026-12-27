@@ -1,0 +1,638 @@
+namespace defi
+
+// The keyboard: who asked for it, what macOS answered, and which window is selected in the end.
+
+/// The request of one kind that is on its way.
+@derive(Copy, Eq)
+pub struct FocusSlot { pub request: Option<u64> = .None, pub at: f64 = 0.0 }
+
+@derive(Copy, Eq)
+pub enum SlotKind { Commands, Workspaces, PointerRecovery, Pointers }
+
+/// How to ask for the keyboard.
+pub struct Wish {
+    pub input_at: Option<f64> = .None
+    pub only_requests: bool = false
+    /// Where the keyboard goes back to; none for the window that had it.
+    pub back: Option<u64> = .None
+    pub back_on_failure: bool = true
+    pub warp_at: Option<f64> = .None
+    pub warp_to_target: bool = false
+    pub asker: Asker = .Nobody
+}
+
+/// The pointer moved.
+@derive(Copy, Eq)
+pub struct Pointed { pub at: f64, pub x: f64, pub y: f64, pub window: Option<u64> }
+
+/// A pointer that must stay still a moment before a window follows it.
+@derive(Copy, Eq)
+pub struct Rested { pub seen: Pointed, pub before: Option<u64>, pub generation: u64, pub until: f64 }
+
+/// What the daemon wants the window under a point for.
+@derive(Copy, Eq)
+pub enum LookedFor {
+    /// The pointer came to rest.
+    Rest(Rested)
+    /// The window it entered may take the keyboard at last.
+    Resume(PointerFocus)
+    /// Whether it is still in the window whose focus failed.
+    Failed { request: PointerFocus, attempt: u64, again: bool, result: FocusResult }
+}
+
+/// A question to WindowServer under way. `keeps` is the window the pointer stays in where nothing else lies.
+@derive(Copy, Eq)
+pub struct PointerLook { pub tag: u64, pub what: LookedFor, pub raw: Option<u64>, pub keeps: Option<u64> }
+
+/// How long after a look at a window's frame another one may help.
+priv const LOOK_AGAIN: f64 = 0.012
+
+/// Whether macOS gives this window the keyboard, as far as is known.
+pub fn Daemon.has_keyboard(d: Daemon, id: u64) -> bool {
+    let pid = d.pid_of(id) ?? { return false }
+    !d.focus_event.pending && d.native == .Some(id) && d.intents.active == .Some(pid)
+}
+
+priv fn Daemon.target_of(d: Daemon, id: Option<u64>) -> Option<FocusTarget> {
+    let window = id ?? { return .None }
+    let pid = d.pid_of(window) ?? { return .None }
+    .Some(FocusTarget { window: .Some(window), pid: .Some(pid) })
+}
+
+/// What has the keyboard now, to go back to when a request fails halfway.
+priv fn Daemon.held_target(d: Daemon) -> Option<FocusTarget> {
+    let front = d.intents.active
+    let window: Option<u64> = if d.native is .Some(id) && d.pid_of(id) == front { .Some(id) } else { .None }
+    if window.is_none() && front.is_none() { return .None }
+    .Some(FocusTarget { window, pid: front })
+}
+
+/// Asks macOS to give a window the keyboard. The number of the request when one is on its way; otherwise it is
+/// already answered.
+pub fn Daemon.seek(mut d: Daemon, id: u64, move w: Wish) -> Option<u64> needs { Text } {
+    let entering = d.enter_fullscreen == .Some(id)
+    if entering { d.enter_fullscreen = .None }
+    if w.input_at is .Some(at) && (if w.only_requests { d.intents.latest_request } else { d.intents.latest }) > at && !d.desktop.windows.holds(id) {
+        d.answer_focus(w.asker, .Superseded)
+        return .None
+    }
+    if entering && !d.desktop.windows.holds(id) && d.desktop.fullscreen.value_of(id) is .Some(pid) {
+        // Restored by a restart while its Space was hidden, it has no element yet: its app opens that Space.
+        return .Some(d.send_focus(FocusRequest { window: .None, pid, input_at: w.input_at, asker: w.asker.clone() }))
+    }
+    if entering && d.desktop.video_hosts.values.contains(id) && d.pid_of(id) is .Some(pid) {
+        d.forget_recovery(.None, true)
+        for i in 0..d.desktop.video_hosts.keys.len() {
+            if d.desktop.video_hosts.values[i] == id { d.orders.push(.EnterVideo { pid, video: d.desktop.video_hosts.keys[i], card: id }) }
+        }
+        d.answer_focus(w.asker, .CompletedWithoutMutation)
+        return .None
+    }
+    if !entering && d.state.fullscreen.contains(id) {
+        d.orders.push(.FocusCard(id))
+        d.answer_focus(w.asker, .CompletedWithoutMutation)
+        return .None
+    }
+    // A request is the new truth: a recovery started by an older one must not write after it.
+    d.forget_recovery(.None, true)
+    d.submit_focus(id, w, true, true)
+}
+
+/// `recovers` goes back to where the keyboard was if the request is stopped halfway.
+priv fn Daemon.submit_focus(mut d: Daemon, id: u64, w: Wish, echoes: bool, recovers: bool) -> Option<u64> needs { Text } {
+    let i = d.desktop.windows.at(id) ?? {
+        d.answer_focus(w.asker, .Failed)
+        return .None
+    }
+    let pid = d.desktop.windows.values[i].pid
+    let recovery: Option<Recovery> = .None
+    if recovers && w.input_at is .Some(at) {
+        let back = d.target_of(w.back)
+        if back.is_none() { back = d.held_target() }
+        recovery = .Some(Recovery { at, not_window: .Some(id), not_pid: .Some(pid), back, back_on_failure: w.back_on_failure })
+    }
+    .Some(d.send_focus(FocusRequest {
+        window: .Some(id), pid, token: d.desktop.windows.values[i].token, input_at: w.input_at, only_requests: w.only_requests
+        recovery, echoes, asker: w.asker.clone(), warp_at: w.warp_at, warp_to_target: w.warp_to_target
+    }))
+}
+
+priv fn Daemon.send_focus(mut d: Daemon, r: FocusRequest) -> u64 {
+    let busy = d.focuser.is_busy()
+    let activates = d.focuser.serves_other(r.pid) || d.intents.active != .Some(r.pid)
+    let mine = d.desktop.windows_of(r.pid)
+    let shown: u64 = 0
+    if d.desktop.surfaces is .Some(list) { for s in list { if s.pid == r.pid && s.layer == 0 { shown += 1 } } }
+    let others = shown > mine.len() || mine.any({ x => d.floats(x) })
+    let selects = r.number != 0 || r.window.is_some() && picks_window(activates, others, mine.len() > 1, busy, d.desktop.last_focused.value_of(r.pid) == r.window)
+    let over: Vec<u64> = []
+    let display: Option<Rect> = .None
+    if r.window is .Some(id) {
+        if d.raise_next == .Some(id) { over.push(id) }
+        over.append_copy(d.windows_above(id))
+        display = d.display_under(id)
+    }
+    d.raise_next = .None
+    let id = d.focuser.submit(r, d.intents.latest, d.now)
+    d.orders.push(.Focus(r.message(id, selects, activates, display, d.addresses(over))))
+    id
+}
+
+/// A newer intent owns the keyboard: a recovery under way ends, or leads to `back`.
+pub fn Daemon.forget_recovery(mut d: Daemon, back: Option<u64>, keep_completed: bool) needs { Text } {
+    let was = d.focuser.forget_recovery(keep_completed, d.now) ?? { return }
+    if d.focuser.stop(was.0, .None) { d.orders.push(.CancelFocus(was.0)) }
+    let id = back ?? { return }
+    let at = std.f64.max(was.1, d.intents.latest)
+    if d.submit_focus(id, Wish { input_at: .Some(at), asker: .Recovery }, false, false) is .Some(request) { d.focuser.note_recovery(request, at) }
+}
+
+priv fn Daemon.recover(mut d: Daemon, r: Recovery) needs { Text } {
+    let t = r.target(d.intents) ?? { return }
+    if t.window is .Some(id) && d.desktop.windows.holds(id) {
+        d.trace("focus-recovery window=$id")
+        if d.submit_focus(id, Wish { input_at: .Some(t.at), asker: .Recovery }, false, true) is .Some(request) { d.focuser.note_recovery(request, t.at) }
+        return
+    }
+    let pid: Option<u64> = t.pid
+    if pid.is_none() && t.window is .Some(id) && d.desktop.surfaces is .Some(list) {
+        if list.find_index({ s => s.id == id }) is .Some(i) { pid = .Some(list[i].pid) }
+    }
+    let app = pid ?? { return }
+    if app == d.own { return }
+    d.trace("focus-recovery pid=$app window=${t.window ?? 0}")
+    let request = d.send_focus(FocusRequest { window: .None, pid: app, number: t.window ?? 0, input_at: .Some(d.intents.latest), asker: .Recovery })
+    d.focuser.note_recovery(request, d.intents.latest)
+}
+
+priv fn Daemon.slot(d: Daemon, kind: SlotKind) -> FocusSlot {
+    match kind {
+        .Commands => d.command_slot
+        .Workspaces => d.workspace_slot
+        .PointerRecovery => d.recovery_slot
+        .Pointers => d.pointer_slot
+    }
+}
+
+priv fn Daemon.set_slot(mut d: Daemon, kind: SlotKind, s: FocusSlot) {
+    match kind {
+        .Commands => { d.command_slot = s }
+        .Workspaces => { d.workspace_slot = s }
+        .PointerRecovery => { d.recovery_slot = s }
+        .Pointers => { d.pointer_slot = s }
+    }
+}
+
+/// Stops the request of a kind. One too far gone to stop is followed by another for `back`.
+fn Daemon.release(mut d: Daemon, kind: SlotKind, back: Option<u64>) needs { Text } {
+    let s = d.slot(kind)
+    d.set_slot(kind, FocusSlot {})
+    let request = s.request ?? { return }
+    if d.focuser.stop(request, d.target_of(back)) {
+        d.orders.push(.CancelFocus(request))
+        return
+    }
+    let id = back ?? { return }
+    d.go_back(if kind == .Pointers { .PointerRecovery } else { kind }, id, s.at)
+}
+
+priv fn Daemon.go_back(mut d: Daemon, kind: SlotKind, id: u64, at: f64) needs { Text } {
+    let request = d.seek(id, Wish { input_at: .Some(at) })
+    d.set_slot(kind, FocusSlot { request, at })
+}
+
+pub fn Daemon.stop_command_focus(mut d: Daemon, back: Option<u64>) needs { Text } {
+    d.focus.cancel_command()
+    d.release(.Commands, back)
+}
+
+pub fn Daemon.stop_workspace_focus(mut d: Daemon, back: Option<u64>) needs { Text } {
+    d.focus.cancel_workspace()
+    d.release(.Workspaces, back)
+}
+
+pub fn Daemon.stop_pointer_focus(mut d: Daemon, back: Option<u64>) needs { Text } {
+    d.release(.PointerRecovery, back)
+    d.release(.Pointers, back)
+}
+
+pub fn Daemon.forget_pointer(mut d: Daemon, back: Option<u64>) needs { Text } {
+    d.focus.invalidate_pointer()
+    d.stop_pointer_focus(back)
+}
+
+/// The window under the pointer counts as entered again.
+pub fn Daemon.rearm_pointer(mut d: Daemon) { d.focus.last_pointer = .None }
+
+/// Every request gives way to a focus the user chose; the keyboard ends on `back`.
+pub fn Daemon.yield_focus(mut d: Daemon, back: Option<u64>) needs { Text } {
+    d.focus.interrupt()
+    d.forget_recovery(back, false)
+    d.stop_command_focus(back)
+    d.stop_workspace_focus(back)
+    d.stop_pointer_focus(back)
+}
+
+/// `Mac.focus` answered.
+pub fn Daemon.focus_done(mut d: Daemon, done: FocusDone) needs { Text } {
+    let ended = d.focuser.end(done, d.now) ?? { return }
+    let r = ended.request
+    for kind in [SlotKind.Commands, .Workspaces, .PointerRecovery, .Pointers] {
+        if d.slot(kind).request == .Some(r.id) { d.set_slot(kind, FocusSlot {}) }
+    }
+    if ended.recover is .Some(back) { d.recover(back) }
+    let warps = false
+    if ended.result == .Completed || ended.result == .CompletedWithoutMutation {
+        if r.window is .Some(id) {
+            d.desktop.last_focused.put(r.pid, id)
+            d.orders.push(.Stacked(d.pinned_over()))
+            match r.asker {
+                .Command { request, .. } => d.latency.focused(request.generation, id, r.submitted, done)
+                .Workspace { request, .. } => d.latency.focused(request.generation, id, r.submitted, done)
+                _ => {}
+            }
+            warps = match r.asker {
+                .Command { request, attempt } => d.focus.awaits_command(request, attempt)
+                _ => true
+            }
+        }
+    }
+    if warps && r.window is .Some(id) && r.warp_at is .Some(at) { d.warp_to(id, at, r.warp_to_target) }
+    d.trace("focus-result request=${r.id} window=${r.window ?? 0} ms=${(done.ended - done.started) * 1000.0}")
+    d.answer_focus(r.asker, ended.result)
+}
+
+/// Brings the cursor to a window: where it is headed, or where it was seen.
+pub fn Daemon.warp_to(mut d: Daemon, id: u64, at: f64, to_target: bool) {
+    let planned: Option<Rect> = if to_target { d.stage.targets.find(id) } else { .None }
+    let frame = planned ?? d.stage.seen.find(id) ?? d.stage.targets.find(id) ?? { return }
+    d.orders.push(.Warp { frame, at })
+}
+
+priv fn Daemon.answer_focus(mut d: Daemon, asker: Asker, result: FocusResult) needs { Text } {
+    match asker {
+        .Command { request, attempt } => d.end_command_focus(request.clone(), attempt, result)
+        .Workspace { request, attempt } => d.end_workspace_focus(request.clone(), attempt, result)
+        .Pointer { request, attempt, again } => d.end_pointer_focus(request, attempt, again, result)
+        .Resize { window, input_at } => { if result == .FrameSuperseded { d.resized = .Some((window, input_at)) } }
+        _ => {}
+    }
+}
+
+/// Whether what stopped a request wants the same window.
+priv fn Daemon.keeps_window(d: Daemon, id: u64, at: f64, newer_command: bool) -> bool {
+    if newer_command || d.has_keyboard(id) { return true }
+    if d.intents.recovery(at, Fallback {}) is .Some(t) { t.window == .Some(id) } else { false }
+}
+
+pub fn Daemon.commit_command_focus(mut d: Daemon, r: CommandFocus) needs { Text } {
+    d.stop_command_focus(.None)
+    let attempt = d.focus.submit_command(r)
+    let warp_at: Option<f64> = if d.stage.readiness(r.window) == .Ready { r.warp_at } else { .None }
+    // A failed command focus keeps its selection, so the keyboard must not fall back to the window it left (issue #210).
+    let request = d.seek(r.window, Wish { input_at: .Some(r.input_at), back_on_failure: false, warp_at, asker: .Command { request: r.clone(), attempt } })
+    d.command_slot = FocusSlot { request, at: r.input_at }
+}
+
+priv fn Daemon.end_command_focus(mut d: Daemon, r: CommandFocus, attempt: u64, result: FocusResult) needs { Text } {
+    let newer = d.last_command()
+    let superseded = newer > r.input_at
+    let effect = d.focus.finish_command(r, attempt, result, d.generation, d.keeps_window(r.window, r.input_at, superseded), mut d.state)
+    if effect == .Stale { return }
+    if effect == .Settled && d.focus.pending.is_none() && d.state.selected_on(r.monitor) == .Some(r.window) && !d.has_keyboard(r.window) {
+        if superseded && (result == .Cancelled || result == .CancelledAfterInputMutation) {
+            // The next key press stopped this focus before its command ran; if that one takes no focus, the
+            // keyboard must still land on the selection.
+            d.focus.pending = .Some(CommandFocus { input_at: newer, warp_at: .None, ..r.clone() })
+        } else if result == .Failed || result == .FailedAfterMutation {
+            d.trace("command-focus-exhausted cg=${r.generation} window=${r.window}")
+        }
+    }
+    if effect is .SelectionChanged(monitor) {
+        d.active = .Some(monitor)
+        d.needs_look = true
+    }
+}
+
+priv fn Daemon.commit_workspace_focus(mut d: Daemon, r: WorkspaceFocus) needs { Text } {
+    let attempt = d.focus.submit_workspace(r)
+    let request = d.seek(r.window, Wish {
+        input_at: .Some(r.input_at), back_on_failure: false, warp_at: r.warp_at, asker: .Workspace { request: r.clone(), attempt }
+    })
+    d.workspace_slot = FocusSlot { request, at: r.input_at }
+}
+
+priv fn Daemon.end_workspace_focus(mut d: Daemon, r: WorkspaceFocus, attempt: u64, result: FocusResult) needs { Text } {
+    let effect = d.focus.finish_workspace(r, attempt, result, d.generation, d.keeps_window(r.window, r.input_at, false), mut d.state)
+    if !(effect is .SelectionChanged(_)) { return }
+    d.active = .Some(r.monitor)
+    d.state.aim_strips(d.viewports())
+    let _ = d.settle_scroll()
+    d.save_soon()
+    d.lay_out(Pass { staged: true, source: "workspace-focus-cancel" })
+    d.needs_look = true
+}
+
+/// Starts the focuses whose windows have reached their place.
+pub fn Daemon.finish_pending(mut d: Daemon) needs { Text } {
+    if !d.is_open() { return }
+    if d.focus.pending.clone() is .Some(r) {
+        if r.generation != d.generation || d.state.selected_on(r.monitor) != .Some(r.window) {
+            d.focus.pending = .None
+        } else if d.has_landed(r.window) {
+            d.commit_command_focus(r)
+        }
+    }
+    if d.focus.workspace.clone() is .Some(r) && d.focus.workspace_generation.is_none() {
+        if r.generation != d.generation || d.state.selected_on(r.monitor) != .Some(r.window) {
+            d.focus.queue_workspace(.None)
+        } else if d.has_landed(r.window) {
+            d.commit_workspace_focus(r)
+        }
+    }
+    if d.focus.pending_pointer is .Some(r) && d.pointer_is_ready(r.window) {
+        if !d.looks.any({ l => l.what is .Resume(_) }) { d.look_under(.Resume(r), .None, .None, .Some(r.window)) }
+    }
+    if d.warp is .Some(w) {
+        let current = if d.state.monitor_of(w.0) is .Some(m) { d.state.selected_on(m) == .Some(w.0) } else { false }
+        if !current { d.warp = .None } else if !d.focus_event.pending && d.has_landed(w.0) {
+            d.warp = .None
+            d.warp_to(w.0, w.1, false)
+        }
+    }
+    if d.resized is .Some(w) {
+        if d.selected() != .Some(w.0) || d.has_keyboard(w.0) { d.resized = .None } else if d.has_landed(w.0) {
+            d.resized = .None
+            d.raise_next = .Some(w.0)
+            let _ = d.seek(w.0, Wish { input_at: .Some(w.1), asker: .Resize { window: w.0, input_at: w.1 } })
+        }
+    }
+}
+
+/// Whether a window is where the keyboard may join it. Looks once more at its frame when that settles it.
+priv fn Daemon.has_landed(mut d: Daemon, id: u64) -> bool {
+    match d.stage.readiness(id) {
+        .Ready => true
+        .Waiting => false
+        .Look => {
+            if d.now >= d.look_again {
+                d.look_again = d.now + LOOK_AGAIN
+                d.orders.push(.Bounds(id))
+                d.after(LOOK_AGAIN, .Look)
+            }
+            false
+        }
+    }
+}
+
+/// WindowServer's frame of a window, asked with `Order.Bounds`.
+pub fn Daemon.sighted(mut d: Daemon, id: u64, frame: Rect) needs { Text } {
+    d.stage.sight(id, frame, d.now)
+    d.finish_pending()
+}
+
+// The pointer.
+
+/// Whether a window can take the focus from the pointer: nothing still moves on its display.
+priv fn Daemon.pointer_is_ready(d: Daemon, id: u64) -> bool {
+    let m = d.state.monitor_of(id) ?? { return false }
+    !d.stage.owed().any({ x => d.state.monitor_of(x) == .Some(m) })
+}
+
+/// Without a point, the question is about the cursor.
+priv fn Daemon.look_under(mut d: Daemon, what: LookedFor, at: Option<Pointed>, raw: Option<u64>, keeps: Option<u64>) {
+    d.look_tags += 1
+    d.looks.push(PointerLook { tag: d.look_tags, what, raw, keeps })
+    let p = if at is .Some(p) { Point { x: p.x, y: p.y } } else { Point { x: 0.0, y: 0.0 } }
+    d.orders.push(.Under { tag: d.look_tags, x: p.x, y: p.y, at_cursor: at.is_none(), fresh: d.raw_changed })
+    d.raw_changed = false
+}
+
+/// The windows under a point the daemon asked about.
+pub fn Daemon.under_pointer(mut d: Daemon, u: Under) needs { Text } {
+    let look = d.looks.try_remove(d.looks.find_index({ l => l.tag == u.tag }) ?? { return }) ?? { return }
+    if !d.is_open() { return }
+    let managed: Table<Option<Rect>> = Table {}
+    for id in d.state.windows.keys { managed.put(id, .None) }
+    let before: Option<(u64, Rect)> = .None
+    if look.keeps is .Some(id) && !d.floats(id) && !d.stage.hidden.contains(id) {
+        if warp_frame(false, false, d.stage.targets.find(id), d.stage.seen.find(id)) is .Some(frame) { before = .Some((id, frame)) }
+    }
+    let over = u.window(managed, [o.physical for o in d.desktop.displays], look.raw, before)
+    match look.what {
+        .Rest(r) => {
+            // A motion since then asks for itself.
+            if d.pan.is_some() || r.generation != d.generation || d.intents.latest > r.seen.at || d.pointed != .Some(r.seen) { return }
+            d.pointer_over(r.seen, if over.is_some() { over } else { look.raw })
+        }
+        .Resume(r) => {
+            if d.focus.pending_pointer != .Some(r) { return d.finish_pending() }
+            match d.focus.resume_pointer(d.intents.latest, d.pointer_is_ready(r.window), over) {
+                .Waiting => {}
+                .Stale => {
+                    d.stop_pointer_focus(.None)
+                    d.rearm_pointer()
+                }
+                .Ready(request) => d.commit_pointer_focus(request)
+            }
+        }
+        .Failed { request, attempt, again, result } => d.settle_pointer_focus(request, attempt, again, result, over)
+    }
+}
+
+pub fn Daemon.pointer_moved(mut d: Daemon, p: Pointed) needs { Text } {
+    // The strip is drawn panned over windows that have not moved yet.
+    if !d.is_open() || d.pan.is_some() { return }
+    d.pointed = .Some(p)
+    if d.raw_pointer != p.window { d.raw_changed = true }
+    d.raw_pointer = p.window
+    if d.intents.latest > p.at {
+        d.forget_pointer(.None)
+        d.rearm_pointer()
+        d.counts.pointer_ignored += 1
+        return
+    }
+    // Each motion pushes the moment back, so the focus waits for the pointer to rest.
+    let until = d.now + d.config.input.focus_follows_mouse_delay_ms.to_f64() / 1000.0
+    if d.rested.is_none() { d.alarms.push(Later { at: until, what: .PointerRest }) }
+    d.rested = .Some(Rested { seen: p, before: d.focus.last_pointer, generation: d.generation, until })
+}
+
+pub fn Daemon.pointer_rested(mut d: Daemon) needs { Text } {
+    let r = d.rested ?? { return }
+    if r.until > d.now {
+        d.alarms.push(Later { at: r.until, what: .PointerRest })
+        return
+    }
+    d.rested = .None
+    if !d.is_open() || r.generation != d.generation || d.intents.latest > r.seen.at { return }
+    // The event names the window under the pointer; nothing hides another when that one is managed.
+    let known = if r.seen.window is .Some(id) { d.focus.last_pointer == .Some(id) && d.state.windows.holds(id) } else { false }
+    if known { d.pointer_over(r.seen, r.seen.window) } else { d.look_under(.Rest(r), .Some(r.seen), r.seen.window, r.before) }
+}
+
+priv fn Daemon.pointer_over(mut d: Daemon, p: Pointed, over: Option<u64>) needs { Text } {
+    let follows = d.config.input.focus_follows_mouse
+    // Left unrecorded, so the window under the pointer takes the focus on the next motion once the popup closes. And
+    // leaving the Displays settings moves the displays under the pointer.
+    if follows && (d.popup || d.arrangement == "suspended") {
+        d.counts.pointer_ignored += 1
+        return
+    }
+    if d.focus.last_pointer == over {
+        d.counts.pointer_seen += 1
+        return
+    }
+    let ready = if over is .Some(id) { d.pointer_is_ready(id) } else { false }
+    let restores = if over is .Some(id) { follows && ready && !d.has_keyboard(id) } else { false }
+    let seen = PointerSighting { window: over, at: p.at, latest_input: d.intents.latest, ready, restores_native: restores, active_monitor: d.active }
+    match d.focus.observe_pointer(seen, d.viewports(), d.config.input, d.state) {
+        .Stale => {
+            d.stop_pointer_focus(.None)
+            d.rearm_pointer()
+            d.counts.pointer_ignored += 1
+        }
+        .Redundant => { d.counts.pointer_seen += 1 }
+        .Changed { recover, request } => {
+            d.counts.pointer_seen += 1
+            d.stop_pointer_focus(recover)
+            if request is .Some(r) { d.commit_pointer_focus(r) } else { d.counts.pointer_ignored += 1 }
+        }
+    }
+}
+
+priv fn Daemon.commit_pointer_focus(mut d: Daemon, r: PointerFocus) needs { Text } {
+    let again = !d.has_keyboard(r.window)
+    let most: Option<f64> = .Some(d.config.input.focus_follows_mouse_max_scroll)
+    if d.state.pointer_monitor(r.window, d.active, d.viewports(), most, again).is_none() {
+        d.counts.pointer_ignored += 1
+        return
+    }
+    d.intents.record(InputEvent { at: r.at })
+    let attempt = d.focus.submit_pointer(r)
+    d.stop_command_focus(.None)
+    d.stop_workspace_focus(.None)
+    d.guard = .None
+    let request = d.seek(r.window, Wish { input_at: .Some(r.at), back: d.selected(), asker: .Pointer { request: r, attempt, again } })
+    d.pointer_slot = FocusSlot { request, at: r.at }
+}
+
+priv fn Daemon.end_pointer_focus(mut d: Daemon, r: PointerFocus, attempt: u64, again: bool, result: FocusResult) needs { Text } {
+    if result == .Failed || result == .FailedAfterMutation {
+        d.look_under(.Failed { request: r, attempt, again, result }, .None, .None, .Some(r.window))
+    } else {
+        d.settle_pointer_focus(r, attempt, again, result, .None)
+    }
+}
+
+priv fn Daemon.settle_pointer_focus(mut d: Daemon, r: PointerFocus, attempt: u64, again: bool, result: FocusResult, under: Option<u64>) needs { Text } {
+    let o = PointerOutcome {
+        result, latest_input: d.intents.latest, under, command_generation: d.generation, active_monitor: d.active
+        most_scroll: .Some(d.config.input.focus_follows_mouse_max_scroll), again
+    }
+    let effect = d.focus.finish_pointer(r, attempt, o, d.viewports(), mut d.state)
+    if effect is .SelectionChanged(monitor) {
+        d.active = .Some(monitor)
+        d.counts.pointer_applied += 1
+        d.follow_selection()
+        return
+    }
+    d.counts.pointer_ignored += 1
+    match effect {
+        .Ignored { rearm } => { if rearm { d.rearm_pointer() } }
+        .Recover(back) => { if back is .Some(id) { d.go_back(.PointerRecovery, id, r.at) } }
+        .ResumeDisplaced => { d.needs_look = true }
+        .Refresh => { d.needs_look = true }
+        _ => {}
+    }
+}
+
+/// The selection moved without a command: the strip scrolls to it.
+priv fn Daemon.follow_selection(mut d: Daemon) {
+    if d.settle_scroll() { d.show_scroll(.None, [], .None) } else { d.lay_out(Pass { source: "focus" }) }
+    d.needs_look = true
+    d.save_soon()
+}
+
+// Clicks, Command-Tab and the Dock.
+
+/// A click on another window moves the ribbon at the press, as the keyboard does, instead of after the release,
+/// the activation and a read of the app's windows.
+pub fn Daemon.clicked(mut d: Daemon, id: u64, at: f64) needs { Text } { d.select_native(id, "click-focus", at) }
+
+/// Why an activation is not the user's, as Defi's own focus work activates apps too.
+priv fn Daemon.activation_refused(d: Daemon, pid: Option<u64>, at: f64) -> Option<str> {
+    let current = if d.intents.activation is .Some(a) { a.at == at } else { false }
+    if !current { return .Some("superseded") }
+    if at <= d.last_command() { return .Some("command") }
+    // macOS brings an app forward by itself when the window in front closes.
+    let closed: Option<f64> = if d.guard is .Some(g) { .Some(g.input_at) } else { d.removed_at }
+    if closed is .Some(t) && d.intents.latest <= t { return .Some("window-closed") }
+    let app = pid ?? { return .Some("unknown-window") }
+    for i in 0..d.focuser.echoes.keys.len() {
+        if d.focuser.echoes.values[i].deadline >= d.now && d.pid_of(d.focuser.echoes.keys[i]) == .Some(app) { return .Some("internal-focus") }
+    }
+    .None
+}
+
+/// Command-Tab or the Dock brought this window's app forward.
+pub fn Daemon.activated(mut d: Daemon, id: u64, at: f64) needs { Text } {
+    let refused = d.activation_refused(d.pid_of(id), at)
+    if refused.is_none() && d.button_down { refused = .Some("button-down") }
+    if refused is .Some(why) {
+        d.trace("activation-skipped window=$id reason=$why")
+        return
+    }
+    d.select_native(id, "activation-focus", at)
+}
+
+/// Only a window of a shown workspace: a switch keeps the usual path.
+priv fn Daemon.select_native(mut d: Daemon, id: u64, why: str, at: f64) needs { Text } {
+    if !d.is_open() || d.overview || d.popup { return }
+    let monitor = d.state.focus_from_pointer(id, d.active, d.viewports(), .None, false) ?? { return }
+    d.yield_focus(.Some(id))
+    d.active = .Some(monitor)
+    d.trace("$why window=$id inputAgeMs=${(d.now - at) * 1000.0}")
+    d.follow_selection()
+}
+
+/// A Dock click brings back an app whose windows are all minimized or hidden: their workspace slides in at once, not
+/// once macOS has shown them, up to 0.6 s later.
+pub fn Daemon.app_returns(mut d: Daemon, pid: u64, at: f64) needs { Text } {
+    if d.activation_refused(.Some(pid), at) is .Some(why) {
+        d.trace("return-skipped pid=$pid reason=$why")
+        return
+    }
+    if !d.is_open() || d.overview { return }
+    let before = d.state.clone()
+    let monitor = d.state.show_returning(pid.to_i64()) ?? { return }
+    d.yield_focus(.None)
+    d.active = .Some(monitor)
+    d.returning = .Some(Return { pid, at, until: d.now + 1.5 })
+    // An app that shows no window leaves the ring to the selection.
+    d.after(1.6, .ReturnOver(at))
+    let mi = d.state.monitor_index(monitor) ?? { return }
+    let shown = d.state.monitors[mi].active.clone()
+    d.trace("return-workspace pid=$pid workspace=$shown")
+    let slide = d.safe_slide(before.slide_to(.Some(shown.clone())))
+    let source = if slide.is_some() { "workspace-transition" } else { "native-workspace" }
+    d.lay_out(Pass { animated: slide.is_some(), positions_only: slide.is_some(), staged: slide.is_none(), slide, source })
+    d.needs_look = true
+}
+
+/// Input events were lost: nothing asked before may act.
+pub fn Daemon.input_was_lost(mut d: Daemon, at: f64) needs { Text } {
+    // Scrolls were lost: a pan may never see its fingers lift.
+    d.cancel_pan()
+    d.intents.invalidate(at)
+    d.focus.displaced = .None
+    d.forget_pointer(.None)
+    d.rearm_pointer()
+    d.needs_look = true
+}
+
+pub fn Daemon.save_soon(mut d: Daemon) {
+    if !d.saved { return }
+    d.saved = false
+    d.after(2.0, .Save)
+}

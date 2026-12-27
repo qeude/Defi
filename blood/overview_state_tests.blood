@@ -1,0 +1,473 @@
+namespace defi
+
+priv const SHOWN_LEFT: u64 = 1
+priv const SHOWN_RIGHT: u64 = 2
+
+priv fn lined(id: str, ids: Vec<u64>, focused: u64) -> Workspace {
+    Workspace { id: id.clone(), name: .Some(id.clone()), columns: [Column.of(w, .Fraction(0.5), false) for w in ids], focused }
+}
+
+/// Displays side by side, 1512 by 900, each with its workspaces.
+priv fn shown_world(sides: Vec<Vec<Workspace>>, active: u64) -> World {
+    let w = World { active: .Some(SHOWN_LEFT) }
+    for i in 0..sides.len() {
+        let id = i + 1
+        let frame = Rect { x: 1512.0 * i.to_f64(), y: 0.0, width: 1512.0, height: 900.0 }
+        w.displays.push(Display { id, frame, physical: frame })
+        w.scene.monitors.push(Monitor { id, workspaces: sides[i].clone(), active: sides[i][if i == 0 { active } else { 0 }].id.clone() })
+        w.scene.frames.push(MonitorFrame { id, frame })
+        w.routing.push(MonitorFrame { id, frame })
+        for s in sides[i] {
+            let ids = s.tiled_ids()
+            ids.append_copy(s.floating)
+            for id in ids {
+                let f = Rect { x: frame.x + 100.0, y: 100.0, width: 400.0, height: 300.0 }
+                w.tiles.push(Window { id, frame: f })
+                w.scene.windows.push(OverviewWindow { id, frame: f })
+                w.infos.put(id, OverviewInfo { pid: id, app: "test", title: "Window $id", floating: s.floating.contains(id) })
+                w.onscreen.push(id)
+            }
+        }
+    }
+    w
+}
+
+priv fn shown_options() -> OverviewOptions { OverviewOptions { can_capture: true, overview: OverviewConfig { search_bar: false } } }
+
+priv fn opened_on(sides: Vec<Vec<Workspace>>, active: u64) -> Overview needs { Text } {
+    let o = Overview {}
+    o.toggle(shown_world(sides, active), shown_options(), 0.0)
+    o.asks = []
+    o.orders = []
+    o
+}
+
+/// The windows the daemon was asked to focus.
+priv fn focuses(o: Overview) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for a in o.asks { if a is .Focus { pick, .. } { out.push(pick.window) } }
+    out
+}
+
+priv fn drops_of(o: Overview) -> Vec<(u64, u64, DropTarget)> {
+    let out: Vec<(u64, u64, DropTarget)> = []
+    for a in o.asks { if a is .Drop { pick, monitor, target } { out.push((pick.window, monitor, target.clone())) } }
+    out
+}
+
+priv fn edits_of(o: Overview) -> u64 {
+    let n: u64 = 0
+    for a in o.asks { if a is .Edit { .. } { n += 1 } }
+    n
+}
+
+/// The daemon's layout after it did what it was asked: `active` shows, at `focused`.
+priv fn laid_out(o: Overview, active: u64, focused: Option<u64>) -> World {
+    let w = World { displays: o.world.displays.clone(), scene: OverviewScene { monitors: o.world.scene.monitors.clone(), frames: o.world.scene.frames.clone(), windows: o.world.scene.windows.clone() }
+        tiles: o.world.tiles.clone(), infos: o.world.infos.clone(), routing: o.world.routing.clone(), active: o.world.active, onscreen: o.world.onscreen.clone() }
+    w.scene.monitors[0].active = w.scene.monitors[0].workspaces[active].id.clone()
+    if focused is .Some(c) { w.scene.monitors[0].workspaces[active].focused = c }
+    w
+}
+
+/// Where the middle of a card is, in its panel.
+priv fn card_at(o: Overview, id: u64, now: f64) -> Point {
+    for i in 0..o.boards.len() {
+        for w in o.displayed(i, now, true).workspaces {
+            for c in w.cards {
+                if c.id == id { return Point { x: o.boards[i].panel.x + c.frame.x + c.frame.width / 2.0, y: o.boards[i].panel.y + c.frame.y + c.frame.height / 2.0 } }
+            }
+        }
+    }
+    Point { x: -1.0, y: -1.0 }
+}
+
+priv fn did(event: PanelEvent, p: Point, now: f64) -> PanelInput { PanelInput { event, x: p.x, y: p.y, at: now } }
+
+test "cancelling never commits what is only selected" {
+    provide { Text } {
+    for chosen in [false, true] {
+        let o = opened_on([[lined("a", [1, 2], 0)]], 0)
+        o.key(.Right, 0.1)
+        assert focuses(o).is_empty()
+        if chosen {
+            o.key(.Select, 0.2)
+            assert focuses(o) == [2]
+            o.key(.MoveDown, 0.2)
+            assert o.command_target(.MaximizeColumn) is .None
+            assert drops_of(o).is_empty()
+        }
+        o.key(.Cancel, 0.3)
+        assert(!o.open)
+        let session = o.session
+        o.committed(session, true, 0.4)
+        assert(!o.open && focuses(o).len() == (if chosen { 1 } else { 0 }))
+    }
+    }
+}
+
+test "a selected floating card takes width commands and refuses the other column edits" {
+    provide { Text } {
+    let o = opened_on([[Workspace { id: "a", floating: [1], layer: .Floating }]], 0)
+    assert(o.command_target(.CycleWidth(.Next)).is_some())
+    assert(o.command_target(.MaximizeColumn).is_none())
+    o.key(.Layout(.CycleWidth(.Next)), 0.1)
+    o.key(.Layout(.MaximizeColumn), 0.1)
+    assert edits_of(o) == 1
+    }
+}
+
+test "a closing swipe takes the window under the pointer" {
+    provide { Text } {
+    let cases: Vec<(bool, u64, bool, Vec<u64>)> = [(true, 2, true, [2]), (false, 2, true, []), (true, 1, true, []), (true, 0, true, []), (true, 2, false, [])]
+    for (enabled, hovered, commit, wanted) in cases {
+        let o = opened_on([[lined("a", [1, 2], 0)]], 0)
+        o.options.takes_hovered = enabled
+        if hovered != 0 { o.input(did(.Moved, card_at(o, hovered, 1.0), 1.0)) }
+        o.swipe_began(false, 1.0)
+        o.swipe_moved(0.6)
+        o.swipe_ended(commit, 0.0, 1.1)
+        assert focuses(o) == wanted
+        assert o.open == (!commit || !wanted.is_empty())
+    }
+    }
+}
+
+test "pointing only moves the selection, a click chooses" {
+    provide { Text } {
+    let o = opened_on([[lined("a", [1, 2], 0)]], 0)
+    let p = card_at(o, 2, 1.0)
+    o.input(did(.Moved, p, 1.0))
+    assert(focuses(o).is_empty() && o.chosen_window() == .Some(2))
+    o.input(did(.LeftDown, p, 1.1))
+    o.input(did(.LeftUp, p, 1.1))
+    assert focuses(o) == [2]
+    }
+}
+
+test "the filter selects its best match, Tab goes through them, Escape clears then closes" {
+    provide { Text } {
+    let world = shown_world([[lined("a", [1], 0), lined("b", [2, 3], 0)]], 0)
+    for (id, title, app) in [(1u64, "Inbox", "com.apple.mail"), (2u64, "Docs", "com.apple.Safari"), (3u64, "News", "com.apple.Safari")] {
+        world.infos.put(id, OverviewInfo { pid: id, app: app.clone(), title: title.clone() })
+    }
+    let o = Overview { names: [AppNames { app: "com.apple.Safari", names: ["Safari"], keywords: ["web browser"] }] }
+    o.toggle(move world, shown_options(), 0.0)
+    for c in ["s", "a", "f"] { o.key(.Typed(c.clone()), 0.1) }
+    assert(o.query == "saf" && o.chosen_window() == .Some(2))
+    let seen: Vec<u64> = []
+    for next in [true, true, false] {
+        o.key(if next { .NextMatch } else { .PreviousMatch }, 0.2)
+        seen.push(o.chosen_window() ?? 0)
+    }
+    assert seen == [3, 2, 3]
+    // A selection that still matches stays.
+    o.key(.Typed("a"), 0.3)
+    assert(o.chosen_window() == .Some(3))
+    o.edit_filter(.Set("zzz"), 0.3)
+    assert(o.matches.is_empty() && o.chosen_window() == .Some(3))
+    o.key(.Escape, 0.4)
+    assert(o.open && o.query == "" && o.chosen_window() == .Some(3))
+    o.key(.Escape, 0.4)
+    assert(!o.open && focuses(o).is_empty())
+    }
+}
+
+test "a workspace shortcut selects its focused window" {
+    provide { Text } {
+    for target in [WorkspaceTarget.Named("b"), WorkspaceTarget.Position(2)] {
+        let o = opened_on([[lined("a", [1], 0), lined("b", [2, 3], 1)]], 0)
+        o.key(.Workspace(target.clone()), 0.1)
+        assert(o.open && focuses(o).is_empty())
+        o.key(.Select, 0.1)
+        assert focuses(o) == [3]
+    }
+    }
+}
+
+test "a command from anywhere edits the Overview's selection" {
+    provide { Text } {
+    let o = opened_on([[lined("a", [1], 0), lined("b", [2], 0)]], 0)
+    o.key(.WorkspaceDown, 0.1)
+    let pick = o.command_target(.MaximizeColumn)
+    assert pick == .Some(Picked { window: 2, app: "test", monitor: SHOWN_LEFT, workspace: "b" })
+    o.close(0.2)
+    assert(o.command_target(.MaximizeColumn).is_none() && focuses(o).is_empty())
+    }
+}
+
+test "first and last column, and the way back to the selection a workspace had" {
+    provide { Text } {
+    let b = lined("b", [2, 4, 5], 1)
+    b.columns[0].rows = [Row { id: 2 }, Row { id: 3 }]
+    b.columns[0].focused = 1
+    for (last, wanted) in [(false, 3u64), (true, 5u64)] {
+        let o = opened_on([[lined("a", [1], 0), b.clone()]], 0)
+        o.key(.WorkspaceDown, 0.1)
+        assert(o.chosen_window() == .Some(4))
+        o.key(if last { .LastColumn } else { .FirstColumn }, 0.1)
+        o.key(.WorkspaceUp, 0.1)
+        o.key(.WorkspaceDown, 0.1)
+        assert(o.chosen_window() == .Some(wanted) && focuses(o).is_empty())
+    }
+    }
+}
+
+test "a card chosen after many arrows closes the Overview once its session is done" {
+    provide { Text } {
+    let o = opened_on([[lined("a", [1], 0), lined("b", [2], 0), lined("c", [3], 0)]], 0)
+    for _ in 0..20 { o.key(.Down, 0.1) }
+    o.refresh(laid_out(o, 0, .None), shown_options(), .None, 0.1)
+    assert(o.open && o.chosen_window() == .Some(3))
+    o.key(.Select, 0.1)
+    assert focuses(o) == [3]
+    o.refresh(laid_out(o, 2, .None), shown_options(), .None, 0.12)
+    let session = o.session
+    o.committed(session + 1, true, 0.13)
+    o.tick(5.0)
+    assert o.open
+    o.committed(session, true, 0.14)
+    // The cards still move: the zoom waits for them.
+    assert(o.open && o.due().is_some())
+    o.tick(o.due() ?? 0.0)
+    assert(!o.open)
+    }
+}
+
+test "choosing a card waits only for cards still moving" {
+    provide { Text } {
+    let cases: Vec<(f64, bool, bool)> = [(1.0, true, true), (0.05, true, false), (1.0, false, false)]
+    for (rest, ready, at_once) in cases {
+        let o = opened_on([[lined("a", [1], 0), lined("b", [2], 0), lined("c", [3], 0)]], 1)
+        o.key(.Down, 1.0)
+        let now = 1.0 + rest
+        o.key(.Select, now)
+        o.refresh(laid_out(o, 2, .None), shown_options(), .None, now)
+        assert o.open
+        o.committed(o.session, ready, now)
+        assert o.open == !at_once
+        o.tick(now + 1.0)
+        assert(!o.open)
+    }
+    }
+}
+
+test "the other display's shortcut follows the desk the user arranged" {
+    provide { Text } {
+    let sides: Vec<Vec<Workspace>> = [[lined("left", [1], 0)], [lined("right", [2, 3], 1)]]
+    let o = opened_on(sides, 0)
+    o.key(.Monitor(.Left), 0.1)
+    o.key(.MoveToMonitor(.Left), 0.1)
+    assert(o.chosen_window() == .Some(1) && o.asks.is_empty())
+    o.key(.Monitor(.Right), 0.1)
+    assert(o.chosen_window() == .Some(3))
+    let moving = opened_on(sides, 0)
+    moving.key(.MoveToMonitor(.Right), 0.1)
+    assert drops_of(moving) == [(1u64, SHOWN_RIGHT, DropTarget.NewColumn { workspace: "right", column: 2 })]
+    let turned = opened_on(sides, 0)
+    turned.world.routing[1].frame.x = -1512.0
+    turned.key(.MoveToMonitor(.Right), 0.1)
+    assert drops_of(turned).is_empty()
+    turned.key(.MoveToMonitor(.Left), 0.1)
+    assert drops_of(turned).len() == 1
+    }
+}
+
+test "a strip swipe scrolls under the pointer" {
+    provide { Text } {
+    let o = opened_on([[lined("a", [1], 0), lined("b", [2], 0), lined("c", [3], 0)]], 1)
+    let before = card_at(o, 2, 1.0).y
+    o.swipe_scrolled(0.0, -375.0, Point { x: 756.0, y: 450.0 }, 1.0)
+    assert std.f64.abs(card_at(o, 2, 1.0).y - before + o.room(0).stride()) < 1e-6
+    }
+}
+
+test "a card lands under the pointer after the view scrolled" {
+    provide { Text } {
+    let o = opened_on([[lined("a", [1], 0), lined("b", [2], 0), lined("c", [3], 0)]], 1)
+    let from = card_at(o, 1, 1.0)
+    let start = Point { x: from.x, y: 40.0 }
+    o.input(did(.LeftDown, start, 1.0))
+    o.input(did(.LeftDragged, Point { y: 48.0, ..start }, 1.0))
+    assert(o.drag.is_some())
+    let p = Point { y: 45.0, ..start }
+    o.input(did(.LeftDragged, p, 1.0))
+    // The pointer holds still while the next workspace comes under it.
+    let e = did(.Scrolled, p, 1.1)
+    e.b = -o.room(0).stride()
+    e.precise = true
+    o.input(e)
+    o.input(did(.LeftUp, p, 1.2))
+    let drops = drops_of(o)
+    assert(drops.len() == 1 && drops[0].0 == 1)
+    assert drops[0].2 is .NewColumn { workspace: "b", .. } | .Stack { workspace: "b", .. }
+    }
+}
+
+test "a card held at a side edge scrolls to the columns out of view" {
+    provide { Text } {
+    let o = opened_on([[lined("a", [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], 0)]], 0)
+    let from = card_at(o, 1, 1.0)
+    o.input(did(.LeftDown, from, 1.0))
+    let edge = Point { x: 1511.0, y: 450.0 }
+    o.input(did(.LeftDragged, edge, 1.0))
+    let now: f64 = 1.0
+    while now < 1.2 {
+        now += 1.0 / 120.0
+        o.input(did(.Frame, edge, now))
+    }
+    assert o.boards[0].look.strips[0] == 0.0
+    while now < 11.0 {
+        now += 1.0 / 120.0
+        o.input(did(.Frame, edge, now))
+    }
+    o.input(did(.LeftUp, edge, now))
+    assert drops_of(o) == [(1u64, SHOWN_LEFT, DropTarget.NewColumn { workspace: "a", column: 12 })]
+    let end = o.boards[0].look.strips[0]
+    assert end == o.boards[0].ends[0]
+    o.input(did(.Frame, edge, now + 0.1))
+    assert o.boards[0].look.strips[0] == end
+    }
+}
+
+test "arrows go on from where the cards are" {
+    provide { Text } {
+    let five: Vec<Workspace> = [lined("a", [1], 0), lined("b", [2], 0), lined("c", [3], 0), lined("d", [4], 0), lined("e", [5], 0)]
+    let o = opened_on([five], 2)
+    let before = card_at(o, 3, 1.0).y
+    o.key(.Down, 1.0)
+    let early = card_at(o, 3, 1.05).y
+    assert std.f64.abs(early - before) > 1.0
+    o.refresh(laid_out(o, 2, .None), shown_options(), .None, 1.05)
+    assert std.f64.abs(card_at(o, 3, 1.05).y - early) < 1e-6
+    // The workspace it goes to becomes the active one: nothing jumps, and it goes on.
+    o.refresh(laid_out(o, 3, .None), shown_options(), .None, 1.05)
+    assert std.f64.abs(card_at(o, 3, 1.05).y - early) < 1e-6
+    let later = card_at(o, 3, 1.08).y
+    assert std.f64.abs(later - early) > 1.0
+    o.key(.Up, 1.08)
+    o.refresh(laid_out(o, 2, .None), shown_options(), .None, 1.08)
+    assert std.f64.abs(card_at(o, 3, 1.08).y - later) < 1e-6
+    assert std.f64.abs(card_at(o, 3, 2.0).y - before) < 1.0
+    // Down then up before a frame leaves it still.
+    o.key(.Down, 3.0)
+    o.key(.Up, 3.0)
+    assert std.f64.abs(card_at(o, 3, 3.05).y - before) < 1.0
+    }
+}
+
+test "another arrow keeps the speed of the cards" {
+    provide { Text } {
+    let o = opened_on([[lined("a", [1], 0), lined("b", [2], 0), lined("c", [3], 0), lined("d", [4], 0)]], 1)
+    o.key(.Down, 1.0)
+    let (_, before) = (o.boards[0].glide.clone() ?? { return }).at(1.05)
+    o.key(.Down, 1.05)
+    let (_, after) = (o.boards[0].glide.clone() ?? { return }).at(1.05)
+    assert(before.row > 1.0 && std.f64.abs(after.row - before.row) < before.row * 0.1)
+    }
+}
+
+test "a closed card hands its selection to its neighbour" {
+    provide { Text } {
+    let o = opened_on([[lined("a", [1, 2, 3], 0)]], 0)
+    o.key(.Right, 0.1)
+    let next = laid_out(o, 0, .None)
+    next.scene.monitors[0].workspaces[0] = lined("a", [1, 3], 0)
+    next.infos.drop(2)
+    o.refresh(move next, shown_options(), .None, 1.0)
+    assert(o.open && o.chosen_window() == .Some(3))
+    }
+}
+
+test "a drop answered for flies from where it was let go" {
+    provide { Text } {
+    let o = opened_on([[lined("a", [1, 2], 0)]], 0)
+    let from = card_at(o, 1, 1.0)
+    o.input(did(.LeftDown, from, 1.0))
+    let to = Point { x: card_at(o, 2, 1.0).x + 170.0, y: from.y }
+    o.input(did(.LeftDragged, to, 1.1))
+    o.input(did(.LeftUp, to, 1.2))
+    assert drops_of(o) == [(1u64, SHOWN_LEFT, DropTarget.NewColumn { workspace: "a", column: 2 })]
+    let next = laid_out(o, 0, .None)
+    next.scene.monitors[0].workspaces[0] = lined("a", [2, 1], 1)
+    o.refresh(move next, shown_options(), .Some(1), 1.3)
+    assert(o.carried().is_none())
+    assert std.f64.abs(card_at(o, 1, 1.3).x - to.x) < 1e-6
+    assert(o.boards[0].morph.is_some())
+    }
+}
+
+test "a display that leaves closes the Overview" {
+    provide { Text } {
+    let o = opened_on([[lined("a", [1], 0)], [lined("b", [2], 0)]], 0)
+    let next = laid_out(o, 0, .None)
+    let _ = next.scene.monitors.try_remove(1)
+    o.refresh(move next, shown_options(), .None, 1.0)
+    assert(!o.open)
+    }
+}
+
+test "Screen Recording is asked for once, then it opens with plain cards" {
+    provide { Text } {
+    let o = Overview {}
+    let blind = OverviewOptions { can_capture: false }
+    o.toggle(shown_world([[lined("a", [1], 0)]], 0), OverviewOptions { can_capture: false }, 0.0)
+    assert(!o.open && o.orders == [PanelOrder.AskCapture])
+    o.toggle(shown_world([[lined("a", [1], 0)]], 0), move blind, 0.1)
+    assert(o.open && (if o.asks[0] is .Opened { parks } { parks } else { false }))
+    }
+}
+
+test "an opening the fingers took back does not open" {
+    provide { Text } {
+    let o = Overview {}
+    o.swipe_began(true, 0.0)
+    o.swipe_ended(false, 0.0, 0.1)
+    o.toggle(shown_world([[lined("a", [1], 0)]], 0), shown_options(), 0.2)
+    assert(!o.open)
+    o.toggle(shown_world([[lined("a", [1], 0)]], 0), shown_options(), 0.3)
+    assert o.open
+    }
+}
+
+/// How the panel places a card of the canonical board: see `placed` in overview_layers.m.
+priv fn affine(card: Rect, canon: Ribboned, r: Room, rest: Room, look: Vista, i: u64, strip_width: f64, scrolls: bool) -> Rect {
+    let k = r.ribbon() / rest.ribbon()
+    let width = canon.shown.width * k
+    let center = r.bounds.y + r.bounds.height / 2.0 + (i.to_f64() - r.active.to_f64() - look.row) * r.stride()
+    let x = r.bounds.x + (r.bounds.width - width) / 2.0 - look.pan * width
+    let y = center - r.ribbon() / 2.0
+    let scrolled = if scrolls { look.strips[i] * strip_width * k } else { 0.0 }
+    Rect { x: x + (card.x - canon.shown.x) * k - scrolled, y: y + (card.y - canon.shown.y) * k, width: card.width * k, height: card.height * k }
+}
+
+test "the panel finds every card by moving the canonical ones" {
+    provide { Text } {
+    let b = lined("b", [3, 4, 5, 6], 0)
+    b.columns[3].pin = .Some(.Right)
+    b.floating = [7]
+    let o = opened_on([[lined("a", [1, 2], 0), b, lined("c", [8], 0)]], 1)
+    let look = Vista { row: 0.35, pan: -0.2, strips: [0.1, 0.6, 0.0] }
+    let zoom: f64 = 0.31
+    let real = o.projection(0, look, zoom, true)
+    let canon = o.projection(0, Vista { strips: [0.0, 0.0, 0.0] }, 0.5, true)
+    let rest = o.room(0)
+    let r = Room { zoom, ..rest }
+    let screen = o.world.screen(SHOWN_LEFT) ?? { return }
+    let seen: u64 = 0
+    for i in 0..3 {
+        let columns = o.world.scene.monitors[0].workspaces[i].columns
+        let measures = Measures.of(columns, screen)
+        let strip = measures.strip.width * canon.workspaces[i].frame.height / 900.0
+        for card in canon.workspaces[i].cards {
+            let k = real.workspaces[i].cards.find_index({ c => c.id == card.id }) ?? { continue }
+            let scrolls = if card.layer is .Tiled { column, .. } { !measures.pins.holds(column) } else { false }
+            let a = affine(card.frame, canon.workspaces[i], r, rest, look, i, strip, scrolls)
+            let f = real.workspaces[i].cards[k].frame
+            assert(near(a, f, 1e-6))
+            seen += 1
+        }
+    }
+    assert seen == 8
+    }
+}

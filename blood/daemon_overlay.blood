@@ -1,0 +1,24 @@
+namespace defi
+
+// What the overlay is told of each layout. The program hands it to `Overlay.begin` before the windows are written.
+
+/// A layout is about to be written. The windows whose frames then need no intermediate step, or none when a workspace
+/// cannot slide: it then switches at once.
+pub fn Daemon.present(mut d: Daemon, scene: Scene) -> Option<Vec<u64>> {
+    let view = d.overlay_view()
+    let layout = d.motion_layout(scene, mut view)
+    let slides = [m.clone() for m in view.displays if m.slide.is_some()]
+    let ready = d.overlay_on && slides.all({ m => d.overlay_displays.contains(m.id) && !m.windows.any({ id => view.covering.contains(id) }) })
+    d.orders.push(.Present { view, layout })
+    if slides.is_empty() { return .Some([p.id for p in scene.places]) }
+    if !ready { return .None }
+    let out: Vec<u64> = []
+    for m in slides { out.append_copy(m.windows) }
+    .Some(out)
+}
+
+/// The overlay could not draw the switch after all: the workspaces change at once.
+pub fn Daemon.slide_refused(mut d: Daemon) {
+    d.trace("workspace-slide refused")
+    d.lay_out(Pass { staged: true, source: "workspace-transition" })
+}

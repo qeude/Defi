@@ -1,0 +1,701 @@
+namespace defi
+
+// The windows of the Mac, followed from what each app and WindowServer say. Pure: the daemon asks the questions.
+
+/// An app whose windows Defi reads.
+@derive(Eq)
+pub struct AppState {
+    pub app: RunningApp
+    /// Read once at least, so its windows are known.
+    pub seen: bool = false
+    pub covered: bool = false
+    pub enhanced: Option<bool> = .None
+    /// Reads in a row it did not answer.
+    pub silent: u64 = 0
+    /// New windows that matched nothing yet, and the reads spent on them.
+    pub unmatched: Vec<u64> = []
+    pub tries: u64 = 0
+    /// Reads in a row kept only by windows it stopped listing.
+    pub waits: u64 = 0
+    /// When to read it again without an event.
+    pub again: Option<f64> = .None
+    pub groups: TabGroups = TabGroups {}
+    pub tabs_until: Option<f64> = .None
+    /// Why some of its windows are not known.
+    pub outcomes: Vec<str> = []
+    pub took_ms: f64 = 0.0
+}
+
+/// A window discovery follows.
+@derive(Eq)
+pub struct Followed {
+    pub token: u64
+    pub pid: u64
+    pub managed: Managed
+    /// In the desktop now. False once its app stopped listing it, until the next look decides.
+    pub listed: bool = true
+    /// Read from its app, rather than kept.
+    pub fresh: bool = true
+    /// When a window its app stopped listing is let go.
+    pub until: Option<f64> = .None
+    pub trace: str = ""
+    pub owner_tries: u64 = 0
+    pub owner_again: Option<f64> = .None
+}
+
+pub struct Desktop {
+    pub apps: Table<AppState> = Table {}
+    pub windows: Table<Followed> = Table {}
+    pub displays: Vec<Display> = []
+    /// None while WindowServer's list cannot be read.
+    pub surfaces: Option<Vec<Surface>> = .None
+    /// Why windows are not managed.
+    pub ignored: Table<str> = Table {}
+    pub minimized: Vec<u64> = []
+    /// What changed since the last look.
+    pub renamed: Vec<(u64, u64)> = []
+    pub destroyed: Vec<u64> = []
+    /// When macOS said so of windows still followed: an app read before that, and their surface, show them for a while.
+    pub dead: Table<f64> = Table {}
+    /// Minimized windows and those of hidden apps, until they come back or close.
+    pub hidden: Vec<u64> = []
+    /// The windows of the session Defi resumed.
+    pub resumed: Vec<u64> = []
+    /// Windows in native fullscreen, with their process.
+    pub fullscreen: Table<u64> = Table {}
+    /// None for a window still seen in fullscreen, else when to believe it left.
+    pub leaving: Table<Option<f64>> = Table {}
+    /// The windows of fullscreen videos, and the window each one covers.
+    pub videos: Vec<u64> = []
+    pub video_hosts: Table<u64> = Table {}
+    pub shown_fullscreen: Vec<u64> = []
+    pub desktop_back_at: f64 = 0.0
+    pub last_focused: Table<u64> = Table {}
+    pub retries: Retries = Retries {}
+    pub report: Vec<Diagnosis> = []
+    pub looked: bool = false
+    pub traces: Vec<str> = []
+}
+
+/// Seconds a window its app stopped listing is kept, unless WindowServer still shows it.
+pub const KEPT: f64 = 0.75
+const AGAIN: f64 = 0.1
+
+priv const UNLISTED: str = "AX-window-list-unavailable"
+
+pub fn Desktop.trace(mut d: Desktop, line: str) { d.traces.push(line.clone()) }
+
+/// Whether Defi reads this app's windows.
+pub fn RunningApp.is_read(a: RunningApp) -> bool { a.regular && !a.hidden && !a.quit }
+
+pub fn Desktop.id_of(d: Desktop, token: u64) -> Option<u64> {
+    for i in 0..d.windows.keys.len() {
+        if d.windows.values[i].token == token { return .Some(d.windows.keys[i]) }
+    }
+    .None
+}
+
+pub fn Desktop.windows_of(d: Desktop, pid: u64) -> Vec<u64> {
+    [d.windows.keys[i] for i in 0..d.windows.keys.len() if d.windows.values[i].pid == pid]
+}
+
+/// Notes an app that started, changed or quit. True when its windows must be read.
+pub fn Desktop.follow_app(mut d: Desktop, app: RunningApp, change: AppChange) -> bool {
+    if change == .Quit || app.quit {
+        for id in d.windows_of(app.pid) {
+            let w = d.windows.at(id) ?? { continue }
+            d.windows.values[w].listed = false
+        }
+        d.apps.drop(app.pid)
+        return false
+    }
+    let i = d.apps.at(app.pid) ?? {
+        d.apps.put(app.pid, AppState { app: app.clone() })
+        return app.is_read()
+    }
+    d.apps.values[i].app = app.clone()
+    if app.hidden {
+        for id in d.windows_of(app.pid) {
+            let w = d.windows.at(id) ?? { continue }
+            d.windows.values[w].listed = false
+            d.windows.values[w].until = .None
+            add_id(mut d.hidden, id)
+        }
+        d.apps.values[i].unmatched = []
+        d.apps.values[i].tries = 0
+        d.apps.values[i].silent = 0
+        d.apps.values[i].again = .None
+    }
+    app.is_read()
+}
+
+/// Processes that show windows and that macOS never named.
+pub fn Desktop.unnamed(d: Desktop, own: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if d.surfaces is .Some(surfaces) {
+        for s in surfaces {
+            if s.layer == 0 && s.pid > 0 && s.pid != own && s.onscreen && !d.apps.holds(s.pid) { add_id(mut out, s.pid) }
+        }
+    }
+    out
+}
+
+/// Whether the numbers of a process are worth asking WindowServer for, with their sizes.
+pub fn Desktop.numbers_of(d: Desktop, pid: u64) -> Vec<u64> {
+    if d.surfaces is .Some(surfaces) { [s.id for s in surfaces if s.pid == pid] } else { [] }
+}
+
+/// Whether the surfaces already read tell all this answer needs: they show its windows, and none has left its list.
+pub fn Desktop.suffices(d: Desktop, r: AppReading) -> bool {
+    let list = if d.surfaces is .Some(s) { s } else { return false }
+    if r.error != 0 { return true }
+    let numbers: Vec<u64> = []
+    for w in r.windows {
+        if w.listed && !w.failed { numbers.push(w.number ?? { return false }) }
+    }
+    numbers.all({ n => list.any({ s => s.id == n }) }) && d.windows_of(r.pid).all({ id => numbers.contains(id) })
+}
+
+/// The earlier of two moments.
+fn sooner(at: f64, o: Option<f64>) -> Option<f64> { .Some(std.f64.min(o ?? at, at)) }
+
+priv enum Found { Missing(str), Left(str), New { id: u64, managed: Managed, trace: str } }
+
+/// What one listed window is.
+priv fn Desktop.identify(d: Desktop, r: WindowReading, pid: u64, app_id: str, before: Option<u64>, used: Vec<u64>, traits: Table<SurfaceTraits>, c: Config) -> (Found, Option<u64>) needs { Text } {
+    if r.failed { return (.Missing("AX-window-attributes-unavailable"), .None) }
+    if r.minimized == .Some(true) { return (.Left("AX-minimized"), r.number) }
+    let frame = r.frame ?? { return (.Missing("AX-window-attributes-unavailable"), .None) }
+    // A column between two pinned ones can be narrower than that: it stays managed.
+    let known = (if before is .Some(b) { d.windows.holds(b) } else { false }) || (if r.number is .Some(n) { d.resumed.contains(n) || d.hidden.contains(n) } else { false })
+    if !known && (frame.width < 80.0 || frame.height < 60.0) { return (.Left(BELOW_MINIMUM.clone()), r.number) }
+    let all = if d.surfaces is .Some(s) { s.clone() } else { return (.Missing("AX-window-attributes-unavailable"), .None) }
+    let names: Vec<str> = []
+    for display in d.displays {
+        if display.name is .Some(n) { names.push(n.clone()) }
+    }
+    let subject = Subject { app_id: app_id.clone(), title: r.title.clone(), role: r.role.clone(), subrole: r.subrole.clone() }
+    let decision = decide(c.rules, subject, names)
+    let by_rule = decision.floating || decision.force_tiling
+    let near = [s.clone() for s in all if s.pid == pid && layer_is_eligible(s.layer, r.role, r.subrole, by_rule)]
+    let found: Option<u64> = if r.number is .Some(n) {
+        near.find_index({ s => s.id == n && !used.contains(n) })
+    } else {
+        surface_of(before, pid, r.title, frame, near, used)
+    }
+    let at = found ?? { return (.Missing("AX-candidate-unmatched"), .None) }
+    let id = near[at].id
+    let sizes = if traits.get(id) is .Some(t) { t.to_owned() } else { SurfaceTraits {} }
+    let rule: Option<RuleWindow> = if decision.force_tiling { .Some(.ForceTiled) } else if decision.floating { .Some(.ForceFloating) } else { .None }
+    let standard = r.subrole == .Some("AXStandardWindow")
+    let asks = rule.is_none() && r.role == .Some("AXWindow") && (standard || r.subrole == .Some("AXDialog"))
+    let controls = r.controls ?? Controls { close: .None, resizable: false, fullscreen: .None, zoom: .None }
+    let w = WindowTraits {
+        app_id: app_id.clone(), role: r.role.clone(), subrole: r.subrole.clone(), titled: r.title != ""
+        close: controls.close, zoom: controls.zoom, fullscreen: controls.fullscreen, resizable: controls.resizable
+        fixed_height: limits_prevent_tiling(sizes.min_width, sizes.max_width, sizes.min_height, sizes.max_height), modal: r.modal ?? false
+    }
+    let kind = if asks && r.controls.is_none() {
+        // The app has not described its title bar: a known window stays as it is.
+        let floats = if d.windows.get(before ?? 0) is .Some(k) { k.managed.floating } else { return (.Missing("AX-management-metadata-unavailable"), .Some(id)) }
+        Classification { disposition: if floats { .Floating } else { .Tiled }, reason: "AX-metadata-unavailable" }
+    } else {
+        w.classify(rule)
+    }
+    if kind.disposition == .Unavailable { return (.Missing("AX-management-metadata-unavailable"), .Some(id)) }
+    if kind.disposition == .Ignored { return (.Left(kind.reason.clone()), .Some(id)) }
+    let floating = kind.disposition == .Floating
+    let monitor: Option<u64> = if display_holding(frame, d.displays) is .Some(i) { .Some(d.displays[i].id) } else { .None }
+    let managed = Managed {
+        tile: Window { id, frame, min_width: sizes.min_width, max_width: sizes.max_width, min_height: sizes.min_height, max_height: sizes.max_height }
+        subject, process: .Some(pid.to_i64()), modal: r.modal ?? false, monitor, floating
+        origin: if !floating { .None } else if decision.floating { .Some(.Configured) } else { .Some(.Automatic) }
+        force_tiling: decision.force_tiling, declared_min_width: sizes.min_width
+    }
+    (.New { id, managed, trace: w.trace(id, rule.is_some(), kind) }, .Some(id))
+}
+
+/// Takes in what an app answered. `traits` holds what WindowServer adds about its windows.
+pub fn Desktop.absorb(mut d: Desktop, r: AppReading, traits: Table<SurfaceTraits>, c: Config, now: f64) needs { Text } {
+    let pid = r.pid
+    let place = d.apps.at(pid) ?? { return }
+    let a = d.apps.values[place].clone()
+    if !a.app.is_read() { return }
+    let app_id = a.app.identity()
+    let before = d.windows_of(pid)
+    let began = r.at - r.took_ms / 1000.0
+    a.outcomes = []
+    a.took_ms = r.took_ms
+    a.covered = r.covered
+    if r.enhanced.is_some() { a.enhanced = r.enhanced }
+    let answered = r.error == 0
+    let silent = r.error == 0 - 25204 || r.windows.any({ w => w.failed && !w.invalid })
+    a.silent = if silent { a.silent + 1 } else { 0 }
+    if !answered { a.outcomes.push(UNLISTED.clone()) } else if !r.windows.any({ w => w.listed }) { a.outcomes.push("AX-window-list-empty") }
+
+    let used: Vec<u64> = []
+    let gone: Vec<u64> = []
+    let unsure: Vec<u64> = []
+    let tabbed: Vec<u64> = []
+    let found: Vec<u64> = []
+    let unmatched: Vec<u64> = []
+    if answered {
+        // The reasons of this app's windows are read again.
+        for id in d.ignored.keys.clone() {
+            if d.numbers_of(pid).contains(id) { d.ignored.drop(id) }
+        }
+        let known = [i for i in 0..r.windows.len() if r.windows[i].listed && d.id_of(r.windows[i].token).is_some()]
+        let new = [i for i in 0..r.windows.len() if r.windows[i].listed && d.id_of(r.windows[i].token).is_none()]
+        known.append_copy(new)
+        for i in known {
+            let w = r.windows[i].clone()
+            let was = d.id_of(w.token)
+            if was is .Some(id) && d.dead.get(id) is .Some(t) && began <= t + 0.05 {
+                add_id(mut gone, id)
+                continue
+            }
+            let (what, number) = d.identify(w, pid, app_id, was, used, traits, c)
+            match what {
+                .Missing(why) => {
+                    if !a.outcomes.contains(why) { a.outcomes.push(why.clone()) }
+                    if was is .Some(id) { add_id(mut unsure, id) } else { unmatched.push(w.token) }
+                }
+                .Left(why) => {
+                    if was is .Some(id) {
+                        add_id(mut gone, id)
+                        d.ignored.put(id, why.clone())
+                        if why == "AX-minimized" { add_id(mut d.minimized, id) }
+                    } else if number is .Some(id) {
+                        d.ignored.put(id, why.clone())
+                        if why == "AX-minimized" { add_id(mut d.minimized, id) }
+                    }
+                }
+                .New { id, managed, trace } => {
+                    add_id(mut used, id)
+                    add_id(mut found, id)
+                    let _ = take_id(mut d.minimized, id)
+                    let next = Followed { token: w.token, pid, managed: move managed, trace: trace.clone() }
+                    if d.windows.get(id) is .Some(k) {
+                        next.owner_tries = k.owner_tries
+                        next.owner_again = k.owner_again
+                        next.managed.owner = k.managed.owner
+                        if k.trace != trace { d.traces.push(trace.clone()) }
+                    } else {
+                        d.traces.push(trace.clone())
+                    }
+                    if was.is_none() {
+                        let frame = next.managed.tile.frame
+                        if w.tabs.any({ t => is_in_title_bar(t, frame) }) { tabbed.push(id) }
+                    } else if was != .Some(id) {
+                        // The same window under a new number.
+                        d.windows.drop(was ?? 0)
+                    }
+                    d.windows.put(id, move next)
+                }
+            }
+        }
+    }
+    for id in before { if d.dead.holds(id) && !found.contains(id) { add_id(mut gone, id) } }
+    let kept = d.keep_missing(r, before, found, gone, unsure, now)
+    for id in found { d.dead.drop(id) }
+    d.follow_tabs(mut a, pid, before, found, kept, tabbed, now)
+    d.find_owners(r, pid, now)
+
+    // When to read it again without waiting for an event.
+    if unmatched.is_empty() || unmatched != a.unmatched { a.tries = 0 }
+    a.unmatched = move unmatched
+    a.waits = if kept.is_empty() { 0 } else { a.waits + 1 }
+    let again: Option<f64> = .None
+    if a.silent > 0 { again = sooner(now + std.f64.min(AGAIN * std.f64.exp2((a.silent - 1).to_f64()), if a.silent > 6 { 5.0 } else { 0.5 }), again) }
+    if !a.unmatched.is_empty() && a.tries < 3 {
+        a.tries += 1
+        again = sooner(now + AGAIN, again)
+    }
+    if !kept.is_empty() {
+        again = sooner(now + std.f64.min(AGAIN * std.f64.exp2((a.waits - 1).to_f64()), 5.0), again)
+        // The reads its events ask for count as waits too: a hidden window still goes on time.
+        for id in kept { if d.windows.get(id) is .Some(k) && k.until is .Some(t) && t > now { again = sooner(t, again) } }
+    }
+    if a.tabs_until is .Some(t) && t > now { again = sooner(now + AGAIN, again) }
+    for id in d.windows_of(pid) {
+        if d.windows.get(id) is .Some(k) && k.owner_again is .Some(t) { again = sooner(std.f64.max(t, now + AGAIN), again) }
+    }
+    if !a.covered { again = sooner(now + std.f64.min(0.25 * std.f64.exp2(std.num.min(a.waits + a.silent, 7).to_f64()), 30.0), again) }
+    a.again = again
+    a.seen = true
+    d.apps.put(pid, move a)
+}
+
+/// Keeps the windows an app did not list, for a while or as long as WindowServer shows them.
+priv fn Desktop.keep_missing(mut d: Desktop, r: AppReading, before: Vec<u64>, found: Vec<u64>, gone: Vec<u64>, unsure: Vec<u64>, now: f64) -> Vec<u64> {
+    let kept: Vec<u64> = []
+    let in_fullscreen = d.fullscreen.values.contains(r.pid)
+    for id in before {
+        if found.contains(id) { continue }
+        let i = d.windows.at(id) ?? { continue }
+        d.windows.values[i].listed = false
+        d.windows.values[i].fresh = false
+        if gone.contains(id) { continue }
+        let token = d.windows.values[i].token
+        let row = r.windows.find_index({ w => w.token == token })
+        let minimized = if row is .Some(n) { r.windows[n].minimized == .Some(true) } else { false }
+        let invalid = if row is .Some(n) { r.windows[n].invalid } else { false }
+        let listed = if row is .Some(n) { r.windows[n].listed } else { false }
+        if minimized {
+            add_id(mut d.minimized, id)
+            continue
+        }
+        let shown = false
+        let live: Option<Rect> = .None
+        if d.surfaces is .Some(surfaces) {
+            let s = surfaces.find_index({ s => s.id == id })
+            if s is .Some(n) {
+                if surfaces[n].pid != r.pid { continue }
+                shown = surfaces[n].onscreen
+                if shown { live = .Some(surfaces[n].frame) }
+            } else if !unsure.contains(id) {
+                continue
+            }
+        }
+        if invalid && !shown { continue }
+        // WindowServer keeps the surface of closed windows, so a hidden one left out of the list goes in the end.
+        let confirmed = shown || in_fullscreen || r.error != 0 || listed
+        let until = if confirmed { now + KEPT } else { d.windows.values[i].until ?? now + KEPT }
+        if now >= until { continue }
+        d.windows.values[i].until = .Some(until)
+        d.windows.values[i].listed = true
+        if live is .Some(f) && f.width > 0.0 && f.height > 0.0 {
+            d.windows.values[i].managed.tile.frame = f
+            if display_holding(f, d.displays) is .Some(n) { d.windows.values[i].managed.monitor = .Some(d.displays[n].id) }
+        }
+        kept.push(id)
+    }
+    if !kept.is_empty() { d.traces.push("window-cache-retained pid=${r.pid} windows=[${std.text.join(["$k" for k in kept], ",")}]") }
+    kept
+}
+
+priv fn Desktop.follow_tabs(mut d: Desktop, mut a: AppState, pid: u64, before: Vec<u64>, found: Vec<u64>, kept: Vec<u64>, tabbed: Vec<u64>, now: f64) {
+    let surfaces: Table<Surface> = Table {}
+    if d.surfaces is .Some(all) {
+        for s in all {
+            if s.pid == pid { surfaces.put(s.id, s.clone()) }
+        }
+    } else {
+        return
+    }
+    let was: Table<Rect> = Table {}
+    let listed: Table<Rect> = Table {}
+    for id in before {
+        if d.ignored.holds(id) { continue }
+        if d.windows.get(id) is .Some(k) { was.put(id, k.managed.tile.frame) }
+    }
+    for id in found {
+        if d.windows.get(id) is .Some(k) { listed.put(id, k.managed.tile.frame) }
+    }
+    let reading = TabReading { before: move was, listed: move listed, tabbed: tabbed.clone(), surfaces: move surfaces, retained: kept.clone() }
+    let groups = TabGroups { hidden: a.groups.hidden.clone() }
+    let renamed = reading.follow(mut groups)
+    let settling = reading.is_settling(groups)
+    let changed = !renamed.is_empty() || groups != a.groups
+    a.tabs_until = tab_deadline(a.tabs_until, !groups.hidden.is_empty(), changed, settling, now)
+    for i in 0..renamed.keys.len() {
+        d.renamed.push((renamed.keys[i], renamed.values[i]))
+        d.windows.drop(renamed.keys[i])
+        if d.last_focused.value_of(pid) == .Some(renamed.keys[i]) { d.last_focused.put(pid, renamed.values[i]) }
+    }
+    for members in groups.hidden.values {
+        for m in members { d.windows.drop(m) }
+    }
+    // A closed visible tab keeps its slot until its app lists the revealed one.
+    if a.tabs_until.is_some() {
+        for id in groups.hidden.keys {
+            if d.windows.at(id) is .Some(i) { d.windows.values[i].listed = true }
+        }
+    }
+    if changed {
+        let shown = ["${groups.hidden.keys[i]}:[${std.text.join(["$m" for m in groups.hidden.values[i]], ", ")}]" for i in 0..groups.hidden.keys.len()]
+        let turned = ["${renamed.keys[i]}->${renamed.values[i]}" for i in 0..renamed.keys.len()]
+        d.traces.push("native-tabs pid=$pid replaced=[${std.text.join(turned, ",")}] hidden=[${std.text.join(shown, ",")}]")
+    }
+    a.groups = move groups
+}
+
+/// Finds the window each dialog and palette of an app belongs to.
+priv fn Desktop.find_owners(mut d: Desktop, r: AppReading, pid: u64, now: f64) {
+    for id in d.windows_of(pid) {
+        let i = d.windows.at(id) ?? { continue }
+        let w = d.windows.values[i].clone()
+        let sheet_of = r.windows.find_index({ o => o.sheets.contains(w.token) })
+        let owner = w.managed.owner
+        let owner_lives = if owner is .Some(o) { d.windows.holds(o) } else { false }
+        if !owner_lives { owner = .None }
+        let asks = w.managed.modal || w.managed.origin == .Some(.Automatic) || w.managed.force_tiling || sheet_of.is_some() || owner.is_some()
+        let row = r.windows.find_index({ o => o.token == w.token })
+        if !asks || !w.listed || row.is_none() {
+            d.windows.values[i].managed.owner = owner
+            if !asks {
+                d.windows.values[i].owner_tries = 0
+                d.windows.values[i].owner_again = .None
+            }
+            continue
+        }
+        let parent = r.windows[row ?? 0].parent
+        let token: Option<u64> = if sheet_of is .Some(n) { .Some(r.windows[n].token) } else { parent }
+        let next: Option<u64> = if token is .Some(t) { d.id_of(t) } else { .None }
+        if next is .Some(o) && o != id {
+            d.windows.values[i].managed.owner = .Some(o)
+            d.windows.values[i].owner_tries = 0
+            d.windows.values[i].owner_again = .None
+            continue
+        }
+        let tries = std.num.min(w.owner_tries + 1, OWNER_TRIES)
+        d.windows.values[i].owner_tries = tries
+        d.windows.values[i].owner_again = owner_retry_at(tries, now)
+        d.windows.values[i].managed.owner = if tries >= OWNER_TRIES { .None } else { owner }
+    }
+}
+
+/// The windows whose Space tells whether they are in native fullscreen.
+pub fn Desktop.space_candidates(d: Desktop) -> Vec<u64> {
+    let surfaces = if d.surfaces is .Some(s) { s.clone() } else { return [] }
+    let out: Vec<u64> = []
+    for i in 0..d.windows.keys.len() {
+        let k = d.windows.values[i].clone()
+        if !k.listed { continue }
+        let id = d.windows.keys[i]
+        let shown = surfaces.any({ s => s.id == id && s.onscreen })
+        if !shown || d.displays.any({ o => o.has_video_frame(k.managed.tile.frame) }) { out.push(id) }
+    }
+    for id in d.fullscreen.keys {
+        if surfaces.any({ s => s.id == id }) { add_id(mut out, id) }
+    }
+    for s in video_candidates(surfaces, d.displays) { add_id(mut out, s.id) }
+    out
+}
+
+/// What a look at the desktop found, for the layout.
+pub struct Sight {
+    pub seen: Snapshot
+    /// Fullscreen windows whose Space shows.
+    pub shown_fullscreen: Vec<u64>
+    /// Windows whose frame was just read.
+    pub fresh: Vec<u64>
+    pub gone: Vec<u64>
+}
+
+/// Decides what is in the desktop now. `in_space` holds the candidates that live in a fullscreen Space, `expected` the
+/// windows Defi has a place for.
+pub fn Desktop.look(mut d: Desktop, in_space: Option<Vec<u64>>, fullscreen_displays: Option<Vec<u64>>, expected: Vec<u64>, own: u64, now: f64) -> Sight {
+    let surfaces = if d.surfaces is .Some(s) { s.clone() } else { [] }
+    let readable = d.surfaces.is_some()
+    let exists: Vec<u64> = [s.id for s in surfaces]
+    let spaces = if in_space is .Some(s) { s.clone() } else { [] }
+    let before = d.windows.keys.clone()
+    let seen: Vec<Seen> = []
+    // Its app left it out before WindowServer did.
+    for i in 0..before.len() { if readable && d.windows.values[i].until.is_some() && !exists.contains(before[i]) { d.windows.values[i].listed = false } }
+    for i in 0..d.windows.keys.len() {
+        let k = d.windows.values[i].clone()
+        if k.listed {
+            seen.push(Seen { id: d.windows.keys[i], pid: .Some(k.pid), title: k.managed.subject.title.clone(), subrole: k.managed.subject.subrole.clone(), frame: k.managed.tile.frame })
+        }
+    }
+    // A fullscreen video is a window of its own: it is not managed, and the window it covers counts as fullscreen.
+    let older = [id for id in before if !d.is_new(id)]
+    let opened = opened_videos(seen, older, d.last_focused, d.displays, spaces)
+    seen.retain({ w => !opened.contains(w.id) })
+    for id in opened { d.windows.drop(id) }
+    let playing = playing_videos(surfaces, d.displays, in_space)
+    for s in playing { add_id(mut d.videos, s.id) }
+    for id in opened { add_id(mut d.videos, id) }
+    d.videos.retain({ id => exists.contains(id) })
+    let returned = returned_videos(d.videos, surfaces, d.displays, fullscreen_displays)
+    let screens = [s.clone() for s in surfaces if !returned.contains(s.id)]
+    let active = [s.id for s in playing if !returned.contains(s.id)]
+    for id in opened {
+        if exists.contains(id) && !returned.contains(id) { add_id(mut active, id) }
+    }
+    d.video_hosts = video_hosts(active, d.video_hosts, surfaces, seen, d.last_focused)
+    let hosts = d.video_hosts.values.clone()
+
+    let listed = [w.id for w in seen]
+    let closed = d.destroyed.clone()
+    if readable {
+        let asked = before.clone()
+        for id in d.hidden { add_id(mut asked, id) }
+        for id in d.fullscreen.keys { add_id(mut asked, id) }
+        for id in asked {
+            if !listed.contains(id) && !exists.contains(id) { add_id(mut closed, id) }
+        }
+    }
+    let processes = fullscreen_processes(screens, d.displays, false)
+    for s in playing {
+        if !returned.contains(s.id) { add_id(mut processes, s.pid) }
+    }
+    let detected = fullscreen_windows(seen, screens, d.displays, d.last_focused)
+    for id in hosts { add_id(mut detected, id) }
+    for id in spaces {
+        if listed.contains(id) || d.fullscreen.holds(id) { add_id(mut detected, id) }
+    }
+    let mission = mission_control_shows(surfaces, d.displays)
+    if !mission {
+        let observed: Table<u64> = Table {}
+        for i in 0..d.windows.keys.len() { observed.put(d.windows.keys[i], d.windows.values[i].pid) }
+        let evidence = FullscreenEvidence {
+            detected: detected.clone(), observed, processes: processes.clone(), surfaces: covering_surfaces(screens, d.displays)
+            confirmed: spaces.clone(), removed: closed.clone()
+        }
+        d.fullscreen = evidence.retained(d.fullscreen)
+    }
+    for id in d.fullscreen.keys { add_id(mut detected, id) }
+    let restored: Vec<u64> = if mission { [] } else { [id for id in restored_windows(screens, d.displays) if !hosts.contains(id)] }
+    // A fullscreen window that closes leaves at once, but its app lists the desktop's windows only a moment later.
+    if d.leaving.keys.any({ id => closed.contains(id) }) { d.desktop_back_at = now + EXIT_GRACE }
+    d.leaving = steady_fullscreen(detected, d.leaving, closed, restored, now)
+    let fullscreen = d.leaving.keys.clone()
+
+    let off_screen: Vec<u64> = []
+    for id in before {
+        let pid = if d.windows.get(id) is .Some(k) { k.pid } else { continue }
+        let app_hidden = if d.apps.get(pid) is .Some(a) { a.app.hidden } else { false }
+        if (d.minimized.contains(id) || app_hidden) && !fullscreen.contains(id) { off_screen.push(id) }
+    }
+    // A fullscreen Space hides the other windows from Accessibility: they are not closed.
+    let masking = !fullscreen.is_empty() || now < d.desktop_back_at
+    let masked = [id for id in before if masking && !off_screen.contains(id) && !closed.contains(id) && !opened.contains(id)]
+    let gone: Vec<u64> = []
+    for id in before {
+        let i = d.windows.at(id) ?? { continue }
+        if d.windows.values[i].listed || masked.contains(id) { continue }
+        gone.push(id)
+        d.windows.drop(id)
+        if off_screen.contains(id) { add_id(mut d.hidden, id) }
+    }
+    d.hidden.retain({ id => !listed.contains(id) && !closed.contains(id) })
+    d.minimized.retain({ id => exists.contains(id) && !listed.contains(id) })
+    d.shown_fullscreen = if mission {
+        [id for id in d.shown_fullscreen if fullscreen.contains(id)]
+    } else {
+        // While it leaves, the real window is back: its placeholder would show around the corners.
+        let shown = shown_fullscreen(d.fullscreen, d.video_hosts, screens, d.displays)
+        [id for id in fullscreen if shown.contains(id) || !detected.contains(id)]
+    }
+    d.diagnose(surfaces, processes, fullscreen, own, now)
+
+    let windows: Vec<Managed> = []
+    let fresh: Vec<u64> = []
+    let kept: Vec<u64> = []
+    for id in listed {
+        let i = d.windows.at(id) ?? { continue }
+        windows.push(d.windows.values[i].managed.clone())
+        if d.windows.values[i].fresh { fresh.push(id) } else { kept.push(id) }
+        d.windows.values[i].fresh = false
+    }
+    let pending = d.retries.pending()
+    for id in masked {
+        if !listed.contains(id) { add_id(mut pending, id) }
+    }
+    // Started behind a fullscreen Space, Defi has not met these yet.
+    if masking && readable {
+        for id in expected {
+            if exists.contains(id) && !before.contains(id) && !closed.contains(id) && !d.hidden.contains(id) && !d.minimized.contains(id) && !d.ignored.holds(id) { add_id(mut pending, id) }
+        }
+    }
+    d.last_focused.forget_missing(d.windows)
+    for id in d.dead.keys.clone() { if !d.windows.holds(id) { d.dead.drop(id) } }
+    let seen_now = Snapshot {
+        windows: move windows, renamed: d.renamed.clone(), fullscreen: fullscreen.clone(), closed: closed.clone(), pending, hidden: d.hidden.clone(), cached: move kept
+        viewports: [MonitorFrame { id: o.id, frame: o.frame } for o in d.displays], displays: [NamedDisplay { id: o.id, name: o.name.clone() } for o in d.displays]
+        opening: d.looked, now
+    }
+    d.renamed = []
+    d.destroyed = []
+    d.looked = true
+    Sight { seen: move seen_now, shown_fullscreen: d.shown_fullscreen.clone(), fresh: move fresh, gone: move gone }
+}
+
+priv fn Desktop.is_new(d: Desktop, id: u64) -> bool { !d.report.any({ r => r.id == id && (r.sorted == .Tiled || r.sorted == .Floating || r.sorted == .Transient) }) }
+
+priv fn Table.forget_missing(mut t: Table<u64>, windows: Table<Followed>) {
+    for pid in t.keys.clone() {
+        let id = t.value_of(pid) ?? { continue }
+        let lives = if windows.get(id) is .Some(k) { k.pid == pid } else { false }
+        if !lives { t.drop(pid) }
+    }
+}
+
+/// Counts what WindowServer shows, and retries the apps whose windows are still unknown.
+priv fn Desktop.diagnose(mut d: Desktop, surfaces: Vec<Surface>, processes: Vec<u64>, fullscreen: Vec<u64>, own: u64, now: f64) {
+    if d.surfaces.is_none() { return }
+    let managed = [k.pid for k in d.windows.values]
+    let out: Vec<Diagnosis> = []
+    let open: Vec<Unresolved> = []
+    for s in surfaces {
+        if s.layer != 0 || s.pid == 0 || s.pid == own || !(s.onscreen || managed.contains(s.pid)) { continue }
+        let app = "pid-${s.pid}"
+        let excuse: Option<str> = .None
+        let outcomes: Vec<str> = []
+        if d.apps.get(s.pid) is .Some(a) {
+            app = a.app.identity()
+            outcomes = a.outcomes.clone()
+            if a.app.hidden { excuse = .Some("application-hidden") } else if !a.app.regular { excuse = .Some("non-regular-application") }
+        } else if s.owner != "" {
+            app = s.owner.clone()
+        }
+        let known: Option<ManagedAs> = .None
+        if d.windows.get(s.id) is .Some(k) {
+            if k.listed {
+                let sheet = k.managed.subject.role == .Some("AXSheet") || k.managed.subject.subrole == .Some("AXSheet")
+                known = .Some(ManagedAs { pid: k.pid, floating: k.managed.floating, transient: k.managed.owner.is_some() || k.managed.modal || sheet })
+            }
+        }
+        let covers_display = processes.contains(s.pid) && d.displays.any({ o => o.has_video_frame(s.frame) })
+        let (sorted, reason) = s.sorted(SurfaceFacts {
+            known, fullscreen: covers_display || (fullscreen.contains(s.id) && known.is_some()), minimized: d.minimized.contains(s.id)
+            ignored: d.ignored.find(s.id), ignored_process: excuse, app: app.clone()
+        })
+        if sorted == .Unresolved {
+            outcomes.sort()
+            open.push(Unresolved { id: s.id, pid: s.pid, outcome: if outcomes.is_empty() { "AX-no-window-match" } else { std.text.join(outcomes, "|") } })
+        }
+        out.push(Diagnosis { id: s.id, pid: s.pid, app, sorted, reason })
+    }
+    d.retries.observe(open, now)
+    let read = [pid for pid in d.retries.due(now) if (if d.apps.get(pid) is .Some(a) { a.seen } else { true })]
+    d.retries.complete(read, now, .Some(open))
+    for i in 0..out.len() {
+        let id = out[i].id
+        if d.retries.entries.find_index({ e => e.id == id }) is .Some(n) { out[i].retry = .Some(d.retries.entries[n].clone()) }
+        let was = d.report.find_index({ o => o.id == id })
+        if was.is_none() || d.report[was ?? 0] != out[i] { d.traces.push("window-discovery ${out[i].detail(now)}") }
+    }
+    for o in d.report {
+        if !out.any({ n => n.id == o.id }) { d.traces.push("window-discovery id=${o.id} pid=${o.pid} class=gone") }
+    }
+    d.report = move out
+}
+
+/// The apps due for another read, each told once.
+pub fn Desktop.reads_due(mut d: Desktop, now: f64) -> Vec<u64> {
+    let out = d.retries.ask(now)
+    for i in 0..d.apps.keys.len() {
+        if !d.apps.values[i].app.is_read() { continue }
+        let at = d.apps.values[i].again ?? { continue }
+        if at <= now { add_id(mut out, d.apps.keys[i]) }
+    }
+    for pid in out { if d.apps.at(pid) is .Some(i) { d.apps.values[i].again = .None } }
+    out
+}
+
+/// When the desktop has something to do next.
+pub fn Desktop.next_due(d: Desktop, now: f64) -> Option<f64> {
+    let next: Option<f64> = d.retries.next()
+    for a in d.apps.values {
+        if a.app.is_read() && a.again is .Some(at) { next = .Some(std.f64.min(next ?? at, at)) }
+    }
+    for at in d.leaving.values {
+        if at is .Some(t) && t > now { next = .Some(std.f64.min(next ?? t, t)) }
+    }
+    if d.desktop_back_at > now { next = .Some(std.f64.min(next ?? d.desktop_back_at, d.desktop_back_at)) }
+    next
+}

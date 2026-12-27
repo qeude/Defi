@@ -1,0 +1,263 @@
+namespace defi
+
+// The diagnostics log: `~/Library/Logs/Defi/Diagnostics/diagnostics.jsonl`, never a window's title. The daemon calls
+// `begin` and `ended` around each command, `refused` for one that changed nothing, `anomaly` and `mark` for the rest,
+// then hands `due(now)` to `append_records`, which any task can run: a slow disk must not hold a command.
+
+pub const LOG_LIMIT: u64 = 10_485_760
+pub const LOG_FILES: u64 = 3
+/// Records wait this long, or for this many, so a burst of commands is one write.
+priv const LOG_DELAY: f64 = 1.0
+priv const LOG_BATCH: u64 = 32
+
+/// A command, as it was asked for.
+pub struct CommandNote {
+    pub at: std.time.Timestamp
+    pub input_at: f64
+    pub command: str
+    pub monitor: Option<u64> = .None
+    pub workspace: Option<str> = .None
+    pub window: Option<u64> = .None
+    pub app: Option<str> = .None
+    pub pid: Option<u64> = .None
+    pub queue_ms: Option<f64> = .None
+}
+
+@derive(Copy, Eq)
+pub enum CommandEnd { Completed, Superseded, Stopped }
+
+/// Milliseconds since the input.
+@derive(Eq)
+pub struct CommandTimes {
+    pub generation: u64
+    pub input_at: f64
+    pub windows: u64 = 0
+    pub wants_focus: bool = false
+    pub end: CommandEnd = .Completed
+    pub plan: Option<f64> = .None
+    pub first_write: Option<f64> = .None
+    pub last_write: Option<f64> = .None
+    pub first_seen: Option<f64> = .None
+    /// Ends at the snapshot that saw the frames, so it also counts the motion and the wait for that snapshot.
+    pub converged: Option<f64> = .None
+    pub focus: Option<f64> = .None
+    pub focus_accepted: Option<f64> = .None
+    pub focus_submit: Option<f64> = .None
+    pub focus_start: Option<f64> = .None
+    pub focus_selection: Option<f64> = .None
+    pub focus_activation: Option<f64> = .None
+    pub focus_wait: Option<f64> = .None
+    pub focus_raise: Option<f64> = .None
+}
+
+pub struct Recorder {
+    pub build: str
+    pub session: str
+    commands: Table<CommandNote> = Table {}
+    waiting: Vec<str> = []
+    since: f64 = 0.0
+    /// A marker or an anomaly waits: someone reads it right after.
+    urgent: bool = false
+    auto_marks: Vec<f64> = []
+}
+
+pub fn Recorder.begin(mut r: Recorder, generation: u64, move note: CommandNote) { r.commands.put(generation, move note) }
+
+/// ISO 8601 without the fraction, as earlier builds wrote it.
+priv fn log_date(t: std.time.Timestamp) -> str { std.time.format_rfc3339(std.time.Timestamp { ns: t.ns - t.ns % 1_000_000_000 }) }
+
+pub fn Recorder.ended(mut r: Recorder, t: CommandTimes, wall: std.time.Timestamp, now: f64) {
+    let note = r.commands.take(t.generation)
+    r.command_record(note, t, match t.end {
+        .Completed => "completed"
+        .Superseded => "superseded"
+        .Stopped => "stopped"
+    }, .None, wall, now)
+}
+
+/// A command that changed nothing, and why when it was refused.
+pub fn Recorder.refused(mut r: Recorder, generation: u64, move note: CommandNote, ms: f64, why: Option<str>, now: f64) {
+    let wall = note.at
+    let t = CommandTimes { generation, input_at: note.input_at, plan: .Some(ms), converged: .Some(ms) }
+    r.command_record(.Some(note), t, "no-op", why, wall, now)
+}
+
+priv fn Recorder.command_record(mut r: Recorder, note: Option<CommandNote>, t: CommandTimes, outcome: str, event: Option<str>, wall: std.time.Timestamp, now: f64) {
+    let n = note ?? CommandNote { at: wall, input_at: t.input_at, command: "" }
+    let j = JsonWriter.new()
+    j.open("{")
+    j.text_field("applicationID", n.app)
+    j.text_field("build", .Some(r.build.clone()))
+    if n.command != "" { j.text_field("command", .Some(n.command.clone())) }
+    j.text_field("event", event)
+    j.id_field("expectedWindowCount", .Some(t.windows))
+    j.flag_field("expectsFocus", t.wants_focus)
+    j.real_field("firstObservationMS", t.first_seen)
+    j.real_field("firstWriteMS", t.first_write)
+    j.real_field("focusActivationMS", t.focus_activation)
+    j.real_field("focusFloatingRaiseMS", t.focus_raise)
+    j.real_field("focusFrameAcceptedMS", t.focus_accepted)
+    j.real_field("focusFrontmostWaitMS", t.focus_wait)
+    j.real_field("focusMS", t.focus)
+    j.real_field("focusSelectionMS", t.focus_selection)
+    j.real_field("focusStartMS", t.focus_start)
+    j.real_field("focusSubmitMS", t.focus_submit)
+    j.id_field("generation", .Some(t.generation))
+    j.text_field("kind", .Some("command"))
+    j.real_field("lastWriteMS", t.last_write)
+    j.id_field("monitorID", n.monitor)
+    j.text_field("outcome", .Some(outcome.clone()))
+    j.real_field("planMS", t.plan)
+    j.id_field("processID", n.pid)
+    j.real_field("queueWaitMS", n.queue_ms)
+    j.id_field("schemaVersion", .Some(2))
+    j.text_field("sessionID", .Some(r.session.clone()))
+    j.real_field("snapshotConvergenceMS", t.converged)
+    j.text_field("timestamp", .Some(log_date(n.at)))
+    j.real_field("uptimeSeconds", .Some(t.input_at))
+    j.id_field("windowID", n.window)
+    j.text_field("workspaceID", n.workspace)
+    j.close("}")
+    r.add(j.finish(), now)
+}
+
+priv fn Recorder.add(mut r: Recorder, line: str, now: f64) {
+    if r.waiting.is_empty() { r.since = now }
+    r.waiting.push("$line\n")
+}
+
+pub fn Recorder.anomaly(mut r: Recorder, uptime: f64, event: str, wall: std.time.Timestamp, now: f64) {
+    r.event_record("anomaly", .Some(event.clone()), .None, .None, wall, uptime, now)
+}
+
+/// `why` is set for a mark Defi makes itself.
+pub fn Recorder.mark(mut r: Recorder, status: str, trace: str, why: Option<str>, wall: std.time.Timestamp, now: f64) {
+    r.event_record("marker", if why.is_some() { .Some("auto") } else { .None }, why, .Some((status.clone(), trace.clone())), wall, now, now)
+}
+
+priv fn Recorder.event_record(mut r: Recorder, kind: str, event: Option<str>, why: Option<str>, state: Option<(str, str)>, wall: std.time.Timestamp, uptime: f64, now: f64) {
+    let j = JsonWriter.new()
+    j.open("{")
+    j.text_field("build", .Some(r.build.clone()))
+    j.text_field("event", event)
+    j.text_field("kind", .Some(kind.clone()))
+    j.text_field("reason", why)
+    j.id_field("schemaVersion", .Some(2))
+    j.text_field("sessionID", .Some(r.session.clone()))
+    if state is .Some(s) { j.text_field("status", .Some(s.0.clone())) }
+    j.text_field("timestamp", .Some(log_date(wall)))
+    if state is .Some(s) { j.text_field("trace", .Some(s.1.clone())) }
+    j.real_field("uptimeSeconds", .Some(uptime))
+    j.close("}")
+    r.add(j.finish(), now)
+    r.urgent = true
+}
+
+/// When `due` has something to give, for the daemon's timer.
+pub fn Recorder.due_at(r: Recorder) -> Option<f64> {
+    if r.waiting.is_empty() { .None } else if r.urgent || r.waiting.len() >= LOG_BATCH { .Some(0.0) } else { .Some(r.since + LOG_DELAY) }
+}
+
+/// The lines to append now; `std.f64.INFINITY` takes all of them at shutdown.
+pub fn Recorder.due(mut r: Recorder, now: f64) -> Vec<str> {
+    if (r.due_at() ?? std.f64.INFINITY) > now { return [] }
+    r.urgent = false
+    std.mem.take(mut r.waiting)
+}
+
+/// The limits sit just above the slowest commands in a hundred, so only a really slow one marks itself.
+pub fn CommandTimes.slow(t: CommandTimes) -> Option<str> {
+    if t.first_write is .Some(ms) && ms > 150.0 { return .Some("firstWriteMS=${ms.to_i64()}") }
+    if t.focus is .Some(ms) && ms > 500.0 { return .Some("focusMS=${ms.to_i64()}") }
+    .None
+}
+
+/// Claims one automatic mark: one every 30 seconds and 20 an hour at most.
+pub fn Recorder.reserve_mark(mut r: Recorder, now: f64) -> bool {
+    r.auto_marks.retain({ at => now - at < 3600.0 })
+    let count = r.auto_marks.len()
+    if count >= 20 || (count > 0 && now - r.auto_marks[count - 1] < 30.0) { return false }
+    r.auto_marks.push(now)
+    true
+}
+
+pub fn diagnostics_folder(home: str) -> str { std.path.join(home, "Library/Logs/Defi/Diagnostics") }
+
+pub fn diagnostics_file(folder: str, index: u64) -> str { std.path.join(folder, if index == 0 { "diagnostics.jsonl" } else { "diagnostics.$index.jsonl" }) }
+
+/// Appends whole records. Other builds share the file: appending never writes over theirs, and opening it each time
+/// follows a file they rotated or the user removed.
+pub fn append_records(folder: str, records: Vec<str>, limit: u64, files: u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if records.is_empty() { return }
+    std.sys.Fs.make_dir_all(folder)?
+    let path = diagnostics_file(folder, 0)
+    let used = match try std.sys.Fs.stat(path) {
+        .Ok(s) => s.len
+        .Err(_) => 0
+    }
+    let chunk = ""
+    for record in records {
+        if record.len() > limit { continue }
+        if used + chunk.len() + record.len() > limit {
+            append_text(path, chunk)?
+            rotate_logs(folder, files)?
+            chunk = ""
+            used = 0
+        }
+        std.text.push(mut chunk, record)
+    }
+    append_text(path, chunk)?
+}
+
+priv fn append_text(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if text == "" { return }
+    let file = std.sys.Fs.open(path, .Append)?
+    let wrote = try std.sys.Fs.write_all(file, text)
+    std.sys.Fs.close_quiet(move file)
+    wrote?
+}
+
+priv fn rotate_logs(folder: str, files: u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for k in 1..files {
+        let index = files - k
+        let from = diagnostics_file(folder, index - 1)
+        if std.sys.Fs.exists(from)? { std.sys.Fs.rename(from, diagnostics_file(folder, index))? }
+    }
+}
+
+/// Answers to the verbs that only read, kept a quarter of a second: a bar that asks often costs nothing while
+/// Defi works.
+pub struct ReplyCache { entries: Vec<(str, str, f64)> = [] }
+
+pub fn ReplyCache.find(c: ReplyCache, key: str, now: f64) -> Option<str> {
+    for e in c.entries { if e.0 == key && now - e.2 <= 0.25 { return .Some(e.1.clone()) } }
+    .None
+}
+
+pub fn ReplyCache.keep(mut c: ReplyCache, key: str, answer: str, now: f64) {
+    c.entries.retain({ e => e.0 != key })
+    c.entries.push((key.clone(), answer.clone(), now))
+}
+
+pub shareable extern service Announcer {
+    /// Posts `com.qeude.defi.workspaceChanged` to every app, with this JSON object.
+    fn announce(json: [u8]) = "defi_announce"
+}
+
+/// Gives the first value at once, then one per interval at most, always ending on the latest. It paces the
+/// `com.qeude.defi.workspaceChanged` notification.
+pub struct Throttle { interval: f64 = 0.05, pending: Option<str> = .None, rests_until: f64 = 0.0 }
+
+pub fn Throttle.submit(mut t: Throttle, value: str, now: f64) -> Option<str> {
+    t.pending = .Some(value.clone())
+    t.due(now)
+}
+
+/// When `due` has something to give, for the daemon's timer.
+pub fn Throttle.due_at(t: Throttle) -> Option<f64> { if t.pending.is_some() { .Some(t.rests_until) } else { .None } }
+
+pub fn Throttle.due(mut t: Throttle, now: f64) -> Option<str> {
+    if t.pending.is_none() || now < t.rests_until { return .None }
+    t.rests_until = now + t.interval
+    std.mem.take(mut t.pending)
+}

@@ -1,0 +1,426 @@
+namespace defi
+
+/// How a discovered window opens.
+pub struct Opening {
+    pub rule_monitor: Option<u64> = .None
+    /// The display in use, where a floating window opens rather than where its app last left it.
+    pub active_monitor: Option<u64> = .None
+    pub focused: bool = false
+    pub from_front_app: bool = false
+    pub fullscreen: bool = false
+}
+
+/// Places a new window by its rules.
+pub fn State.discover(mut s: State, seen: Managed, d: Decision, o: Opening) fails { CommandError } {
+    if s.monitors.is_empty() { fail .NoMonitor }
+    let id = seen.tile.id
+    if s.windows.holds(id) {
+        s.windows.put(id, seen.clone())
+        return
+    }
+    let window = seen.clone()
+    window.floating = ((seen.floating && !o.fullscreen) || d.floating) && !d.force_tiling
+    if d.force_tiling { window.origin = .None } else if d.floating { window.origin = .Some(.Configured) }
+    window.force_tiling = d.force_tiling
+    window.tile.intrinsic = d.intrinsic_size
+    let owner = s.owner_spot(window)
+    let mi: Option<u64> = if owner is .Some(at) { .Some(at.monitor) } else { .None }
+    if mi.is_none() && d.workspace is .Some(name) && s.workspace_named(name) is .Some(at) { mi = .Some(at.monitor) }
+    if mi.is_none() && o.rule_monitor is .Some(m) { mi = s.monitor_index(m) }
+    if mi.is_none() && window.floating && o.active_monitor is .Some(m) { mi = s.monitor_index(m) }
+    if mi.is_none() && window.monitor is .Some(m) { mi = .Some(s.monitor_index(m) ?? 0) }
+    let monitor = mi ?? 0
+    let workspace = if owner is .Some(at) { s.workspace_at(at).id.clone() } else { d.workspace.clone() ?? s.monitors[monitor].active.clone() }
+    let wi = s.monitors[monitor].index_of(workspace) ?? { fail .UnknownWorkspace(workspace) }
+    // A managed window of the app in front follows its workspace and takes focus: the native focus
+    // event can lag its creation, so it alone must not decide.
+    let follows = d.open_focused ?? ((d.follow_focus && o.focused) || (o.from_front_app && !window.floating))
+    let settings = s.settings_on(s.monitors[monitor].id)
+    if window.floats() {
+        s.monitors[monitor].workspaces[wi].floating.push(id)
+        if follows { s.monitors[monitor].workspaces[wi].select(.Some(id)) }
+    } else {
+        let previous = s.monitors[monitor].workspaces[wi].selected_window()
+        s.monitors[monitor].workspaces[wi].insert_window(id, .Fraction(d.initial_width ?? settings.default_width), follows, settings)
+        // One pinned column per edge: a rule pins only while its edge is free.
+        if d.pin is .Some(edge) && !s.monitors[monitor].pinned_at(edge) && s.monitors[monitor].workspaces[wi].column_of(id) is .Some(ci) {
+            s.monitors[monitor].workspaces[wi].columns[ci].pin = .Some(edge)
+        }
+        if follows {
+            s.monitors[monitor].workspaces[wi].layer = .Tiled
+            s.monitors[monitor].workspaces[wi].focus_return =
+                if previous is .Some(p) { .Some(FocusReturn { opened: id, previous: p }) } else { .None }
+        }
+    }
+    if follows { s.monitors[monitor].show(workspace) }
+    s.windows.put(id, window)
+    s.tidy()
+    s.record_rules(id, d)
+}
+
+/// A display and its name, when macOS gives one.
+pub struct NamedDisplay { pub id: u64, pub name: Option<str> }
+
+/// Resolves a rule's display name in any case; equal names resolve to the first in `NSScreen` order.
+pub fn display_named(displays: Vec<NamedDisplay>, name: Option<str>) -> Option<u64> needs { Text } {
+    let wanted = if name is .Some(n) { n.clone() } else { return .None }
+    for d in displays {
+        if d.name is .Some(n) && same_name(n, wanted) { return .Some(d.id) }
+    }
+    .None
+}
+
+/// Where a dialog or a palette belongs: beside its owner, else beside the one selected window of its
+/// app.
+pub fn State.owner_spot(s: State, w: Managed) -> Option<Spot> {
+    if !w.modal && w.origin != .Some(.Automatic) { return .None }
+    if w.owner is .Some(owner) && s.spot_of(owner) is .Some(at) { return .Some(at) }
+    let only: Option<u64> = .None
+    for m in s.monitors {
+        let id = s.selected_on(m.id) ?? { continue }
+        let selected = s.windows.get(id) ?? { continue }
+        if selected.subject.app_id != w.subject.app_id || (w.process.is_some() && selected.process != w.process) { continue }
+        if only.is_some() { return .None }
+        only = .Some(id)
+    }
+    s.spot_of(only ?? { return .None })
+}
+
+/// What a discovery pass reports.
+pub struct Snapshot {
+    pub windows: Vec<Managed>
+    /// Windows WindowServer numbered again: old, then new.
+    pub renamed: Vec<(u64, u64)> = []
+    /// Windows whose frame someone else changed.
+    pub moved: Vec<u64> = []
+    pub fullscreen: Vec<u64> = []
+    pub closed: Vec<u64> = []
+    /// WindowServer still shows these and discovery is retrying their app: they are not closed.
+    pub pending: Vec<u64> = []
+    pub hidden: Vec<u64> = []
+    /// Not read this time.
+    pub cached: Vec<u64> = []
+    pub viewports: Vec<MonitorFrame> = []
+    pub focused: Option<u64> = .None
+    pub front_process: Option<i64> = .None
+    pub displays: Vec<NamedDisplay> = []
+    /// False when Defi starts: windows already open are not opening.
+    pub opening: bool = true
+    pub active_monitor: Option<u64> = .None
+    pub now: f64 = 0.0
+}
+
+/// How long after opening a window's first new title may still apply its rules, so a title that changes
+/// during use, such as a browser tab's, never moves it.
+pub const LATE_TITLE_GRACE: f64 = 1.0
+
+/// Follows the windows macOS has. Returns those that moved to another workspace to stay with their
+/// owner or by a late title.
+pub fn State.reconcile(mut s: State, seen: Snapshot) -> Vec<u64> needs { Text } {
+    let relocated: Vec<u64> = []
+    let opened: Vec<u64> = []
+    let latest = s.latest_window ?? 0
+    let fullscreen = [id for id in seen.fullscreen if !seen.closed.contains(id)]
+    let names: Vec<str> = []
+    for d in seen.displays {
+        if d.name is .Some(name) { names.push(name.clone()) }
+    }
+    s.rename_windows(seen)
+    s.forget_missing(seen, fullscreen)
+    s.restore_hidden(seen.windows, seen.viewports)
+    // Native fullscreen saves a place that a late rule would not update, so it ends the candidate.
+    for id in s.late_titles.keys.clone() {
+        let late = s.late_titles.get(id) ?? { continue }
+        if !s.windows.holds(id) || seen.now > late.expires_at || fullscreen.contains(id) { s.late_titles.drop(id) }
+    }
+    for w in seen.windows {
+        let id = w.tile.id
+        if s.windows.holds(id) {
+            s.update(w, seen, fullscreen)
+            if s.apply_late_title(w, seen.displays, names) { add_id(mut relocated, id) }
+            continue
+        }
+        let d = decide(s.rules, w.subject, names)
+        // Windows already open when Defi starts carry their final titles.
+        if seen.opening { opened.push(id) } else { d.open_focused = .None }
+        let from_front_app = w.process.is_some() && w.process == seen.front_process
+        // Only a window the app in use opens now; background restores and pop-ups stay put.
+        let now = seen.opening && from_front_app && id > latest
+        let active_monitor: Option<u64> = .None
+        if now && seen.active_monitor is .Some(m) && s.app_reaches(m, w, seen.windows) { active_monitor = .Some(m) }
+        let _ = try s.discover(w, d, Opening {
+            rule_monitor: display_named(seen.displays, d.monitor)
+            active_monitor
+            focused: seen.focused == .Some(id)
+            from_front_app
+            fullscreen: fullscreen.contains(id)
+        })
+    }
+    // Owners can move too, so palettes of palettes take a pass each.
+    for _ in seen.windows {
+        let settled = true
+        for w in seen.windows {
+            if s.follow_owner(w.tile.id, seen.viewports) {
+                add_id(mut relocated, w.tile.id)
+                settled = false
+            }
+        }
+        if settled { break }
+    }
+    s.set_fullscreen(fullscreen)
+    s.apply_pending_rules(seen.focused)
+    for id in seen.closed { let _ = take_id(mut s.stale_widths, id) }
+    s.tidy()
+    for id in opened {
+        let w = s.windows.find(id) ?? { continue }
+        let place = s.late_place(id) ?? { continue }
+        s.late_titles.put(id, LateTitle {
+            title: w.subject.title.clone()
+            decision: decide(s.rules, w.subject, names)
+            place
+            expires_at: seen.now + LATE_TITLE_GRACE
+        })
+    }
+    for w in seen.windows {
+        if w.tile.id > (s.latest_window ?? 0) { s.latest_window = .Some(w.tile.id) }
+    }
+    relocated
+}
+
+/// Lets go of the windows that are gone, and keeps the place of those that only hid.
+priv fn State.forget_missing(mut s: State, seen: Snapshot, fullscreen: Vec<u64>) {
+    let hidden = [id for id in seen.hidden if !seen.closed.contains(id)]
+    for id in [h.window.tile.id for h in s.hidden] {
+        if hidden.contains(id) || seen.windows.any({ w => w.tile.id == id && s.is_returning(id, w.process) }) { continue }
+        s.hidden.retain({ h => h.window.tile.id != id })
+        s.forget_places(id)
+    }
+    // A fullscreen Space hides the other windows from discovery.
+    let covered = !fullscreen.is_empty() || !s.fullscreen.is_empty()
+    for id in s.windows.keys.clone() {
+        if seen.windows.any({ w => w.tile.id == id }) { continue }
+        let closed = seen.closed.contains(id)
+        let hides = hidden.contains(id)
+        if seen.pending.contains(id) && !closed { continue }
+        if covered && !closed && !hides { continue }
+        if hides { s.remember_hidden(id, seen.viewports) }
+        s.close(id, seen.viewports)
+        s.windows.drop(id)
+        let _ = take_id(mut s.fullscreen_floating, id)
+        s.fullscreen_places.drop(id)
+        let _ = take_id(mut s.stale_widths, id)
+        if !hides { s.forget_places(id) }
+    }
+}
+
+priv fn State.forget_places(mut s: State, id: u64) {
+    s.rule_memories.drop(id)
+    s.suspended.drop(id)
+    s.last_floating.drop(id)
+}
+
+/// Closing a window that is still the selection it opened with selects the window it was opened from
+/// instead of a neighbour.
+priv fn State.close(mut s: State, id: u64, viewports: Vec<MonitorFrame>) {
+    let back: Option<(Spot, u64)> = .None
+    for monitor in 0..s.monitors.len() {
+        for workspace in 0..s.monitors[monitor].workspaces.len() {
+            let w = s.monitors[monitor].workspaces[workspace]
+            if w.focus_return is .Some(f) && f.opened == id && w.selected_window() == .Some(id) {
+                back = .Some((Spot { monitor, workspace }, f.previous))
+            }
+        }
+    }
+    s.unplace(id, viewports)
+    let (at, previous) = back ?? { return }
+    let settings = s.settings_on(s.monitors[at.monitor].id)
+    s.monitors[at.monitor].workspaces[at.workspace].focus_return = .None
+    s.monitors[at.monitor].workspaces[at.workspace].select(.Some(previous))
+    s.monitors[at.monitor].workspaces[at.workspace].repair_scroll(settings)
+}
+
+priv fn greater(a: Option<f64>, b: Option<f64>) -> Option<f64> {
+    if a is .Some(x) && b is .Some(y) { .Some(std.f64.max(x, y)) } else if a.is_some() { a } else { b }
+}
+
+/// Takes what discovery read of a managed window, and keeps what Defi learned of it.
+priv fn State.update(mut s: State, w: Managed, seen: Snapshot, fullscreen: Vec<u64>) {
+    let id = w.tile.id
+    let old = s.windows.find(id) ?? { return }
+    let new = w.clone()
+    let full = fullscreen.contains(id)
+    let moved = seen.moved.contains(id)
+    if old.origin == .Some(.Automatic) && !full {
+        s.settle_automatic(id, w.floating)
+    } else if old.origin.is_none() && !old.force_tiling && w.origin == .Some(.Automatic) && w.floating && !full {
+        s.lift_automatic(id)
+    } else {
+        new.floating = old.floating
+        new.origin = old.origin
+    }
+    new.force_tiling = old.force_tiling
+    new.tile.intrinsic = old.tile.intrinsic
+    if full {
+        new.tile.min_width = .None
+        new.tile.max_width = .None
+        new.tile.min_height = .None
+        new.tile.max_height = .None
+    } else {
+        if w.tile.min_width.is_some() || w.tile.max_width.is_some() {
+            // A width the app refused below its declared minimum stays learned (Finder declares 316, enforces 487).
+            new.tile.min_width = greater(w.tile.min_width, old.tile.min_width)
+        } else {
+            new.tile.min_width = old.tile.min_width
+            new.tile.max_width = old.tile.max_width
+        }
+        // A height the app refused stays learned, as widths do.
+        new.tile.min_height = greater(w.tile.min_height, old.tile.min_height)
+    }
+    // A snapshot without constraints says nothing of the declared minimum.
+    new.declared_min_width = if w.tile.min_width.is_some() { w.tile.min_width } else { old.declared_min_width }
+    new.width_request = old.width_request
+    new.tile.acceptance = .None
+    if old.tile.acceptance is .Some(a) && !full && (new.tile.max_height.is_some() || a.is_snap()) {
+        let same = std.f64.abs(w.tile.frame.width - a.accepted.width) < 1.0 && std.f64.abs(w.tile.frame.height - a.accepted.height) < 1.0
+        if same || !moved { new.tile.acceptance = .Some(a) }
+    }
+    // Not read this time: the size its app accepted since is newer.
+    if (old.tile.intrinsic && !moved) || (!old.floating && seen.cached.contains(id)) {
+        new.tile.frame.width = old.tile.frame.width
+        new.tile.frame.height = old.tile.frame.height
+    }
+    s.windows.put(id, new)
+}
+
+/// Whether a window can open on the active monitor without leaving its app's other windows, such as a
+/// document an app restores with its palettes, on another display.
+priv fn State.app_reaches(s: State, monitor: u64, w: Managed, all: Vec<Managed>) -> bool {
+    let alone = true
+    for other in all {
+        if other.tile.id == w.tile.id { continue }
+        let sibling = if w.process.is_some() && other.process.is_some() {
+            w.process == other.process
+        } else {
+            w.subject.app_id == other.subject.app_id
+        }
+        if !sibling { continue }
+        let held = s.monitor_of(other.tile.id)
+        let on = (if held.is_some() { held } else { other.monitor }) ?? { continue }
+        if on == monitor { return true }
+        alone = false
+    }
+    // A palette can show before its document, which would then pull it back to the other display.
+    alone && (if w.subject.subrole is .Some(subrole) { subrole != "AXFloatingWindow" } else { true })
+}
+
+priv fn State.late_place(s: State, id: u64) -> Option<LatePlace> {
+    let at = s.spot_of(id) ?? { return .None }
+    let w = s.workspace_at(at)
+    let column_index = w.column_of(id)
+    let floating = w.floating.contains(id)
+    let frame: Option<Rect> = if floating && s.windows.get(id) is .Some(window) { .Some(window.tile.frame) } else { .None }
+    .Some(LatePlace {
+        workspace: w.id.clone()
+        floating
+        column_index
+        column: if column_index is .Some(ci) { .Some(w.columns[ci].clone()) } else { .None }
+        frame
+    })
+}
+
+/// What rules say of the place, without what only matters at opening.
+priv fn Decision.placement(d: Decision) -> Decision {
+    Decision { open_focused: .None, follow_focus: false, cycle_initial_width: false, ..d.clone() }
+}
+
+/// Places a window again as if it had opened with its first new title, once, unless the user moved,
+/// resized or toggled it since it opened.
+priv fn State.apply_late_title(mut s: State, w: Managed, displays: Vec<NamedDisplay>, names: Vec<str>) -> bool needs { Text } {
+    let id = w.tile.id
+    let late = s.late_titles.find(id) ?? { return false }
+    if w.subject.title.is_empty() || w.subject.title == late.title { return false }
+    s.late_titles.drop(id)
+    let d = decide(s.rules, w.subject, names)
+    if d.placement() == late.decision.placement() { return false }
+    if (s.late_place(id) ?? { return false }) != late.place { return false }
+    let monitor = s.monitor_of(id) ?? { return false }
+    // Focus was settled at opening: a focused window follows, any other moves quietly.
+    d.open_focused = .Some(s.selected_on(monitor) == .Some(id))
+    if d.workspace.is_none() && d.monitor.is_none() { d.workspace = .Some(late.place.workspace.clone()) }
+    s.unplace(id, [])
+    s.windows.drop(id)
+    let _ = try s.discover(w, d, Opening { rule_monitor: display_named(displays, d.monitor) })
+    // A rule that keeps the window on its workspace leaves its column where it was.
+    let old = late.place.column_index ?? { return true }
+    let at = s.spot_of(id) ?? { return true }
+    if s.workspace_at(at).id != late.place.workspace { return true }
+    let next = s.workspace_at(at).to_owned()
+    let new = next.column_of(id) ?? { return true }
+    if new == old || old >= next.columns.len() || next.columns[new].pin.is_some() { return true }
+    let focused = next.columns[next.focused].ids()
+    if next.columns.try_remove(new) is .Some(column) { insert_at(mut next.columns, old, move column) }
+    next.focused = next.columns.find_index({ c => c.ids() == focused }) ?? old
+    next.repair_scroll(s.settings_on(s.monitors[at.monitor].id))
+    s.monitors[at.monitor].workspaces[at.workspace] = next
+    true
+}
+
+/// Follows the windows WindowServer numbered again.
+priv fn State.rename_windows(mut s: State, seen: Snapshot) {
+    let renamed = seen.renamed.clone()
+    renamed.sort_by_key({ r => r.0 })
+    for (old, new) in renamed {
+        if old == new || s.windows.holds(new) { continue }
+        let i = seen.windows.find_index({ w => w.tile.id == new }) ?? { continue }
+        let before = s.windows.take(old) ?? { continue }
+        let w = seen.windows[i].clone()
+        w.floating = before.floating
+        w.origin = before.origin
+        w.force_tiling = before.force_tiling
+        w.declared_min_width = before.declared_min_width
+        w.tile.intrinsic = before.tile.intrinsic
+        w.tile.min_width = before.tile.min_width
+        w.tile.max_width = before.tile.max_width
+        w.tile.min_height = before.tile.min_height
+        if before.tile.intrinsic {
+            w.tile.frame.width = before.tile.frame.width
+            w.tile.frame.height = before.tile.frame.height
+        }
+        s.windows.put(new, w)
+        for mi in 0..s.monitors.len() {
+            for wi in 0..s.monitors[mi].workspaces.len() { s.monitors[mi].workspaces[wi].rename(old, new) }
+        }
+        rename_id(mut s.recent, old, new)
+        rename_id(mut s.scratchpad, old, new)
+        rename_id(mut s.from_strip, old, new)
+        rename_id(mut s.pending_rules, old, new)
+        rename_id(mut s.fullscreen, old, new)
+        rename_id(mut s.fullscreen_floating, old, new)
+        rename_id(mut s.stale_widths, old, new)
+        s.rule_memories.rename(old, new)
+        s.last_floating.rename(old, new)
+        for h in 0..s.hidden.len() { s.hidden[h].rename(old, new) }
+        for k in 0..s.windows.values.len() {
+            if s.windows.values[k].owner == .Some(old) { s.windows.values[k].owner = .Some(new) }
+        }
+        s.fullscreen_places.rename_all(old, new)
+        s.suspended.rename_all(old, new)
+    }
+}
+
+priv fn Workspace.rename(mut w: Workspace, old: u64, new: u64) {
+    for i in 0..w.columns.len() { w.columns[i].rename(old, new) }
+    rename_id(mut w.floating, old, new)
+    rename_id(mut w.scratchpad, old, new)
+    if w.focus_return is .Some(f) {
+        w.focus_return = .Some(FocusReturn {
+            opened: if f.opened == old { new } else { f.opened }
+            previous: if f.previous == old { new } else { f.previous }
+        })
+    }
+}
+
+pub fn Table.rename_all(mut t: Table<SavedPlace>, old: u64, new: u64) {
+    for i in 0..t.values.len() { t.values[i].column.rename(old, new) }
+    t.rename(old, new)
+}

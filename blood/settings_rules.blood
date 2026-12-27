@@ -1,0 +1,385 @@
+namespace defi
+
+// App rules as Settings shows them: one entry per app, with what always applies and what each display changes.
+
+pub fn Rule.names_same_windows(a: Rule, b: Rule) -> bool {
+    std.text.lower(a.app_id ?? "") == std.text.lower(b.app_id ?? "") && a.app_id.is_some() == b.app_id.is_some()
+        && a.title == b.title && a.title_regex == b.title_regex && a.role == b.role && a.subrole == b.subrole
+}
+
+/// Keeps the names of the rules that stay, wherever they moved.
+pub fn SettingsState.keep_rule_ids(mut s: SettingsState, next: Vec<Rule>) {
+    let left = [i for i in 0..s.rule_ids.len()]
+    let ids: Vec<u64> = []
+    for r in next {
+        if left.find_index({ i => s.config.rules[i] == r }) is .Some(at) {
+            ids.push(s.rule_ids[left[at]])
+            let _ = left.try_remove(at)
+        } else {
+            ids.push(s.next_id)
+            s.next_id += 1
+        }
+    }
+    s.rule_ids = ids
+}
+
+/// The rules that match the same windows, by index; the first one's id names the group.
+@derive(Eq)
+pub struct RuleGroup { pub id: u64, pub rules: Vec<u64> }
+
+pub fn SettingsState.rule_groups(s: SettingsState) -> Vec<RuleGroup> {
+    let out: Vec<RuleGroup> = []
+    for i in 0..s.config.rules.len() {
+        let at = out.find_index({ g => s.config.rules[g.rules[0]].names_same_windows(s.config.rules[i]) })
+        if at is .Some(g) { out[g].rules.push(i) } else { out.push(RuleGroup { id: s.rule_ids[i], rules: [i] }) }
+    }
+    out
+}
+
+pub fn SettingsState.rules_of(s: SettingsState, g: RuleGroup) -> Vec<Rule> { [s.config.rules[i].clone() for i in g.rules] }
+
+@derive(Eq)
+pub struct RulePart {
+    pub id: u64
+    /// Its matcher is ignored: the draft's stands for every part.
+    pub rule: Rule = Rule {}
+    pub originals: Vec<Rule> = []
+    /// Its width is typed instead of picked.
+    pub types_width: bool = false
+}
+
+/// One change to the rules in the file: `original` replaced by `rule`. None adds or removes.
+@derive(Eq)
+pub struct RuleEdit { pub original: Option<Rule> = .None, pub rule: Option<Rule> = .None }
+
+@derive(Eq)
+pub struct RuleDraft {
+    /// Only its matcher counts.
+    pub matcher: Rule = Rule {}
+    /// What always applies, with id 0, then each display.
+    pub parts: Vec<RulePart> = [RulePart { id: 0 }]
+    /// Rules of the displays removed here, still in the file until saved.
+    pub removed: Vec<Rule> = []
+    pub custom_app: bool = false
+    pub advanced: bool = false
+    pub conditions: bool = false
+    /// Workspaces named here, written with the rules.
+    pub workspaces: Vec<str> = []
+    /// Its rules vanished from the file.
+    pub gone: bool = false
+}
+
+/// `rules` holds an app's rules, or one that only names an app without any yet.
+pub fn RuleDraft.of(rules: Vec<Rule>) -> RuleDraft needs { Text } {
+    let d = RuleDraft { matcher: if rules.is_empty() { Rule {} } else { rules[0].clone() } }
+    for r in rules {
+        if !r.has_actions() { continue }
+        let at: Option<u64> = if r.monitor is .Some(m) { d.part_for(m) } else { .Some(0) }
+        let i = at ?? {
+            d.parts.push(RulePart { id: d.parts.len(), rule: r.clone(), originals: [r.clone()] })
+            continue
+        }
+        if d.parts[i].originals.is_empty() { d.parts[i].rule = r.clone() } else { d.parts[i].rule.fold(r) }
+        d.parts[i].originals.push(r.clone())
+    }
+    d.advanced = d.uses_advanced()
+    d.conditions = d.matches_some_windows()
+    d
+}
+
+pub fn RuleDraft.part_for(d: RuleDraft, monitor: str) -> Option<u64> needs { Text } {
+    d.parts.find_index({ p => if p.rule.monitor is .Some(m) { same_name(m, monitor) } else { false } })
+}
+
+/// Folds in a later rule of the same part, as deciding a window's rules does.
+priv fn Rule.fold(mut r: Rule, later: Rule) {
+    if later.workspace.is_some() { r.workspace = later.workspace.clone() }
+    if later.open_focused.is_some() { r.open_focused = later.open_focused }
+    if later.initial_width.is_some() { r.initial_width = later.initial_width }
+    if later.pin.is_some() { r.pin = later.pin }
+    if later.window.is_some() { r.window = later.window }
+    r.follow_focus = r.follow_focus || later.follow_focus
+    r.intrinsic_size = r.intrinsic_size || later.intrinsic_size
+    r.cycle_initial_width = r.cycle_initial_width || later.cycle_initial_width
+}
+
+priv fn has_text(t: Option<str>) -> bool { if t is .Some(x) { !x.is_empty() } else { false } }
+
+pub fn RuleDraft.has_matcher(d: RuleDraft) -> bool {
+    has_text(d.matcher.app_id) || has_text(d.matcher.title) || has_text(d.matcher.title_regex) || has_text(d.matcher.role)
+}
+
+pub fn RuleDraft.matches_some_windows(d: RuleDraft) -> bool {
+    d.matcher.title.is_some() || d.matcher.title_regex.is_some() || d.matcher.role.is_some() || d.matcher.subrole.is_some()
+}
+
+pub fn RuleDraft.uses_advanced(d: RuleDraft) -> bool {
+    let r = d.parts[0].rule
+    r.pin.is_some() || r.window.is_some() || r.intrinsic_size || r.cycle_initial_width || d.matches_some_windows()
+}
+
+/// The part in effect with these displays connected.
+pub fn RuleDraft.active_part(d: RuleDraft, connected: Vec<str>) -> u64 needs { Text } {
+    for i in 1..d.parts.len() {
+        if d.parts[i].rule.monitor is .Some(m) && connected.any({ c => same_name(c, m) }) { return i }
+    }
+    0
+}
+
+pub fn RuleDraft.originals(d: RuleDraft) -> Vec<Rule> {
+    let out: Vec<Rule> = []
+    for p in d.parts { out.append_cloned(p.originals) }
+    out.append_cloned(d.removed)
+    out
+}
+
+pub fn RuleDraft.remove_part(mut d: RuleDraft, id: u64) {
+    let i = d.parts.find_index({ p => p.id == id && id != 0 }) ?? { return }
+    if d.parts.try_remove(i) is .Some(p) { d.removed.append_cloned(p.originals) }
+}
+
+pub fn RuleDraft.edits(d: RuleDraft) -> Vec<RuleEdit> {
+    let out: Vec<RuleEdit> = []
+    let m = d.matcher
+    for p in d.parts {
+        let rule = p.rule.clone()
+        rule.app_id = m.app_id.clone()
+        rule.title = m.title.clone()
+        rule.title_regex = m.title_regex.clone()
+        rule.role = m.role.clone()
+        rule.subrole = m.subrole.clone()
+        let kept: Option<Rule> = if rule.has_actions() { .Some(rule) } else { .None }
+        if p.originals.is_empty() {
+            if kept.is_some() { out.push(RuleEdit { rule: kept }) }
+            continue
+        }
+        out.push(RuleEdit { original: .Some(p.originals[0].clone()), rule: kept })
+        for i in 1..p.originals.len() { out.push(RuleEdit { original: .Some(p.originals[i].clone()) }) }
+    }
+    for r in d.removed { out.push(RuleEdit { original: .Some(r.clone()) }) }
+    out
+}
+
+pub fn RuleDraft.is_valid(d: RuleDraft) -> bool {
+    d.has_matcher() && !d.gone && (!d.custom_app || has_text(d.matcher.app_id)) && d.edits().any({ e => e.rule.is_some() })
+}
+
+priv fn quoted(t: Option<str>) -> Option<str> { if t is .Some(x) { .Some(toml_string(x)) } else { .None } }
+
+/// The keys of a rule in the order the file gets them.
+priv fn rule_fields(r: Rule) -> Vec<(str, Option<str>)> {
+    let window: Option<str> = match r.window {
+        .Some(.ForceFloating) => .Some("\"force-floating\"")
+        .Some(.ForceTiled) => .Some("\"force-tiled\"")
+        .None => .None
+    }
+    let pin: Option<str> = match r.pin {
+        .Some(.Left) => .Some("\"left\"")
+        .Some(.Right) => .Some("\"right\"")
+        .None => .None
+    }
+    [
+        ("app_id", quoted(r.app_id)), ("title", quoted(r.title)), ("title_regex", quoted(r.title_regex)),
+        ("role", quoted(r.role)), ("subrole", quoted(r.subrole)), ("workspace", quoted(r.workspace)),
+        ("monitor", quoted(r.monitor)), ("window", window), ("pin", pin),
+        ("open_focused", if r.open_focused is .Some(f) { .Some("$f") } else { .None }),
+        ("follow_focus", .Some("${r.follow_focus}")), ("intrinsic_size", .Some("${r.intrinsic_size}")),
+        ("include_initial_width_in_cycle", .Some("${r.cycle_initial_width}")),
+        ("initial_column_width", if r.initial_width is .Some(w) { .Some("$w") } else { .None }),
+    ]
+}
+
+/// Writes an app's rules at once, with the named workspaces its editor created. A new rule without a display
+/// goes first among those of its app, so narrower rules after it still win.
+pub fn SettingsState.save_rules(mut s: SettingsState, edits: Vec<RuleEdit>, names: Vec<str>) needs { Text, std.sys.Fs } {
+    for e in edits {
+        let r = e.rule ?? { continue }
+        if !(has_text(r.app_id) || has_text(r.title) || has_text(r.title_regex) || has_text(r.role)) {
+            s.say("Choose an application or add a title or role condition.", [])
+            return
+        }
+    }
+    if !edits.any({ e => e.rule.is_some() }) { s.say("Choose at least one setting for this app.", []); return }
+    let rules = s.config.rules.clone()
+    let used: Vec<u64> = []
+    let changed: Vec<(u64, Option<Rule>)> = []
+    for e in edits {
+        let original = e.original ?? { continue }
+        let index = rules.find_index({ r => r == original }) ?? {
+            s.say("This application rule changed or was removed in the configuration file.", [])
+            return
+        }
+        // Taken, so an identical rule finds the next one.
+        rules[index] = Rule {}
+        used.push(index)
+        changed.push((index, e.rule.clone()))
+    }
+    let known = s.config.workspaces.names()
+    let added = [n.clone() for n in names if !known.contains(n)]
+    let all = known.clone()
+    all.append_cloned(added)
+    let was = s.config.rules.clone()
+    let first: Option<u64> = .None
+    for i in used { if first is .Some(f) && f < i { continue } else { first = .Some(i) } }
+    s.save({ mut d => {
+        if !added.is_empty() { d.set("workspaces", "names", .Some(toml_strings(all))) }
+        let gone: Vec<u64> = []
+        for (index, rule) in changed {
+            let next = rule ?? { gone.push(index); continue }
+            let before = rule_fields(was[index])
+            let after = rule_fields(next)
+            for i in 0..after.len() {
+                if before[i].1 != after[i].1 { d.set_entry("rules", after[i].0, after[i].1, index) }
+            }
+        }
+        gone.sort_by({ a, b => b.cmp(a) })
+        for i in gone { d.remove_entry("rules", i) }
+        let count = was.len() - gone.len()
+        for e in edits {
+            if e.original.is_some() { continue }
+            let rule = e.rule ?? { continue }
+            let fields: Vec<(str, str)> = []
+            for (key, value) in rule_fields(rule) {
+                if value is .Some(v) && (v != "false" || key == "open_focused") { fields.push((key.clone(), v.clone())) }
+            }
+            d.append_entry("rules", fields)
+            if rule.monitor.is_none() && first is .Some(f) && f < count { d.move_entry("rules", count, f) }
+            count += 1
+        }
+    } })
+}
+
+pub fn SettingsState.remove_rules(mut s: SettingsState, indices: Vec<u64>) needs { Text, std.sys.Fs } {
+    if indices.is_empty() { return }
+    let last_first = indices.clone()
+    last_first.sort_by({ a, b => b.cmp(a) })
+    s.save({ mut d => { for i in last_first { d.remove_entry("rules", i) } } })
+}
+
+pub fn SettingsState.remove_rule_group(mut s: SettingsState, id: u64) needs { Text, std.sys.Fs } {
+    for g in s.rule_groups() {
+        if g.id == id { s.remove_rules(g.rules); return }
+    }
+}
+
+/// A group's rules may lie apart: the later group moves whole before the earlier one.
+pub fn SettingsState.shift_rule_group(mut s: SettingsState, id: u64, later: bool) needs { Text, std.sys.Fs } {
+    let groups = s.rule_groups()
+    let i = groups.find_index({ g => g.id == id }) ?? { return }
+    if if later { i + 1 >= groups.len() } else { i == 0 } { return }
+    let earlier = groups[if later { i } else { i - 1 }]
+    s.move_rules([s.rule_ids[r] for r in groups[if later { i + 1 } else { i }].rules], .Some(earlier.id))
+}
+
+/// Moves the rules together before another one, or last.
+pub fn SettingsState.move_rules(mut s: SettingsState, ids: Vec<u64>, before: Option<u64>) needs { Text, std.sys.Fs } {
+    let order: Vec<u64> = []
+    let moving = [i for i in s.rule_ids if ids.contains(i)]
+    for i in s.rule_ids {
+        if before == .Some(i) { order.append_copy(moving) }
+        if !ids.contains(i) { order.push(i) }
+    }
+    if before.is_none() { order.append_copy(moving) }
+    let current = s.rule_ids.clone()
+    if order == current || order.len() != current.len() { return }
+    s.save({ mut d => {
+        let now = current.clone()
+        for target in 0..order.len() {
+            let from_ = now.find_index({ i => i == order[target] }) ?? { continue }
+            if from_ == target { continue }
+            d.move_entry("rules", from_, target)
+            if now.try_remove(from_) is .Some(i) { insert_at(mut now, target, i) }
+        }
+    } })
+}
+
+pub fn SettingsState.app(s: SettingsState, id: Option<str>) -> Option<SettingsApp> needs { Text } {
+    let wanted = id ?? { return .None }
+    if wanted.is_empty() { return .None }
+    for a in s.apps {
+        if same_name(a.id, wanted) { return .Some(a.clone()) }
+    }
+    .None
+}
+
+pub fn SettingsState.rule_name(s: SettingsState, index: u64) -> str needs { Text } {
+    let r = s.config.rules[index]
+    if r.app_id is .Some(id) && !id.is_empty() { return if s.app(r.app_id) is .Some(a) { a.name.clone() } else { id.clone() } }
+    if r.title is .Some(t) && !t.is_empty() { return s.words.fill("Title: %@", [t.clone()]) }
+    if r.role is .Some(role) && !role.is_empty() { return s.words.fill("Role: %@", [role.clone()]) }
+    s.words.fill("Rule %lld", ["${index + 1}"])
+}
+
+/// Rules naming an app by its exact bundle identifier that is not installed. A suffix or a rule without an app
+/// never counts: nothing says which app it means. A rule also matches by suffix either way, so one found that
+/// way among the installed apps is installed too.
+pub fn uninstalled_rules(rules: Vec<Rule>, known: Vec<str>) -> Vec<u64> {
+    let lowered = [std.text.lower(k) for k in known]
+    let out: Vec<u64> = []
+    for i in 0..rules.len() {
+        let id = std.text.lower(rules[i].app_id ?? "")
+        if !id.contains(".") || id.starts_with(".") || std.text.ends_with(id, ".") { continue }
+        if !lowered.any({ k => std.text.ends_with(k, id) || std.text.ends_with(id, k) }) { out.push(i) }
+    }
+    out
+}
+
+pub fn SettingsState.uninstalled(s: SettingsState) -> Vec<u64> {
+    if s.scanned == .Some(s.rule_apps()) { uninstalled_rules(s.config.rules, [a.id.clone() for a in s.apps]) } else { [] }
+}
+
+/// The apps rules name.
+pub fn SettingsState.rule_apps(s: SettingsState) -> str {
+    let ids: Vec<str> = []
+    for r in s.config.rules {
+        if r.app_id is .Some(id) && !id.is_empty() && !ids.contains(id) { ids.push(id.clone()) }
+    }
+    std.text.join(ids, "\n")
+}
+
+/// Looks up the apps of the rules, or with `all` every installed one too.
+pub fn SettingsState.find_rule_apps(mut s: SettingsState, all: bool) needs { SettingsWindow } {
+    let ids = s.rule_apps()
+    if all { s.asked = .Some(ids.clone()) }
+    SettingsWindow.find_apps(ids, if all { 1 } else { 0 })
+}
+
+pub fn SettingsState.percent(s: SettingsState, value: f64) -> str { "${std.f64.round(value * 100.0).to_i64()}%" }
+
+pub fn SettingsState.rule_actions(s: SettingsState, r: Rule) -> str {
+    let out: Vec<str> = []
+    if r.workspace is .Some(w) {
+        out.push(s.words.fill("opens in ‘%@’", [w.clone()]))
+    } else if r.monitor.is_some() && r.pin.is_none() {
+        out.push(s.t("opens there"))
+    }
+    if r.pin is .Some(p) { out.push(s.t(if p == .Left { "pinned left" } else { "pinned right" })) }
+    if r.initial_width is .Some(w) { out.push(s.words.fill("%@ wide", [s.percent(w)])) }
+    if r.follow_focus { out.push(s.t("switches to it")) }
+    if r.open_focused is .Some(f) { out.push(s.t(if f { "takes focus" } else { "opens in the background" })) }
+    if r.window is .Some(w) { out.push(s.t(if w == .ForceFloating { "always floats" } else { "always tiled" })) }
+    if r.intrinsic_size { out.push(s.t("keeps its own size")) }
+    std.text.join(out, ", ")
+}
+
+pub fn SettingsState.rule_summary(s: SettingsState, rules: Vec<Rule>) -> Vec<str> needs { Text } {
+    let d = RuleDraft.of(rules)
+    let m = d.matcher
+    let out: Vec<str> = []
+    if m.title is .Some(t) { out.push(s.words.fill("Only windows titled ‘%@’", [t.clone()])) }
+    if m.title_regex is .Some(t) { out.push(s.words.fill("Only windows whose title matches ‘%@’", [t.clone()])) }
+    if m.app_id.is_some() && m.role is .Some(r) { out.push(s.words.fill("Only windows with the role %@", [r.clone()])) }
+    if m.subrole is .Some(r) { out.push(s.words.fill("Only windows with the subrole %@", [r.clone()])) }
+    let normal = s.rule_actions(d.parts[0].rule)
+    if !normal.is_empty() { out.push(capitalized(normal)) }
+    for i in 1..d.parts.len() {
+        let r = d.parts[i].rule
+        out.push(s.words.fill("When %@ is connected: %@", [r.monitor.clone() ?? "", s.rule_actions(r)]))
+    }
+    out
+}
+
+pub fn capitalized(text: str) -> str {
+    if text.is_empty() || text.byte(0) >= 128 { return text.clone() }
+    "${std.text.upper(text[0..1].clone())}${text[1..text.len()]}"
+}

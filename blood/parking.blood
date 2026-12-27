@@ -1,0 +1,71 @@
+namespace defi
+
+/// How much of a parked window stays on its display.
+pub const PARKED_SLIVER: f64 = 1.0
+
+/// How much higher than predicted an app with a tall title bar may stop.
+const PARKING_SLACK: f64 = 60.0
+
+/// The shortest title bar macOS keeps above the visible bottom.
+const SHORTEST_TITLE_BAR: f64 = 32.0
+
+/// How much of a candidate spot shows on the other displays.
+priv fn spill(spot: Rect, display: Rect, bottom: f64, others: [Rect]) -> f64 {
+    // Only a spot near the visible bottom may stop higher, for an app with a tall title bar.
+    let highest = std.f64.min(spot.y, bottom - PARKING_SLACK)
+    let probe = Rect { y: highest, height: spot.y + spot.height - highest, ..spot }
+    let own = spot.horizontal_overlap(display)
+    let total: f64 = 0.0
+    for other in others {
+        let shared = spot.horizontal_overlap(other)
+        // A display under most of the width pulls the window onto it, unless the window sits
+        // wholly above or below it.
+        let pulled = shared > own && probe.bottom() > other.y && probe.y < other.bottom()
+        total += if pulled { shared * spot.height } else { probe.intersection_area(other) }
+    }
+    total
+}
+
+/// Where a hidden window waits: at its own size and height, one point inside the side edge of its
+/// display nearest to it. Corners, then the bottom edge, are the fallback, and spots on a side
+/// Dock's edge come just before the bottom edge. The first spot with the least spill wins.
+///
+/// macOS keeps a title bar between the menu bar and the visible bottom of the display under most of
+/// the window's width, so a spot sharing rows with another display would be pulled onto it.
+pub fn parked_frame(frame: Rect, display: Rect, visible: Rect, others: [Rect]) -> Rect {
+    let top = visible.y
+    let bottom = visible.bottom() - SHORTEST_TITLE_BAR
+    let y = held(frame.y, top, bottom)
+    let right_x = display.right() - PARKED_SLIVER
+    let left_x = display.x - frame.width + PARKED_SLIVER
+    let left_first = frame.x + frame.width / 2.0 < display.x + display.width / 2.0
+    let near = if left_first { left_x } else { right_x }
+    let far = if left_first { right_x } else { left_x }
+    // macOS pulls a window out from under a side Dock until part of it shows.
+    let dock_x: Option<f64> = if visible.x > display.x {
+        .Some(left_x)
+    } else if visible.right() < display.right() {
+        .Some(right_x)
+    } else {
+        .None
+    }
+    let spots = [
+        (near, y), (far, y), (right_x, bottom), (left_x, bottom), (right_x, top), (left_x, top),
+    ]
+    let best = Rect { x: display.x, y: bottom, ..frame }
+    let least = std.f64.INFINITY
+    for under_dock in [false, true] {
+        for spot in spots {
+            let docked = if dock_x is .Some(x) { spot.0 == x } else { false }
+            if docked != under_dock { continue }
+            let candidate = Rect { x: spot.0, y: spot.1, ..frame }
+            let cost = spill(candidate, display, bottom, others)
+            if cost < least {
+                best = candidate
+                least = cost
+            }
+        }
+    }
+    let below = Rect { x: display.x, y: bottom, ..frame }
+    if spill(below, display, bottom, others) < least { below } else { best }
+}

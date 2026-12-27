@@ -1,0 +1,76 @@
+namespace defi
+
+priv fn a_time() -> std.time.Timestamp { std.time.Timestamp { ns: 1_500_000_000 } }
+
+priv fn recorder_named(build: str) -> Recorder { Recorder { build: build.clone(), session: "s" } }
+
+priv fn log_lines(path: str) -> Vec<str> needs { std.sys.Fs } {
+    [l.clone() for l in std.text.split(std.sys.Fs.read_text(path) ?? "", "\n") if l != ""]
+}
+
+test "a command and a mark are written without the window's content" {
+    let r = recorder_named("test")
+    r.begin(7, CommandNote { at: a_time(), input_at: 10.0, command: "focus-column right", monitor: .Some(2), workspace: .Some("dev"), window: .Some(3), app: .Some("com.example.Editor"), pid: .Some(4) })
+    r.ended(CommandTimes { generation: 7, input_at: 10.0, windows: 2, wants_focus: true, plan: .Some(2.0), first_write: .Some(3.0), focus: .Some(12.5), focus_raise: .Some(9.0) }, a_time(), 20.0)
+    assert r.due(20.5).len() == 0
+    assert r.due_at() == .Some(21.0)
+    r.mark("running", "command-converged cg=7", .None, a_time(), 20.6)
+    let lines = r.due(20.6)
+    assert lines.len() == 2
+    assert lines[0] == "{\"applicationID\":\"com.example.Editor\",\"build\":\"test\",\"command\":\"focus-column right\",\"expectedWindowCount\":2,\"expectsFocus\":true,\"firstWriteMS\":3,\"focusFloatingRaiseMS\":9,\"focusMS\":12.5,\"generation\":7,\"kind\":\"command\",\"monitorID\":2,\"outcome\":\"completed\",\"planMS\":2,\"processID\":4,\"schemaVersion\":2,\"sessionID\":\"s\",\"timestamp\":\"1970-01-01T00:00:01Z\",\"uptimeSeconds\":10,\"windowID\":3,\"workspaceID\":\"dev\"}\n"
+    assert(std.text.contains(lines[1], "\"kind\":\"marker\",\"schemaVersion\":2,\"sessionID\":\"s\",\"status\":\"running\""))
+    assert r.due(99.0).len() == 0
+}
+
+test "a batch of commands does not wait" {
+    let r = recorder_named("test")
+    for i in 0..32 { r.refused(i, CommandNote { at: a_time(), input_at: 0.0, command: "x" }, 1.0, .Some("no window"), 5.0) }
+    assert r.due(5.0).len() == 32
+}
+
+priv fn times_with(write: Option<f64>, focus: Option<f64>) -> CommandTimes { CommandTimes { generation: 1, input_at: 0.0, first_write: write, focus } }
+
+test "only slow commands mark themselves, and not too often" {
+    assert times_with(.Some(120.0), .Some(400.0)).slow() == .None
+    assert times_with(.Some(151.0), .None).slow() == .Some("firstWriteMS=151")
+    assert times_with(.Some(10.0), .Some(501.9)).slow() == .Some("focusMS=501")
+    let r = recorder_named("test")
+    assert(r.reserve_mark(100.0) && !r.reserve_mark(129.0))
+    for i in 1..20 { assert(r.reserve_mark(100.0 + i.to_f64() * 31.0)) }
+    assert(!r.reserve_mark(100.0 + 20.0 * 31.0) && r.reserve_mark(3700.0))
+}
+
+test "the log rotates, follows its file, and takes several builds" {
+    provide { std.sys.MemFs } {
+        let folder = "/logs/Defi"
+        let line = "${std.text.repeat("x", 299)}\n"
+        for _ in 0..20 { append_records(folder, [line.clone()], 700, 3)? }
+        assert std.sys.Fs.list(folder)?.len() == 3
+        for i in 0..3 { assert(std.sys.Fs.stat(diagnostics_file(folder, i))?.len <= 700) }
+        std.sys.Fs.remove_tree(folder)?
+        append_records(folder, ["first\n"], 700, 3)?
+        std.sys.Fs.rename(diagnostics_file(folder, 0), diagnostics_file(folder, 1))?
+        append_records(folder, ["second\n", "third\n"], 700, 3)?
+        assert log_lines(diagnostics_file(folder, 0)) == ["second", "third"]
+    }
+}
+
+test "a burst gives its first and last value, and a lone change goes at once" {
+    let t = Throttle {}
+    assert t.submit("1", 10.0) == .Some("1")
+    assert t.submit("2", 10.01) == .None
+    assert t.submit("3", 10.02) == .None
+    assert t.due(10.04) == .None
+    assert t.due(10.05) == .Some("3")
+    assert t.due_at() == .None
+    assert t.submit("4", 10.2) == .Some("4")
+}
+
+test "answers are kept for a quarter of a second" {
+    let c = ReplyCache {}
+    c.keep("status", "running", 10.0)
+    c.keep("trace", "events", 10.0)
+    assert c.find("status", 10.2) == .Some("running")
+    assert c.find("list-workspaces", 10.2) == .None
+    assert c.find("status", 10.26) == .None
+}

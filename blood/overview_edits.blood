@@ -1,0 +1,338 @@
+namespace defi
+
+/// A window the Overview acts on, as its card showed it.
+@derive(Eq)
+pub struct Picked { pub window: u64, pub app: str, pub monitor: u64, pub workspace: str }
+
+/// Why the Overview refused an edit: what its card showed is no longer true, or the edit is not one it
+/// can make.
+@derive(Copy, Eq, Show)
+pub enum OverviewError {
+    StaleWindow
+    StaleSource
+    TransientWindow
+    NativeFullscreen
+    UnknownMonitor
+    UnknownWorkspace
+    InvalidTarget
+    ClassificationChanged
+    Refused
+}
+
+/// Where an Overview drop left a window, and the frames floating windows get there.
+pub struct Landing { pub monitor: u64, pub workspace: str, pub window: u64, pub frames: Table<Rect> }
+
+priv fn State.check_picked(s: State, p: Picked) -> Spot fails { OverviewError } {
+    let w = s.windows.get(p.window) ?? { fail .StaleWindow }
+    if w.subject.app_id != p.app { fail .StaleWindow }
+    let at = s.spot_of(p.window) ?? { fail .StaleSource }
+    if s.monitors[at.monitor].id != p.monitor || s.workspace_at(at).id != p.workspace { fail .StaleSource }
+    at
+}
+
+pub fn State.focus_picked(mut s: State, p: Picked) -> u64 fails { OverviewError } {
+    let _ = s.check_picked(p)?
+    let _ = s.focus(p.window)
+    p.monitor
+}
+
+/// Shows a workspace picked in the Overview. Returns its selected window.
+pub fn State.show_picked(mut s: State, monitor: u64, workspace: str) -> Option<u64> fails { OverviewError } {
+    let mi = s.monitor_index(monitor) ?? { fail .UnknownMonitor }
+    if s.monitors[mi].index_of(workspace).is_none() { fail .UnknownWorkspace }
+    s.monitors[mi].show(workspace)
+    s.tidy()
+    s.selected_on(monitor)
+}
+
+/// Applies a layout edit to a picked window without activating its workspace. `floating` holds the frames
+/// floating windows show at. Returns the frames that changed.
+pub fn State.edit_picked(
+    mut s: State, c: Command, p: Picked, viewports: Vec<MonitorFrame>, displays: Vec<MonitorFrame>, floating: Table<Rect>,
+) -> Table<Rect> needs { Text } fails { OverviewError } {
+    if !c.effects().edits_layout { fail .InvalidTarget }
+    let at = s.check_picked(p)?
+    let id = p.window
+    let window = s.windows.find(id) ?? { fail .StaleWindow }
+    if window.owner.is_some() { fail .TransientWindow }
+    if s.fullscreen.contains(id) { fail .NativeFullscreen }
+    let toggles = c is .ToggleFloating
+    let edits_frame = c.moves_floating() || c.resizes_floating()
+    if window.floating && !toggles && !edits_frame { fail .InvalidTarget }
+    let next = s.clone()
+    // A parked window's observed frame is not the one it shows at.
+    if edits_frame && window.floating && floating.find(id) is .Some(f) { next.set_frame(id, f) }
+    let frame_before = next.frame_of_window(id)
+    let _ = next.focus(id)
+    let ran = try next.run(c, .Some(p.monitor), Desk { viewports: viewports.clone(), displays: displays.clone() })
+    if ran is .Err(_) { fail .Refused }
+    let there = next.workspace_named(p.workspace) ?? { fail .UnknownWorkspace }
+    let frames: Table<Rect> = Table {}
+    if next.frame_of_window(id) is .Some(f) && ((toggles && !window.floating) || (edits_frame && window.floating && frame_before != .Some(f))) {
+        frames.put(id, f)
+    }
+    // Local edits cannot transfer windows or workspaces. Preserve the original topology and activation,
+    // including an active empty trailing workspace.
+    let original = s.workspace_at(at).to_owned()
+    let edited = next.workspace_at(there).to_owned()
+    // Selecting a window on an inactive workspace activates it in `next`, which carries the monitor's
+    // pinned columns and shown scratchpad there; they stay where they were.
+    let own = original.ids()
+    own.append_copy(original.scratchpad)
+    for edge in [Edge.Left, Edge.Right] {
+        if Pins.of(edited.columns).at(edge) is .Some(i) && !edited.columns[i].rows.any({ r => own.contains(r.id) || r.id == id }) {
+            let _ = edited.remove_pinned(edge)
+        }
+    }
+    // Pinning the edited column put the carried one back in this strip.
+    let settings = next.settings_on(p.monitor)
+    for other in edited.tiled_ids() {
+        if !own.contains(other) { let _ = edited.remove_window(other, Screen.abstract(settings)) }
+    }
+    let selected = edited.focused_floating_window()
+    edited.floating.retain({ x => own.contains(x) || x == id })
+    edited.focused_floating = 0
+    if selected is .Some(x) && edited.floating.find_index({ y => y == x }) is .Some(i) { edited.focused_floating = i }
+    edited.scratchpad.retain({ x => own.contains(x) })
+    // An edge has one pinned column: the edited one takes over from the active workspace's.
+    if s.monitors[at.monitor].active != original.id && s.monitors[at.monitor].active_index() is .Some(wi) {
+        for edge in [Edge.Left, Edge.Right] {
+            if Pins.of(edited.columns).at(edge).is_none() { continue }
+            if Pins.of(s.monitors[at.monitor].workspaces[wi].columns).at(edge) is .Some(i) {
+                s.monitors[at.monitor].workspaces[wi].columns[i].pin = .None
+            }
+        }
+    }
+    s.monitors[at.monitor].workspaces[at.workspace] = edited
+    s.windows = next.windows.clone()
+    s.stale_widths = next.stale_widths.clone()
+    if next.suspended.find(id) is .Some(place) { s.suspended.put(id, place) } else { s.suspended.drop(id) }
+    s.last_floating = next.last_floating.clone()
+    s.tidy()
+    frames
+}
+
+fn State.frame_of_window(s: State, id: u64) -> Option<Rect> { if s.windows.get(id) is .Some(w) { .Some(w.tile.frame) } else { .None } }
+
+/// Applies a layout edit to a window as if it were selected, then hands the selection back to the window
+/// that held it, so focus, the active workspace, the shown tabs and the strip's position stay.
+pub fn State.edit_window(
+    mut s: State, c: Command, id: u64, viewports: Vec<MonitorFrame>, displays: Vec<MonitorFrame>, floating: Table<Rect>,
+) -> Table<Rect> needs { Text } fails { OverviewError } {
+    let window = s.windows.find(id) ?? { fail .StaleWindow }
+    let at = s.spot_of(id) ?? { fail .StaleWindow }
+    let previous = s.workspace_at(at).to_owned()
+    let picked = Picked { window: id, app: window.subject.app_id.clone(), monitor: s.monitors[at.monitor].id, workspace: previous.id.clone() }
+    let frames = s.edit_picked(c, picked, viewports, displays, floating)?
+    let selected = previous.selected_window() ?? { return frames }
+    if selected == id { return frames }
+    let now = s.workspace_named(previous.id) ?? { return frames }
+    let w = s.workspace_at(now).to_owned()
+    let shown = [column.focused_window() for column in previous.columns]
+    for ci in 0..w.columns.len() {
+        // A swap brings another column's shown window here: the column's own comes first.
+        let own: Option<u64> = if ci < shown.len() { shown[ci] } else { .None }
+        let row = w.columns[ci].row_kept(own, id)
+        for other in shown {
+            if row.is_none() { row = w.columns[ci].row_kept(other, id) }
+        }
+        if row is .Some(r) { w.columns[ci].focused = r }
+    }
+    // Behind a floating selection, the column stays selected when the edited window leaves it.
+    if previous.focused_tiled_window() is .Some(focused) {
+        let anchor = focused
+        if focused == id {
+            for r in previous.columns[previous.focused].rows {
+                if anchor == id { anchor = r.id }
+            }
+        }
+        if w.column_of(anchor) is .Some(ci) { w.focused = ci }
+    }
+    w.select(.Some(selected))
+    w.scroll = previous.scroll
+    w.target_scroll = previous.target_scroll
+    w.scroll_focus = previous.scroll_focus
+    w.focus_return = previous.focus_return
+    s.monitors[now.monitor].workspaces[now.workspace] = w
+    frames
+}
+
+/// The row of a window that was shown, unless it is the edited one.
+priv fn Column.row_kept(c: Column, shown: Option<u64>, edited: u64) -> Option<u64> {
+    let id = shown ?? { return .None }
+    if id == edited { .None } else { c.row_of(id) }
+}
+
+/// Lands a card dragged in the Overview on `monitor`.
+pub fn State.drop_picked(
+    mut s: State, p: Picked, monitor: u64, target: DropTarget, viewports: Vec<MonitorFrame>, floating: Table<Rect>,
+) -> Landing needs { Text } fails { OverviewError } {
+    let next = s.clone()
+    let landing = match target {
+        .NewWorkspace(at) => {
+            let mi = s.monitor_index(monitor) ?? { fail .UnknownMonitor }
+            let name = next.insert_workspace(at, mi)
+            if s.floats_somewhere(p.window) {
+                // A floating window keeps its size and its relative place on the screen.
+                let from = frame_of(viewports, p.monitor) ?? { fail .InvalidTarget }
+                let to = frame_of(viewports, monitor) ?? { fail .InvalidTarget }
+                let f = floating.find(p.window) ?? s.frame_of_window(p.window) ?? { fail .InvalidTarget }
+                if from.width <= 0.0 || from.height <= 0.0 || to.width <= 0.0 || to.height <= 0.0 { fail .InvalidTarget }
+                let width = std.f64.min(f.width / to.width, 1.0)
+                let height = std.f64.min(f.height / to.height, 1.0)
+                let frame = Rect {
+                    x: std.f64.min((f.x - from.x) / from.width, 1.0 - width)
+                    y: std.f64.min((f.y - from.y) / from.height, 1.0 - height)
+                    width
+                    height
+                }
+                next.land(p, monitor, .Floating { workspace: name, frame }, viewports, floating)?
+            } else {
+                next.land(p, monitor, .NewColumn { workspace: name, column: 0 }, viewports, floating)?
+            }
+        }
+        _ => next.land(p, monitor, target, viewports, floating)?
+    }
+    s = next
+    landing
+}
+
+priv fn State.floats_somewhere(s: State, id: u64) -> bool {
+    s.monitors.any({ m => m.workspaces.any({ w => w.floating.contains(id) }) })
+}
+
+/// May leave part of the change behind when it fails.
+priv fn State.land(
+    mut s: State, p: Picked, monitor: u64, target: DropTarget, viewports: Vec<MonitorFrame>, floating: Table<Rect>,
+) -> Landing needs { Text } fails { OverviewError } {
+    let from = s.check_picked(p)?
+    let id = p.window
+    // A parked window has no card to drag.
+    if s.workspace_at(from).scratchpad.contains(id) { fail .StaleSource }
+    if s.windows.get(id) is .Some(w) && w.owner.is_some() { fail .TransientWindow }
+    let moved = s.with_belongings([id])
+    if moved.any({ x => s.fullscreen.contains(x) }) { fail .NativeFullscreen }
+    let mi = s.monitor_index(monitor) ?? { fail .UnknownMonitor }
+    let name = match target {
+        .NewColumn { workspace, .. } => workspace.clone()
+        .Stack { workspace, .. } => workspace.clone()
+        .Floating { workspace, .. } => workspace.clone()
+        .NewWorkspace(_) => { fail .InvalidTarget }
+    }
+    let wi = s.monitors[mi].index_of(name) ?? { fail .UnknownWorkspace }
+    let floats = s.floats_somewhere(id)
+    if floats != (target is .Floating { .. }) { fail .ClassificationChanged }
+
+    let source = s.workspace_at(from).to_owned()
+    let source_index = source.column_of(id)
+    let source_row: Option<u64> = .None
+    let source_column: Option<Column> = .None
+    if source_index is .Some(ci) {
+        source_row = source.columns[ci].row_of(id)
+        source_column = .Some(source.columns[ci].clone())
+    }
+    let was_alone = if source_column is .Some(c) { c.rows.len() == 1 } else { false }
+    let floating_before: Vec<u64> = []
+    let order: Vec<u64> = []
+    for m in s.monitors {
+        for w in m.workspaces {
+            floating_before.append_copy(w.floating)
+            for x in w.ids() {
+                if moved.contains(x) { order.push(x) }
+            }
+        }
+    }
+    let carried = s.carried_columns(moved, [id], monitor, viewports)
+    let old_frames = [s.frame_of_window(x) for x in order]
+    for x in order { s.unplace(x, []) }
+
+    let here = p.monitor == monitor && p.workspace == name
+    let source_view = frame_of(viewports, p.monitor)
+    let target_view = frame_of(viewports, monitor)
+    let scale = s.width_scale(p.monitor, monitor, source_view, target_view)
+    let settings = s.settings_on(monitor)
+    let frames: Table<Rect> = Table {}
+    let w = s.monitors[mi].workspaces[wi].clone()
+    match target {
+        .NewColumn { column, .. } => {
+            let at = column
+            if here && was_alone && source_index is .Some(ci) && ci < at { at -= 1 }
+            if at > w.columns.len() { fail .InvalidTarget }
+            let new = Column.of(id, .Fraction(settings.default_width), settings.tabbed)
+            if source_column is .Some(c) {
+                new.width = c.width
+                new.restore_width = c.restore_width
+                if was_alone { new.tabbed = c.tabbed }
+                scale.apply(mut new)
+            }
+            insert_at(mut w.columns, at, move new)
+        }
+        .Stack { column, row, .. } => {
+            if here && was_alone && source_index == .Some(column) {
+                if column > w.columns.len() { fail .InvalidTarget }
+                if source_column is .Some(c) { insert_at(mut w.columns, column, c.clone()) }
+            } else {
+                let at = column
+                if here && was_alone && source_index is .Some(ci) && ci < at { at -= 1 }
+                if at >= w.columns.len() { fail .InvalidTarget }
+                let place = row
+                if here && !was_alone && source_index == .Some(column) && source_row is .Some(r) {
+                    if w.columns[at].tabbed { place = r } else if r < place { place -= 1 }
+                }
+                if place > w.columns[at].rows.len() { fail .InvalidTarget }
+                insert_at(mut w.columns[at].rows, place, Row { id, height: .None })
+            }
+        }
+        .Floating { frame, .. } => {
+            let v = target_view ?? { fail .InvalidTarget }
+            let finite = std.f64.is_finite(frame.x) && std.f64.is_finite(frame.y) && std.f64.is_finite(frame.width) && std.f64.is_finite(frame.height)
+            if !finite || frame.width <= 0.0 || frame.height <= 0.0 { fail .InvalidTarget }
+            let width = std.f64.min(frame.width * v.width, v.width)
+            let height = std.f64.min(frame.height * v.height, v.height)
+            let at = Rect {
+                x: std.f64.min(std.f64.max(v.x + frame.x * v.width, v.x), v.x + v.width - width)
+                y: std.f64.min(std.f64.max(v.y + frame.y * v.height, v.y), v.y + v.height - height)
+                width
+                height
+            }
+            w.floating.push(id)
+            frames.put(id, at)
+            s.set_frame(id, at)
+        }
+        .NewWorkspace(_) => { fail .InvalidTarget }
+    }
+    for i in 0..order.len() {
+        let x = order[i]
+        if x == id { continue }
+        if floating_before.contains(x) {
+            w.floating.push(x)
+            let shown: Option<Rect> = if floating.find(x) is .Some(f) { .Some(f) } else { old_frames[i] }
+            if source_view is .Some(a) && target_view is .Some(b) && shown is .Some(f) {
+                let at = rebased_floating_frame(f, a, b)
+                s.set_frame(x, at)
+                frames.put(x, at)
+            }
+        } else if carried.find_index({ c => c.first == x }) is .Some(j) {
+            w.columns.push(carried[j].column.clone())
+        }
+    }
+    s.monitors[mi].workspaces[wi] = w
+    for x in order {
+        s.set_monitor(x, monitor)
+        let place = s.suspended.find(x) ?? { continue }
+        if s.windows.get(x) is .Some(window) && window.origin == .Some(.Automatic) {
+            scale.apply(mut place.column)
+            s.suspended.put(x, SavedPlace { monitor, workspace: name.clone(), ..place })
+        } else {
+            s.suspended.drop(x)
+        }
+    }
+    let source_settings = s.settings_on(p.monitor)
+    s.monitors[from.monitor].workspaces[from.workspace].repair_scroll(source_settings)
+    s.monitors[mi].workspaces[wi].repair_scroll(settings)
+    let _ = s.focus(id)
+    // Focus already dropped the workspaces it emptied, so the target is found again.
+    if s.monitor_index(monitor) is .Some(i) { s.monitors[i].show(name) }
+    s.tidy()
+    Landing { monitor, workspace: name, window: id, frames }
+}

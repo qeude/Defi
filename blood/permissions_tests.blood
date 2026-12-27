@@ -1,0 +1,21 @@
+namespace defi
+
+test "access to a few apps only is limited" {
+    assert [access_of(t) for t in [0u64, 1, 3]] == [.Denied, .Limited, .Granted]
+    assert Access.Granted.action(true) == .None
+    assert Access.Denied.action(false) == .Some("Grant Accessibility Permission…")
+    assert Access.Denied.settings_note(false) == .None
+}
+
+test "rivals are known products, once each, by name" {
+    let found = rivals_among([
+        Rival { name: "Zoom", pid: 1, bundle: "us.zoom.xos" }
+        Rival { name: " rectangle ", pid: 2, bundle: "com.knollsoft.Rectangle" }
+        Rival { name: "", pid: 3, bundle: "bobko.aerospace" }
+        Rival { name: "yabai", pid: 4, bundle: "com.koekeishiya.yabai" }
+        Rival { name: "", pid: 5, process: "yabai" }
+        Rival { name: "", pid: 6, process: "Paneru" }
+    ])
+    assert [r.name.clone() for r in found] == ["AeroSpace", "Paneru", "rectangle", "yabai"]
+    assert [r.pid for r in found] == [3, 6, 2, 4]
+}

@@ -1,0 +1,228 @@
+namespace defi
+
+// How Settings names shortcuts and commands.
+
+pub fn Modifier.symbol(m: Modifier) -> str {
+    match m {
+        .Ctrl => "⌃"
+        .Alt => "⌥"
+        .Shift => "⇧"
+        .Cmd => "⌘"
+    }
+}
+
+pub fn Modifier.title(m: Modifier) -> str {
+    match m {
+        .Ctrl => "Control"
+        .Alt => "Option"
+        .Shift => "Shift"
+        .Cmd => "Command"
+    }
+}
+
+/// In macOS display order; `lalt` reads ʟ⌥. The side is a small capital, so it never reads as the L or R
+/// key, and a thin space sets it apart from the modifier before it.
+pub fn modifier_symbols(held: Vec<HeldKey>) -> str {
+    let out = ""
+    for modifier in modifiers() {
+        for side in [Side.Either, Side.Left, Side.Right] {
+            if !held.contains(HeldKey { modifier, side }) { continue }
+            if side != .Either {
+                if !out.is_empty() { out.push("\u{2009}") }
+                out.push(if side == .Left { "ʟ" } else { "ʀ" })
+            }
+            out.push(modifier.symbol())
+        }
+    }
+    out
+}
+
+pub fn SettingsState.modifier_label(s: SettingsState, held: Vec<HeldKey>, mod_symbol: bool) -> str needs { Text } {
+    let mod_held = mod_modifiers(s.config.mod_keys)
+    if !mod_symbol || mod_held.is_empty() || !mod_held.all({ h => held.contains(h) }) { return modifier_symbols(held) }
+    "✧${modifier_symbols([h for h in held if !mod_held.contains(h)])}"
+}
+
+pub fn SettingsState.key_symbol_of(s: SettingsState, name: str) -> str {
+    let known = match name {
+        "left" => "←"
+        "right" => "→"
+        "up" => "↑"
+        "down" => "↓"
+        "tab" => "⇥"
+        "space" => "␣"
+        "return" => "↩"
+        "home" => "↖"
+        "end" => "↘"
+        "pageup" => "⇞"
+        "pagedown" => "⇟"
+        "minus" => "−"
+        "grave" => "`"
+        "mousemiddle" => { return s.t("Mouse Middle") }
+        "mouseback" => { return s.t("Mouse Back") }
+        "mouseforward" => { return s.t("Mouse Forward") }
+        _ => {
+            if mouse_button(name) is .Some(n) { return s.words.fill("Button %lld", ["$n"]) }
+            return if key_symbol(name) is .Some(c) { c } else { std.text.upper(name) }
+        }
+    }
+    known.clone()
+}
+
+/// The shortcut as its spelling names it, for mouse buttons and `mod` itself.
+pub fn SettingsState.plain_label(s: SettingsState, keys: str) -> str needs { Text } {
+    let chord = parse_chord(keys, s.config.mod_keys) ?? { return keys.clone() }
+    "${modifier_symbols(chord.held)}${s.key_symbol_of(chord.key)}"
+}
+
+/// Names the key actually pressed, including modifiers the layout adds, or says why the shortcut is inactive.
+pub fn SettingsState.key_label(s: SettingsState, keys: str) -> str needs { Text } { s.key_label_with(keys, s.prefs.mod_symbol) }
+
+pub fn SettingsState.key_label_with(s: SettingsState, keys: str, mod_symbol: bool) -> str needs { Text } { s.key_label_in(keys, s.keys, mod_symbol) }
+
+pub fn SettingsState.key_label_in(s: SettingsState, keys: str, m: ShortcutMap, mod_symbol: bool) -> str needs { Text } {
+    let chord = parse_chord(keys, s.config.mod_keys) ?? { return keys.clone() }
+    let canonical = chord.name()
+    if mouse_button(chord.key).is_some() { return "${s.modifier_label(chord.held, mod_symbol)}${s.key_symbol_of(chord.key)}" }
+    if !m.knows(canonical) {
+        let own = m.alone(keys)
+        return if own.knows(canonical) { s.key_label_in(keys, own, mod_symbol) } else { s.t("Not on this layout") }
+    }
+    if m.key(canonical) is .Some(at) {
+        return "${s.modifier_label(held_keys(at.held), mod_symbol)}${s.key_symbol_of(m.key_name(at, chord.key))}"
+    }
+    match m.reasons.get_cloned_str(canonical) {
+        .Some(.HeldBy(holder)) => s.words.fill("Held by %@", [s.key_label_in(holder, m, mod_symbol)])
+        .Some(.HeldByAnotherApp) => s.t("Held by another app")
+        _ => s.t("Not on this layout")
+    }
+}
+
+pub fn SettingsState.pause_text(s: SettingsState, p: PasswordPause) -> str {
+    s.t(match p {
+        .NamesSide => "Pauses in password fields: there, macOS does not let Defi tell left keys from right keys."
+        .TypesText => "Pauses in password fields: macOS blocks shortcuts that could type text. Add Control or Command to keep it working."
+    })
+}
+
+/// The label of a command: its own, else its verb's with the argument, such as "Workspace 3".
+pub fn SettingsState.action_title(s: SettingsState, command: str) -> str {
+    let words = std.text.split_whitespace(command)
+    let verb = if words.is_empty() { command.clone() } else { words[0].clone() }
+    if s.labels.get_cloned_str(command) is .Some(label) { return s.t(label) }
+    let name = if s.labels.get_cloned_str(verb) is .Some(label) { s.t(label) } else { capitalized(std.text.replace(verb, "-", " ")) }
+    let argument = std.text.trim_start(command[verb.len()..command.len()])
+    if argument.is_empty() { name } else { s.words.fill("%@ %@", [name, argument]) }
+}
+
+pub fn category_title(c: Category) -> str {
+    match c {
+        .Column => "Columns"
+        .Window => "Windows in a column"
+        .Workspace => "Workspaces"
+        .Monitor => "Displays"
+        .Size => "Size"
+        .Floating => "Floating"
+        .Other => "Other"
+    }
+}
+
+/// Entries without an argument label the whole command family.
+pub fn action_labels() -> std.Map<str, str> {
+    let out: std.Map<str, str> = std.Map.new()
+    for (command, label) in [
+        ("focus-column left", "Column left"),
+        ("focus-column right", "Column right"),
+        ("focus-column first", "First column"),
+        ("focus-column last", "Last column"),
+        ("center-column", "Center column"),
+        ("center-visible-columns", "Center visible columns"),
+        ("focus-window up", "Window up"),
+        ("focus-window down", "Window down"),
+        ("consume-or-expel-window left", "Join or leave stack left"),
+        ("consume-or-expel-window right", "Join or leave stack right"),
+        ("unjoin-windows", "Unjoin"),
+        ("join-window left", "Join left column"),
+        ("join-window right", "Join right column"),
+        ("swap-window left", "Swap window left"),
+        ("swap-window right", "Swap window right"),
+        ("focus-workspace up", "Workspace up"),
+        ("focus-workspace down", "Workspace down"),
+        ("focus-window-or-workspace up", "Window or workspace up"),
+        ("focus-window-or-workspace down", "Window or workspace down"),
+        ("move-window-or-to-workspace up", "Move window or to workspace up"),
+        ("move-window-or-to-workspace down", "Move window or to workspace down"),
+        ("focus-workspace-previous", "Previous workspace"),
+        ("focus-window-previous", "Previous window"),
+        ("recent-windows next", "Recent windows"),
+        ("recent-windows previous", "Recent windows, backward"),
+        ("recent-windows next app", "Recent windows of this app"),
+        ("recent-windows previous app", "Recent windows of this app, backward"),
+        ("focus-workspace-name", "Workspace"),
+        ("workspace", "Workspace"),
+        ("focus-workspace-position", "Workspace"),
+        ("toggle-overview", "Overview"),
+        ("focus-column-or-monitor left", "Column or display left"),
+        ("focus-column-or-monitor right", "Column or display right"),
+        ("reorder-workspace up", "Reorder workspace up"),
+        ("reorder-workspace down", "Reorder workspace down"),
+        ("focus-monitor", "Focus display"),
+        ("move-workspace-to-monitor", "Move workspace to display"),
+        ("cycle-width previous", "Narrower"),
+        ("cycle-width next", "Wider"),
+        ("maximize-column", "Maximize column"),
+        ("set-column-width", "Set width"),
+        ("expand-column-to-available-width", "Fill free width"),
+        ("pin-column left", "Pin column left"),
+        ("pin-column right", "Pin column right"),
+        ("toggle-column-tabbed-display", "Tabs or stack"),
+        ("set-window-height", "Window height"),
+        ("switch-preset-window-height", "Next window height"),
+        ("reset-window-height", "Even window heights"),
+        ("toggle-floating", "Float or tile window"),
+        ("toggle-scratchpad", "Show or hide scratchpad"),
+        ("toggle-scratchpad-window", "Add to or take out of scratchpad"),
+        ("close-window", "Close window"),
+        ("focus-floating previous", "Previous floating"),
+        ("focus-floating next", "Next floating"),
+        ("focus-floating first", "First floating"),
+        ("focus-floating last", "Last floating"),
+        ("focus-window previous", "Previous window in stack"),
+        ("focus-window next", "Next window in stack"),
+        ("focus-window first", "First window in stack"),
+        ("focus-window last", "Last window in stack"),
+        ("toggle-cheatsheet", "Shortcuts"),
+        ("open-settings", "Settings"),
+        ("spawn-sh", "Run"),
+        ("move-column left", "Move column left"),
+        ("move-column right", "Move column right"),
+        ("move-column first", "Move column to first"),
+        ("move-column last", "Move column to last"),
+        ("move-window up", "Move window up"),
+        ("move-window down", "Move window down"),
+        ("move-column-to-workspace up", "Move column to workspace up"),
+        ("move-column-to-workspace down", "Move column to workspace down"),
+        ("move-column-to-workspace", "Move column to workspace"),
+        ("move-column-to-workspace-name", "Move column to workspace"),
+        ("move-column-to-workspace-position", "Move column to workspace"),
+        ("move-column-or-to-monitor left", "Move column or to display left"),
+        ("move-column-or-to-monitor right", "Move column or to display right"),
+        ("move-column-to-monitor", "Move column to display"),
+        ("send-column-to-workspace", "Send column to workspace"),
+        ("send-column-to-workspace-name", "Send column to workspace"),
+        ("move-window-to-workspace", "Move window to workspace"),
+        ("move-window-to-workspace-name", "Move window to workspace"),
+        ("move-window-to-workspace-position", "Move window to workspace"),
+        ("send-window-to-workspace", "Send window to workspace"),
+        ("send-window-to-workspace-name", "Send window to workspace"),
+        ("send-window-to-workspace-position", "Send window to workspace"),
+        ("move-window-to-monitor", "Move window to display"),
+        ("activate-floating", "Floating windows or columns"),
+        ("activate-window", "Activate window"),
+    ] { out.insert(command.clone(), label.clone()) }
+    for way in ["left", "right", "up", "down", "next", "previous"] {
+        out.insert("focus-monitor $way", "Focus display $way")
+        for what in ["column", "window", "workspace"] { out.insert("move-$what-to-monitor $way", "Move $what to display $way") }
+    }
+    out
+}

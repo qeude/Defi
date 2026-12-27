@@ -1,0 +1,222 @@
+namespace defi
+
+// Where the Overview looks, and how it gets there. Pure.
+
+/// How far a pinch zooms.
+priv const PINCH_FURTHEST: f64 = 0.1
+priv const PINCH_CLOSEST: f64 = 0.75
+/// A dragged card this near an edge of the panel scrolls that way.
+pub const OVERVIEW_EDGE: f64 = 56.0
+/// In workspaces a second.
+priv const EDGE_CLIMB: f64 = 0.2 / 0.15
+/// The most an edge scrolls in one frame, however late it comes.
+priv const EDGE_STEP: f64 = 0.05
+/// Trackpad travel that crosses a display, and that passes a workspace.
+priv const SWIPED_WIDTH: f64 = 1500.0
+priv const SWIPED_WORKSPACE: f64 = 375.0
+/// A notch of a wheel, in points.
+priv const WHEEL_NOTCH: f64 = 16.0
+
+/// Where one display looks: how many workspaces away from the active one, how far aside in display widths, then the
+/// scroll of each strip, in the order of the workspaces.
+@derive(Eq)
+pub struct Vista { pub row: f64 = 0.0, pub pan: f64 = 0.0, pub strips: Vec<f64> = [] }
+
+/// The part of the panel the ribbons use, and the workspaces they show.
+@derive(Copy)
+pub struct Room { pub bounds: Rect, pub zoom: f64, pub active: u64, pub count: u64 }
+
+fn Room.stride(r: Room) -> f64 { overview_stride(r.bounds.height, r.zoom, OVERVIEW_GAP) }
+
+fn Room.ribbon(r: Room) -> f64 { r.stride() - OVERVIEW_GAP }
+
+/// How wide the display is drawn.
+fn Room.width(r: Room) -> f64 { std.f64.max(r.bounds.width * r.ribbon() / std.f64.max(r.bounds.height, 1.0), 1.0) }
+
+fn Room.row(r: Room, wanted: f64) -> f64 { held(wanted, -r.active.to_f64(), r.count.to_f64() - r.active.to_f64() - 1.0) }
+
+/// A strip never leaves its ends, nor jumps back when it already lies past one.
+fn kept_offset(offset: f64, start: f64, end: f64) -> f64 { held(offset, std.f64.min(start, 0.0), std.f64.max(end, start)) }
+
+/// How far the free pan goes for the strips in view to stay reachable; `ends` holds how far each one scrolls.
+fn Room.pan_range(r: Room, look: Vista, ends: Vec<f64>) -> (f64, f64) {
+    let stride = r.stride()
+    let ribbon = std.f64.max(stride - OVERVIEW_GAP, 1.0)
+    let margin = std.f64.max(r.bounds.width / r.width() - 1.0, 0.0) / 2.0
+    let low: f64 = 0.0
+    let high: f64 = 0.0
+    for i in 0..look.strips.len() {
+        let away = std.f64.abs(i.to_f64() - r.active.to_f64() - look.row) * stride
+        let shown = held((r.bounds.height / 2.0 + ribbon / 2.0 - away) / ribbon, 0.0, 1.0)
+        low = std.f64.min(low, -(look.strips[i] + margin + 0.5) * shown)
+        high = std.f64.max(high, (ends[i] - look.strips[i] + margin) * shown)
+    }
+    (low, high)
+}
+
+/// A scroll as the mouse or the trackpad reports it, in points.
+@derive(Copy)
+pub struct Scrolled { pub x: f64, pub y: f64, pub precise: bool }
+
+fn Scrolled.is_sideways(s: Scrolled) -> bool { std.f64.abs(s.y) < std.f64.abs(s.x) }
+
+/// The look after a scroll. `strip` is the one under the pointer; `free` pans every strip together instead.
+fn Room.scrolled(r: Room, look: Vista, s: Scrolled, strip: Option<u64>, ends: Vec<f64>, free: bool) -> Vista {
+    let out = look.clone()
+    let notch = if s.precise { 1.0 } else { WHEEL_NOTCH }
+    let both = free && s.precise
+    let sideways = s.is_sideways()
+    if !sideways || (both && s.y != 0.0) { out.row = r.row(out.row - s.y * notch / r.stride()) }
+    let travel = if sideways || (both && s.x != 0.0) { s.x * notch / r.width() } else { 0.0 }
+    if free {
+        let (low, high) = r.pan_range(out, ends)
+        out.pan -= travel
+        // Fingers pull past the end; the release brings it back.
+        if !s.precise { out.pan = held(out.pan, low, high) }
+    } else if sideways && strip is .Some(i) {
+        out.strips[i] = kept_offset(look.strips[i] - travel, look.strips[i], ends[i])
+    }
+    out
+}
+
+/// A swipe of the trackpad, as the scroll it stands for.
+fn Room.swiped(r: Room, x: f64, y: f64) -> Scrolled {
+    Scrolled { x: x * r.width() / SWIPED_WIDTH, y: y * r.stride() / SWIPED_WORKSPACE, precise: true }
+}
+
+/// The look at another zoom with the point under `anchor` still. `display` is the size the ribbons draw.
+fn Room.zoomed(r: Room, look: Vista, zoom: f64, anchor: Point, display: Rect) -> Vista {
+    let next = Room { zoom, ..r }
+    let out = look.clone()
+    let dy = anchor.y - (r.bounds.y + r.bounds.height / 2.0)
+    let at = dy / r.stride() + look.row
+    let ribbon = std.f64.round(at)
+    let within = (at - ribbon) * r.stride() / std.f64.max(r.ribbon(), 1.0)
+    out.row = r.row(ribbon - (dy - within * next.ribbon()) / next.stride())
+    let shape = display.width / std.f64.max(display.height, 1.0)
+    let dx = anchor.x - (r.bounds.x + r.bounds.width / 2.0)
+    out.pan += dx / std.f64.max(shape * r.ribbon(), 1.0) - dx / std.f64.max(shape * next.ribbon(), 1.0)
+    out
+}
+
+fn pinched_zoom(zoom: f64, magnification: f64) -> f64 { held(zoom * (1.0 + magnification), PINCH_FURTHEST, PINCH_CLOSEST) }
+
+/// One frame of the zoom's way to where the fingers want it.
+fn eased_zoom(zoom: f64, wanted: f64, interval: f64) -> f64 {
+    let ratio = wanted / zoom
+    if std.f64.abs(ratio - 1.0) < 0.002 { return wanted }
+    zoom * std.f64.pow(ratio, 1.0 - std.f64.exp(-std.f64.max(interval, 0.004) / 0.03))
+}
+
+/// How fast a card held at `x` scrolls the strip, in display widths a second: faster nearer the edge.
+fn side_speed(x: f64, width: f64) -> f64 {
+    let depth = std.f64.max(OVERVIEW_EDGE - x, x - (width - OVERVIEW_EDGE))
+    if depth <= 0.0 { return 0.0 }
+    let speed = DRAG_SLOWEST + (DRAG_FASTEST - DRAG_SLOWEST) * std.f64.min(depth / OVERVIEW_EDGE, 1.0)
+    if x < width / 2.0 { -speed } else { speed }
+}
+
+/// A card held at the panel's edges.
+@derive(Copy)
+struct EdgePull { climb: f64, side: f64, since: f64, last: f64 }
+
+/// The pull of a card at `p`, in the panel `size` whose ribbons start at `top`.
+fn EdgePull.at(p: Point, size: Rect, top: f64, before: Option<EdgePull>, now: f64) -> Option<EdgePull> {
+    let climb: f64 = if p.y < std.f64.max(OVERVIEW_EDGE, top) { -1.0 } else if p.y > size.height - OVERVIEW_EDGE { 1.0 } else { 0.0 }
+    let side = side_speed(p.x, size.width)
+    if climb == 0.0 && side == 0.0 { return .None }
+    let out = before ?? EdgePull { climb, side: 0.0, since: now, last: now }
+    if out.side == 0.0 || (side < 0.0) != (out.side < 0.0) { out.since = now }
+    out.climb = climb
+    out.side = side
+    .Some(out)
+}
+
+/// The look one frame later. `strip` is the one beside the card.
+fn EdgePull.advance(mut e: EdgePull, r: Room, look: Vista, strip: Option<u64>, ends: Vec<f64>, free: bool, now: f64) -> Vista {
+    let elapsed = held(now - e.last, 0.0, EDGE_STEP)
+    e.last = now
+    let out = look.clone()
+    out.row = r.row(look.row + e.climb * EDGE_CLIMB * elapsed)
+    if e.side == 0.0 || now - e.since < DRAG_DWELL { return out }
+    let travel = e.side * elapsed * r.bounds.width / r.width()
+    if free {
+        let (low, high) = r.pan_range(out, ends)
+        out.pan = held(look.pan + travel, std.f64.min(low, look.pan), std.f64.max(high, look.pan))
+    } else if strip is .Some(i) {
+        out.strips[i] = kept_offset(look.strips[i] + travel, look.strips[i], ends[i])
+    }
+    out
+}
+
+/// The way of a strip whose columns moved: it opens on the scroll the engine chose, and the strip a window left
+/// stays within its columns.
+fn aligned_vista(look: Vista, strip: u64, offset: f64, left: Option<u64>, ends: Vec<f64>) -> Vista {
+    let out = look.clone()
+    out.strips[strip] = offset
+    out.pan = 0.0
+    if left is .Some(i) { out.strips[i] = std.f64.min(out.strips[i], ends[i]) }
+    out
+}
+
+/// The share of a spring's travel still ahead `t` seconds after it left at `speed`, in travels a second; negative
+/// past the end.
+fn glide_left(a: AnimationConfig, t: f64, speed: f64) -> f64 {
+    let omega = a.stiffness.sqrt()
+    let decay = std.f64.exp(-a.damping_ratio * omega * t)
+    if a.damping_ratio >= 1.0 { return (1.0 + (omega - speed) * t) * decay }
+    let damped = omega * (1.0 - a.damping_ratio * a.damping_ratio).sqrt()
+    decay * (std.f64.cos(damped * t) + (a.damping_ratio * omega - speed) / damped * std.f64.sin(damped * t))
+}
+
+/// Its speed then.
+fn glide_rate(a: AnimationConfig, t: f64, speed: f64) -> f64 {
+    let omega = a.stiffness.sqrt()
+    let decay = std.f64.exp(-a.damping_ratio * omega * t)
+    if a.damping_ratio >= 1.0 { return (speed + omega * (omega - speed) * t) * decay }
+    let damped = omega * (1.0 - a.damping_ratio * a.damping_ratio).sqrt()
+    let pull = a.damping_ratio * omega
+    decay * (speed * std.f64.cos(damped * t) + (pull * (pull - speed) / damped + damped) * std.f64.sin(damped * t))
+}
+
+/// When a spring is close enough to its end for the zoom to take over.
+fn glide_rests(a: AnimationConfig) -> f64 {
+    let last: u64 = 0
+    for i in 0..120 {
+        if std.f64.abs(glide_left(a, i.to_f64() / 120.0, 0.0)) > 0.003 { last = i }
+    }
+    (last + 1).to_f64() / 120.0
+}
+
+/// A look on its way to another, on the configured spring.
+@derive(Eq)
+pub struct Glide { pub from: Vista, pub to: Vista, pub speed: Vista, pub start: f64, pub spring: AnimationConfig }
+
+/// One axis of a glide: its place and its speed.
+priv fn Glide.axis(g: Glide, from: f64, to: f64, speed: f64, now: f64) -> (f64, f64) {
+    if from == to { return (to, 0.0) }
+    let omega = g.spring.stiffness.sqrt()
+    let launch = held(speed / (to - from), -omega, omega)
+    let t = std.f64.max(now - g.start, 0.0)
+    (to - (to - from) * glide_left(g.spring, t, launch), (to - from) * glide_rate(g.spring, t, launch))
+}
+
+/// Where the glide is, and how fast it goes.
+fn Glide.at(g: Glide, now: f64) -> (Vista, Vista) {
+    let row = g.axis(g.from.row, g.to.row, g.speed.row, now)
+    let pan = g.axis(g.from.pan, g.to.pan, g.speed.pan, now)
+    let strips = [g.axis(g.from.strips[i], g.to.strips[i], g.speed.strips[i], now) for i in 0..g.to.strips.len()]
+    (Vista { row: row.0, pan: pan.0, strips: [s.0 for s in strips] }, Vista { row: row.1, pan: pan.1, strips: [s.1 for s in strips] })
+}
+
+fn Glide.is_over(g: Glide, now: f64) -> bool {
+    let omega = g.spring.stiffness.sqrt()
+    let (place, speed) = g.at(now)
+    let still = std.f64.abs(place.row - g.to.row) < 0.0005 && std.f64.abs(speed.row) < 0.0005 * omega
+        && std.f64.abs(place.pan - g.to.pan) < 0.0005 && std.f64.abs(speed.pan) < 0.0005 * omega
+    if !still { return false }
+    for i in 0..place.strips.len() {
+        if std.f64.abs(place.strips[i] - g.to.strips[i]) >= 0.0005 || std.f64.abs(speed.strips[i]) >= 0.0005 * omega { return false }
+    }
+    true
+}

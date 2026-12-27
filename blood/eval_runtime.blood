@@ -1,0 +1,296 @@
+namespace defi
+
+/// Parity-only: replays a scenario on a `State` and writes the state after each step, in the form
+/// `RuntimeEval.swift` writes it. `script` holds one step per line, its fields split by tabs.
+fn replay(script: str, configs: Vec<str>) -> str needs { Text } {
+    let c = config_at(configs, 0)
+    let s = State.new(c)
+    let desk = Desk {}
+    let seen: Vec<Managed> = []
+    let extras = Extras {}
+    let out = std.text.Builder.new()
+    for line in std.text.split(script, "\n") {
+        let f = std.text.split(line, "\t")
+        let answer = match f[0] {
+            "config" => {
+                let next = config_at(configs, count(f[1]))
+                c = next.clone()
+                "${s.apply_config(next)}"
+            }
+            "restore" => {
+                let next = config_at(configs, count(f[1]))
+                c = next.clone()
+                match try read_session(f[2], "boot:1") {
+                    .Ok(.Some(saved)) => {
+                        s = saved.resume(next)
+                        "restored"
+                    }
+                    .Ok(.None) => "another session"
+                    .Err(.Wrong(what)) => "wrong $what"
+                }
+            }
+            "save" => s.save("boot:1", .Some(s.last_floating.clone()), (if s.recent.is_empty() { .None } else { .Some(s.recent[0]) }))
+            "desk" => {
+                desk = Desk { frames: frames_of(f[1]), viewports: frames_of(f[2]), displays: frames_of(f[3]) }
+                continue
+            }
+            "displays" => {
+                let ids: Vec<u64> = numbered(f[1])
+                s.retain_monitors(
+                    Displays { ids, before: frames_of(f[2]), after: frames_of(f[3]), stable_ids: labels(f[4]), names: labels(f[5]) },
+                    maybe_id(f[6]),
+                )
+                "-"
+            }
+            "window" => {
+                seen.push(managed(f))
+                continue
+            }
+            "see" => {
+                let displays: Vec<NamedDisplay> = []
+                for (id, name) in labels(f[11]) { displays.push(NamedDisplay { id, name: optional_field(name) }) }
+                let renamed: Vec<(u64, u64)> = []
+                let pairs = numbered(f[1])
+                for i in 0..pairs.len() / 2 { renamed.push((pairs[2 * i], pairs[2 * i + 1])) }
+                let windows = seen.clone()
+                seen = []
+                let moved = s.reconcile(Snapshot {
+                    windows
+                    renamed
+                    moved: numbered(f[2])
+                    fullscreen: numbered(f[3])
+                    closed: numbered(f[4])
+                    pending: numbered(f[5])
+                    hidden: numbered(f[6])
+                    cached: numbered(f[7])
+                    viewports: desk.viewports.clone()
+                    focused: maybe_id(f[8])
+                    front_process: whole(f[9])
+                    active_monitor: maybe_id(f[10])
+                    displays
+                    opening: f[12] == "true"
+                    now: decimal(f[13])
+                })
+                ids_text(sorted_ids(moved))
+            }
+            "run" => {
+                let parsed = try parse_command(f[2])
+                match parsed {
+                    .Ok(command) => {
+                        let monitor = maybe_id(f[1])
+                        let bound = s.resolve(command, monitor, desk.frames)
+                        let refusal = if s.resize_refusal(command, monitor, desk.viewports) is .Some(r) { r.message() } else { "-" }
+                        let next = s.clone()
+                        let done = try next.run(command, monitor, desk)
+                        match done {
+                            .Ok(_) => {
+                                extras.retry = next.width_retry(command, monitor, s, desk.viewports)
+                                s = next
+                                "$bound | $refusal | ${retry_text(extras.retry)}"
+                            }
+                            .Err(e) => "$bound | $refusal | ${e.message()}"
+                        }
+                    }
+                    .Err(e) => e.message()
+                }
+            }
+            "aim" => {
+                s.aim_strips(desk.viewports)
+                "-"
+            }
+            "select" => "${s.focus(count(f[1]))}"
+            "commit" => {
+                s.record_focus(count(f[1]))
+                "${id_text(s.previous_focus())} ${ids_text(s.recent_windows(.All, .None, .None))} ${ids_text(s.recent_windows(.Monitor, maybe_id(f[2]), .None))} ${ids_text(s.recent_windows(.Workspace, maybe_id(f[2]), .Some(f[3].clone())))}"
+            }
+            "point" => {
+                let id = count(f[1])
+                let active = maybe_id(f[2])
+                let allowed = "${s.modal_allows_pointer(id)} ${s.changes_selection(id, active)}"
+                "$allowed ${id_text(s.focus_from_pointer(id, active, desk.viewports, maybe_decimal(f[3]), f[4] == "true"))}"
+            }
+            "width" => "${s.learn_width(count(f[1]), rect_of(f[2]), desk.viewports)}"
+            "bound" => "${s.learn_width_bound(count(f[1]), rect_of(f[2]), desk.viewports)}"
+            "height" => "${s.learn_height(count(f[1]), rect_of(f[2]), desk.viewports)}"
+            "settle" => {
+                s.settle_floating_width(count(f[1]), decimal(f[2]), f[3] == "true")
+                "-"
+            }
+            "accept" => {
+                s.accept_frame(count(f[1]), rect_of(f[2]), rect_of(f[3]), f[4] == "true")
+                "-"
+            }
+            "gesture" => {
+                let focus: Option<ScrollFocus> = if f[5] == "-" { .None } else { .Some(ScrollFocus { window: count(f[5]), free: true }) }
+                "${s.settle_gesture(count(f[1]), f[2], Rest { column: count(f[3]), offset: decimal(f[4]), focus })}"
+            }
+            "offset" => ids_text(s.apply_offsets([StripOffset { monitor: count(f[1]), workspace: f[2].clone(), offset: decimal(f[3]) }]))
+            "return" => id_text(s.show_returning(whole(f[1]) ?? 0))
+            _ => extras.play(f, mut s, desk, c)
+        }
+        out.push_line("> $answer")
+        s.write(mut out)
+    }
+    out.finish()
+}
+
+priv fn config_at(configs: Vec<str>, i: u64) -> Config needs { Text } {
+    match try parse_config(std.bytes.of_str(configs[i])) {
+        .Ok(c) => c
+        .Err(_) => Config {}
+    }
+}
+
+fn decimal(s: str) -> f64 { std.num.parse_f64(s) ?? 0.0 }
+fn maybe_decimal(s: str) -> Option<f64> { if s == "-" { .None } else { .Some(decimal(s)) } }
+fn count(s: str) -> u64 { std.text.parse_u64(s) ?? 0 }
+priv fn whole(s: str) -> Option<i64> { if s == "-" { .None } else { .Some(std.text.parse_i64(s) ?? 0) } }
+fn maybe_id(s: str) -> Option<u64> { if s == "-" { .None } else { .Some(count(s)) } }
+priv fn numbered(s: str) -> Vec<u64> { if s == "" { [] } else { [count(x) for x in std.text.split(s, ",")] } }
+
+fn rect_of(s: str) -> Rect {
+    let n = [decimal(x) for x in std.text.split(s, ",")]
+    Rect { x: n[0], y: n[1], width: n[2], height: n[3] }
+}
+
+/// `id:x,y,w,h` entries split by `;`.
+priv fn frames_of(s: str) -> Vec<MonitorFrame> {
+    let out: Vec<MonitorFrame> = []
+    if s == "" { return out }
+    for entry in std.text.split(s, ";") {
+        let parts = std.text.split(entry, ":")
+        out.push(MonitorFrame { id: count(parts[0]), frame: rect_of(parts[1]) })
+    }
+    out
+}
+
+/// `id:text` entries split by `;`.
+priv fn labels(s: str) -> Vec<(u64, str)> {
+    let out: Vec<(u64, str)> = []
+    if s == "" { return out }
+    for entry in std.text.split(s, ";") {
+        let parts = std.text.split(entry, ":")
+        out.push((count(parts[0]), parts[1].clone()))
+    }
+    out
+}
+
+priv fn managed(f: Vec<str>) -> Managed {
+    let floating = f[11] == "true"
+    Managed {
+        tile: Window {
+            id: count(f[1]), frame: rect_of(f[10])
+            min_width: maybe_decimal(f[12]), max_width: maybe_decimal(f[13])
+            min_height: maybe_decimal(f[14]), max_height: maybe_decimal(f[15])
+        }
+        subject: Subject { app_id: f[2].clone(), title: f[3].clone(), role: optional_field(f[4]), subrole: optional_field(f[5]) }
+        process: whole(f[6])
+        owner: maybe_id(f[7])
+        modal: f[8] == "true"
+        monitor: maybe_id(f[9])
+        floating
+        origin: if floating { .Some(.Automatic) } else { .None }
+        declared_min_width: maybe_decimal(f[12])
+    }
+}
+
+fn ids_text(ids: Vec<u64>) -> str { "[${std.text.join(["$x" for x in ids], ",")}]" }
+fn id_text(id: Option<u64>) -> str { if id is .Some(x) { "$x" } else { "-" } }
+fn number_text(x: Option<f64>) -> str { if x is .Some(v) { "$v" } else { "-" } }
+fn rect_text(r: Rect) -> str { "${r.x},${r.y},${r.width},${r.height}" }
+fn maybe_rect_text(r: Option<Rect>) -> str { if r is .Some(v) { rect_text(v) } else { "-" } }
+fn maybe_text(s: Option<str>) -> str { s.clone() ?? "-" }
+
+fn width_text(w: Option<ColumnWidth>) -> str {
+    match w {
+        .Some(.Fraction(f)) => "f$f"
+        .Some(.Pixels(p)) => "p$p"
+        .None => "-"
+    }
+}
+
+priv fn edge_text(e: Option<Edge>) -> str {
+    match e {
+        .Some(.Left) => "left"
+        .Some(.Right) => "right"
+        .None => "-"
+    }
+}
+
+priv fn column_text(c: Column) -> str {
+    let rows = std.text.join(["${r.id}:${number_text(r.height)}" for r in c.rows], " ")
+    "${c.focused} ${width_text(.Some(c.width))} ${width_text(c.restore_width)} ${edge_text(c.pin)} ${c.tabbed} $rows"
+}
+
+priv fn maybe_column_text(c: Option<Column>) -> str { if c is .Some(v) { column_text(v) } else { "-" } }
+
+priv fn place_text(p: SavedPlace) -> str {
+    "${p.monitor} ${p.workspace} ${p.column_index} ${p.row} ${number_text(p.scroll)} ${column_text(p.column)}"
+}
+
+priv fn standing_text(s: Option<Standing>) -> str {
+    if s is .Some(v) { "(${v.workspace} ${edge_text(v.pin)} ${width_text(v.width)})" } else { "-" }
+}
+
+priv fn window_text(w: Managed) -> str {
+    let t = w.tile
+    let origin = match w.origin {
+        .Some(.Automatic) => "automatic"
+        .Some(.Configured) => "configured"
+        .Some(.User) => "user"
+        .None => "-"
+    }
+    let process = if w.process is .Some(p) { "$p" } else { "-" }
+    let accepted = if t.acceptance is .Some(a) { "${rect_text(a.requested)}>${rect_text(a.accepted)}" } else { "-" }
+    let request = if w.width_request is .Some(r) { "${r.requested}@${r.center_x}>${number_text(r.accepted)}" } else { "-" }
+    let who = "${t.id} ${w.subject.app_id} '${w.subject.title}' ${maybe_text(w.subject.role)} ${maybe_text(w.subject.subrole)} $process ${id_text(w.owner)} ${w.modal} ${id_text(w.monitor)}"
+    "$who ${rect_text(t.frame)} ${w.floating} $origin ${w.force_tiling} ${t.intrinsic} ${number_text(t.min_width)} ${number_text(w.declared_min_width)} ${number_text(t.max_width)} ${number_text(t.min_height)} ${number_text(t.max_height)} $accepted $request"
+}
+
+priv fn Workspace.write(w: Workspace, mut out: std.text.Builder) {
+    let kind = match w.kind {
+        .Named => "named"
+        .Ordinary => "ordinary"
+        .Trailing => "trailing"
+    }
+    let layer = if w.layer == .Tiled { "tiled" } else { "floating" }
+    let focus = if w.scroll_focus is .Some(f) { "(${f.window} ${f.overflowed} ${f.centered} ${f.free} ${number_text(f.held)})" } else { "-" }
+    let back = if w.focus_return is .Some(f) { "(${f.opened} ${f.previous})" } else { "-" }
+    out.push_line("  workspace ${w.id} $kind ${maybe_text(w.name)} ${id_text(w.affinity)} ${w.affinity_position} $layer ${w.focused} ${w.focused_floating} ${ids_text(w.floating)} ${ids_text(w.scratchpad)} ${w.scroll} ${w.target_scroll} $focus $back")
+    for c in w.columns { out.push_line("    column ${column_text(c)}") }
+}
+
+priv fn State.write(s: State, mut out: std.text.Builder) {
+    for m in s.monitors {
+        out.push_line("monitor ${m.id} ${m.active} ${maybe_text(m.previous)}")
+        for w in m.workspaces { w.write(mut out) }
+    }
+    for w in s.windows.values { out.push_line("window ${window_text(w)}") }
+    for i in 0..s.names.keys.len() { out.push_line("name ${s.names.keys[i]} ${s.names.values[i]}") }
+    for i in 0..s.stable_ids.keys.len() { out.push_line("stable ${s.stable_ids.keys[i]} ${s.stable_ids.values[i]}") }
+    for i in 0..s.disconnected.keys.len() { out.push_line("gone ${s.disconnected.keys[i]} ${s.disconnected.values[i]}") }
+    out.push_line("next ${s.next_workspace} latest ${id_text(s.latest_window)} recent ${ids_text(s.recent)} scratchpad ${ids_text(s.scratchpad)} strip ${ids_text(sorted_ids(s.from_strip))}")
+    out.push_line("full ${ids_text(sorted_ids(s.fullscreen))} ${ids_text(sorted_ids(s.fullscreen_floating))} ${ids_text(sorted_ids(s.stale_widths))}")
+    for i in 0..s.fullscreen_places.keys.len() { out.push_line("rejoin ${s.fullscreen_places.keys[i]} ${place_text(s.fullscreen_places.values[i])}") }
+    for i in 0..s.suspended.keys.len() { out.push_line("suspended ${s.suspended.keys[i]} ${place_text(s.suspended.values[i])}") }
+    for i in 0..s.last_floating.keys.len() { out.push_line("floated ${s.last_floating.keys[i]} ${rect_text(s.last_floating.values[i])}") }
+    for h in s.hidden {
+        let order = std.text.join([ids_text(c) for c in h.column_order], "")
+        out.push_line("hidden ${h.monitor} ${maybe_rect_text(h.viewport)} ${h.workspace} [${std.text.join(h.workspace_order, ",")}] $order ${h.in_scratchpad} ${h.parked} ${maybe_column_text(h.column)} | ${window_text(h.window)}")
+    }
+    for i in 0..s.late_titles.keys.len() {
+        let t = s.late_titles.values[i]
+        let place = "${t.place.workspace} ${t.place.floating} ${index_text(t.place.column_index)} ${maybe_rect_text(t.place.frame)} ${maybe_column_text(t.place.column)}"
+        out.push_line("late ${s.late_titles.keys[i]} '${t.title}' ${t.expires_at} ${describe_decision(t.decision)} | $place")
+    }
+    for i in 0..s.rule_memories.keys.len() {
+        let m = s.rule_memories.values[i]
+        out.push_line("memory ${s.rule_memories.keys[i]} ${maybe_text(m.display)} ${standing_text(m.ruled)} ${maybe_text(m.ruled_workspace)} ${standing_text(m.before)}")
+        for b in m.by_hand {
+            out.push_line("  hand ${b.display} ${b.moved} ${b.changed_pin} ${edge_text(b.pin)} ${width_text(b.width)} ${maybe_text(b.workspace)}")
+        }
+    }
+    out.push_line("pending ${ids_text(sorted_ids(s.pending_rules))}")
+}
+
+priv fn index_text(i: Option<u64>) -> str { if i is .Some(v) { "$v" } else { "-" } }

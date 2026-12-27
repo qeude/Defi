@@ -1,0 +1,959 @@
+namespace defi
+
+// A simulated desktop for the daemon's tests: apps that answer reads, frame writes and focus requests after a moment,
+// on a clock that only the test moves. Nothing of it reaches a program.
+
+@derive(Eq)
+pub struct SimWindow {
+    pub id: u64
+    pub pid: u64
+    pub title: str = ""
+    pub frame: Rect
+    pub minimized: bool = false
+    /// The bounds its app keeps it to, declared to WindowServer or not.
+    pub least: f64 = 0.0
+    pub most: f64 = 100000.0
+    pub declares: bool = true
+    pub subrole: str = "AXStandardWindow"
+    pub resizable: bool = true
+    pub parent: Option<u64> = .None
+    /// In a fullscreen Space of its own.
+    pub fullscreen: bool = false
+    /// Its close button does nothing.
+    pub refuses_close: bool = false
+    pub layer: i64 = 0
+    pub bundle: str = ""
+}
+
+pub enum SimEvent {
+    Mac(MacEvent)
+    Read(u64)
+    Write { row: Vec<str>, generation: u64 }
+    Focus(Vec<str>)
+    Close(u64)
+    Measure(Ask)
+    Under { tag: u64, at: Point }
+}
+
+pub struct SimLater { pub at: f64, pub what: SimEvent }
+
+pub struct Sim {
+    pub d: Daemon
+    pub now: f64 = 100.0
+    /// Front to back.
+    pub windows: Vec<SimWindow> = []
+    pub apps: Vec<RunningApp> = []
+    pub displays: Vec<Display> = []
+    pub front: Option<u64> = .None
+    pub keyed: Table<u64> = Table {}
+    pub later: Vec<SimLater> = []
+    /// Seconds an app takes to answer.
+    pub delay: f64 = 0.002
+    pub slow: Table<f64> = Table {}
+    /// Apps that answer nothing.
+    pub mute: Vec<u64> = []
+    /// Windows whose frame writes fail.
+    pub stuck: Vec<u64> = []
+    pub stopped: Vec<u64> = []
+    pub quitting: Vec<u64> = []
+    pub outside: Outside
+    pub replies: Vec<Reply> = []
+    pub traces: Vec<str> = []
+    /// Every frame an app took, in order.
+    pub moves: Vec<(u64, Rect)> = []
+    pub sheets: Vec<CheatsheetInput> = []
+    pub scenes: Vec<Scene> = []
+    /// What the program would do.
+    pub others: Vec<Order> = []
+    pub warps: Vec<Rect> = []
+    pub steps: u64 = 0
+    /// Surfaces of closed windows, which WindowServer still shows until then.
+    pub ghosts: Vec<(Surface, f64)> = []
+    pub spaces_shown: Vec<u64> = []
+    pub next: u64 = 1
+    /// What a random run did.
+    pub log: Vec<str> = []
+    /// Things done since the desk last rested. Several at once leave the keyboard to the latest request, on either side.
+    pub since_rest: u64 = 0
+    pub aligned: bool = true
+    /// The workspace switches the overlay drew.
+    pub slides: Vec<str> = []
+    pub overlay: bool = true
+    /// The swipes the overlay drew: where each began, then `end` or `cancel`.
+    pub pans: Vec<str> = []
+    pub cursor: Point = Point { x: 0.0, y: 0.0 }
+    pub overview_reply: Option<Response> = .None
+}
+
+pub fn sim_display(id: u64, x: f64, width: f64, height: f64) -> Display {
+    let all = Rect { x, y: 0.0, width, height }
+    Display { id, stable_id: .Some("display-$id"), frame: Rect { x, y: 25.0, width, height: height - 25.0 }, physical: all, name: .Some("Display $id") }
+}
+
+/// A desktop whose apps are running, before Defi starts managing it.
+pub fn Sim.new(config: str) -> Sim needs { Text, std.test.Asserts } {
+    let c = match try parse_config(std.bytes.of_str(config)) {
+        .Ok(c) => c
+        .Err(e) => {
+            std.test.assert_eq("config", e.message(), "")
+            Config.default()
+        }
+    }
+    let version = VersionInfo { version: "1.0", build: .Some("1"), commit: .Some("abc") }
+    let s = Sim {
+        d: Daemon { state: State.new(c), config: c, own: 9999 }, displays: [sim_display(1, 0.0, 1440.0, 900.0)]
+        outside: Outside { version, accessibility: "granted", screen_recording: "denied", config_path: "/config.toml", hotkeys: true }
+    }
+    s.d.now = s.now
+    s
+}
+
+/// Opens a window of an app, in front of everything, with the keyboard.
+pub fn Sim.open(mut s: Sim, move w: SimWindow) needs { Text, std.test.Asserts } {
+    let (id, pid) = (w.id, w.pid)
+    let running = s.apps.any({ a => a.pid == pid })
+    if !running {
+        let app = RunningApp { pid, regular: true, bundle: if w.bundle == "" { "app.p$pid" } else { w.bundle.clone() }, name: "App $pid" }
+        s.apps.push(app.clone())
+        s.send(.App { change: .Launched, at: s.now, app })
+    }
+    s.on_top(move w)
+    s.keyed.put(pid, id)
+    s.send(.Notice { pid, token: .None, what: .Created, at: s.now })
+    s.bring(pid)
+}
+
+fn Sim.on_top(mut s: Sim, move w: SimWindow) {
+    let out: Vec<SimWindow> = [move w]
+    for o in s.windows { out.push(o.clone()) }
+    s.windows = move out
+}
+
+pub fn sim_window(id: u64, pid: u64) -> SimWindow { SimWindow { id, pid, title: "Window $id", frame: Rect { x: 100.0, y: 100.0, width: 600.0, height: 500.0 } } }
+
+pub fn Sim.at(s: Sim, id: u64) -> Option<u64> { s.windows.find_index({ w => w.id == id }) }
+
+/// Where a window really is.
+pub fn Sim.frame(s: Sim, id: u64) -> Rect { if s.at(id) is .Some(i) { s.windows[i].frame } else { Rect { x: 0.0, y: 0.0, width: 0.0, height: 0.0 } } }
+
+/// The window with the keyboard.
+pub fn Sim.key(s: Sim) -> Option<u64> { s.keyed.value_of(s.front ?? { return .None }) }
+
+/// macOS says something now.
+pub fn Sim.send(mut s: Sim, move e: MacEvent) { s.later.push(SimLater { at: s.now, what: .Mac(move e) }) }
+
+priv fn Sim.token_of(s: Sim, id: u64) -> u64 { id + 1000 }
+
+/// The app comes forward with its own key window.
+priv fn Sim.bring(mut s: Sim, pid: u64) {
+    if s.front != .Some(pid) {
+        s.front = .Some(pid)
+        if s.apps.find_index({ a => a.pid == pid }) is .Some(i) { s.send(.App { change: .Active, at: s.now, app: s.apps[i].clone() }) }
+    }
+    let token: Option<u64> = if s.keyed.value_of(pid) is .Some(id) { .Some(s.token_of(id)) } else { .None }
+    s.send(.Notice { pid, token, what: .Focused, at: s.now })
+}
+
+/// The user clicks a window.
+pub fn Sim.click(mut s: Sim, id: u64) needs { Text, std.test.Asserts } {
+    let i = s.at(id) ?? { return }
+    let (pid, f) = (s.windows[i].pid, s.windows[i].frame)
+    let (x, y) = (f.x + f.width / 2.0, f.y + f.height / 2.0)
+    s.cursor = Point { x, y }
+    s.send(.Mouse(MouseEvent { at: s.now, press: .LeftDown, button: 0, window: .Some(id), x, y, modified: false, trackpad: false }))
+    s.run(0.03)
+    s.to_front(id)
+    s.keyed.put(pid, id)
+    s.bring(pid)
+    s.run(0.03)
+    s.send(.Mouse(MouseEvent { at: s.now, press: .LeftUp, button: 0, window: .Some(id), x, y, modified: false, trackpad: false }))
+}
+
+/// The user switches to an app with the keyboard.
+pub fn Sim.switch_app(mut s: Sim, pid: u64) needs { Text, std.test.Asserts } {
+    s.d.intents.record(InputEvent { at: s.now, focus: .Some(.Keyboard), press: true })
+    s.now += 0.01
+    if s.keyed.value_of(pid) is .Some(id) { s.to_front(id) }
+    s.bring(pid)
+}
+
+priv fn Sim.to_front(mut s: Sim, id: u64) {
+    let i = s.at(id) ?? { return }
+    let w = s.windows[i].clone()
+    s.windows.retain({ o => o.id != id })
+    s.on_top(move w)
+}
+
+/// A window goes away, and its app keys the next one it has.
+pub fn Sim.close(mut s: Sim, id: u64) {
+    let i = s.at(id) ?? { return }
+    let pid = s.windows[i].pid
+    s.windows.retain({ w => w.id != id })
+    s.send(.Notice { pid, token: .Some(s.token_of(id)), what: .Destroyed, at: s.now })
+    if s.keyed.value_of(pid) != .Some(id) { return }
+    s.keyed.drop(pid)
+    if s.windows.find_index({ w => w.pid == pid && !w.minimized }) is .Some(n) {
+        s.keyed.put(pid, s.windows[n].id)
+        if s.front == .Some(pid) { s.send(.Notice { pid, token: .Some(s.token_of(s.windows[n].id)), what: .Focused, at: s.now }) }
+    }
+}
+
+pub fn Sim.quit(mut s: Sim, pid: u64) {
+    s.windows.retain({ w => w.pid != pid })
+    s.keyed.drop(pid)
+    let i = s.apps.find_index({ a => a.pid == pid }) ?? { return }
+    let app = RunningApp { quit: true, ..s.apps[i].clone() }
+    s.apps.retain({ a => a.pid != pid })
+    s.send(.App { change: .Quit, at: s.now, app })
+    if s.front != .Some(pid) { return }
+    s.front = .None
+    if s.windows.find_index({ w => !w.minimized }) is .Some(n) { s.bring(s.windows[n].pid) }
+}
+
+pub fn Sim.surfaces(s: Sim) -> Vec<Surface> {
+    let out: Vec<Surface> = []
+    for w in s.windows {
+        let hidden = if s.apps.find_index({ a => a.pid == w.pid }) is .Some(i) { s.apps[i].hidden } else { false }
+        let behind = !s.spaces_shown.is_empty() && !s.spaces_shown.contains(w.id)
+        let onscreen = !w.minimized && !hidden && !behind && (!w.fullscreen || s.spaces_shown.contains(w.id))
+        out.push(Surface { id: w.id, pid: w.pid, layer: w.layer, title: w.title.clone(), frame: w.frame, onscreen })
+    }
+    for g in s.ghosts { if g.1 > s.now { out.push(g.0.clone()) } }
+    out
+}
+
+priv fn Sim.traits(s: Sim) -> Table<SurfaceTraits> {
+    let out: Table<SurfaceTraits> = Table {}
+    for w in s.windows {
+        if w.declares { out.put(w.id, SurfaceTraits { min_width: if w.least > 0.0 { .Some(w.least) } else { .None }, max_width: if w.most < 100000.0 { .Some(w.most) } else { .None } }) }
+    }
+    out
+}
+
+priv fn Sim.reading(s: Sim, pid: u64) -> AppReading {
+    let windows: Vec<WindowReading> = []
+    for w in s.windows {
+        if w.pid != pid || w.layer != 0 { continue }
+        // Accessibility leaves out what another Space holds.
+        if !s.spaces_shown.is_empty() && !s.spaces_shown.contains(w.id) { continue }
+        windows.push(WindowReading {
+            token: s.token_of(w.id), number: .Some(w.id), minimized: .Some(w.minimized), frame: .Some(w.frame), title: w.title.clone()
+            role: .Some("AXWindow"), subrole: .Some(w.subrole.clone()), modal: .Some(false)
+            controls: .Some(Controls { close: .Some(true), resizable: w.resizable, fullscreen: .Some(w.resizable), zoom: .Some(w.resizable) })
+            parent: if w.parent is .Some(p) { .Some(s.token_of(p)) } else { .None }
+        })
+    }
+    AppReading { pid, covered: true, focused: if s.keyed.value_of(pid) is .Some(id) { .Some(s.token_of(id)) } else { .None }, took_ms: 1.0, at: s.now, windows: move windows }
+}
+
+priv fn Sim.wait(mut s: Sim, pid: u64, move what: SimEvent) { s.later.push(SimLater { at: s.now + (s.slow.find(pid) ?? s.delay), what }) }
+
+priv fn sim_number(text: str) -> u64 { std.text.parse_u64(text) ?? 0 }
+
+priv fn field_rect(text: str) -> Rect {
+    let n = [std.num.parse_f64(x) ?? 0.0 for x in std.text.split(text, ",")]
+    Rect { x: n[0], y: n[1], width: n[2], height: n[3] }
+}
+
+
+/// Carries out what the daemon asked.
+fn Sim.carry(mut s: Sim) needs { Text, std.test.Asserts } {
+    while !s.d.orders.is_empty() {
+        let orders = std.mem.take(mut s.d.orders)
+        for o in orders {
+            match o {
+                .Write(text) => {
+                    let rows = [std.text.split(r, "\u{1f}") for r in std.text.split(text, "\u{1e}")]
+                    let generation = sim_number(rows[0][0])
+                    for i in 1..rows.len() { s.wait(sim_number(rows[i][0]), .Write { row: rows[i].clone(), generation }) }
+                }
+                .DropWrites => s.later.retain({ l => !(l.what is .Write { .. }) })
+                .Focus(text) => {
+                    let f = std.text.split(text, "\u{1f}")
+                    s.wait(sim_number(f[1]), .Focus(f.clone()))
+                }
+                .CancelFocus(id) => { s.stopped.push(id) }
+                .DropFocus(id) => { for n in 0..id + 1 { s.stopped.push(n) } }
+                .Read(pid) => { if !s.mute.contains(pid) { s.wait(pid, .Read(pid)) } }
+                .ReadFocus(front) => {
+                    let app = s.front
+                    let token: Option<u64> = if app is .Some(p) && s.keyed.value_of(p) is .Some(id) { .Some(s.token_of(id)) } else { .None }
+                    let _ = front
+                    s.later.push(SimLater { at: s.now + s.delay, what: .Mac(.Focus(FocusRead { at: s.now, app, asked: app, token })) })
+                }
+                .Bounds(id) => { if s.at(id).is_some() { s.d.sighted(id, s.frame(id)) } }
+                .ZoomSeen(id) => s.d.zoom_seen(if s.at(id).is_some() { .Some(s.frame(id)) } else { .None })
+                .Carry { .. } => {
+                    s.d.carrying = s.overlay
+                    s.others.push(o.clone())
+                }
+                .ReleaseCarried => {
+                    s.d.carrying = false
+                    s.others.push(o.clone())
+                }
+                .Sights(asks) => {
+                    let frames: Table<Rect> = Table {}
+                    for a in asks { if s.at(a.id).is_some() { frames.put(a.id, s.frame(a.id)) } }
+                    s.d.sights(asks, frames)
+                }
+                .WidthSeen(id) => s.d.width_answered(if s.at(id).is_some() { .Some(s.frame(id)) } else { .None })
+                .Measure { ask } => s.wait(ask.pid, .Measure(ask))
+                .Close { pid, token } => s.wait(pid, .Close(token - 1000))
+                .Raise(text) => {
+                    for pair in std.text.split(text, ",") { s.to_front(sim_number(std.text.split(pair, ":")[1]) - 1000) }
+                }
+                .Warp { frame, .. } => { s.warps.push(frame) }
+                .Trace(line) => { s.traces.push(line.clone()) }
+                .Present { view, layout } => { if view.displays.any({ m => m.slide.is_some() }) { s.slides.push(layout.source.clone()) } }
+                .Show(scene) => { s.scenes.push(scene.clone()) }
+                .Sheet { input, .. } => { s.sheets.push(input.clone()) }
+                .ReadFrames { call, .. } => { if s.d.run_line(call.clone(), s.outside) is .Some(r) && call.peer is .Some(p) { s.replies.push(Reply { peer: p, response: r }) } }
+                .TrackDrag => {
+                    let pointer = s.d.drag.pointer
+                    s.d.drag_frame(pointer, s.now)
+                }
+                .ToggleOverview => {
+                    if s.d.overview { s.d.overview_closed(false) } else { s.d.overview_opened(false) }
+                }
+                .CloseOverview => { if s.d.overview { s.d.overview_closed(false) } }
+                .EditCard { command, call } => {
+                    let r = if s.picked() is .Some(p) { s.d.edit_card(command, p) } else { command_failed("nothing is selected") }
+                    if r is .Some(v) && call.peer is .Some(peer) { s.replies.push(Reply { peer, response: v }) }
+                }
+                .BeginPan(p) => {
+                    s.pans.push("begin ${std.text.join(["$id" for id in p.moving], ",")}")
+                    s.d.pan_started(if p.pan.blind || !s.overlay { .None } else { .Some(0.0) })
+                }
+                .EndPan { velocity, .. } => { s.pans.push("end $velocity") }
+                .CancelPan { .. } => { s.pans.push("cancel") }
+                .Under { tag, x, y, at_cursor, .. } => { s.later.push(SimLater { at: s.now + s.delay, what: .Under { tag, at: if at_cursor { s.cursor } else { Point { x, y } } } }) }
+                .Forget(_) | .Noted { .. } | .HoldForAnswer(_) | .StartFrom { .. } | .ReleaseHold | .Answered(_) | .Save | .ForgetKeys | .Stacked(_) => {}
+                _ => { s.others.push(o.clone()) }
+            }
+        }
+    }
+    for r in s.d.replies { s.replies.push(r.clone()) }
+    s.d.replies = []
+}
+
+priv fn Sim.write(mut s: Sim, row: Vec<str>, generation: u64) {
+    let (pid, token) = (sim_number(row[0]), sim_number(row[1]))
+    let to = field_rect(row[3])
+    let (moves, resizes) = (row[4] == "1", row[5] == "1")
+    let id = token - 1000
+    if s.mute.contains(pid) { return }
+    let i = s.at(id) ?? {
+        s.send(.Wrote(Wrote { pid, token, generation, outcome: .Failed, at: s.now }))
+        return
+    }
+    if s.stuck.contains(id) {
+        s.send(.Wrote(Wrote { pid, token, generation, outcome: .Failed, at: s.now }))
+        return
+    }
+    let was = s.windows[i].frame
+    let f = was
+    if resizes {
+        f.width = std.f64.min(std.f64.max(to.width, s.windows[i].least), s.windows[i].most)
+        f.height = to.height
+    }
+    if moves {
+        f.x = to.x
+        f.y = to.y
+    }
+    s.windows[i].frame = f
+    if f != was {
+        s.moves.push((id, f))
+        s.send(.Notice { pid, token: .Some(token), what: .Moved, at: s.now })
+    }
+    s.send(.Wrote(Wrote { pid, token, generation, outcome: .Done, at: s.now, moved: moves, seen: .Some(f.origin()), resized: resizes, kept: .Some(f.size()), ms: 1.0 }))
+}
+
+priv fn Sim.give_focus(mut s: Sim, f: Vec<str>) {
+    let (request, pid, token) = (sim_number(f[0]), sim_number(f[1]), sim_number(f[2]))
+    let done = FocusDone { request, result: .Completed, started: s.now, ended: s.now }
+    let until: Option<f64> = if f[6] == "" { .None } else { (try std.num.parse_f64(f[6])).ok() }
+    let latest = if f[7] == "1" { s.d.intents.latest_request } else { s.d.intents.latest }
+    if s.stopped.contains(request) || (if until is .Some(t) { latest > t } else { false }) {
+        s.send(.Focused(FocusDone { result: .Cancelled, ..done }))
+        return
+    }
+    if token != 0 {
+        if s.at(token - 1000).is_none() {
+            s.send(.Focused(FocusDone { result: .Failed, ..done }))
+            return
+        }
+        s.to_front(token - 1000)
+    }
+    let same = s.front == .Some(pid) && (token == 0 || s.keyed.value_of(pid) == .Some(token - 1000))
+    if token != 0 { s.keyed.put(pid, token - 1000) }
+    if !same { s.bring(pid) }
+    for pair in std.text.split(f[9], ",") {
+        let p = std.text.split(pair, ":")
+        if p.len() == 2 { s.to_front(sim_number(p[1]) - 1000) }
+    }
+    s.send(.Focused(FocusDone { result: if same { .CompletedWithoutMutation } else { .Completed }, ..done }))
+}
+
+priv fn Sim.deliver(mut s: Sim) needs { Text, std.test.Asserts } {
+    while s.later.find_index({ l => l.at <= s.now }) is .Some(i) {
+        let l = s.later.try_remove(i) ?? { return }
+        match l.what {
+            .Mac(e) => s.d.happened(e.clone())
+            .Read(pid) => {
+                s.d.desktop.surfaces = .Some(s.surfaces())
+                if s.apps.any({ a => a.pid == pid }) { s.d.app_read(s.reading(pid), s.traits()) }
+            }
+            .Write { row, generation } => s.write(row, generation)
+            .Focus(f) => s.give_focus(f)
+            .Under { tag, at } => {
+                let list = [Beneath { id: w.id, layer: w.layer, frame: w.frame } for w in s.surfaces() if w.onscreen]
+                s.d.under_pointer(Under { tag, at, on_notice: false, list })
+            }
+            .Close(id) => { if s.at(id) is .Some(n) && !s.windows[n].refuses_close { s.close(id) } }
+            .Measure(ask) => { if !s.mute.contains(ask.pid) { s.send(.Measured { token: ask.token, why: ask.why, asked: s.now, frame: if s.at(ask.id).is_some() { .Some(s.frame(ask.id)) } else { .None } }) } }
+        }
+        s.carry()
+    }
+}
+
+/// One turn of the daemon's loop.
+pub fn Sim.step(mut s: Sim) needs { Text, std.test.Asserts } {
+    s.steps += 1
+    s.d.now = s.now
+    s.deliver()
+    s.d.tick()
+    s.carry()
+    s.d.overlay_on = s.overlay
+    s.d.overlay_displays = [o.id for o in s.displays]
+    if s.d.may_look() {
+        s.d.desktop.surfaces = .Some(s.surfaces())
+        let displays: Option<Vec<Display>> = if s.d.displays_stale { .Some(s.displays.clone()) } else { .None }
+        s.d.displays_stale = false
+        let in_space = [w.id for w in s.windows if w.fullscreen]
+        let covered = [o.id for o in s.displays if s.windows.any({ w => s.spaces_shown.contains(w.id) && w.frame.intersection_area(o.physical) > 0.0 })]
+        s.d.look(Glance { at: s.now, displays, in_space: .Some(in_space), fullscreen_displays: .Some(covered), quitting: s.quitting.clone() })
+        s.carry()
+    }
+}
+
+/// Lets time pass.
+pub fn Sim.run(mut s: Sim, seconds: f64) needs { Text, std.test.Asserts } {
+    let end = s.now + seconds
+    while true {
+        s.step()
+        let next = end
+        for l in s.later { next = std.f64.min(next, l.at) }
+        for t in [s.d.next_due(), s.d.look_due()] { if t is .Some(at) { next = std.f64.min(next, at) } }
+        if s.now >= end { return }
+        s.now = std.f64.max(std.f64.min(next, end), s.now + 0.0001)
+    }
+}
+
+/// Runs until nothing is left to do. Fails the test after `limit` seconds.
+pub fn Sim.rest(mut s: Sim) needs { Text, std.test.Asserts } {
+    let waited: f64 = 0.0
+    while waited < 8.0 {
+        s.run(0.05)
+        waited += 0.05
+        if s.later.is_empty() && s.d.pending_work().is_empty() && s.d.stage.next_proof().is_none() { return }
+    }
+    s.tell_story("still busy: ${std.text.join(s.d.pending_work(), ", ")}")
+    std.test.assert_eq("still busy", false, true)
+}
+
+/// Runs a command line as a key press would, then waits.
+pub fn Sim.key_press(mut s: Sim, line: str) needs { Text, std.test.Asserts } {
+    s.now += 0.05
+    s.d.now = s.now
+    s.d.intents.record(InputEvent { at: s.now, press: true })
+    let _ = s.d.run_line(Call { line: line.clone(), input_at: .Some(s.now) }, s.outside)
+    s.carry()
+}
+
+/// Fingers swipe over the display the cursor is on, then lift.
+pub fn Sim.swipe(mut s: Sim, vertical: bool, travel: f64, velocity: f64, held: f64) needs { Text, std.test.Asserts } {
+    s.now += 0.01
+    s.d.now = s.now
+    let id = s.steps + 1
+    s.d.begin_pan(id, vertical, s.cursor)
+    s.carry()
+    s.run(held)
+    s.d.now = s.now
+    s.d.end_pan(id, travel, velocity, s.now)
+    s.carry()
+}
+
+/// The pointer moves, and stays there.
+pub fn Sim.hover(mut s: Sim, x: f64, y: f64) needs { Text, std.test.Asserts } {
+    s.now += 0.01
+    s.d.now = s.now
+    s.cursor = Point { x, y }
+    let under = s.windows.find_index({ w => !w.minimized && x >= w.frame.x && x <= w.frame.right() && y >= w.frame.y && y <= w.frame.bottom() })
+    s.d.pointer_moved(Pointed { at: s.now, x, y, window: if under is .Some(i) { .Some(s.windows[i].id) } else { .None } })
+    s.carry()
+}
+
+/// Asks as `defi` does. The answer, once it comes.
+pub fn Sim.ask(mut s: Sim, line: str) -> Response needs { Text, std.test.Asserts } {
+    s.now += 0.05
+    s.d.now = s.now
+    let answer = s.d.run_line(Call { line: line.clone(), received_at: .Some(s.now), peer: .Some(7) }, s.outside)
+    s.carry()
+    if answer is .Some(r) { return r }
+    let waited: f64 = 0.0
+    while waited < 70.0 {
+        if s.replies.find_index({ r => r.peer == 7 }) is .Some(i) {
+            let r = s.replies.try_remove(i) ?? { break }
+            return r.response.clone()
+        }
+        s.run(0.02)
+        waited += 0.02
+    }
+    std.test.assert_eq("no answer", line, "")
+    Response.failure("no answer")
+}
+
+/// Starts Defi on the desktop as it is.
+pub fn Sim.start(mut s: Sim) needs { Text, std.test.Asserts } {
+    for a in s.apps { s.later.push(SimLater { at: s.now, what: .Mac(.App { change: .Running, at: s.now, app: a.clone() }) }) }
+    s.send(.Ready)
+    s.d.begin_managing()
+    s.rest()
+}
+
+/// The ids of each column of a display's active workspace.
+pub fn Sim.columns(s: Sim, monitor: u64) -> Vec<Vec<u64>> {
+    let w = if s.d.state.active_workspace(monitor) is .Some(w) { w } else { return [] }
+    [c.ids() for c in w.columns]
+}
+
+/// The windows that show on a display although its workspace does not hold them.
+pub fn Sim.leaks(s: Sim) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for w in s.windows {
+        if w.minimized || !s.d.stage.hidden.contains(w.id) { continue }
+        for o in s.displays {
+            let area = w.frame.intersection_area(o.physical)
+            if area > 2.0 * w.frame.height { add_id(mut out, w.id) }
+        }
+    }
+    out
+}
+
+/// The card the Overview selects: the window that had the keyboard.
+priv fn Sim.picked(s: Sim) -> Option<Picked> {
+    let id = s.d.selected() ?? { return .None }
+    s.pick(id)
+}
+
+pub fn Sim.pick(s: Sim, id: u64) -> Option<Picked> {
+    let at = s.d.state.spot_of(id) ?? { return .None }
+    let w = s.d.state.windows.get(id) ?? { return .None }
+    .Some(Picked { window: id, app: w.subject.app_id.clone(), monitor: s.d.state.monitors[at.monitor].id, workspace: s.d.state.workspace_at(at).id.clone() })
+}
+
+/// An empty desk with Defi running.
+pub fn Sim.desk(config: str, displays: Vec<Display> = []) -> Sim needs { Text, std.test.Asserts } {
+    let s = Sim.new(config)
+    if !displays.is_empty() { s.displays = displays.clone() }
+    s.start()
+    s
+}
+
+pub fn two_displays() -> Vec<Display> { [sim_display(1, 0.0, 1440.0, 900.0), sim_display(2, 1440.0, 1440.0, 900.0)] }
+
+/// A window of an app of its own as the next one opens, on the active display.
+pub fn Sim.next_window(mut s: Sim) -> SimWindow {
+    let id = s.next
+    s.next += 1
+    let i = display_of(s.displays, s.d.active ?? s.displays[0].id) ?? 0
+    let f = s.displays[i].frame
+    SimWindow { frame: Rect { x: f.x + 40.0, y: f.y + 40.0, width: 576.0, height: f.height }, ..sim_window(id, id + 500) }
+}
+
+pub fn Sim.put(mut s: Sim, move w: SimWindow) -> u64 needs { Text, std.test.Asserts } {
+    let id = w.id
+    s.now += 0.3
+    s.open(move w)
+    s.rest()
+    id
+}
+
+pub fn Sim.add(mut s: Sim) -> u64 needs { Text, std.test.Asserts } {
+    let w = s.next_window()
+    s.put(move w)
+}
+
+/// A shortcut, then whatever follows from it.
+pub fn Sim.press(mut s: Sim, line: str) needs { Text, std.test.Asserts } {
+    s.now += 0.3
+    s.key_press(line)
+    s.rest()
+}
+
+/// `defi LINE`, which must succeed.
+pub fn Sim.tell(mut s: Sim, line: str) -> str needs { Text, std.test.Asserts } {
+    s.now += 0.3
+    let r = s.ask(line)
+    if !r.ok { std.test.assert_eq(line, r.message, "ok") }
+    s.rest()
+    r.message.clone()
+}
+
+/// `defi LINE`, which must fail. The code it fails with.
+pub fn Sim.fails(mut s: Sim, line: str) -> str needs { Text, std.test.Asserts } {
+    let r = s.ask(line)
+    if r.ok { std.test.assert_eq(line, "ok", "refused") }
+    s.rest()
+    r.code ?? ""
+}
+
+/// The user moves or resizes a window by its own means.
+pub fn Sim.drag_to(mut s: Sim, id: u64, frame: Rect) needs { Text, std.test.Asserts } {
+    let i = s.at(id) ?? { return }
+    let was = s.windows[i].frame
+    let pid = s.windows[i].pid
+    let from = Point { x: was.x + was.width / 2.0, y: was.y + 10.0 }
+    let to = Point { x: from.x + frame.x - was.x, y: from.y + frame.y - was.y }
+    s.mouse(.LeftDown, .Some(id), from)
+    s.to_front(id)
+    s.keyed.put(pid, id)
+    s.bring(pid)
+    s.run(0.05)
+    s.mouse(.LeftDragged, .Some(id), to)
+    if s.at(id) is .Some(n) { s.windows[n].frame = frame }
+    s.send(.Notice { pid, token: .Some(s.token_of(id)), what: .Moved, at: s.now })
+    s.run(0.1)
+    s.mouse(.LeftUp, .Some(id), to)
+    s.rest()
+}
+
+pub fn Sim.mouse(mut s: Sim, press: Press, window: Option<u64>, p: Point) {
+    s.send(.Mouse(MouseEvent { at: s.now, press, button: 0, window, x: p.x, y: p.y, modified: false, trackpad: false }))
+}
+
+/// The second press of a double-click, and its release.
+pub fn Sim.double_click(mut s: Sim, id: u64, p: Point) needs { Text, std.test.Asserts } {
+    for clicks in 1..3 {
+        s.send(.Mouse(MouseEvent { at: s.now, press: .LeftDown, button: 0, window: .Some(id), x: p.x, y: p.y, modified: false, trackpad: false, clicks }))
+        s.run(0.03)
+        s.mouse(.LeftUp, .Some(id), p)
+        if clicks == 1 { s.run(0.05) }
+    }
+}
+
+/// An app gives its window a frame of its own.
+pub fn Sim.resize(mut s: Sim, id: u64, frame: Rect) {
+    let i = s.at(id) ?? { return }
+    s.windows[i].frame = frame
+    s.send(.Notice { pid: s.windows[i].pid, token: .Some(s.token_of(id)), what: .Moved, at: s.now })
+}
+
+/// Minimizes windows, or brings them back.
+pub fn Sim.minimize(mut s: Sim, ids: Vec<u64>, minimized: bool = true) {
+    for id in ids {
+        let i = s.at(id) ?? { continue }
+        s.windows[i].minimized = minimized
+        let pid = s.windows[i].pid
+        if minimized && s.keyed.value_of(pid) == .Some(id) {
+            s.keyed.drop(pid)
+            if s.windows.find_index({ w => w.pid == pid && !w.minimized }) is .Some(n) { s.keyed.put(pid, s.windows[n].id) }
+        }
+        s.send(.Notice { pid: s.windows[i].pid, token: .Some(s.token_of(id)), what: if minimized { .Minimized } else { .Restored }, at: s.now })
+    }
+}
+
+/// Stops Defi and starts it again on the same desktop.
+pub fn Sim.restart(mut s: Sim) needs { Text, std.test.Asserts } {
+    let text = s.d.session_text("session", true)
+    let saved = match try read_session(text, "session") {
+        .Ok(v) => v
+        .Err(_) => {
+            std.test.assert_eq("session", text, "readable")
+            return
+        }
+    }
+    let config = s.d.config.clone()
+    s.d = Daemon.starting(saved, config, 9999, .Some([w.id for w in s.windows]))
+    s.d.now = s.now
+    s.later = []
+    // The next daemon counts its requests from the start.
+    s.stopped = []
+    s.start()
+    if s.front is .Some(pid) { s.bring(pid) }
+    s.rest()
+}
+
+/// The display a window is on, from its workspace.
+pub fn Sim.host(s: Sim, id: u64) -> Option<u64> { s.d.state.monitor_of(id) }
+
+pub fn Sim.workspace(s: Sim, name: str) -> Workspace {
+    for m in s.d.state.monitors { for w in m.workspaces { if w.id == name { return w.clone() } } }
+    Workspace { id: "missing" }
+}
+
+pub fn Sim.columns_of(s: Sim, name: str) -> Vec<Vec<u64>> { [c.ids() for c in s.workspace(name).columns] }
+
+/// The workspace shown on the active display.
+pub fn Sim.shown(s: Sim) -> str {
+    let i = s.d.state.monitor_index(s.d.active ?? 0) ?? { return "" }
+    s.d.state.monitors[i].active.clone()
+}
+
+pub fn Sim.parked(s: Sim, id: u64) -> bool { s.d.stage.hidden.contains(id) }
+
+pub fn Sim.floats(s: Sim, id: u64) -> bool { s.d.floats(id) }
+
+/// How often a window took a new frame since the desk had `since` of them.
+pub fn Sim.moves_of(s: Sim, id: u64, since: u64 = 0) -> u64 {
+    let n: u64 = 0
+    for i in since..s.moves.len() { if s.moves[i].0 == id { n += 1 } }
+    n
+}
+
+/// The displays macOS has from now on.
+pub fn Sim.connect(mut s: Sim, displays: Vec<Display>) needs { Text, std.test.Asserts } {
+    s.now += 0.3
+    s.displays = displays.clone()
+    s.send(.Screens)
+    s.rest()
+}
+
+/// macOS leaves the keyboard with a window nobody asked for.
+pub fn Sim.stale_focus(mut s: Sim, id: u64) needs { Text, std.test.Asserts } {
+    let i = s.at(id) ?? { return }
+    s.keyed.put(s.windows[i].pid, id)
+    s.front = .Some(s.windows[i].pid)
+    s.d.needs_look = true
+    s.rest()
+}
+
+pub fn Sim.activate(mut s: Sim, pid: u64) { s.bring(pid) }
+
+/// Presses a title bar and carries the window, whose app moves it with the pointer.
+pub fn Sim.hold(mut s: Sim, id: u64, from: Point, to: Point) needs { Text, std.test.Asserts } {
+    let i = s.at(id) ?? { return }
+    let (pid, was) = (s.windows[i].pid, s.windows[i].frame)
+    s.now += 0.5
+    s.mouse(.LeftDown, .Some(id), from)
+    s.to_front(id)
+    s.keyed.put(pid, id)
+    s.bring(pid)
+    s.run(0.05)
+    for n in 1..11 {
+        let part = n.to_f64() / 10.0
+        let p = Point { x: from.x + (to.x - from.x) * part, y: from.y + (to.y - from.y) * part }
+        s.mouse(.LeftDragged, .Some(id), p)
+        if s.at(id) is .Some(k) { s.windows[k].frame = Rect { x: was.x + p.x - from.x, y: was.y + p.y - from.y, ..was } }
+        s.send(.Notice { pid, token: .Some(s.token_of(id)), what: .Moved, at: s.now })
+        s.run(0.02)
+    }
+    s.run(0.1)
+}
+
+pub fn Sim.release(mut s: Sim, id: u64) needs { Text, std.test.Asserts } {
+    s.mouse(.LeftUp, .Some(id), s.d.drag.pointer)
+    s.rest()
+}
+
+pub fn Sim.mods(mut s: Sim, e: ModDrag) needs { Text, std.test.Asserts } {
+    s.now += 0.01
+    s.d.now = s.now
+    s.d.mod_drag(e)
+    s.carry()
+}
+
+/// Where the pointer is while the modifier holds a window.
+pub fn Sim.point(mut s: Sim, p: Point) { s.d.drag.pointer = p }
+
+pub fn Sim.reload(mut s: Sim, config: str) needs { Text, std.test.Asserts } {
+    match try parse_config(std.bytes.of_str(config)) {
+        .Ok(c) => s.d.configure(c)
+        .Err(e) => std.test.assert_eq("config", e.message(), "")
+    }
+    s.carry()
+    s.rest()
+}
+
+pub fn Sim.hide_app(mut s: Sim, pid: u64, hidden: bool) {
+    let i = s.apps.find_index({ a => a.pid == pid }) ?? { return }
+    s.apps[i].hidden = hidden
+    s.send(.App { change: if hidden { .Hidden } else { .Shown }, at: s.now, app: s.apps[i].clone() })
+}
+
+/// What a desk at rest should not show: windows that are not where the layout put them.
+pub fn Sim.settled(s: Sim) -> Vec<str> {
+    let out: Vec<str> = []
+    for w in s.windows {
+        if w.minimized || w.fullscreen { continue }
+        if s.d.state.windows.get(w.id).is_none() {
+            out.push("window ${w.id} is not managed")
+            continue
+        }
+        let to = s.d.stage.targets.find(w.id) ?? { continue }
+        if std.f64.abs(to.x - w.frame.x) > 1.0 || std.f64.abs(to.y - w.frame.y) > 1.0 { out.push("window ${w.id} is at ${w.frame.x},${w.frame.y} instead of ${to.x},${to.y}") }
+        if std.f64.abs(to.width - w.frame.width) > 1.0 && w.least <= to.width { out.push("window ${w.id} is ${w.frame.width} wide instead of ${to.width}") }
+    }
+    out
+}
+
+/// What led to a failure.
+priv fn Sim.tell_story(s: Sim, wrong: str) {
+    for w in s.windows {
+        let t = s.d.stage.targets.find(w.id) ?? w.frame
+        let _ = dbg("window ${w.id} pid ${w.pid} least ${w.least} declares ${w.declares} minimized ${w.minimized} at ${w.frame.x},${w.frame.y} ${w.frame.width}x${w.frame.height} wanted ${t.x},${t.y} ${t.width}x${t.height} hidden ${s.parked(w.id)} owed ${s.d.stage.owed().contains(w.id)} ${s.d.stage.word_on(w.id)} floats ${s.floats(w.id)} fixes ${s.d.floating.holds(w.id)}")
+    }
+    for i in 0..s.moves.len() { if i + 6 >= s.moves.len() { let _ = dbg("took ${s.moves[i].0}: ${s.moves[i].1.x},${s.moves[i].1.y} ${s.moves[i].1.width}") } }
+    for i in 0..s.log.len() { if i + 24 >= s.log.len() { let _ = dbg(s.log[i].clone()) } }
+    for i in 0..s.traces.len() { if i + 30 >= s.traces.len() { let _ = dbg(s.traces[i].clone()) } }
+    let _ = dbg(s.map())
+    let _ = dbg(wrong.clone())
+}
+
+/// Whether the selected window has the keyboard. An app left without a window holds it for nothing: Defi gives it to nobody.
+pub fn Sim.agrees(s: Sim) -> bool {
+    let k = s.key() ?? { return true }
+    let own = s.d.selected() ?? { return true }
+    s.d.overview || !s.d.state.windows.holds(k) || own == k
+}
+
+/// Checks everything that holds on a desk at rest.
+pub fn Sim.sound(mut s: Sim) needs { std.test.Asserts } {
+    let wrong = s.settled()
+    for id in s.leaks() {
+        let f = s.frame(id)
+        wrong.push("hidden window $id shows at ${f.x},${f.y} ${f.width}x${f.height}")
+    }
+    let seen: Vec<u64> = []
+    for m in s.d.state.monitors {
+        let spare: u64 = 0
+        for w in m.workspaces { if w.kind != .Named && w.is_empty() && w.id != m.active { spare += 1 } }
+        if spare > 1 { wrong.push("${m.id} keeps $spare empty workspaces") }
+        if m.active_index().is_none() { wrong.push("${m.id} shows no workspace") }
+        for w in m.workspaces {
+            for id in w.ids() {
+                if seen.contains(id) { wrong.push("window $id is placed twice") }
+                seen.push(id)
+            }
+        }
+    }
+    if s.aligned && s.since_rest <= 1 && !s.agrees() {
+        wrong.push("the keyboard is on ${s.key() ?? 0} and the selection on ${s.d.selected() ?? 0}")
+    }
+    s.aligned = s.agrees()
+    s.since_rest = 0
+    if wrong.is_empty() { return }
+    s.tell_story(std.text.join(wrong, "; "))
+    std.test.assert_eq("desk", wrong.len(), 0)
+}
+
+/// SplitMix64, for desks driven at random.
+pub struct Dice { pub state: u64 }
+
+@overflow(wrap)
+pub fn Dice.next(mut r: Dice) -> u64 {
+    r.state += 0x9E3779B97F4A7C15
+    let z = r.state
+    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9
+    z = (z ^ (z >> 27)) * 0x94D049BB133111EB
+    z ^ (z >> 31)
+}
+
+pub fn Dice.below(mut r: Dice, n: u64) -> u64 { r.next() % n }
+
+priv const LINES: [str; 44] = [
+    "focus-column left", "focus-column right", "focus-column first", "focus-column last", "focus-window up", "focus-window down"
+    "focus-workspace up", "focus-workspace down", "workspace a", "workspace b", "focus-monitor next", "move-column left", "move-column right"
+    "move-window up", "move-window down", "join-window left", "join-window right", "unjoin-windows", "swap-window left", "swap-window right"
+    "move-column-to-workspace a", "move-column-to-workspace b", "move-window-to-workspace a", "move-column-to-monitor next", "move-window-to-monitor next"
+    "set-column-width 30%", "set-column-width 80%", "set-column-width +10%", "set-column-width -10%", "cycle-width next", "maximize-column"
+    "set-window-height 40%", "reset-window-height", "toggle-floating", "toggle-scratchpad-window", "toggle-scratchpad", "activate-floating"
+    "pin-column left", "pin-column right", "toggle-column-tabbed-display", "center-column", "expand-column-to-available-width"
+    "focus-window-previous", "close-window"
+]
+
+/// One thing a user, or an app, does.
+pub fn Dice.play(mut r: Dice, mut s: Sim) needs { Text, std.test.Asserts } {
+    let some: Option<u64> = if s.windows.is_empty() { .None } else { .Some(s.windows[r.below(s.windows.len())].id) }
+    let kind = r.below(24)
+    s.since_rest += 1
+    s.log.push("kind $kind window ${some ?? 0}")
+    match kind {
+        0 | 1 | 2 => {
+            if s.windows.len() > 9 { return }
+            let w = s.next_window()
+            if r.below(5) == 0 { w.bundle = "float" }
+            if r.below(4) == 0 { w.least = 200.0 + r.below(600).to_f64() }
+            if r.below(3) == 0 { w.declares = false }
+            if r.below(4) == 0 && some is .Some(o) && s.at(o) is .Some(i) { w.pid = s.windows[i].pid }
+            // Command-N, or the app launched.
+            s.now += 0.01
+            s.d.intents.record(InputEvent { at: s.now, press: true })
+            // No app shows a window at once.
+            s.run(0.25)
+            s.open(move w)
+        }
+        3 => { if some is .Some(id) { s.close(id) } }
+        4 => { if some is .Some(id) && s.can_click(id) { s.click(id) } }
+        5 => { if some is .Some(id) && s.at(id) is .Some(i) { s.switch_app(s.windows[i].pid) } }
+        6 => { if r.below(3) == 0 && some is .Some(id) && s.at(id) is .Some(i) { s.quit(s.windows[i].pid) } }
+        7 => {
+            let id = some ?? { return }
+            let away = if s.at(id) is .Some(i) { !s.windows[i].minimized } else { false }
+            s.minimize([id], away)
+            // A window back from the Dock takes the keyboard.
+            if !away && s.at(id) is .Some(i) {
+                s.d.intents.record(InputEvent { at: s.now, focus: .Some(.Mouse(.None)), press: true })
+                let pid = s.windows[i].pid
+                s.keyed.put(pid, id)
+                s.bring(pid)
+            }
+        }
+        8 => {
+            if r.below(4) != 0 { return }
+            let both = two_displays()
+            s.connect(if s.displays.len() == 2 { [both[0].clone()] } else { both })
+        }
+        9 => { if r.below(4) == 0 { s.restart() } }
+        10 => {
+            let travel = (r.below(2400).to_f64() - 1200.0) * (if r.below(3) == 0 { 0.1 } else { 1.0 })
+            s.swipe(r.below(3) == 0, travel, (r.below(4000).to_f64() - 2000.0), r.below(200).to_f64() / 1000.0)
+        }
+        11 => {
+            let o = s.displays[r.below(s.displays.len())].frame
+            s.hover(o.x + r.below(o.width.to_u64()).to_f64(), o.y + r.below(o.height.to_u64()).to_f64())
+        }
+        _ => {
+            let line = LINES[r.below(44)]
+            s.log.push(line.clone())
+            s.key_press(line)
+        }
+    }
+}
+
+/// A window the pointer can reach.
+priv fn Sim.can_click(s: Sim, id: u64) -> bool {
+    let i = s.at(id) ?? { return false }
+    let f = s.windows[i].frame
+    let (x, y) = (f.x + f.width / 2.0, f.y + f.height / 2.0)
+    !s.windows[i].minimized && s.displays.any({ o => x > o.physical.x && x < o.physical.right() && y > o.physical.y && y < o.physical.bottom() })
+}
+
+/// Every display with its workspaces, the shown one marked, for a failure's story.
+pub fn Sim.map(s: Sim) -> str {
+    let out: Vec<str> = []
+    for m in s.d.state.monitors {
+        for w in m.workspaces {
+            let mark = if w.id == m.active { "*" } else { "" }
+            out.push("${m.id}$mark${w.id}=${std.text.join(["${std.text.join(["$id" for id in c.ids()], "+")}${if c.pin.is_some() { "!" } else { "" }}" for c in w.columns], ",")}~${std.text.join(["$id" for id in w.floating], ",")}/${std.text.join(["$id" for id in w.scratchpad], ",")}")
+        }
+    }
+    std.text.join(out, " | ")
+}
+
+/// What the stage knows of a window, for a failure's story.
+priv fn Stage.word_on(s: Stage, id: u64) -> str {
+    let seen = s.seen.find(id) ?? Rect { x: 0.0, y: 0.0, width: 0.0, height: 0.0 }
+    let refused = if s.writer.refused.find(id) is .Some(r) { "refused ${r.asked.width}>${r.kept.width}" } else { "" }
+    "seen ${seen.x},${seen.y} ${seen.width}x${seen.height} commit ${s.commits.holds(id)} correction ${s.mismatches().any({ m => m.id == id })} $refused"
+}

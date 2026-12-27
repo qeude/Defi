@@ -1,0 +1,339 @@
+namespace defi
+
+/// Selects a window where it is, showing its workspace. Returns whether that workspace was hidden.
+pub fn State.focus(mut s: State, id: u64) -> bool {
+    // Focusing a parked scratchpad window, as Command-Tab does, shows the scratchpad.
+    if s.scratchpad.contains(id) && s.spot_of(id) is .Some(parked) && s.workspace_at(parked).scratchpad.contains(id) {
+        s.show_scratchpad(parked.monitor, .Some(id))
+    }
+    let at = s.spot_of(id) ?? { return false }
+    if s.workspace_at(at).scratchpad.contains(id) { return false }
+    let workspace = s.workspace_at(at).id.clone()
+    let hidden = s.monitors[at.monitor].active != workspace
+    s.monitors[at.monitor].workspaces[at.workspace].select(.Some(id))
+    s.monitors[at.monitor].show(workspace)
+    s.tidy()
+    hidden
+}
+
+/// Records a window that holds both native focus and the selection. Closed windows leave the history
+/// then, so it never steps back to a window that is gone.
+pub fn State.record_focus(mut s: State, id: u64) {
+    if s.recent.len() > 0 && s.recent[0] == id { return }
+    let recent: Vec<u64> = [id]
+    for x in s.recent {
+        if x != id && s.windows.holds(x) { recent.push(x) }
+    }
+    s.recent = recent
+}
+
+/// The window focused before the current one that is still on a workspace.
+pub fn State.previous_focus(s: State) -> Option<u64> {
+    for i in 1..s.recent.len() {
+        if s.spot_of(s.recent[i]).is_some() { return .Some(s.recent[i]) }
+    }
+    .None
+}
+
+/// The windows the recent windows switcher lists: by latest committed focus, then the others in
+/// monitor, workspace and column order. A parked scratchpad window is on no workspace, so only `All`
+/// lists it.
+pub fn State.recent_windows(s: State, scope: RecentScope, monitor: Option<u64>, app: Option<str>) -> Vec<u64> {
+    let scoped: Vec<u64> = []
+    let all: Vec<u64> = []
+    for m in s.monitors {
+        for w in m.workspaces {
+            all.append_copy(w.ids())
+            if monitor == .Some(m.id) && (scope == .Monitor || w.id == m.active) { scoped.append_copy(w.ids()) }
+        }
+    }
+    let out: Vec<u64> = []
+    for id in s.recent {
+        if s.spot_of(id).is_some() { add_id(mut out, id) }
+    }
+    for id in all { add_id(mut out, id) }
+    if scope != .All { out.retain({ id => scoped.contains(id) }) }
+    if app is .Some(name) {
+        out.retain({ id => if s.windows.get(id) is .Some(w) { w.subject.app_id == name } else { false } })
+    }
+    out
+}
+
+pub fn State.move_to_monitor(mut s: State, d: Direction, whole: bool, mi: u64, desk: Desk) {
+    let to = spatial_monitor(s.monitors[mi].id, d, desk.frames) ?? { return }
+    let target = s.monitor_index(to) ?? { return }
+    let from = s.monitors[mi].active_index() ?? { return }
+    let at = s.monitors[target].active_index() ?? { return }
+    s.move_selection(Trip {
+        whole
+        follow: true
+        keeps_place: true
+        from: Spot { monitor: mi, workspace: from }
+        to: Spot { monitor: target, workspace: at }
+    }, desk.frames, desk.viewports)
+}
+
+pub fn State.move_to_workspace(mut s: State, target: WorkspaceTarget, whole: bool, follow: bool, mi: u64, desk: Desk) fails { CommandError } {
+    let wi = s.monitors[mi].active_index() ?? { fail .UnknownWorkspace(s.monitors[mi].active.clone()) }
+    let from = Spot { monitor: mi, workspace: wi }
+    let to = s.resolve_target(target, mi) ?? { fail .UnknownWorkspace(target.label()) }
+    if to == from { return }
+    let w = s.workspace_at(from)
+    // A pinned column shows on every workspace, so it has none to move to.
+    if w.layer == .Tiled && Pins.of(w.columns).holds(w.focused) { fail .PinnedColumnStays }
+    if w.layer == .Floating && w.focused_floating_window() is .Some(id) && s.scratchpad.contains(id) { fail .ScratchpadWindowStays }
+    s.move_selection(Trip { whole, follow, keeps_place: false, from, to }, desk.viewports, desk.viewports)
+}
+
+/// A move of the selection from one workspace to another. `keeps_place` lets a window the user floats
+/// come back to the strip where it would have, on the display it moves to.
+@derive(Copy)
+struct Trip { whole: bool, follow: bool, keeps_place: bool, from: Spot, to: Spot }
+
+/// The window at the top of a chain of dialogs and palettes.
+pub fn State.root_owner(s: State, id: u64) -> u64 {
+    let root = id
+    let seen: Vec<u64> = []
+    while !seen.contains(root) {
+        seen.push(root)
+        let w = s.windows.get(root) ?? { return root }
+        let owner = w.owner ?? { return root }
+        if !s.windows.holds(owner) { return root }
+        root = owner
+    }
+    root
+}
+
+/// The windows, and every dialog and palette that belongs to one of them.
+fn State.with_belongings(s: State, owners: Vec<u64>) -> Vec<u64> {
+    let out = owners.clone()
+    let done: u64 = 0
+    while done < out.len() {
+        let owner = out[done]
+        done += 1
+        for w in s.windows.values {
+            if w.owner == .Some(owner) { add_id(mut out, w.tile.id) }
+        }
+    }
+    out
+}
+
+/// A column the moved windows take along, at the width it gets there.
+struct Carried { first: u64, column: Column }
+
+/// The columns of `moved` windows on any workspace, `except` for those already moving as one.
+fn State.carried_columns(s: State, moved: Vec<u64>, except: Vec<u64>, to: u64, frames: Vec<MonitorFrame>) -> Vec<Carried> {
+    let out: Vec<Carried> = []
+    for m in s.monitors {
+        let scale = s.width_scale(m.id, to, frame_of(frames, m.id), frame_of(frames, to))
+        for w in m.workspaces {
+            for c in w.columns {
+                let rows = [Row { id: r.id } for r in c.rows if moved.contains(r.id) && !except.contains(r.id)]
+                if rows.is_empty() { continue }
+                let first = rows[0].id
+                let focused = std.num.min(c.focused, rows.len() - 1)
+                if c.focused_window() is .Some(id) && rows.find_index({ r => r.id == id }) is .Some(i) { focused = i }
+                let column = Column { rows, focused, width: c.width, restore_width: c.restore_width, tabbed: c.tabbed }
+                scale.apply(mut column)
+                out.push(Carried { first, column })
+            }
+        }
+    }
+    out
+}
+
+fn State.move_selection(mut s: State, trip: Trip, frames: Vec<MonitorFrame>, viewports: Vec<MonitorFrame>) {
+    let source_id = s.monitors[trip.from.monitor].id
+    let target_id = s.monitors[trip.to.monitor].id
+    let source_settings = s.settings_on(source_id)
+    let target_settings = s.settings_on(target_id)
+    let source = s.workspace_at(trip.from).to_owned()
+    // A floating window has no column, so a column move carries the window alone.
+    let whole = trip.whole && source.layer != .Floating
+    let found = if whole { source.focused_tiled_window() } else { s.selected_on(source_id) }
+    let selected = found ?? { return }
+    let root = s.root_owner(selected)
+    let moved_column: Option<u64> = if whole { source.column_of(selected) } else { .None }
+    let primary: Vec<u64> = [root]
+    let transferred: Option<Column> = .None
+    if moved_column is .Some(ci) {
+        transferred = .Some(source.columns[ci].clone())
+        primary = source.columns[ci].ids()
+    } else if source.column_of(root) is .Some(ci) {
+        transferred = .Some(source.columns[ci].splitting_off(root, target_settings))
+    } else if !source.holds(root) {
+        // Its owner is on another workspace and joins it like any other window that belongs to the group.
+        primary = []
+    }
+    let chain: Vec<u64> = if primary.is_empty() { [root] } else { primary.clone() }
+    for id in primary { add_id(mut chain, s.root_owner(id)) }
+    let moved = s.with_belongings(chain)
+    let known = viewports.clone()
+    for f in frames {
+        if frame_of(known, f.id).is_none() { known.push(f) }
+    }
+    let carried = s.carried_columns(moved, primary, target_id, known)
+    let order: Vec<u64> = []
+    for m in s.monitors {
+        for w in m.workspaces {
+            for id in w.ids() {
+                if moved.contains(id) { add_id(mut order, id) }
+            }
+        }
+    }
+    let elsewhere = [id for id in moved if !order.contains(id)]
+    elsewhere.sort()
+    order.append_copy(elsewhere)
+
+    let from = trip.from
+    let to = trip.to
+    if moved_column is .Some(ci) {
+        let _ = source.columns.try_remove(ci)
+        source.focused = std.num.min(source.focused, source.columns.len().saturating_sub(1))
+        source.repair_scroll(source_settings)
+    } else {
+        let _ = source.remove_window(root, Screen.abstract(source_settings))
+    }
+    s.monitors[from.monitor].workspaces[from.workspace] = source
+    for id in order {
+        if !primary.contains(id) { s.unplace(id, []) }
+    }
+
+    let source_view = frame_of(known, source_id)
+    let target_view = frame_of(known, target_id)
+    let scale = s.width_scale(source_id, target_id, source_view, target_view)
+    let w = s.workspace_at(to).to_owned()
+    let placed: Option<u64> = .None
+    let along: Vec<u64> = []
+    if transferred is .Some(taken) {
+        let column = taken.clone()
+        along = column.ids()
+        scale.apply(mut column)
+        // The target monitor's own column pinned to that edge keeps its place.
+        if column.pin is .Some(edge) && Pins.of(w.columns).at(edge).is_some() { column.pin = .None }
+        let at = std.num.min(w.focused + 1, w.columns.len())
+        insert_at(mut w.columns, at, move column)
+        w.focused = at
+        w.layer = .Tiled
+        placed = .Some(at)
+    }
+    let after: Option<u64> = if placed is .Some(at) { .Some(at + 1) } else { .None }
+    for id in order {
+        if along.contains(id) { continue }
+        if s.windows.get(id) is .Some(window) && window.floats() {
+            w.floating.push(id)
+        } else if carried.find_index({ c => c.first == id }) is .Some(i) {
+            let at = std.num.min(after ?? (w.focused + 1), w.columns.len())
+            insert_at(mut w.columns, at, carried[i].column.clone())
+            after = .Some(at + 1)
+            if carried[i].column.contains(selected) { w.focused = at }
+        } else if !carried.any({ c => c.column.contains(id) }) {
+            w.insert_window(id, .Fraction(target_settings.default_width), id == selected, target_settings)
+        }
+    }
+    if order.contains(selected) && !along.contains(selected) {
+        if w.floating.contains(selected) { w.select(.Some(selected)) } else { w.layer = .Tiled }
+    }
+    w.repair_scroll(target_settings)
+    let workspace = w.id.clone()
+    s.monitors[to.monitor].workspaces[to.workspace] = w
+    if trip.follow { s.monitors[to.monitor].show(workspace) }
+
+    for id in order {
+        if s.suspended.find(id) is .Some(place) {
+            let automatic = if s.windows.get(id) is .Some(window) { window.origin == .Some(.Automatic) } else { false }
+            if trip.keeps_place || automatic {
+                scale.apply(mut place.column)
+                s.suspended.put(id, SavedPlace {
+                    monitor: target_id, workspace: workspace.clone(), column_index: placed ?? place.column_index, ..place
+                })
+            } else {
+                s.suspended.drop(id)
+            }
+        }
+        if s.fullscreen_places.find(id) is .Some(place) {
+            scale.apply(mut place.column)
+            // The offset belongs to the strip it left.
+            s.fullscreen_places.put(id, SavedPlace {
+                monitor: target_id, workspace: workspace.clone(), column_index: placed ?? place.column_index
+                scroll: .None, ..place
+            })
+        }
+        s.rebase(id, target_id, source_view, target_view)
+    }
+    s.tidy()
+}
+
+/// Gives a window to another display, a floating one at the same relative place.
+priv fn State.rebase(mut s: State, id: u64, monitor: u64, old: Option<Rect>, new: Option<Rect>) {
+    let i = s.windows.at(id) ?? { return }
+    s.windows.values[i].monitor = .Some(monitor)
+    if s.windows.values[i].floating && old is .Some(from) && new is .Some(to) {
+        s.windows.values[i].tile.frame = rebased_floating_frame(s.windows.values[i].tile.frame, from, to)
+    }
+}
+
+pub fn State.reorder_workspace(mut s: State, d: Direction, mi: u64) fails { CommandError } {
+    let from = s.monitors[mi].active_index() ?? { fail .UnknownWorkspace(s.monitors[mi].active.clone()) }
+    if s.monitors[mi].workspaces[from].kind == .Trailing { return }
+    let to = match d {
+        .Up => if from > 0 { from - 1 } else { return }
+        .Down => from + 1
+        _ => return
+    }
+    if to >= s.monitors[mi].workspaces.len() || s.monitors[mi].workspaces[to].kind == .Trailing { return }
+    s.monitors[mi].workspaces.swap(from, to)
+    s.number_workspaces(mi)
+}
+
+pub fn State.move_workspace_to_monitor(mut s: State, d: Direction, mi: u64, desk: Desk) {
+    let from = s.monitors[mi].id
+    let to = spatial_monitor(from, d, desk.frames) ?? { return }
+    let target = s.monitor_index(to) ?? { return }
+    let wi = s.monitors[mi].active_index() ?? { return }
+    if s.monitors[mi].workspaces[wi].kind == .Trailing { return }
+    let taken = s.monitors[mi].workspaces.try_remove(wi) ?? { return }
+    let w = taken.clone()
+    // Pinned columns belong to the monitor, so they stay behind.
+    let pinned: Vec<Column> = []
+    for edge in [Edge.Left, Edge.Right] {
+        if w.remove_pinned(edge) is .Some(c) { pinned.push(c.clone()) }
+    }
+    let known = desk.viewports.clone()
+    for f in desk.frames {
+        if frame_of(known, f.id).is_none() { known.push(f) }
+    }
+    let old = frame_of(known, from)
+    let new = frame_of(known, to)
+    let scale = s.width_scale(from, to, old, new)
+    scale.apply_all(mut w.columns)
+    w.affinity = .Some(to)
+    w.affinity_position = s.monitors[target].workspaces.len().to_i64() - 1
+    let workspace = w.id.clone()
+    let ids = w.ids()
+    s.monitors[target].insert_before_trailing(move w)
+    s.monitors[target].show(workspace)
+    if !s.monitors[mi].workspaces.is_empty() {
+        let next = std.num.min(wi, s.monitors[mi].workspaces.len() - 1)
+        let shown = s.monitors[mi].workspaces[next].id.clone()
+        s.monitors[mi].show(shown)
+        let settings = s.settings_on(from)
+        for c in pinned { s.monitors[mi].workspaces[next].insert_pinned(c.clone(), settings) }
+    }
+    for id in ids {
+        s.rebase(id, to, old, new)
+        s.suspended.send_to(id, to, workspace, scale)
+        s.fullscreen_places.send_to(id, to, workspace, scale)
+    }
+    s.number_workspaces(mi)
+    s.number_workspaces(target)
+    s.tidy()
+}
+
+/// Moves the place saved for a window to a workspace of another display.
+pub fn Table.send_to(mut t: Table<SavedPlace>, id: u64, monitor: u64, workspace: str, scale: WidthScale) {
+    let i = t.at(id) ?? { return }
+    scale.apply(mut t.values[i].column)
+    t.values[i].monitor = monitor
+    t.values[i].workspace = workspace.clone()
+}

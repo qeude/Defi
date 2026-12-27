@@ -1,0 +1,66 @@
+namespace defi
+
+/// The frame a window takes in its slot, before gaps.
+priv fn frame_in_slot(slot: Rect, w: Window, index: u64, count: u64, gaps: f64, s: Screen) -> Rect {
+    if w.intrinsic {
+        let width = held(w.frame.width, 1.0, slot.width)
+        let height = held(w.frame.height, 1.0, slot.height)
+        return Rect {
+            x: slot.x + (slot.width - width) / 2.0
+            y: slot.y + (slot.height - height) / 2.0
+            width
+            height
+        }
+    }
+    let width = window_slot_width(slot.width, w, gaps)
+    let height = window_slot_height(slot.height, w, index, count, s.settings.gaps)
+    Rect {
+        x: slot.x + (slot.width - width) / 2.0
+        y: slot.y + std.f64.max(slot.height - height, 0.0) / 2.0
+        width
+        height
+    }
+}
+
+/// The frame of every tiled window, column by column and top to bottom, with the strip scrolled by
+/// `scroll` strip widths.
+pub fn compute_layout(columns: Vec<Column>, scroll: f64, s: Screen) -> Vec<Placement> {
+    let m = Measures.of(columns, s)
+    let slots = m.slots(scroll)
+    let strip = m.whole
+    let out: Vec<Placement> = Vec.with_capacity(columns.len())
+    for ci in 0..columns.len() {
+        let c: view Column = columns[ci]
+        let gaps = c.gaps(s.settings.gaps)
+        // An accepted size cached for a wider slot must not restore it beside a pin.
+        let wanted = preferred_width(c, strip.width, s)
+        let preferred = if m.pins.count() > 0 { std.f64.min(slots[ci].width, wanted) } else { wanted }
+        let accepted = accepted_sizes(c, preferred, strip, s)
+        for stack in 0..c.stack_count() {
+            let range = c.stack_range(stack)
+            let rows = c.rows.view_of()[range.0..range.1]
+            let heights = slot_heights(rows, strip.height, s)
+            let y = strip.y
+            for i in 0..rows.len() {
+                let slot = Rect { x: slots[ci].x, y, width: slots[ci].width, height: heights[i] }
+                y += heights[i]
+                let target = if s.window(rows[i].id) is .Some(w) {
+                    let framed = frame_in_slot(slot, w, i, rows.len(), gaps, s)
+                    capped_height(without_gaps(framed, i, rows.len(), c.tabbed, s.settings.gaps), w)
+                } else {
+                    without_gaps(slot, i, rows.len(), c.tabbed, s.settings.gaps)
+                }
+                if !accepted.is_empty() && accepted[range.0 + i] is .Some(a) {
+                    target = Rect {
+                        x: target.x + (target.width - a.accepted.width) / 2.0
+                        y: target.y + (target.height - a.accepted.height) / 2.0
+                        width: a.accepted.width
+                        height: a.accepted.height
+                    }
+                }
+                out.push(Placement { id: rows[i].id, frame: target })
+            }
+        }
+    }
+    out
+}

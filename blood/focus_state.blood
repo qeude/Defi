@@ -1,0 +1,425 @@
+namespace defi
+
+/// What a native focus attempt came to.
+@derive(Copy, Eq, Show)
+pub enum FocusResult {
+    Completed
+    CompletedWithoutMutation
+    FrameSuperseded
+    Superseded
+    SupersededAfterMutation
+    Cancelled
+    CancelledAfterMutation
+    /// Newer human input stopped it once the native focus had moved.
+    CancelledAfterInputMutation
+    Failed
+    FailedAfterMutation
+}
+
+priv fn FocusResult.failed(r: FocusResult) -> bool { r == .Failed || r == .FailedAfterMutation }
+
+/// Focus a command asked for, waiting for its frames or for macOS.
+@derive(Eq)
+pub struct CommandFocus {
+    pub window: u64
+    pub previous: Option<u64>
+    pub monitor: u64
+    pub source_workspace: str
+    pub generation: u64
+    pub input_at: f64
+    /// The input the cursor follows, when it does.
+    pub warp_at: Option<f64>
+    pub retries: u64 = 0
+}
+
+/// The same for a command that showed another workspace.
+@derive(Eq)
+pub struct WorkspaceFocus {
+    pub monitor: u64
+    pub workspace: str
+    pub previous_workspace: Option<str>
+    pub window: u64
+    pub restores_previous: bool
+    pub generation: u64
+    pub input_at: f64
+    pub warp_at: Option<f64>
+    pub retries: u64 = 0
+}
+
+@derive(Copy, Eq)
+pub struct PointerFocus { pub window: u64, pub generation: u64, pub at: f64, pub retries: u64 = 0 }
+
+/// Command focus a pointer focus took the place of, back if that one fails.
+@derive(Eq)
+pub enum Displaced {
+    Command { request: CommandFocus, at: f64 }
+    Workspace { request: WorkspaceFocus, at: f64 }
+}
+
+@derive(Copy, Eq)
+pub enum FocusEffect { Stale, Settled, SelectionChanged(u64) }
+
+@derive(Copy, Eq)
+pub enum PointerEffect {
+    Stale
+    Ignored { rearm: bool }
+    Recover(Option<u64>)
+    SelectionChanged(u64)
+    ResumeDisplaced
+    Refresh
+}
+
+@derive(Copy, Eq)
+pub enum PointerIntent {
+    Stale
+    Redundant
+    Changed { recover: Option<u64>, request: Option<PointerFocus> }
+}
+
+@derive(Copy, Eq)
+pub enum PointerResume { Waiting, Stale, Ready(PointerFocus) }
+
+/// A slow app can miss a focus write's timeout; each attempt waits on it again, so retries space
+/// themselves out without a timer (issue #210).
+priv const COMMAND_RETRIES: u64 = 3
+
+/// Which focus is wanted, and which attempt is under way. The saved session leaves it out.
+@derive(Eq)
+pub struct Focus {
+    pub last_pointer: Option<u64> = .None
+    pub pending: Option<CommandFocus> = .None
+    pub submitted: Option<CommandFocus> = .None
+    pub workspace: Option<WorkspaceFocus> = .None
+    pub workspace_generation: Option<u64> = .None
+    pub displaced: Option<Displaced> = .None
+    pub pending_pointer: Option<PointerFocus> = .None
+    pub submitted_pointer: Option<PointerFocus> = .None
+    pub pointer_generation: u64 = 0
+    /// Each attempt has its own number, whatever the command that asked for it.
+    attempts: u64 = 0
+    command_attempt: Option<u64> = .None
+    workspace_attempt: Option<u64> = .None
+    pointer_attempt: Option<u64> = .None
+}
+
+priv fn Focus.attempt(mut f: Focus) -> u64 {
+    f.attempts += 1
+    f.attempts
+}
+
+/// Retires every old intent before native cancellation can deliver callbacks. Attempts keep counting.
+pub fn Focus.interrupt(mut f: Focus) {
+    f.pending = .None
+    f.cancel_command()
+    f.queue_workspace(.None)
+    f.invalidate_pointer()
+    f.displaced = .None
+    f.last_pointer = .None
+}
+
+/// A deferred request must not replace newer native focus when its frames settle.
+pub fn Focus.discard_superseded(mut f: Focus, generation: u64) {
+    if f.pending is .Some(r) && r.generation != generation { f.pending = .None }
+    if f.workspace is .Some(r) && r.generation != generation { f.queue_workspace(.None) }
+}
+
+pub fn Focus.submit_command(mut f: Focus, r: CommandFocus) -> u64 {
+    f.pending = .None
+    f.submitted = .Some(r.clone())
+    let attempt = f.attempt()
+    f.command_attempt = .Some(attempt)
+    attempt
+}
+
+pub fn Focus.cancel_command(mut f: Focus) {
+    f.submitted = .None
+    f.command_attempt = .None
+}
+
+pub fn Focus.queue_workspace(mut f: Focus, r: Option<WorkspaceFocus>) {
+    f.workspace = r.clone()
+    f.cancel_workspace()
+}
+
+pub fn Focus.cancel_workspace(mut f: Focus) {
+    f.workspace_generation = .None
+    f.workspace_attempt = .None
+}
+
+pub fn Focus.submit_workspace(mut f: Focus, r: WorkspaceFocus) -> u64 {
+    f.workspace = .Some(r.clone())
+    f.workspace_generation = .Some(r.generation)
+    let attempt = f.attempt()
+    f.workspace_attempt = .Some(attempt)
+    attempt
+}
+
+pub fn Focus.awaits_command(f: Focus, r: CommandFocus, attempt: u64) -> bool {
+    f.command_attempt == .Some(attempt) && (if f.submitted is .Some(x) { x == r } else { false })
+}
+
+pub fn Focus.awaits_workspace(f: Focus, r: WorkspaceFocus, attempt: u64) -> bool {
+    f.workspace_attempt == .Some(attempt) && (if f.workspace is .Some(x) { x == r } else { false })
+}
+
+pub fn Focus.invalidate_pointer(mut f: Focus) {
+    f.pointer_generation += 1
+    f.pending_pointer = .None
+    f.submitted_pointer = .None
+    f.pointer_attempt = .None
+}
+
+/// What the pointer entered: a window to focus, once it is `ready`, or the window whose focus to put
+/// back.
+pub struct PointerSighting {
+    pub window: Option<u64>
+    pub at: f64
+    pub latest_input: f64
+    /// The window's frame has settled.
+    pub ready: bool
+    pub restores_native: bool
+    pub active_monitor: Option<u64>
+}
+
+pub fn Focus.observe_pointer(
+    mut f: Focus, seen: PointerSighting, viewports: Vec<MonitorFrame>, input: InputConfig, s: State,
+) -> PointerIntent {
+    if seen.latest_input > seen.at {
+        f.invalidate_pointer()
+        return .Stale
+    }
+    if f.last_pointer == seen.window { return .Redundant }
+    f.last_pointer = seen.window
+    let recover: Option<u64> = if seen.active_monitor is .Some(m) { s.selected_on(m) } else { .None }
+    // A managed target that is not ready still cancels a pointer request in flight, and leaves the
+    // logical focus to reconcile while its frame settles.
+    if input.focus_follows_mouse && seen.ready && seen.window is .Some(id)
+        && s.pointer_monitor(id, seen.active_monitor, viewports, .Some(input.focus_follows_mouse_max_scroll), seen.restores_native).is_some()
+    { recover = .None }
+    f.invalidate_pointer()
+    if !input.focus_follows_mouse { return .Changed { recover, request: .None } }
+    let id = seen.window ?? { return .Changed { recover, request: .None } }
+    let r = PointerFocus { window: id, generation: f.pointer_generation, at: seen.at }
+    if !seen.ready {
+        f.pending_pointer = .Some(r)
+        return .Changed { recover, request: .None }
+    }
+    .Changed { recover, request: .Some(r) }
+}
+
+pub fn Focus.resume_pointer(mut f: Focus, latest_input: f64, ready: bool, under: Option<u64>) -> PointerResume {
+    let r = f.pending_pointer ?? { return .Waiting }
+    if r.generation != f.pointer_generation || latest_input > r.at {
+        f.invalidate_pointer()
+        return .Stale
+    }
+    if !ready { return .Waiting }
+    f.pending_pointer = .None
+    if under == .Some(r.window) { .Ready(r) } else { .Stale }
+}
+
+/// Sets the command focus aside for a pointer focus.
+pub fn Focus.displace_command(mut f: Focus, at: f64) {
+    let command = if f.pending.is_some() { f.pending.clone() } else { f.submitted.clone() }
+    if command is .Some(request) {
+        f.displaced = .Some(.Command { request, at })
+    } else if f.workspace.clone() is .Some(request) {
+        f.displaced = .Some(.Workspace { request, at })
+    }
+    f.pending = .None
+    f.queue_workspace(.None)
+}
+
+pub fn Focus.submit_pointer(mut f: Focus, r: PointerFocus) -> u64 {
+    f.pending_pointer = .None
+    f.submitted_pointer = .Some(r)
+    f.displace_command(r.at)
+    let attempt = f.attempt()
+    f.pointer_attempt = .Some(attempt)
+    attempt
+}
+
+/// Ends a command's attempt. `keeps_window` when what stopped it wants the same window.
+///
+/// Only newer human input moves the selection back to where native focus stayed. A failed write keeps
+/// the user's explicit request: rolling it back made the ribbon bounce whenever a slow app missed the
+/// focus timeout (issue #210).
+pub fn Focus.finish_command(
+    mut f: Focus, r: CommandFocus, attempt: u64, result: FocusResult, generation: u64, keeps_window: bool, mut s: State,
+) -> FocusEffect {
+    if !f.awaits_command(r, attempt) { return .Stale }
+    f.cancel_command()
+    let current = r.generation == generation && s.selected_on(r.monitor) == .Some(r.window)
+    if !current { return .Settled }
+    if result.failed() && r.retries < COMMAND_RETRIES {
+        f.pending = .Some(CommandFocus { retries: r.retries + 1, ..r.clone() })
+        return .Settled
+    }
+    if keeps_window || (result != .Cancelled && result != .CancelledAfterInputMutation) { return .Settled }
+    let back = r.previous ?? { return .Settled }
+    let at = s.spot_of(back) ?? { return .Settled }
+    if back == r.window || s.workspace_at(at).id != r.source_workspace || s.monitors[at.monitor].id != r.monitor { return .Settled }
+    let _ = s.focus(back)
+    .SelectionChanged(r.monitor)
+}
+
+/// Ends the attempt that followed a workspace switch, and switches back when it could not focus.
+pub fn Focus.finish_workspace(
+    mut f: Focus, r: WorkspaceFocus, attempt: u64, result: FocusResult, generation: u64, keeps_window: bool, mut s: State,
+) -> FocusEffect needs { Text } {
+    if !f.awaits_workspace(r, attempt) { return .Stale }
+    f.cancel_workspace()
+    if result == .FrameSuperseded { return .Settled }
+    let current = r.generation == generation && s.selected_on(r.monitor) == .Some(r.window)
+    if result.failed() && current && r.retries < 1 {
+        f.workspace = .Some(WorkspaceFocus { retries: r.retries + 1, ..r.clone() })
+        return .Settled
+    }
+    f.workspace = .None
+    let undone = result == .Cancelled || result.failed() || result == .CancelledAfterInputMutation
+    if keeps_window || !current || !undone || !r.restores_previous { return .Settled }
+    let mi = s.monitor_index(r.monitor) ?? { return .Settled }
+    let back = r.previous_workspace.clone() ?? { return .Settled }
+    if s.monitors[mi].active != r.workspace || back == r.workspace { return .Settled }
+    let next = s.clone()
+    let ran = try next.run(.SwitchWorkspace(back), .Some(r.monitor), Desk {})
+    if ran is .Err(_) { return .Settled }
+    s = next
+    .SelectionChanged(r.monitor)
+}
+
+/// What macOS and the pointer say as a pointer focus ends.
+pub struct PointerOutcome {
+    pub result: FocusResult
+    pub latest_input: f64
+    pub under: Option<u64>
+    pub command_generation: u64
+    pub active_monitor: Option<u64>
+    pub most_scroll: Option<f64>
+    pub again: bool
+}
+
+pub fn Focus.finish_pointer(
+    mut f: Focus, r: PointerFocus, attempt: u64, o: PointerOutcome, viewports: Vec<MonitorFrame>, mut s: State,
+) -> PointerEffect {
+    if f.pointer_attempt != .Some(attempt) || f.submitted_pointer != .Some(r) { return .Stale }
+    f.submitted_pointer = .None
+    f.pointer_attempt = .None
+    if r.generation != f.pointer_generation || o.latest_input > r.at { return .Ignored { rearm: true } }
+    if o.result == .Completed || o.result == .CompletedWithoutMutation {
+        let selected: Option<u64> = if o.active_monitor is .Some(m) { s.selected_on(m) } else { .None }
+        let monitor = s.focus_from_pointer(r.window, o.active_monitor, viewports, o.most_scroll, o.again) ?? { return .Recover(selected) }
+        f.displaced = .None
+        return .SelectionChanged(monitor)
+    }
+    if !o.result.failed() { return .Ignored { rearm: true } }
+    let still_there = o.under == .Some(r.window)
+    if still_there && r.retries < 1 {
+        f.pending_pointer = .Some(PointerFocus { retries: r.retries + 1, ..r })
+        return .Ignored { rearm: false }
+    }
+    if o.result == .Failed && still_there {
+        f.restore_displaced(r.at, o.command_generation, s)
+        return .ResumeDisplaced
+    }
+    f.displaced = .None
+    .Refresh
+}
+
+priv fn Focus.restore_displaced(mut f: Focus, at: f64, generation: u64, s: State) {
+    let displaced = f.displaced.clone() ?? { return }
+    f.displaced = .None
+    match displaced {
+        .Command { request, .. } => {
+            if generation != request.generation || s.selected_on(request.monitor) != .Some(request.window) { return }
+            f.pending = .Some(CommandFocus { input_at: at, warp_at: .None, ..request.clone() })
+        }
+        .Workspace { request, .. } => {
+            let mi = s.monitor_index(request.monitor) ?? { return }
+            if generation != request.generation || s.monitors[mi].active != request.workspace
+                || s.selected_on(request.monitor) != .Some(request.window)
+            { return }
+            f.queue_workspace(.Some(WorkspaceFocus { input_at: at, warp_at: .None, ..request.clone() }))
+        }
+    }
+}
+
+/// The monitor a requested window shows on now, when it still holds the selection there.
+pub fn State.rebound_monitor(s: State, id: u64, workspace: Option<str>) -> Option<u64> {
+    let at = s.spot_of(id) ?? { return .None }
+    let m = s.monitors[at.monitor]
+    if workspace is .Some(name) && m.workspaces[at.workspace].id != name { return .None }
+    if m.active != m.workspaces[at.workspace].id || s.selected_on(m.id) != .Some(id) { return .None }
+    .Some(m.id)
+}
+
+/// Queues again what the displays' change interrupted. A request that a pointer displaced stays behind
+/// the pointer input that did it.
+pub fn Focus.requeue(mut f: Focus, command: Option<CommandFocus>, workspace: Option<WorkspaceFocus>, displaced: Option<Displaced>, s: State) {
+    if displaced is .Some(d) {
+        match d {
+            .Command { request, at } => {
+                let monitor = s.rebound_monitor(request.window, .None) ?? { return }
+                f.pending = .Some(CommandFocus { monitor, input_at: std.f64.max(request.input_at, at), warp_at: .None, ..request.clone() })
+            }
+            .Workspace { request, at } => {
+                let monitor = s.rebound_monitor(request.window, .Some(request.workspace.clone())) ?? { return }
+                f.queue_workspace(.Some(WorkspaceFocus { monitor, input_at: std.f64.max(request.input_at, at), warp_at: .None, ..request.clone() }))
+            }
+        }
+        return
+    }
+    if command is .Some(r) && s.rebound_monitor(r.window, .None) is .Some(monitor) {
+        f.pending = .Some(CommandFocus { monitor, ..r.clone() })
+    }
+    if workspace is .Some(r) && s.rebound_monitor(r.window, .Some(r.workspace.clone())) is .Some(monitor) {
+        f.queue_workspace(.Some(WorkspaceFocus { monitor, ..r.clone() }))
+    }
+}
+
+/// The new targets of requests in flight whose windows WindowServer numbered again.
+@derive(Copy, Eq)
+pub struct Rebound { pub command: Option<u64> = .None, pub workspace: Option<u64> = .None }
+
+priv fn renumbered(id: u64, renamed: Vec<(u64, u64)>) -> u64 {
+    if renamed.find_index({ r => r.0 == id }) is .Some(i) { renamed[i].1 } else { id }
+}
+
+priv fn CommandFocus.follow(r: CommandFocus, renamed: Vec<(u64, u64)>) -> CommandFocus {
+    let previous: Option<u64> = if r.previous is .Some(id) { .Some(renumbered(id, renamed)) } else { .None }
+    CommandFocus { window: renumbered(r.window, renamed), previous, ..r.clone() }
+}
+
+priv fn WorkspaceFocus.follow(r: WorkspaceFocus, renamed: Vec<(u64, u64)>) -> WorkspaceFocus {
+    WorkspaceFocus { window: renumbered(r.window, renamed), ..r.clone() }
+}
+
+/// Follows windows that WindowServer numbered again. A submitted request that changed is queued again.
+pub fn Focus.rebind(mut f: Focus, renamed: Vec<(u64, u64)>, workspace_write_pending: bool) -> Rebound {
+    let out = Rebound {}
+    if renamed.is_empty() { return out }
+    if f.submitted.clone() is .Some(r) {
+        let next = r.follow(renamed)
+        if next != r {
+            out.command = .Some(next.window)
+            f.submitted = .None
+            f.pending = .Some(next)
+        }
+    }
+    if f.pending.clone() is .Some(r) { f.pending = .Some(r.follow(renamed)) }
+    if f.workspace.clone() is .Some(r) {
+        let next = r.follow(renamed)
+        if next != r && (f.workspace_generation.is_some() || workspace_write_pending) {
+            out.workspace = .Some(next.window)
+            f.cancel_workspace()
+        }
+        f.workspace = .Some(next)
+    }
+    if f.displaced.clone() is .Some(d) {
+        f.displaced = .Some(match d {
+            .Command { request, at } => .Command { request: request.follow(renamed), at }
+            .Workspace { request, at } => .Workspace { request: request.follow(renamed), at }
+        })
+    }
+    out
+}

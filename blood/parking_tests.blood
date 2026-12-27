@@ -1,0 +1,40 @@
+namespace defi
+
+const EXTERNAL: Rect = Rect { x: 0.0, y: 0.0, width: 2560.0, height: 1440.0 }
+const EXTERNAL_VISIBLE: Rect = Rect { x: 0.0, y: 30.0, width: 2560.0, height: 1367.0 }
+const BUILT_IN: Rect = Rect { x: 2560.0, y: 0.0, width: 1512.0, height: 982.0 }
+const BUILT_IN_VISIBLE: Rect = Rect { x: 2560.0, y: 33.0, width: 1512.0, height: 949.0 }
+
+priv fn at(x: f64, y: f64, width: f64, height: f64) -> Rect { Rect { x, y, width, height } }
+
+test "a window parks at the free side edge nearest to it" {
+    let window = at(300.0, 40.0, 1200.0, 900.0)
+    assert parked_frame(window, EXTERNAL, EXTERNAL_VISIBLE, []) == at(-1199.0, 40.0, 1200.0, 900.0)
+    assert parked_frame(window, BUILT_IN, BUILT_IN_VISIBLE, [EXTERNAL]) == at(4071.0, 40.0, 1200.0, 900.0)
+    let right = at(2000.0, 40.0, 1200.0, 900.0)
+    assert parked_frame(right, EXTERNAL, EXTERNAL_VISIBLE, []) == at(2559.0, 40.0, 1200.0, 900.0)
+}
+
+test "a side Dock's edge waits until every other free spot is taken" {
+    let window = at(300.0, 40.0, 1200.0, 900.0)
+    let beside_dock = at(46.0, 30.0, 2514.0, 1367.0)
+    assert parked_frame(window, EXTERNAL, beside_dock, []) == at(2559.0, 40.0, 1200.0, 900.0)
+    let twin = at(2560.0, 0.0, 2560.0, 1440.0)
+    assert parked_frame(window, EXTERNAL, beside_dock, [twin]) == at(-1199.0, 40.0, 1200.0, 900.0)
+    assert parked_frame(window, EXTERNAL, beside_dock, [BUILT_IN]) == at(2559.0, 1365.0, 1200.0, 900.0)
+}
+
+test "a boxed in display takes the spot with the least spill" {
+    let square = at(1000.0, 1000.0, 1000.0, 1000.0)
+    let others = [
+        at(0.0, 1000.0, 1000.0, 1000.0), at(2000.0, 1000.0, 1000.0, 1000.0),
+        at(1000.0, 0.0, 1000.0, 1000.0), at(1000.0, 2000.0, 1000.0, 1000.0),
+        at(2000.0, 2000.0, 1000.0, 1000.0),
+    ]
+    assert parked_frame(at(0.0, 0.0, 500.0, 400.0), square, square, others) == at(1000.0, 1968.0, 500.0, 400.0)
+}
+
+test "reserved edges never take more than the viewport" {
+    assert without_reserved_edges(at(10.0, 20.0, 1000.0, 800.0), 12.0, 18.0) == at(10.0, 32.0, 1000.0, 770.0)
+    assert without_reserved_edges(at(0.0, 0.0, 100.0, 40.0), 30.0, 30.0) == at(0.0, 30.0, 100.0, 0.0)
+}

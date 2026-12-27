@@ -1,0 +1,665 @@
+namespace defi
+
+fn touch_step(phase: i64, dx: f64, dy: f64, at: f64) -> Scroll { Scroll { phase, dx, dy, held: true, at, clock: at } }
+
+fn asked_by(mut r: Recognizer, e: Scroll) -> Vec<Swiped> {
+    let out = Asks {}
+    r.handle(e, true, mut out)
+    [out.at[i] for i in 0..out.count]
+}
+
+fn takes_event(mut r: Recognizer, e: Scroll) -> bool {
+    let out = Asks {}
+    r.handle(e, true, mut out)
+}
+
+fn is_close(a: f64, b: f64, by: f64) -> bool { std.f64.abs(a - b) < by }
+
+test "a modified swipe is owned from touch to the end of its momentum" {
+    let r = Recognizer {}
+    assert takes_event(mut r, touch_step(MAY_BEGIN, 0.0, 0.0, 0.0))
+    assert takes_event(mut r, touch_step(BEGAN, 0.0, 0.0, 0.01))
+    assert asked_by(mut r, touch_step(CHANGED, -10.0, 0.0, 0.02)) == []
+    // 16 points decide the axis; the content then starts from rest.
+    assert asked_by(mut r, touch_step(CHANGED, -10.0, 0.0, 0.03)) == [Swiped.Began { id: 1, vertical: false, x: 0.0, y: 0.0, at: 0.03 }]
+    assert r.pan() == .Some((1, 0.0))
+    asked_by(mut r, touch_step(CHANGED, -20.0, 0.0, 0.04))
+    asked_by(mut r, touch_step(CHANGED, -20.0, 0.0, 0.05))
+    assert r.pan() == .Some((1, -40.0))
+    let end = asked_by(mut r, touch_step(ENDED, 0.0, 0.0, 0.05))
+    // Niri's tracker: 40 points over the 20 ms of kept history.
+    if end[0] is .Ended { id, travel, velocity, .. } { assert id == 1 && travel == -40.0 && is_close(velocity, -2000.0, 0.01) } else { assert false }
+    for phase in [1i64, 2, 3] { assert takes_event(mut r, Scroll { momentum: phase, dx: -30.0 }) }
+    assert !takes_event(mut r, Scroll { momentum: 2, dx: -30.0 })
+}
+
+test "a pause before the lift leaves no speed" {
+    for (rest, travel) in [(0.09f64, 20.0f64), (0.3, 40.0)] {
+        let r = Recognizer {}
+        asked_by(mut r, touch_step(BEGAN, 0.0, 0.0, 0.0))
+        asked_by(mut r, touch_step(CHANGED, 20.0, 0.0, 0.01))
+        asked_by(mut r, touch_step(CHANGED, travel, 0.0, 0.02))
+        assert asked_by(mut r, touch_step(ENDED, 0.0, 0.0, rest)) == [Swiped.Ended { id: 1, travel, velocity: 0.0, at: rest }]
+    }
+}
+
+test "a vertical swipe pans the workspaces, a lift without travel nothing" {
+    let r = Recognizer {}
+    asked_by(mut r, touch_step(BEGAN, 0.0, 0.0, 0.0))
+    assert asked_by(mut r, touch_step(CHANGED, 3.0, -20.0, 0.01)) == [Swiped.Began { id: 1, vertical: true, x: 0.0, y: 0.0, at: 0.01 }]
+    asked_by(mut r, touch_step(CHANGED, 50.0, -30.0, 0.02))
+    assert asked_by(mut r, touch_step(ENDED, 0.0, 0.0, 0.3)) == [Swiped.Ended { id: 1, travel: -30.0, velocity: 0.0, at: 0.3 }]
+    asked_by(mut r, touch_step(MAY_BEGIN, 0.0, 0.0, 1.0))
+    assert asked_by(mut r, touch_step(CANCELLED, 0.0, 0.0, 1.1)) == []
+}
+
+test "a new touch ends a pan whose lift was lost" {
+    let r = Recognizer {}
+    asked_by(mut r, touch_step(BEGAN, 0.0, 0.0, 0.0))
+    asked_by(mut r, touch_step(CHANGED, 20.0, 0.0, 0.01))
+    asked_by(mut r, touch_step(CHANGED, 20.0, 0.0, 0.02))
+    let next = Scroll { held: false, ..touch_step(BEGAN, 0.0, 0.0, 1.0) }
+    assert asked_by(mut r, next) == [Swiped.Ended { id: 1, travel: 20.0, velocity: 0.0, at: 1.0 }]
+    assert r.pan().is_none()
+}
+
+test "a swipe without the modifier, one while the Overview is open and one on macOS's axis are left alone" {
+    let r = Recognizer {}
+    assert !takes_event(mut r, Scroll { held: false, ..touch_step(BEGAN, 0.0, 0.0, 0.0) })
+    assert !takes_event(mut r, Scroll { held: false, ..touch_step(CHANGED, -40.0, 0.0, 0.01) })
+    assert !takes_event(mut r, touch_step(ENDED, 0.0, 0.0, 0.02))
+    assert !takes_event(mut r, Scroll { momentum: 1 })
+    let out = Asks {}
+    assert !r.handle(touch_step(BEGAN, 0.0, 0.0, 0.0), false, mut out)
+    assert !r.handle(Scroll { line_y: -1, held: true }, false, mut out)
+    let owned = Recognizer { vertical: false }
+    assert takes_event(mut owned, touch_step(BEGAN, 0.0, 0.0, 0.0))
+    assert takes_event(mut owned, touch_step(CHANGED, 0.0, -20.0, 0.01))
+    assert owned.pan().is_none()
+    assert asked_by(mut owned, touch_step(ENDED, 0.0, 0.0, 0.02)) == []
+}
+
+fn wheel_turn(x: i64, y: i64, shift: bool, at: f64) -> Scroll { Scroll { line_x: x, line_y: y, shift, held: true, at, clock: at } }
+
+test "a modified wheel steps columns sideways and workspaces vertically" {
+    let r = Recognizer {}
+    assert asked_by(mut r, wheel_turn(-1, 0, false, 0.0)) == [Swiped.Column { right: true, at: 0.0 }]
+    assert asked_by(mut r, wheel_turn(0, 1, true, 0.01)) == [Swiped.Column { right: false, at: 0.01 }]
+    assert asked_by(mut r, wheel_turn(0, -1, false, 0.02)) == [Swiped.Workspace { down: true, at: 0.02 }]
+    // A spinning wheel switches at most one workspace per cooldown.
+    assert takes_event(mut r, wheel_turn(0, -1, false, 0.05))
+    assert asked_by(mut r, wheel_turn(0, -1, false, 0.06)) == []
+    assert !takes_event(mut r, Scroll { line_y: -1, clock: 0.3 })
+    let shifted = Recognizer { shifted: true }
+    assert asked_by(mut shifted, wheel_turn(0, 1, true, 0.0)) == [Swiped.Workspace { down: false, at: 0.0 }]
+}
+
+fn row_at(x: f64, y: f64, ids: Vec<i64>) -> Contacts {
+    let out = Contacts {}
+    for id in ids { out.put(Contact { id, x, y }) }
+    out
+}
+
+fn phase_of(step: Option<SwipeStep>) -> i64 { if step is .Some(s) { s.phase } else { 0 } }
+
+fn is_tenth(step: Option<SwipeStep>) -> bool {
+    if step is .Some(s) { s.phase == CHANGED && is_close(s.dx, -TRAVEL_PER_WIDTH / 10.0, 0.000001) && s.dy == 0.0 } else { false }
+}
+
+fn both_of(a: Contacts, b: Contacts) -> Contacts {
+    let out = a
+    for i in 0..b.count { out.put(b.at[i]) }
+    out
+}
+
+fn across_at(x: f64, ids: Vec<i64>) -> Contacts { row_at(x, 0.5, ids) }
+
+test "three fingers swipe by how far they moved, through a finger slipping, until they lift" {
+    let s = FingerSwipe { fingers: 3 }
+    assert phase_of(s.update(across_at(0.5, [1, 2]), 0.0)) == 0
+    assert phase_of(s.update(across_at(0.5, [1, 2, 3]), 0.0)) == BEGAN
+    assert is_tenth(s.update(across_at(0.4, [1, 2, 3]), 0.01))
+    // A finger swapped for another makes no jump.
+    assert phase_of(s.update(both_of(across_at(0.4, [1, 2]), across_at(0.9, [4])), 0.02)) == 0
+    // A finger slipping off for a moment keeps the swipe, which follows those that stayed.
+    assert is_tenth(s.update(across_at(0.3, [1, 2]), 0.03))
+    assert phase_of(s.update(both_of(across_at(0.3, [1, 2]), across_at(0.7, [5])), 0.04)) == 0
+    assert is_tenth(s.update(across_at(0.2, [1, 2]), 0.05))
+    // One gone for longer ends it.
+    assert phase_of(s.update(across_at(0.2, [1, 2]), 0.06)) == 0
+    assert phase_of(s.update(across_at(0.2, [1, 2]), 0.06 + SLIP)) == ENDED
+    assert phase_of(s.update(across_at(0.2, [1]), 0.3)) == 0
+    // Another finger soon after is another gesture, and none begins until they all lift.
+    s.update(across_at(0.5, [1, 2, 3]), 0.35)
+    assert phase_of(s.update(across_at(0.5, [1, 2, 3, 4]), 0.36)) == CANCELLED
+    assert phase_of(s.update(across_at(0.4, [1, 2, 3, 4]), 0.37)) == 0
+    assert phase_of(s.update(across_at(0.3, [1, 2, 3]), 0.38)) == 0
+    assert phase_of(s.update(across_at(0.2, [1, 2]), 0.39)) == 0
+    assert phase_of(s.update(Contacts {}, 0.395)) == 0
+    s.update(across_at(0.5, [1, 2, 3]), 0.4)
+    assert phase_of(s.update(Contacts {}, 0.41)) == ENDED
+    s.update(across_at(0.5, [1, 2, 3]), 0.5)
+    assert phase_of(s.update(across_at(0.5, [1]), 0.51)) == 0
+    assert phase_of(s.update(Contacts {}, 0.52)) == ENDED
+    // Fingers that have not moved yet still wait for one more, however late it lands.
+    s.update(across_at(0.5, [1, 2, 3]), 1.0)
+    assert phase_of(s.update(across_at(0.5, [1, 2, 3, 4]), 1.4)) == CANCELLED
+    s.update(Contacts {}, 1.5)
+    // A thumb brushing a swipe under way neither ends it nor slows it, and lifting around it starts no other.
+    let thumb = across_at(0.9, [4])
+    s.update(across_at(0.6, [1, 2, 3]), 2.0)
+    assert is_tenth(s.update(across_at(0.5, [1, 2, 3]), 2.1))
+    assert is_tenth(s.update(both_of(across_at(0.4, [1, 2, 3]), thumb), 2.2))
+    assert is_tenth(s.update(both_of(across_at(0.3, [1, 2, 3]), thumb), 2.21))
+    assert phase_of(s.update(both_of(across_at(0.3, [1, 2]), thumb), 2.22)) == 0
+    assert phase_of(s.update(both_of(across_at(0.3, [1, 2]), thumb), 2.22 + SLIP)) == ENDED
+    assert phase_of(s.update(both_of(across_at(0.2, [1, 2]), thumb), 2.4)) == 0
+    s.update(Contacts {}, 2.5)
+    // Fingers whose lift was never seen are not the next swipe's.
+    s.update(across_at(0.5, [1, 2, 3]), 3.0)
+    assert phase_of(s.update(across_at(0.9, [5, 6, 7]), 4.0)) == ENDED
+    assert phase_of(s.update(across_at(0.9, [5, 6, 7]), 4.01)) == BEGAN
+}
+
+fn is_newer_input(mut s: FingerSwipe, phase: i64, at: f64) -> bool { !s.takes_scroll(phase, 0) && !s.left_scroll(phase, 0, at) }
+
+test "a scroll left by lifting fingers is no newer input" {
+    let s = FingerSwipe { fingers: 3 }
+    assert is_newer_input(mut s, 1, 0.0)
+    s.update(row_at(0.5, 0.5, [1, 2, 3]), 1.0)
+    assert !is_newer_input(mut s, 2, 1.05)
+    s.update(Contacts {}, 1.1)
+    assert !is_newer_input(mut s, 1, 1.12)
+    assert !is_newer_input(mut s, 4, 1.5)
+    // A wheel step, and a scroll begun later, are the user's.
+    assert is_newer_input(mut s, 0, 1.12)
+    assert is_newer_input(mut s, 1, 1.6)
+    assert is_newer_input(mut s, 2, 1.7)
+    // Two fingers stay after the third lifts: their scroll begins within the slip and outlasts it.
+    s.update(row_at(0.5, 0.5, [1, 2, 3]), 2.0)
+    s.update(row_at(0.5, 0.5, [1, 2]), 2.1)
+    assert !is_newer_input(mut s, 1, 2.15)
+    assert phase_of(s.update(row_at(0.5, 0.5, [1, 2]), 2.23)) == ENDED
+    assert !is_newer_input(mut s, 2, 2.24)
+    assert !is_newer_input(mut s, 2, 2.6)
+    assert is_newer_input(mut s, 1, 2.7)
+}
+
+test "a swipe keeps its scroll and momentum from what lies under the pointer" {
+    let s = FingerSwipe { fingers: 3 }
+    assert !s.takes_scroll(0, 0)
+    s.update(row_at(0.5, 0.5, [1, 2]), 0.0)
+    assert !s.takes_scroll(0, 0)
+    s.update(row_at(0.5, 0.5, [1, 2, 3]), 0.0)
+    assert s.takes_scroll(2, 0)
+    // A wheel turned while the fingers rest still scrolls.
+    assert !s.takes_scroll(0, 0)
+    assert s.takes_scroll(2, 0)
+    s.update(Contacts {}, 0.0)
+    assert s.takes_scroll(4, 0)
+    assert s.takes_scroll(0, 1)
+    assert s.takes_scroll(0, 3)
+    assert !s.takes_scroll(0, 2)
+    for phase in [128i64, 0] {
+        s.update(row_at(0.5, 0.5, [1, 2, 3]), 0.0)
+        s.update(Contacts {}, 0.0)
+        assert !s.takes_scroll(phase, 0)
+    }
+}
+
+fn loose_step(phase: i64, dx: f64, dy: f64, at: f64) -> Scroll { Scroll { held: false, ..touch_step(phase, dx, dy, at) } }
+
+test "in the Overview the strip swipe scrolls on its locked axis, without the modifier" {
+    let s = StripSwipe {}
+    assert s.update(loose_step(BEGAN, 0.0, 0.0, 0.0), true, true).is_none()
+    assert s.update(loose_step(CHANGED, 3.0, -20.0, 0.01), true, true).is_none()
+    assert s.update(loose_step(CHANGED, 50.0, -30.0, 0.02), true, true) == .Some((0.0, -30.0))
+    assert s.update(touch_step(ENDED, 0.0, 0.0, 0.03), true, true).is_none()
+    assert s.update(touch_step(BEGAN, 0.0, 0.0, 1.0), false, true).is_none()
+    assert s.update(touch_step(CHANGED, -40.0, 0.0, 1.01), true, true).is_none()
+    assert s.update(touch_step(CHANGED, -40.0, 0.0, 1.02), true, true).is_none()
+    // One the Overview closed under leaves nothing to the next.
+    s.update(Scroll { landing: true, ..touch_step(BEGAN, 0.0, 0.0, 1.5) }, true, true)
+    s.update(Scroll { landing: true, ..touch_step(CHANGED, 0.0, -56.0, 1.51) }, true, true)
+    s.update(touch_step(CHANGED, 0.0, -1.0, 1.55), true, true)
+    assert s.update(touch_step(BEGAN, 0.0, 0.0, 1.9), true, true).is_none()
+    s.update(touch_step(ENDED, 0.0, 0.0, 1.95), true, true)
+    // A flick over before its fingers settled scrolls whole as they lift.
+    s.update(Scroll { landing: true, ..touch_step(BEGAN, 0.0, 0.0, 2.0) }, true, true)
+    assert s.update(Scroll { landing: true, ..touch_step(CHANGED, 0.0, -56.0, 2.01) }, true, true).is_none()
+    assert s.update(touch_step(ENDED, 0.0, 0.0, 2.02), true, true) == .Some((0.0, -40.0))
+}
+
+/// The Overview's swipe with its own clock, 10 ms a step.
+struct Zoomer { swipe: OverviewSwipe, at: f64 = 0.0 }
+
+fn Zoomer.of(fingers: u64) -> Zoomer { Zoomer { swipe: OverviewSwipe { swipe: FingerSwipe { fingers } } } }
+
+fn Zoomer.go(mut z: Zoomer, now: Contacts, after: f64, open: bool) -> Option<Swiped> {
+    z.at += after
+    z.swipe.update(now, z.at, z.at, open)
+}
+
+fn Zoomer.up(mut z: Zoomer, ys: Vec<f64>) { for y in ys { z.go(row_at(0.5, y, [1, 2, 3, 4]), 0.01, false) } }
+
+fn Zoomer.lift(mut z: Zoomer, after: f64, open: bool) -> (bool, f64) {
+    if z.go(Contacts {}, after, open) is .Some(.OverviewEnded { commit, velocity }) { (commit, velocity) } else { assert false; (false, 0.0) }
+}
+
+fn is_along(e: Option<Swiped>, travel: f64) -> bool {
+    if e is .Some(.OverviewMoved { progress }) { is_close(progress, (travel - OVERVIEW_START) / OVERVIEW_TRAVEL, 0.000000001) } else { false }
+}
+
+fn is_opening(e: Option<Swiped>, opens: bool) -> bool { if e is .Some(.OverviewBegan { opening, .. }) { opening == opens } else { false } }
+
+fn four_at(y: f64) -> Contacts { row_at(0.5, y, [1, 2, 3, 4]) }
+
+fn three_at(y: f64) -> Contacts { row_at(0.5, y, [1, 2, 3]) }
+
+fn late_at(x: f64, y: f64, last: f64) -> Contacts { both_of(row_at(x, y, [1, 2, 3]), row_at(0.9, last, [4])) }
+
+test "the Overview follows fingers up and down, and the release finishes their way" {
+    let z = Zoomer.of(4)
+    for y in [0.5f64, 0.502, 0.51] { assert z.go(four_at(y), 0.01, false).is_none() }
+    assert is_opening(z.go(four_at(0.53), 0.01, false), true)
+    assert is_along(z.go(four_at(0.55), 0.01, false), 150.0)
+    assert z.go(four_at(0.9), 0.01, false) == .Some(.OverviewMoved { progress: 1.0 })
+    let flick = z.lift(0.01, false)
+    assert flick.0 && flick.1 > 1.0
+    // A short swipe that stops before halfway goes back; fingers that rested hand over no speed; a twitch goes back too.
+    z.up([0.5, 0.53, 0.55])
+    assert z.lift(0.2, false) == (false, 0.0)
+    z.up([0.5, 0.53, 0.7])
+    assert z.lift(0.06, false) == (true, 0.0)
+    z.up([0.5, 0.53, 0.535])
+    assert !z.lift(0.01, false).0
+    // Even past the end, fingers flicked back down go back.
+    z.up([0.5, 0.53, 0.75, 0.73, 0.71, 0.69, 0.67])
+    let back = z.lift(0.01, false)
+    assert !back.0 && back.1 < 0.0
+    // A finger slipping off for a moment keeps the swipe following; one gone for longer ends it.
+    z.up([0.5, 0.53, 0.6])
+    assert is_along(z.go(row_at(0.5, 0.62, [1, 2]), 0.01, false), 360.0)
+    assert is_along(z.go(four_at(0.64), 0.01, false), 420.0)
+    assert is_along(z.go(four_at(0.66), 0.01, false), 480.0)
+    assert is_along(z.go(row_at(0.5, 0.68, [1, 2]), 0.01, false), 540.0)
+    assert z.go(row_at(0.5, 0.68, [1, 2]), SLIP + 0.01, false) == .Some(.OverviewEnded { commit: true, velocity: 0.0 })
+    z.go(Contacts {}, 0.01, false)
+    z.up([0.5, 0.53, 0.56])
+    z.go(row_at(0.5, 0.59, [1, 2, 3]), 0.01, false)
+    z.go(row_at(0.5, 0.6, [1, 2, 3]), 0.01, false)
+    assert z.go(row_at(0.5, 0.6, [1, 2, 3]), SLIP, false) == .Some(.OverviewEnded { commit: false, velocity: 0.0 })
+    z.go(Contacts {}, 0.01, false)
+    // Fingers that leave one after the other keep the speed they had as the first one left.
+    z.up([0.5, 0.53, 0.56])
+    z.go(row_at(0.5, 0.56, [1, 2, 3]), 0.02, false)
+    z.go(row_at(0.5, 0.56, [1]), 0.03, false)
+    let uneven = z.lift(0.03, false)
+    assert uneven.0 && uneven.1 > 1.0
+    // Down closes an open Overview; down while closed asks nothing.
+    z.go(four_at(0.5), 0.01, true)
+    assert is_opening(z.go(four_at(0.47), 0.01, true), false)
+    assert is_along(z.go(four_at(0.4), 0.01, true), 300.0)
+    assert z.lift(0.01, true).0
+    z.up([0.5])
+    assert z.go(four_at(0.4), 0.01, false).is_none()
+    assert z.go(Contacts {}, 0.01, false).is_none()
+    // A sideways swipe asks nothing, even if it later turns vertical.
+    z.up([0.5])
+    assert z.go(row_at(0.6, 0.5, [1, 2, 3, 4]), 0.01, false).is_none()
+    assert z.go(row_at(0.6, 0.7, [1, 2, 3, 4]), 0.01, false).is_none()
+    assert z.go(Contacts {}, 0.01, false).is_none()
+    // Fingers that lean sideways or dip as they land still open it, from rest.
+    for (x, y) in [(0.53f64, 0.5f64), (0.5, 0.47)] {
+        z.up([0.5])
+        assert z.go(row_at(x, y, [1, 2, 3, 4]), 0.01, false).is_none()
+        assert is_opening(z.go(row_at(x, 0.56, [1, 2, 3, 4]), 0.01, false), true)
+        assert is_along(z.go(row_at(x, 0.58, [1, 2, 3, 4]), 0.01, false), 140.0)
+        z.go(Contacts {}, 0.01, false)
+    }
+    // A palm resting beside fingers that swipe up opens nothing.
+    for y in [0.5f64, 0.55, 0.6, 0.7] { assert z.go(both_of(row_at(0.5, y, [1, 2, 3]), row_at(0.9, 0.02, [4])), 0.01, false).is_none() }
+    assert z.go(Contacts {}, 0.01, false).is_none()
+    // A finger that starts late opens once it follows, from rest.
+    for (x, y) in [(0.5f64, 0.5f64), (0.5, 0.6), (0.51, 0.6), (0.52, 0.6), (0.53, 0.6), (0.54, 0.6)] { assert z.go(late_at(x, y, 0.5), 0.01, false).is_none() }
+    assert is_opening(z.go(late_at(0.54, 0.62, 0.52), 0.01, false), true)
+    assert is_along(z.go(late_at(0.54, 0.64, 0.54), 0.01, false), 200.0)
+    z.go(Contacts {}, 0.01, false)
+    // A finger more makes it another gesture: the Overview goes back, however far the swipe was.
+    z.up([0.5, 0.53, 0.8])
+    assert z.go(row_at(0.5, 0.82, [1, 2, 3, 4, 5]), 0.01, false) == .Some(.OverviewEnded { commit: false, velocity: 0.0 })
+}
+
+test "a fourth finger may still land: three open the Overview once it would have" {
+    let z = Zoomer.of(3)
+    z.go(three_at(0.5), 0.0, false)
+    assert z.go(three_at(0.6), 0.01, false).is_none()
+    assert is_opening(z.go(three_at(0.61), LANDING - 0.01, false), true)
+    assert is_along(z.go(three_at(0.62), 0.01, false), 140.0)
+    // Told apart from a resting thumb after a slow start, it opens from rest, and that start is no flick.
+    let b = Zoomer.of(3)
+    b.swipe.restart(0.0)
+    b.go(three_at(0.5), 0.0, false)
+    assert is_opening(b.go(three_at(0.55), 0.25, false), true)
+    assert is_along(b.go(three_at(0.552), 0.01, false), 86.0)
+    assert b.lift(0.01, false).1 < 1.0
+    // That start was another count's: the next swipe follows from its first step.
+    b.swipe.restart(0.3)
+    assert b.swipe.update(row_at(0.5, 0.5, [1, 2, 3, 4]), 0.3, 0.3, false).is_none()
+    b.swipe.update(Contacts {}, 0.4, 0.4, false)
+    b.swipe.update(three_at(0.5), 0.5, 0.5, false)
+    assert is_opening(b.swipe.update(three_at(0.55), 0.55, 0.55, false), true)
+    assert is_along(b.swipe.update(three_at(0.56), 0.56, 0.56, false), 180.0)
+}
+
+/// A hand on a trackpad that reports every 8 ms, with what it asked put off until its time.
+struct HandBench { hand: Hand, now: f64 = 0.0, x: f64 = 0.9, y: f64 = 0.2, open: bool = false, flags: u64 = 0, waits: Vec<(f64, HandWait)> = [], asked: Vec<Swiped> = [] }
+
+fn HandBench.of(fingers: u64, held: u64, overview: u64) -> HandBench { HandBench { hand: Hand.of(HandSetup { fingers, held, overview }) } }
+
+fn HandBench.keep(mut b: HandBench, out: Asks) {
+    for i in 0..out.count {
+        if out.at[i] is .Wait { what, delay } { b.waits.push((b.now + delay, what)) } else { b.asked.push(out.at[i]) }
+    }
+}
+
+fn HandBench.advance(mut b: HandBench, by: f64) {
+    let end = b.now + by
+    while true {
+        let next: Option<u64> = .None
+        for i in 0..b.waits.len() {
+            if b.waits[i].0 <= end && (if next is .Some(n) { b.waits[i].0 < b.waits[n].0 } else { true }) { next = .Some(i) }
+        }
+        let i = next ?? { break }
+        let (due, what) = b.waits.remove(i) ?? { break }
+        b.now = std.f64.max(b.now, due)
+        let out = Asks {}
+        b.hand.waited(what, b.open, b.now, mut out)
+        b.keep(out)
+    }
+    b.now = end
+}
+
+fn HandBench.touch(mut b: HandBench, now: Contacts) {
+    let out = Asks {}
+    b.hand.follow(now, HandEvent { at: b.now, clock: b.now, flags: b.flags, x: 700.0, y: 300.0 }, 1.0, 0, b.open, b.now, mut out)
+    b.keep(out)
+}
+
+fn HandBench.up(mut b: HandBench, fingers: u64, reports: u64, by: f64) {
+    for _ in 0..reports {
+        b.advance(0.008)
+        b.y += by
+        let now = Contacts {}
+        for i in 0..fingers { now.put(Contact { id: i.to_i64(), x: 0.3 + i.to_f64() * 0.1, y: b.y }) }
+        b.touch(now)
+    }
+}
+
+fn HandBench.scroll_ends(mut b: HandBench) {
+    let out = Asks {}
+    b.hand.scroll(Scroll { phase: ENDED, at: b.now, clock: b.now }, 0, 0, b.open, b.now, mut out)
+    b.keep(out)
+}
+
+fn HandBench.end(mut b: HandBench) -> Option<(bool, f64)> {
+    let asked = b.asked.clone()
+    b.asked = []
+    if asked.is_empty() { return .None }
+    if asked[asked.len() - 1] is .OverviewEnded { commit, velocity } { .Some((commit, velocity)) } else { .None }
+}
+
+fn names_of(asked: Vec<Swiped>) -> Vec<str> {
+    let out: Vec<str> = []
+    for one in asked {
+        match one {
+            // The display it moves is the pointer's.
+            .Began { x, y, .. } => out.push(if x == 700.0 && y == 300.0 { "pan" } else { "pan elsewhere" })
+            .Ended { .. } => out.push("release")
+            .Cancelled { .. } => out.push("return")
+            .OverviewBegan { .. } => out.push("open")
+            .OverviewEnded { .. } => out.push("settle")
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Finger counts, one per report, moving 0.6% of the trackpad each; negative ones rest.
+fn hand_asks(strip: u64, overview: u64, spans: Vec<(i64, u64)>, thumb: bool) -> str {
+    let b = HandBench.of(strip, 0, overview)
+    for (count, reports) in spans {
+        for _ in 0..reports {
+            b.advance(0.008)
+            if count > 0 { b.y += 0.006 }
+            let now = Contacts {}
+            if thumb && count != 0 { now.put(Contact { id: 9, x: 0.2, y: 0.1 }) }
+            for i in 0..(if count < 0 { -count } else { count }) { now.put(Contact { id: i, x: 0.3 + i.to_f64() * 0.1, y: b.y }) }
+            b.touch(now)
+        }
+    }
+    b.advance(1.0)
+    std.text.join(names_of(b.asked), " ")
+}
+
+test "a hand on the trackpad gets one gesture, from its landing to its lift" {
+    assert hand_asks(3, 4, [(3, 20), (0, 1)], false) == "pan release"
+    assert hand_asks(3, 4, [(3, 9), (2, 1), (0, 1)], false) == "pan release"
+    assert hand_asks(3, 4, [(3, 4), (0, 1)], false) == "pan release"
+    // macOS leaves the lift out.
+    assert hand_asks(3, 4, [(3, 4)], false) == "pan release"
+    assert hand_asks(3, 4, [(1, 1), (2, 1), (3, 4), (4, 20), (2, 1), (0, 1)], false) == "open settle"
+    assert hand_asks(3, 4, [(3, 10), (4, 20), (0, 1)], false) == "pan return open settle"
+    assert hand_asks(3, 4, [(-3, 40), (4, 20), (0, 1)], false) == "open settle"
+    assert hand_asks(3, 4, [(3, 25), (4, 10), (3, 10), (0, 1)], false) == "pan release"
+    assert hand_asks(4, 3, [(3, 4), (4, 20), (3, 1), (0, 1)], false) == "pan release"
+    assert hand_asks(4, 3, [(3, 25), (4, 20), (0, 1)], false) == "open settle"
+    assert hand_asks(3, 4, [(1, 1), (2, 1), (3, 1), (4, 30), (0, 1)], true) == "open settle"
+    assert hand_asks(3, 4, [(1, 1), (2, 1), (3, 30), (0, 1)], true) == "pan release"
+    assert hand_asks(3, 4, [(2, 30), (0, 1)], true) == ""
+    assert hand_asks(4, 3, [(1, 1), (2, 1), (3, 30), (0, 1)], true) == "open settle"
+    assert hand_asks(3, 4, [(3, 20), (-2, 1)], false) == "pan release"
+}
+
+test "a swipe ends as its fingers leave, though macOS never says so" {
+    let b = HandBench.of(0, 0, 3)
+    b.up(3, 12, 0.01)
+    b.advance(0.01)
+    b.scroll_ends()
+    b.advance(0.07)
+    let flick = b.end() ?? (false, 0.0)
+    assert flick.0 && flick.1 > 1.0
+    // One was seen leaving, just before that scroll ended or just after: nothing is left to wait for.
+    for scroll_first in [false, true] {
+        b.advance(1.0)
+        b.up(3, 12, 0.01)
+        if scroll_first { b.scroll_ends() }
+        b.up(1, 1, 0.0)
+        if !scroll_first { b.scroll_ends() }
+        b.advance(0.0)
+        let uneven = b.end() ?? (false, 0.0)
+        assert uneven.0 && uneven.1 > 1.0
+    }
+    // That scroll also ends under fingers that stay: the Overview keeps following them.
+    b.advance(1.0)
+    b.up(3, 12, 0.006)
+    b.scroll_ends()
+    b.up(3, 20, 0.0001)
+    assert b.end().is_none()
+    // Without it, silence ends the swipe instead of leaving the Overview halfway.
+    b.advance(0.51)
+    assert b.end() is .Some((false, _))
+    // A hand set aside for its fourth finger does not take the next one with it.
+    b.up(4, 10, 0.01)
+    b.scroll_ends()
+    b.advance(0.3)
+    assert b.end().is_none()
+    b.up(2, 1, 0.0)
+    b.up(3, 12, 0.01)
+    b.scroll_ends()
+    b.advance(0.07)
+    assert b.end() is .Some((true, _))
+}
+
+test "an Overview closed under a swipe that scrolls it opens again with the next" {
+    let b = HandBench.of(4, 0, 3)
+    b.open = true
+    b.up(4, 20, 0.01)
+    assert b.asked.any({ a => a is .OverviewScrolled { .. } })
+    b.open = false
+    b.advance(1.0)
+    b.up(3, 12, 0.01)
+    assert b.asked.any({ a => a is .OverviewBegan { opening: true, .. } })
+}
+
+/// Three fingers to the left at 8 ms a report, a thumb resting from a report on, and the modifier held for some of them.
+fn left_hand(held: u64, from: u64, until: u64, thumb: u64, reports: u64) -> Vec<Swiped> {
+    let b = HandBench.of(3, held, 0)
+    for step in 0..reports + 1 {
+        b.advance(0.008)
+        b.flags = if step >= from && step < until { CONTROL_BIT } else { 0 }
+        let now = Contacts {}
+        for i in 0i64..3 { now.put(Contact { id: i, x: 0.9 - step.to_f64() * 0.01, y: 0.3 + i.to_f64() * 0.1 }) }
+        if step >= thumb { now.put(Contact { id: 9, x: 0.1, y: 0.1 }) }
+        b.touch(if step == 50 { Contacts {} } else { now })
+    }
+    b.asked
+}
+
+test "a swipe beside a resting thumb needs the modifier as its fingers land" {
+    assert names_of(left_hand(CONTROL_BIT, 0, 2, 0, 30)) == ["pan"]
+    assert names_of(left_hand(CONTROL_BIT, 2, 31, 0, 30)) == []
+}
+
+test "a thumb brushing a running swipe leaves its travel steady" {
+    let alone = left_hand(0, 0, 0, 99, 50)
+    assert names_of(alone) == ["pan", "release"]
+    for thumb in 25u64..50 { assert left_hand(0, 0, 0, thumb, 50) == alone }
+}
+
+fn swiped_left(reports: u64) -> Vec<Swiped> {
+    let b = HandBench.of(3, 0, 0)
+    for step in 0..reports + 1 {
+        b.touch(row_at(0.9 - step.to_f64() * 48.0 / TRAVEL_PER_WIDTH, 0.5, [1, 2, 3]))
+        b.now += 0.008
+    }
+    b.now -= 0.008
+    b.touch(Contacts {})
+    b.asked
+}
+
+test "the strip catches up with fingers that moved while they landed, without a jump" {
+    let travels: Vec<f64> = []
+    for one in swiped_left(25) { if one is .Travelled { travel, .. } { travels.push(travel) } }
+    assert travels[0] == 0.0
+    // It never moves twice as fast as the fingers.
+    for i in 1..travels.len() { assert travels[i] < travels[i - 1] && travels[i - 1] - travels[i] < 96.0 }
+    // However short the swipe, it ends as far as the fingers went past the travel that picked the axis.
+    for reports in [3u64, 6, 8, 11, 25] {
+        let asked = swiped_left(reports)
+        if asked[asked.len() - 1] is .Ended { travel, .. } { assert is_close(travel + reports.to_f64() * 48.0, AXIS_LOCK, 1.0) } else { assert false }
+    }
+    // Fingers that turn back undo what it still owed them first: it ends where it was drawn.
+    let r = Recognizer {}
+    let steps = [0.0f64, -30.0, -30.0, -30.0, 0.0, 30.0, 30.0, 30.0]
+    for i in 0..8u64 {
+        let phase = if i == 0 { BEGAN } else { CHANGED }
+        asked_by(mut r, Scroll { landing: i < 4, ..touch_step(phase, steps[i], 0.0, i.to_f64() * 0.008) })
+    }
+    assert r.pan() == .Some((1, AXIS_LOCK))
+    if asked_by(mut r, touch_step(ENDED, 0.0, 0.0, 0.064))[0] is .Ended { travel, .. } { assert travel == AXIS_LOCK } else { assert false }
+}
+
+test "the scroll of fingers lifting one at a time is no user input" {
+    let h = Hand.of(HandSetup { fingers: 3 })
+    let out = Asks {}
+    h.follow(row_at(0.5, 0.5, [1, 2, 3]), HandEvent {}, 1.0, 0, false, 0.0, mut out)
+    h.follow(row_at(0.5, 0.5, [1, 2]), HandEvent { clock: 0.1 }, 1.0, 0, false, 0.1, mut out)
+    assert h.scroll(Scroll { phase: BEGAN, clock: 0.15 }, 0, 0, false, 0.15, mut out)
+    h.follow(row_at(0.5, 0.5, [1, 2]), HandEvent { clock: 0.23 }, 1.0, 0, false, 0.23, mut out)
+    assert !h.scroll(Scroll { phase: CHANGED, clock: 0.24 }, 0, 0, false, 0.24, mut out)
+    assert h.left_scroll(CHANGED, 0, 0.24)
+    assert !h.scroll(Scroll { clock: 0.25 }, 0, 0, false, 0.25, mut out)
+    assert !h.left_scroll(0, 0, 0.25)
+}
+
+fn HandBench.reaches(mut b: HandBench, phase: i64, momentum: i64) -> bool {
+    b.advance(0.008)
+    let out = Asks {}
+    let taken = b.hand.scroll(Scroll { phase, momentum, dy: 9.0, at: b.now, clock: b.now }, 0, 0, b.open, b.now, mut out)
+    b.keep(out)
+    !taken
+}
+
+fn HandBench.swipe(mut b: HandBench, fingers: u64, dx: f64, dy: f64) {
+    for i in 0..12u64 {
+        b.advance(0.008)
+        let now = Contacts {}
+        for f in 0..fingers { now.put(Contact { id: f.to_i64(), x: 0.3 + dx * (i + 1).to_f64() + f.to_f64() * 0.1, y: 0.2 + dy * (i + 1).to_f64() }) }
+        b.touch(now)
+    }
+}
+
+fn HandBench.rest(mut b: HandBench) {
+    b.advance(0.008)
+    b.touch(row_at(0.4, 0.2, [0, 1]))
+}
+
+fn HandBench.reaching_after_lift(mut b: HandBench, scroll_ends_first: bool) -> Vec<bool> {
+    if scroll_ends_first { assert !b.reaches(ENDED, 0) }
+    b.rest()
+    if !scroll_ends_first { assert !b.reaches(ENDED, 0) }
+    [b.reaches(phase, momentum) for (phase, momentum) in [(0i64, 1i64), (0, 2), (128, 0), (0, 2), (0, 3)]]
+}
+
+test "the momentum of an Overview swipe stays out of the Overview" {
+    for scroll_ends_first in [true, false] {
+        let b = HandBench.of(0, 0, 3)
+        b.swipe(3, 0.0, 0.01)
+        assert !b.reaches(CHANGED, 0)
+        assert b.reaching_after_lift(scroll_ends_first) == [false, false, false, false, false]
+        // Nor does the momentum of another swipe up, which has nothing left to open.
+        b.open = true
+        b.advance(1.0)
+        b.swipe(3, 0.0, 0.01)
+        assert b.reaching_after_lift(scroll_ends_first) == [false, false, false, false, false]
+        b.open = false
+        // A wheel step and a scroll begun later are the user's.
+        assert b.reaches(0, 0)
+        b.advance(0.3)
+        assert b.reaches(BEGAN, 0) && b.reaches(CHANGED, 0) && b.reaches(0, 2)
+        // Two fingers that stay past the slip scroll on with the scroll the swipe took.
+        b.advance(1.0)
+        b.swipe(3, 0.0, 0.01)
+        b.rest()
+        assert !b.reaches(BEGAN, 0)
+        b.advance(0.3)
+        assert !b.reaches(CHANGED, 0)
+        // A sideways swipe is not the Overview's.
+        b.advance(1.0)
+        b.swipe(3, 0.02, 0.0)
+        assert b.reaching_after_lift(scroll_ends_first) == [false, false, true, true, true]
+    }
+}
+
+test "a software Hyper announced by flags events arms a trackpad swipe without flags" {
+    let hyper = CONTROL_BIT | OPTION_BIT | COMMAND_BIT
+    for (announced, taken) in [(0u64, false), (hyper, true)] {
+        let h = Hand.of(HandSetup { fingers: 2, held: hyper })
+        let out = Asks {}
+        assert h.scroll(Scroll { phase: BEGAN }, 0, announced, false, 0.0, mut out) == taken
+    }
+}
+
+test "without natural scrolling a swipe moves the other way, and both axes count the same travel" {
+    let h = Hand.of(HandSetup { fingers: 3, natural: false })
+    let out = Asks {}
+    h.follow(row_at(0.5, 0.5, [1, 2, 3]), HandEvent {}, 0.5, 0, false, 0.0, mut out)
+    h.adopt(true, true, true, true)
+    // A trackpad twice as wide as tall: the lock needs 16 points of width or twice that share of its height.
+    h.follow(row_at(0.5, 0.7, [1, 2, 3]), HandEvent { clock: 0.05 }, 0.5, 0, false, 0.05, mut out)
+    h.follow(row_at(0.5, 0.7, [1, 2, 3]), HandEvent { clock: 0.06 }, 0.5, 0, false, 0.06, mut out)
+    h.follow(Contacts {}, HandEvent { clock: 0.07 }, 0.5, 0, false, 0.07, mut out)
+    let asked = [out.at[i] for i in 0..out.count]
+    if asked[asked.len() - 1] is .Ended { travel, .. } { assert is_close(travel, 300.0 - AXIS_LOCK, 0.000001) } else { assert false }
+}

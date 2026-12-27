@@ -1,0 +1,281 @@
+namespace defi
+
+// The welcome guide: what Defi does, its permissions, a strip to try the shortcuts on, and two tips. The daemon:
+// - calls `starts_onboarding` once at launch, before `WhatsNew` records the version, and `Onboarding.open` when it says
+//   so or when Settings asks; with one already open, `Onboarding.front`.
+// - sends each `TourEvent` to `Onboarding.taken`. While it holds an `Onboarding`, the hotkeys are suspended and the
+//   sheet is closed; on first launch, window management waits too. `TourEnd` says it closed: drop it, and undo both.
+// The shim runs the hold and the keycaps on its own; the brain hears what they led to.
+
+pub shareable extern service Tour {
+    /// Only the packaged app opens it by itself, and never in a desktop test.
+    fn allowed() -> u64 = "defi_tour_allowed"
+    fn captures() -> u64 = "defi_tour_captures"
+    /// With the menu bar's image, as `BarItems.draw` takes it.
+    fn open(numbers: [f64], texts: [u8]) = "defi_tour_open"
+    fn show(text: [u8]) = "defi_tour_show"
+    fn front() = "defi_tour_front"
+    fn close() = "defi_tour_close"
+}
+
+pub const ONBOARDING_COMPLETED: str = "hasCompletedOnboarding"
+pub const ONBOARDING_STARTED: str = "hasStartedOnboarding"
+
+@derive(Copy, Eq)
+pub enum TourKey { Left, Right, Down, Up, Resize, Overview }
+
+@derive(Copy, Eq)
+pub enum TourEvent {
+    /// Once a second, and when a permission may have changed.
+    Look
+    /// The modifier was held long enough; it was let go or a key joined it.
+    Held
+    Released
+    Press(TourKey)
+    Go(u64)
+    Next
+    Back
+    SkipTutorial
+    GrantAccessibility
+    GrantScreenRecording
+    Quit(u64)
+    Settings
+    Finish
+}
+
+pub fn tour_event(text: str) -> Option<TourEvent> {
+    let f = (rows_in(text).get(0) ?? { return .None }).clone()
+    if f[0] != "tour" { return .None }
+    match f[1] {
+        "look" => .Some(.Look)
+        "held" => .Some(.Held)
+        "released" => .Some(.Released)
+        "left" => .Some(.Press(.Left))
+        "right" => .Some(.Press(.Right))
+        "down" => .Some(.Press(.Down))
+        "up" => .Some(.Press(.Up))
+        "resize" => .Some(.Press(.Resize))
+        "overview" => .Some(.Press(.Overview))
+        "go" => .Some(.Go(digits(f[2])))
+        "next" => .Some(.Next)
+        "back" => .Some(.Back)
+        "skip" => .Some(.SkipTutorial)
+        "accessibility" => .Some(.GrantAccessibility)
+        "screen" => .Some(.GrantScreenRecording)
+        "quit" => .Some(.Quit(digits(f[2])))
+        "settings" => .Some(.Settings)
+        "finish" => .Some(.Finish)
+        _ => .None
+    }
+}
+
+/// It closed; `settings` asks for the Keyboard page.
+@derive(Copy, Eq)
+pub struct TourEnd { pub settings: bool }
+
+/// What an event asks of macOS.
+@derive(Eq)
+pub enum TourAct { AskAccessibility { prompt: bool }, AskScreenRecording, Quit(Rival), End(TourEnd) }
+
+pub const TUTORIAL: u64 = 2
+priv const LAST_STEP: u64 = 3
+/// Sheet, columns, workspaces, width, Overview: done in this order, but any key counts for its own.
+priv const MISSIONS: u64 = 5
+
+pub struct Onboarding {
+    pub step: u64 = 0
+    pub forward: bool = true
+    pub access: Access = .Denied
+    pub captures: bool = false
+    pub rivals: Vec<Rival> = []
+    done: [bool; 5] = [false, false, false, false, false]
+    skipped: bool = false
+    pub column: u64 = 1
+    pub workspace: u64 = 0
+    pub wide: bool = false
+    pub overview: bool = false
+    pub sheet: bool = false
+}
+
+/// The packaged app's first launch, then each one until it is finished, because macOS restarts Defi to grant Screen
+/// Recording. Never after an update from a version without it.
+pub fn is_first_launch(completed: bool, started: bool, last_version: str) -> bool { !completed && (started || last_version == "") }
+
+pub fn starts_onboarding() -> bool needs { Tour, Prefs, Mac } {
+    if Tour.allowed() == 0 { return false }
+    if !is_first_launch(Prefs.flag(ONBOARDING_COMPLETED, 0) == 1, Prefs.flag(ONBOARDING_STARTED, 0) == 1, taken(Prefs.text(LAST_VERSION))) { return false }
+    Prefs.set_flag(ONBOARDING_STARTED, 1)
+    true
+}
+
+/// The first mission left, or the count of them.
+pub fn Onboarding.mission(o: Onboarding) -> u64 {
+    for i in 0..MISSIONS { if !o.done[i] { return i } }
+    MISSIONS
+}
+
+pub fn Onboarding.reaches(o: Onboarding, step: u64) -> bool { step <= TUTORIAL || o.skipped || o.mission() == MISSIONS }
+
+priv fn Onboarding.go(mut o: Onboarding, step: u64) {
+    if step == o.step || step > LAST_STEP || !o.reaches(step) { return }
+    o.forward = step > o.step
+    o.step = step
+}
+
+/// Whether macOS just granted Accessibility.
+pub fn Onboarding.look(mut o: Onboarding, access: Access, captures: bool, rivals: Vec<Rival>) -> bool {
+    let granted = o.access != .Granted && access == .Granted
+    o.access = access
+    o.captures = captures
+    o.rivals = rivals.clone()
+    granted
+}
+
+pub fn Onboarding.apply(mut o: Onboarding, event: TourEvent) -> Option<TourAct> {
+    match event {
+        .Look => {}
+        .Held => if o.step == TUTORIAL {
+            o.sheet = true
+            o.done[0] = true
+        }
+        .Released => o.sheet = false
+        .Press(key) => if o.step == TUTORIAL { o.press(key) }
+        .Go(step) => o.go(step)
+        .Next => o.go(o.step + 1)
+        .Back => if o.step > 0 { o.go(o.step - 1) }
+        .SkipTutorial => {
+            o.skipped = true
+            if o.step == TUTORIAL { o.go(o.step + 1) }
+        }
+        .GrantAccessibility => if o.access != .Granted { return .Some(.AskAccessibility { prompt: o.access != .Limited }) }
+        .GrantScreenRecording => if !o.captures { return .Some(.AskScreenRecording) }
+        .Quit(pid) => {
+            let i = o.rivals.find_index({ r => r.pid == pid }) ?? { return .None }
+            let rival = o.rivals[i].clone()
+            // The next look brings it back if it did not quit.
+            o.rivals.retain({ r => r.pid != pid })
+            return .Some(.Quit(rival))
+        }
+        .Settings => return .Some(.End(TourEnd { settings: true }))
+        .Finish => return .Some(.End(TourEnd { settings: false }))
+    }
+    .None
+}
+
+priv fn Onboarding.press(mut o: Onboarding, key: TourKey) {
+    // As in the daemon, a shortcut puts the held sheet away.
+    o.sheet = false
+    if key == .Overview {
+        o.overview = !o.overview
+        o.done[4] = true
+        return
+    }
+    o.overview = false
+    match key {
+        .Left => if o.column > 0 { o.column -= 1 }
+        .Right => if o.column < 3 { o.column += 1 }
+        .Down => o.workspace = 1
+        .Up => o.workspace = 0
+        .Resize => o.wide = !o.wide
+        .Overview => {}
+    }
+    let mission: u64 = if key == .Resize { 3 } else if key == .Left || key == .Right { 1 } else { 2 }
+    o.done[mission] = true
+}
+
+/// Its bits in a key event: the modifier, and the key of the pair when a side is named.
+priv fn HeldKey.flags(h: HeldKey) -> u64 {
+    let bits: (u64, u64, u64) = match h.modifier {
+        .Ctrl => (0x40000, 0x1, 0x2000)
+        .Alt => (0x80000, 0x20, 0x40)
+        .Shift => (0x20000, 0x2, 0x4)
+        .Cmd => (0x100000, 0x8, 0x10)
+    }
+    match h.side {
+        .Either => bits.0
+        .Left => bits.0 | bits.1
+        .Right => bits.0 | bits.2
+    }
+}
+
+priv fn flag_field(on: bool) -> str { if on { "1" } else { "0" } }
+
+/// The state for the shim: a row of fields, then a row for each key of `mod` and for each other window manager.
+pub fn Onboarding.text(o: Onboarding, mod_keys: str, by_hand: bool) -> str needs { Text } {
+    let chord = parse_chord("mod-a", mod_keys)
+    let held: Vec<HeldKey> = if chord is .Some(c) { c.held.clone() } else { [HeldKey { modifier: .Ctrl }, HeldKey { modifier: .Alt }] }
+    let first: Vec<str> = [
+        "${o.step}", flag_field(o.forward), o.access.text(), flag_field(o.captures), "${o.mission()}", flag_field(o.reaches(LAST_STEP))
+        "${o.column}", "${o.workspace}", flag_field(o.wide), flag_field(o.overview), flag_field(o.sheet)
+        held_symbols(held), access_name(by_hand), o.access.onboarding_detail(by_hand)
+    ]
+    let rows: Vec<str> = [std.text.join(first, FIELD)]
+    let order: [(Modifier, str, str); 4] = [(.Ctrl, "⌃", "control"), (.Alt, "⌥", "option"), (.Shift, "⇧", "shift"), (.Cmd, "⌘", "command")]
+    for (modifier, symbol, name) in order {
+        for h in held {
+            if h.modifier != modifier { continue }
+            let side = if h.side == .Left { "left %@" } else if h.side == .Right { "right %@" } else { "" }
+            rows.push(std.text.join(["cap", symbol.clone(), name.clone(), side, "${h.flags()}"], FIELD))
+        }
+    }
+    for r in o.rivals { rows.push(std.text.join(["rival", "${r.pid}", r.name.clone()], FIELD)) }
+    std.text.join(rows, ROW)
+}
+
+/// The user's named workspaces, or an example, then numbered ones: the first active and the last empty.
+pub fn sample_bar(c: WorkspacesConfig) -> BarMonitor {
+    let m = BarMonitor { id: 1, is_focused: true, active: "", workspaces: [] }
+    for n in c.named {
+        if m.workspaces.len() < 3 { m.workspaces.push(BarWorkspace { id: n.name.clone(), label: n.name.clone(), icon: n.icon.clone(), position: m.workspaces.len() + 1, is_empty: false }) }
+    }
+    if m.workspaces.is_empty() { m.workspaces.push(BarWorkspace { id: "Code", label: "Code", icon: .Some("terminal"), position: 1, is_empty: false }) }
+    let named = m.workspaces.len()
+    for i in named + 1..std.num.max(named + 1, 3) + 1 { m.workspaces.push(BarWorkspace { id: "$i", label: "$i", icon: .None, position: i, is_empty: false }) }
+    m.active = m.workspaces[0].id.clone()
+    let last = m.workspaces.len() - 1
+    m.workspaces[last].is_empty = true
+    m
+}
+
+pub fn Onboarding.open(config: Config) -> Onboarding needs { Tour, BarItems, Permits, Host, Mac, Text } {
+    let monitors: Vec<BarMonitor> = [sample_bar(config.workspaces)]
+    let k = Ink {}
+    k.marks(marks_of(monitors, config.menu_bar, Glyphs.of(monitors), false, BarItems.options() & 1 != 0))
+    Tour.open(k.numbers, std.text.join(k.texts, ROW))
+    let o = Onboarding {}
+    let _ = o.look(accessibility(), Tour.captures() == 1, running_rivals())
+    o.show(config)
+    o
+}
+
+fn Onboarding.show(o: Onboarding, config: Config) needs { Tour, Host, Text } { Tour.show(o.text(config.mod_keys, grants_by_hand())) }
+
+pub fn Onboarding.front(mut o: Onboarding, config: Config) needs { Tour, Prefs, Permits, Host, Mac, Text } {
+    let _ = o.taken(.Look, config)
+    Tour.front()
+}
+
+pub fn Onboarding.taken(mut o: Onboarding, event: TourEvent, config: Config) -> Option<TourEnd> needs { Tour, Prefs, Permits, Host, Mac, Text } {
+    match o.apply(event) {
+        .None => {}
+        .Some(.AskAccessibility { prompt }) => {
+            if prompt { Permits.ask_accessibility() }
+            Permits.open(ACCESSIBILITY_PANE)
+        }
+        .Some(.AskScreenRecording) => if Tour.captures() == 0 {
+            Permits.ask_screen_recording()
+            Permits.open(SCREEN_RECORDING_PANE)
+        }
+        .Some(.Quit(rival)) => { let _ = rival.quit() }
+        .Some(.End(end)) => {
+            Prefs.set_flag(ONBOARDING_COMPLETED, 1)
+            Tour.close()
+            return .Some(end)
+        }
+    }
+    if event == .Look || event == .GrantAccessibility || event == .GrantScreenRecording {
+        if o.look(accessibility(), Tour.captures() == 1, running_rivals()) { Tour.front() }
+    }
+    o.show(config)
+    .None
+}

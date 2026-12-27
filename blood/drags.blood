@@ -1,0 +1,273 @@
+namespace defi
+
+/// Where a workspace's strip rested, to put it back after a drag moved it.
+@derive(Eq)
+pub struct Anchor { pub monitor: u64, pub workspace: str, pub offset: f64 }
+
+pub fn State.scroll_anchor(s: State, id: u64) -> Option<Anchor> {
+    let at = s.spot_of(id) ?? { return .None }
+    let w = s.workspace_at(at)
+    .Some(Anchor { monitor: s.monitors[at.monitor].id, workspace: w.id.clone(), offset: w.scroll })
+}
+
+pub fn State.restore_scroll(mut s: State, a: Anchor) {
+    let mi = s.monitor_index(a.monitor) ?? { return }
+    let wi = s.monitors[mi].index_of(a.workspace) ?? { return }
+    s.monitors[mi].workspaces[wi].scroll = a.offset
+    s.monitors[mi].workspaces[wi].target_scroll = a.offset
+}
+
+/// Whether a window lies wholly inside its display with the strip held at `a`.
+pub fn State.stays_in_view(s: State, id: u64, a: Anchor, viewports: Vec<MonitorFrame>) -> bool {
+    let at = s.spot_of(id) ?? { return false }
+    if s.workspace_at(at).id != a.workspace { return false }
+    let held = s.clone()
+    held.restore_scroll(a)
+    let frame = held.preview_frames(viewports).find(id) ?? { return false }
+    let viewport = frame_of(viewports, a.monitor) ?? { return false }
+    frame.x >= viewport.x - 1.0 && frame.right() <= viewport.right() + 1.0
+}
+
+/// How long a release waits for the frames an app still reports.
+pub fn settlement_duration(slow_app: bool) -> f64 { if slow_app { 0.8 } else { 0.25 } }
+
+const SETTLEMENT_POLL: f64 = 0.05
+const SETTLEMENT_QUIET: f64 = 0.05
+
+/// A released window whose app may still move or resize it.
+@derive(Copy, Eq)
+pub struct Settlement {
+    pub generation: u64
+    pub window: u64
+    pub initial: Rect
+    pub last: Rect
+    pub changed: bool = false
+    pub stable_since: Option<f64> = .None
+    pub next_check: f64
+    pub expires_at: f64
+}
+
+pub fn Settlement.begin(generation: u64, window: u64, initial: Rect, released: Rect, now: f64, longest: f64) -> Settlement {
+    Settlement { generation, window, initial, last: released, next_check: now + SETTLEMENT_POLL, expires_at: now + longest }
+}
+
+fn Rect.differs(r: Rect, other: Rect, tolerance: f64) -> bool {
+    std.f64.abs(r.x - other.x) > tolerance || std.f64.abs(r.y - other.y) > tolerance
+        || std.f64.abs(r.width - other.width) > tolerance || std.f64.abs(r.height - other.height) > tolerance
+}
+
+/// Takes the window's present frame. Returns true once it has settled, or waited long enough.
+pub fn Settlement.advance(mut t: Settlement, actual: Rect, now: f64) -> bool {
+    if actual.differs(t.last, 1.0) {
+        t.last = actual
+        t.changed = true
+        t.stable_since = .Some(now)
+    }
+    if (t.changed && now >= (t.stable_since ?? now) + SETTLEMENT_QUIET) || now >= t.expires_at {
+        t.next_check = now
+        return true
+    }
+    let next = if t.stable_since is .Some(since) { since + SETTLEMENT_QUIET } else { now + SETTLEMENT_POLL }
+    t.next_check = std.f64.min(next, t.expires_at)
+    false
+}
+
+/// Where a window is tiled on a workspace that shows.
+@derive(Copy)
+struct ActiveColumn { monitor: u64, workspace: u64, column: u64 }
+
+fn State.active_column(s: State, id: u64) -> Option<ActiveColumn> {
+    for monitor in 0..s.monitors.len() {
+        let workspace = s.monitors[monitor].active_index() ?? { continue }
+        if s.monitors[monitor].workspaces[workspace].column_of(id) is .Some(column) {
+            return .Some(ActiveColumn { monitor, workspace, column })
+        }
+    }
+    .None
+}
+
+/// The tiled window a drag holds: the first candidate that shows in a strip.
+pub fn State.dragged_window(s: State, candidates: Vec<Option<u64>>) -> Option<u64> {
+    for candidate in candidates {
+        let id = candidate ?? { continue }
+        let w = s.windows.get(id) ?? { continue }
+        let at = s.spot_of(id) ?? { continue }
+        if !w.floating && s.monitors[at.monitor].active == s.workspace_at(at).id { return .Some(id) }
+    }
+    .None
+}
+
+/// Where the layout puts the windows of a workspace.
+fn State.frames_in(s: State, w: Workspace, monitor: u64, viewport: Rect) -> Table<Rect> {
+    let out: Table<Rect> = Table {}
+    for p in compute_layout(w.columns, w.scroll, s.screen(w.columns, viewport, s.settings_on(monitor))) {
+        if !out.holds(p.id) { out.put(p.id, p.frame) }
+    }
+    out
+}
+
+/// The display holding a frame's centre, the lowest number first.
+fn monitor_under(frame: Rect, frames: Vec<MonitorFrame>) -> Option<u64> {
+    let found: Option<u64> = .None
+    for f in frames {
+        if f.frame.contains_center(frame) && (found ?? std.u64.MAX) >= f.id { found = .Some(f.id) }
+    }
+    found
+}
+
+priv const MOVED: f64 = 2.0
+
+/// Both edges of an axis moved, so a drag moved the window even when its size changed too.
+priv fn moved_both_edges(from: Rect, to: Rect) -> bool {
+    (std.f64.abs(to.x - from.x) > MOVED && std.f64.abs(to.right() - from.right()) > MOVED)
+        || (std.f64.abs(to.y - from.y) > MOVED && std.f64.abs(to.bottom() - from.bottom()) > MOVED)
+}
+
+/// Whether a window kept its size and moved.
+pub fn was_translated(from: Rect, to: Rect) -> bool {
+    std.f64.abs(to.width - from.width) <= MOVED && std.f64.abs(to.height - from.height) <= MOVED
+        && (std.f64.abs(to.x - from.x) > MOVED || std.f64.abs(to.y - from.y) > MOVED)
+}
+
+/// Whether a drag moved a tiled window away from its place, rather than resized it.
+pub fn State.was_dragged(s: State, id: u64, actual: Rect, viewports: Vec<MonitorFrame>, frames: Vec<MonitorFrame>) -> bool {
+    let at = s.active_column(id) ?? { return false }
+    let monitor = s.monitors[at.monitor].id
+    let viewport = frame_of(viewports, monitor) ?? { return false }
+    let target = s.frames_in(s.monitors[at.monitor].workspaces[at.workspace], monitor, viewport).find(id) ?? { return false }
+    if std.f64.abs(actual.x - target.x) <= MOVED && std.f64.abs(actual.y - target.y) <= MOVED { return false }
+    if was_translated(target, actual) { return true }
+    // The app can clamp the size on the display it was dropped on.
+    let under = monitor_under(actual, frames) ?? { return false }
+    under != monitor && moved_both_edges(target, actual)
+}
+
+/// Keeps the same window focused in the stack one leaves.
+fn Column.release(mut c: Column, id: u64) {
+    let row = c.row_of(id) ?? { return }
+    let _ = c.rows.try_remove(row)
+    if row < c.focused { c.focused -= 1 }
+    c.focused = std.num.min(c.focused, c.rows.len().saturating_sub(1))
+}
+
+/// Focuses a window and hands it to another display. Returns the index of the monitor it is on now.
+fn State.send_window(mut s: State, id: u64, to: u64, workspace: Option<str>, viewports: Vec<MonitorFrame>, frames: Vec<MonitorFrame>) -> Option<u64> {
+    let _ = s.focus(id)
+    let from = s.active_column(id) ?? { return .None }
+    let mi = s.monitor_index(to) ?? { return .None }
+    let wi = s.monitors[mi].index_of(workspace.clone() ?? s.monitors[mi].active.clone()) ?? { return .None }
+    s.move_selection(Trip {
+        whole: false
+        follow: true
+        keeps_place: true
+        from: Spot { monitor: from.monitor, workspace: from.workspace }
+        to: Spot { monitor: mi, workspace: wi }
+    }, frames, viewports)
+    .Some(mi)
+}
+
+priv fn column_center(c: Column, frames: Table<Rect>) -> Option<f64> {
+    for r in c.rows {
+        if frames.find(r.id) is .Some(f) { return .Some(f.x + f.width / 2.0) }
+    }
+    .None
+}
+
+fn State.place_column(mut s: State, at: ActiveColumn, w: Workspace, focused: u64, viewports: Vec<MonitorFrame>) {
+    let next = w.clone()
+    next.focused = focused
+    next.layer = .Tiled
+    s.monitors[at.monitor].workspaces[at.workspace] = next
+    s.aim_strips(viewports)
+}
+
+/// Follows a window dragged natively within its strip by one place. `initial` is where the drag began.
+pub fn State.reorder_dragged(mut s: State, id: u64, actual: Rect, initial: Option<Rect>, viewports: Vec<MonitorFrame>) -> bool {
+    let at = s.active_column(id) ?? { return false }
+    let monitor = s.monitors[at.monitor].id
+    let viewport = frame_of(viewports, monitor) ?? { return false }
+    let w = s.monitors[at.monitor].workspaces[at.workspace].clone()
+    let frames = s.frames_in(w, monitor, viewport)
+    let source = frames.find(id) ?? { return false }
+    let size = initial ?? source
+    if std.f64.abs(actual.width - size.width) > MOVED || std.f64.abs(actual.height - size.height) > MOVED { return false }
+    let ci = at.column
+    let x = actual.x + actual.width / 2.0
+    // Pulled sideways out of a stack, the window leaves it as its own column on that side.
+    if w.columns[ci].rows.len() > 1 && (x < source.x || x > source.right()) {
+        let place = if x > source.right() { ci + 1 } else { ci }
+        let column = w.columns[ci].splitting_off(id, s.settings_on(monitor))
+        w.columns[ci].release(id)
+        insert_at(mut w.columns, place, move column)
+        s.place_column(at, w, place, viewports)
+        return true
+    }
+    let target = ci
+    if ci + 1 < w.columns.len() && column_center(w.columns[ci + 1], frames) is .Some(next) && x > next {
+        target = ci + 1
+    } else if ci > 0 && column_center(w.columns[ci - 1], frames) is .Some(previous) && x < previous {
+        target = ci - 1
+    }
+    if target != ci {
+        w.columns.swap(ci, target)
+        if w.columns[target].row_of(id) is .Some(row) { w.columns[target].focused = row }
+        // Dragged into the strip, a pinned column scrolls with it again.
+        w.columns[target].pin = .None
+        s.place_column(at, w, target, viewports)
+        return true
+    }
+
+    // Tabs share one place: a nudge would send the dragged one first or last.
+    if w.columns[ci].rows.len() <= 1 || w.columns[ci].tabbed { return false }
+    let row = w.columns[ci].row_of(id) ?? { return false }
+    let y = actual.y + actual.height / 2.0
+    let place: u64 = 0
+    for r in w.columns[ci].rows {
+        if r.id == id { continue }
+        let f = frames.find(r.id) ?? { continue }
+        if y < f.y + f.height / 2.0 { break }
+        place += 1
+    }
+    if place == row { return false }
+    let dragged = w.columns[ci].rows[row]
+    let _ = w.columns[ci].rows.try_remove(row)
+    insert_at(mut w.columns[ci].rows, place, dragged)
+    w.columns[ci].focused = place
+    s.place_column(at, w, ci, viewports)
+    true
+}
+
+/// Follows a window dropped after a native drag, onto another display or further along its strip.
+pub fn State.finish_drag(
+    mut s: State, id: u64, actual: Rect, initial: Option<Rect>, viewports: Vec<MonitorFrame>, frames: Vec<MonitorFrame>,
+) -> bool {
+    if initial.is_some() && s.was_dragged(id, actual, viewports, frames) && !s.fullscreen.contains(id)
+        && s.active_column(id) is .Some(from) && s.windows.get(id) is .Some(w) && !w.floating
+        && monitor_under(actual, frames) is .Some(to) && to != s.monitors[from.monitor].id
+    {
+        // The app can also clamp the size on the display it lands on, so ownership moves before the
+        // check for a move without a resize.
+        if s.send_window(id, to, .None, viewports, frames).is_none() { return false }
+        s.aim_strips(viewports)
+        return s.monitor_of(id) == .Some(to)
+    }
+    let most: u64 = 0
+    for m in s.monitors {
+        for w in m.workspaces { most = std.num.max(most, w.columns.len()) }
+    }
+    let reordered = false
+    for _ in 0..most {
+        let before = s.strip_place(id)
+        if !s.reorder_dragged(id, actual, initial, viewports) { break }
+        reordered = true
+        // Leaving a stack to the left keeps the index but adds a column: keep going.
+        if s.strip_place(id) == before { break }
+    }
+    reordered
+}
+
+/// A window's column, and how many its strip has.
+priv fn State.strip_place(s: State, id: u64) -> Option<(u64, u64)> {
+    let at = s.active_column(id) ?? { return .None }
+    .Some((at.column, s.monitors[at.monitor].workspaces[at.workspace].columns.len()))
+}

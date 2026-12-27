@@ -1,0 +1,317 @@
+namespace defi
+
+// The requests for the keyboard on their way to macOS, and what to do when one is stopped halfway. Pure: the daemon
+// sends what it returns to `Mac.focus` and hands back each answer.
+
+/// Where native focus goes back to when a request had already moved it.
+@derive(Copy, Eq)
+pub struct Recovery {
+    pub at: f64
+    pub not_window: Option<u64>
+    pub not_pid: Option<u64>
+    pub back: Option<FocusTarget> = .None
+    /// `back` is wanted even without newer input.
+    pub back_alone: bool = false
+    /// False when the selection stays on the target after a failed write, so native focus must not leave it
+    /// without newer input (issue #210).
+    pub back_on_failure: bool = true
+}
+
+/// Who asked, and so who hears the answer.
+@derive(Eq)
+pub enum Asker {
+    Nobody
+    Recovery
+    Command { request: CommandFocus, attempt: u64 }
+    Workspace { request: WorkspaceFocus, attempt: u64 }
+    Pointer { request: PointerFocus, attempt: u64, again: bool }
+    Resize { window: u64, input_at: f64 }
+}
+
+@derive(Eq)
+pub struct FocusRequest {
+    pub id: u64 = 0
+    /// None for an app without a window to name.
+    pub window: Option<u64>
+    pub pid: u64
+    pub token: u64 = 0
+    /// WindowServer's number of a window Defi does not manage, found when the request runs.
+    pub number: u64 = 0
+    /// Input after it stops the request.
+    pub input_at: Option<f64> = .None
+    /// Typing and pointer motion leave the request standing.
+    pub only_requests: bool = false
+    pub recovery: Option<Recovery> = .None
+    /// Its own events are expected.
+    pub echoes: bool = false
+    pub asker: Asker = .Nobody
+    /// The pointer motion after which the cursor no longer follows.
+    pub warp_at: Option<f64> = .None
+    pub warp_to_target: bool = false
+    /// When its frame was accepted, for the diagnostics.
+    pub submitted: f64 = 0.0
+    epoch: u64 = 0
+    /// Where to go back to, given by who stopped it.
+    stopped_to: Option<FocusTarget> = .None
+    stopped: bool = false
+}
+
+pub struct Focuser {
+    count: u64 = 0
+    /// Oldest first: the shim answers in this order.
+    live: Vec<FocusRequest> = []
+    carried: Option<Recovery> = .None
+    /// Requests up to it answer no recovery.
+    reset_at: u64 = 0
+    /// Moves on when a newer intent makes every recovery under way pointless.
+    pub epoch: u64 = 0
+    pub echoes: Table<Echo> = Table {}
+    recovering: Option<(u64, f64)> = .None
+    /// The window whose focus macOS confirmed last.
+    pub verified: Option<u64> = .None
+    pub cancelled: u64 = 0
+    pub unchanged: u64 = 0
+    pub last_ms: f64 = 0.0
+}
+
+/// How long the events of a focus Defi wrote count as its echo.
+priv const ECHO_LASTS: f64 = 2.0
+
+pub fn Focuser.is_busy(f: Focuser) -> bool { !f.live.is_empty() }
+
+pub fn Focuser.is_live(f: Focuser, id: u64) -> bool { f.live.any({ r => r.id == id }) }
+
+/// Whether a request for another app is under way, which leaves the frontmost app uncertain.
+pub fn Focuser.serves_other(f: Focuser, pid: u64) -> bool { f.live.any({ r => r.pid != pid }) }
+
+/// Whether an app has windows that activation alone could bring forward instead of the target.
+pub fn picks_window(activates: bool, others: bool, siblings: bool, busy: bool, was_last: bool) -> bool {
+    (activates && others) || (siblings && (busy || !was_last))
+}
+
+/// Numbers a request and remembers it. The older ones it replaces answer `Superseded`.
+pub fn Focuser.submit(mut f: Focuser, r: FocusRequest, latest_input: f64, now: f64) -> u64 {
+    f.count += 1
+    let id = f.count
+    let next = r.clone()
+    next.id = id
+    next.epoch = f.epoch
+    next.submitted = now
+    if r.echoes && r.window is .Some(window) {
+        let input_at = r.input_at ?? latest_input
+        if f.is_busy() {
+            for i in 0..f.echoes.keys.len() { f.echoes.values[i] = f.echoes.values[i].extended(input_at, now + ECHO_LASTS) }
+        }
+        f.echoes.put(window, Echo { request: id, deadline: now + ECHO_LASTS, input_at })
+    }
+    f.live.push(move next)
+    id
+}
+
+/// Stops the newest request, if this is it. True when `Mac.cancel_focus` must be told.
+pub fn Focuser.stop(mut f: Focuser, id: u64, back: Option<FocusTarget>) -> bool {
+    let last = f.live.len()
+    if last == 0 || f.live[last - 1].id != id { return false }
+    f.live[last - 1].stopped = true
+    if back.is_some() { f.live[last - 1].stopped_to = back }
+    f.cancelled += 1
+    true
+}
+
+/// Retires everything under way. The number to give to `Mac.drop_focus`.
+pub fn Focuser.drop_all(mut f: Focuser) -> u64 {
+    f.count += 1
+    f.reset_at = f.count
+    f.recovering = .None
+    f.count
+}
+
+/// A newer intent owns native focus: recoveries under way end. Returns the recovery to stop and the moment it
+/// guarded, so that a fallback takes its place. `keep_completed` keeps the echoes of finished writes.
+pub fn Focuser.forget_recovery(mut f: Focuser, keep_completed: bool, now: f64) -> Option<(u64, f64)> {
+    f.epoch += 1
+    f.echoes = echoes_after_recovery(f.echoes, now, keep_completed)
+    let was = f.recovering
+    f.recovering = .None
+    was
+}
+
+pub fn Focuser.note_recovery(mut f: Focuser, id: u64, at: f64) { f.recovering = .Some((id, at)) }
+
+/// What the end of a request asks for.
+pub struct Ended {
+    pub request: FocusRequest
+    pub result: FocusResult
+    pub recover: Option<Recovery> = .None
+}
+
+/// The recovery passed on to the next request, and the one to do now.
+pub fn passed_recovery(carried: Option<Recovery>, own: Option<Recovery>, result: FocusResult, newest: bool) -> (Option<Recovery>, Option<Recovery>) {
+    let first = if carried.is_some() { carried } else { own }
+    match result {
+        .SupersededAfterMutation => (first, .None)
+        .CancelledAfterMutation => (first, .None)
+        .CancelledAfterInputMutation => if newest { (.None, first) } else { (carried, .None) }
+        .FailedAfterMutation => if newest { (.None, first) } else { (carried, .None) }
+        .Completed => if newest { (.None, .None) } else { (carried, .None) }
+        .CompletedWithoutMutation => if newest { (.None, .None) } else { (carried, .None) }
+        _ => if newest { (.None, carried) } else { (carried, .None) }
+    }
+}
+
+/// A request's recovery once its write came to `result`.
+pub fn Recovery.ended(r: Recovery, result: FocusResult, stopped_to: Option<FocusTarget>) -> Recovery {
+    Recovery {
+        back: if stopped_to.is_some() { stopped_to } else { r.back }
+        back_alone: r.back_alone || stopped_to.is_some() || (result == .FailedAfterMutation && r.back_on_failure), ..r
+    }
+}
+
+/// Takes an answer of `Mac.focus`; nothing when the request is not known.
+pub fn Focuser.end(mut f: Focuser, d: FocusDone, now: f64) -> Option<Ended> {
+    let i = f.live.find_index({ r => r.id == d.request }) ?? { return .None }
+    let r = f.live.try_remove(i) ?? { return .None }
+    f.last_ms = (d.ended - d.started) * 1000.0
+    if d.result == .CompletedWithoutMutation { f.unchanged += 1 }
+    if r.window is .Some(window) && f.echoes.find(window) is .Some(e) {
+        if e.after(r.id, d.result, now) is .Some(next) { f.echoes.put(window, next) } else { f.echoes.drop(window) }
+    }
+    if f.recovering is .Some(x) && x.0 == r.id { f.recovering = .None }
+    if r.id <= f.reset_at {
+        f.carried = .None
+        return .Some(Ended { request: r.clone(), result: d.result })
+    }
+    let own: Option<Recovery> = if r.recovery is .Some(own) { .Some(own.ended(d.result, r.stopped_to)) } else { .None }
+    let (carried, recover) = passed_recovery(f.carried, own, d.result, r.id == f.count)
+    f.carried = carried
+    let result = d.result
+    let current = r.epoch == f.epoch
+    if d.result == .Completed || d.result == .CompletedWithoutMutation {
+        if current && r.window.is_some() { f.verified = r.window }
+        // A newer intent took over while macOS answered.
+        if !current && r.echoes { result = .Superseded }
+    }
+    .Some(Ended { request: r.clone(), result, recover: if current { recover } else { .None } })
+}
+
+/// Where a recovery leads, now that input may have come since.
+pub fn Recovery.target(r: Recovery, t: Intents) -> Option<RecoveryTarget> {
+    let back = r.back ?? FocusTarget { window: .None, pid: .None }
+    let found = t.recovery(r.at, Fallback { not_window: r.not_window, not_pid: r.not_pid, window: back.window, pid: back.pid })
+    if found is .Some(target) { return if t.latest <= target.at { .Some(target) } else { .None } }
+    if !r.back_alone || r.back.is_none() || t.latest > r.at { return .None }
+    .Some(RecoveryTarget { at: r.at, window: back.window, pid: back.pid })
+}
+
+pub fn Focuser.rename(mut f: Focuser, from: u64, to: u64) {
+    f.echoes.rename(from, to)
+    if f.verified == .Some(from) { f.verified = .Some(to) }
+}
+
+pub fn Focuser.keep(mut f: Focuser, windows: Vec<u64>) {
+    f.echoes.keep(windows)
+    if f.verified is .Some(id) && !windows.contains(id) { f.verified = .None }
+}
+
+/// The message `Mac.focus` takes. `over` lists the windows to bring back above the target.
+pub fn FocusRequest.message(r: FocusRequest, id: u64, selects: bool, activates: bool, display: Option<Rect>, over: Vec<(u64, u64)>) -> str {
+    let f = "\u{1f}"
+    let until = if r.input_at is .Some(at) { "$at" } else { "" }
+    let place = if display is .Some(d) { "${d.x},${d.y},${d.width},${d.height}" } else { "" }
+    let list = std.text.join(["${o.0}:${o.1}" for o in over], ",")
+    let checks = !selects && r.token != 0
+    let window = if r.number != 0 { "#${r.number}" } else { "${r.token}" }
+    "$id$f${r.pid}$f$window$f${bit(selects)}$f${bit(checks)}$f${bit(activates)}$f$until$f${bit(r.only_requests)}$f$place$f$list"
+}
+
+/// The windows above the target once it has the focus: the pinned ones it passes under, then the floating ones of
+/// its display, front ones last. A floating target comes over the pinned ones.
+pub fn windows_over(target: u64, pinned: Vec<u64>, floating: Vec<u64>, on_display: Vec<u64>, front_to_back: Vec<u64>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for id in sorted_ids(pinned) {
+        if id != target { out.push(id) }
+    }
+    if floating.contains(target) {
+        if !out.is_empty() { out.push(target) }
+        return out
+    }
+    let left = sorted_ids(on_display)
+    for i in 0..front_to_back.len() {
+        let id = front_to_back[front_to_back.len() - 1 - i]
+        if take_id(mut left, id) { out.push(id) }
+    }
+    out.append_copy(left)
+    out
+}
+
+/// What Accessibility and WindowServer say has the keyboard.
+pub struct FocusFacts {
+    pub read: FocusRead
+    pub front: Option<u64>
+    /// A focus event is waited for, and the apps it came from.
+    pub pending: bool = false
+    pub event_pids: Vec<u64> = []
+    pub event_unknown: bool = false
+    /// Nothing less than the app's own answer will do.
+    pub confirmed: bool = false
+}
+
+@derive(Copy, Eq)
+pub struct FocusFound { pub window: Option<u64> = .None, pub popup: bool = false }
+
+pub fn FocusFacts.event_matches(f: FocusFacts, pid: Option<u64>) -> bool {
+    let p = pid ?? { return false }
+    f.pending && p > 0 && (f.event_unknown || f.event_pids.contains(p))
+}
+
+/// The window an app had last, when no focus event is waiting for a better answer.
+priv fn Desktop.stable_window(d: Desktop, pid: u64, f: FocusFacts) -> Option<u64> {
+    let mine = [id for id in d.windows_of(pid) if d.is_listed(id)]
+    if f.pending && !(mine.len() == 1 && f.event_matches(.Some(pid))) { return .None }
+    if d.last_focused.value_of(pid) is .Some(last) && mine.contains(last) { return .Some(last) }
+    if mine.len() == 1 { .Some(mine[0]) } else { .None }
+}
+
+pub fn Desktop.is_listed(d: Desktop, id: u64) -> bool { if d.windows.at(id) is .Some(i) { d.windows.values[i].listed } else { false } }
+
+priv fn frame_gap(a: Rect, b: Rect) -> f64 {
+    std.f64.abs(a.x - b.x) + std.f64.abs(a.y - b.y) + std.f64.abs(a.width - b.width) + std.f64.abs(a.height - b.height)
+}
+
+/// The window of an app nearest to a frame, unless two are as near.
+priv fn Desktop.window_like(d: Desktop, pid: u64, frame: Rect) -> Option<u64> {
+    let best: Option<u64> = .None
+    let nearest = 80.0
+    let next = 1.0e300
+    for id in d.windows_of(pid) {
+        let k = d.windows.at(id) ?? { continue }
+        if !d.windows.values[k].listed { continue }
+        let gap = frame_gap(d.windows.values[k].managed.tile.frame, frame)
+        if best.is_none() && gap <= nearest || best.is_some() && gap < nearest {
+            if best.is_some() { next = nearest }
+            best = .Some(id)
+            nearest = gap
+        } else {
+            next = std.f64.min(next, gap)
+        }
+    }
+    if best.is_some() && next - nearest < 0.5 { .None } else { best }
+}
+
+/// The managed window that has the keyboard, and whether a menu or popover an app draws itself has it.
+pub fn Desktop.focused_window(d: Desktop, f: FocusFacts) -> FocusFound {
+    let r = f.read
+    let verified: Option<u64> = if f.event_matches(f.front) { f.front } else { .None }
+    let agreed: Option<u64> = if r.app.is_some() && f.front.is_some() && r.app != f.front { verified } else if r.app.is_some() { r.app } else { f.front }
+    let pid = agreed ?? { return FocusFound {} }
+    if r.app.is_none() && f.pending && verified != agreed { return FocusFound {} }
+    if f.confirmed && r.app.is_some() && r.app != agreed && verified != agreed { return FocusFound {} }
+    if r.app != agreed && !f.confirmed && d.stable_window(pid, f) is .Some(id) { return FocusFound { window: .Some(id) } }
+    let fallback: Option<u64> = if f.confirmed { .None } else { d.stable_window(pid, f) }
+    // The app asked was not the one that has the keyboard, or it did not answer.
+    if r.asked != agreed || r.token.is_none() && r.frame.is_none() && r.subrole.is_none() { return FocusFound { window: fallback } }
+    if r.token is .Some(t) && d.id_of(t) is .Some(id) { return FocusFound { window: .Some(id) } }
+    let popup = is_drawn_popup(r.subrole, r.modal)
+    let frame = r.frame ?? { return FocusFound { window: fallback, popup } }
+    FocusFound { window: d.window_like(pid, frame), popup }
+}

@@ -1,0 +1,514 @@
+namespace defi
+
+// What the window asks, and what it gets back.
+
+priv const PAGES: Vec<str> = ["general", "layout", "keyboard", "input", "appearance", "menuBar", "workspaces", "appRules", "about"]
+/// The keyboard page's search, laid over its list.
+priv const SHORTCUT_RESULTS: str = "keyboard results"
+
+/// Around the first "|".
+priv fn halves(text: str) -> Option<(str, str)> {
+    let parts = std.text.splitn(text, "|", 2)
+    if parts.len() < 2 { .None } else { .Some((parts[0].clone(), parts[1].clone())) }
+}
+
+/// Handles one message of the window, then sends what changed.
+pub fn SettingsState.handle(mut s: SettingsState, e: SettingsEvent) needs { Text, Mac, BarItems, Host, Permits, SettingsWindow, std.sys.Fs } {
+    match e.name {
+        "edit" => s.perform(e.field(0), e.field(1), e.field(2))
+        "key" => {
+            let kept = s.record(e.field(0), digits(e.field(1)), digits(e.field(2)))
+            s.answer_recorder(kept.is_some(), kept ?? false)
+        }
+        "button" => s.record_button(digits(e.field(1)), digits(e.field(2)))
+        "hold" => { if !s.pushed.contains_str(e.field(0)) { s.pushed.insert(e.field(0), "") } }
+        "drop" => { let _ = s.pushed.remove(e.field(0)) }
+        "closed" => {
+            s.save_colors()
+            s.is_open = false
+            s.picking = false
+            s.requests.push(.WindowClosed)
+        }
+        "shown" => s.requests.push(.WindowOpened)
+        "search" => {
+            s.query = e.field(0)
+            if std.text.trim(s.query).is_empty() { s.select(.Page(s.reveal.page())) }
+        }
+        "select" => {
+            s.select(settings_target(e.field(0)))
+            if s.reveal.page() == "appRules" { s.asked = .None }
+        }
+        "filter" => s.filter_shortcuts(.Query(e.field(0)))
+        "status" => s.read_window_status(e)
+        "apps" => {
+            let found: Vec<SettingsApp> = [SettingsApp { id: r[0].clone(), name: r[1].clone(), path: r[2].clone(), windows: digits(r[3]) } for r in e.rows if r.len() == 4]
+            if e.field(0) == "1" {
+                s.apps = found
+                s.scanned = s.asked.clone()
+            } else {
+                for a in found { if !s.apps.any({ x => x.id == a.id }) { s.apps.push(a.clone()) } }
+            }
+        }
+        "wake" => s.save_colors()
+        "failed" => s.say(e.field(0), [e.field(1)])
+        "triage-failed" => { s.triage_failure = e.field(0) }
+        _ => { return }
+    }
+    s.refresh()
+}
+
+priv fn is_on(e: SettingsEvent, i: u64) -> bool { e.rows[0][i] == "1" }
+
+priv fn SettingsState.read_window_status(mut s: SettingsState, e: SettingsEvent) needs { Mac, Permits, SettingsWindow } {
+    if e.rows[0].len() < 13 { return }
+    s.status = SettingsStatus {
+        access: access_of(digits(e.field(0))), manual_access: is_on(e, 1), capture: is_on(e, 2), login: digits(e.field(3))
+        swipes: [is_on(e, i) for i in 4u64..8]
+        tiling: EdgeTiling { sides: is_on(e, 8), top: is_on(e, 9) }
+        can_triage: is_on(e, 10), version: e.field(11), build: e.field(12)
+        apps: [digits(p).to_i64() for p in std.text.split(e.field(13), ",") if !p.is_empty()]
+    }
+    s.rivals = running_rivals()
+}
+
+priv fn percents(value: str) -> str { "${(std.num.parse_f64(value) ?? 0.0) / 100.0}" }
+
+/// A typed number as TOML; one too large for an integer stays out of range, so the configuration refuses it.
+pub fn toml_whole(value: f64) -> str {
+    let rounded = std.f64.round(value)
+    if rounded >= 9223372036854775807.0 { return "9223372036854775807" }
+    if rounded <= -9223372036854775808.0 { return "-9223372036854775808" }
+    "${rounded.to_i64()}"
+}
+
+/// One key of the file. `kind` says how the window spells the value; an empty one removes the key.
+priv fn SettingsState.set_from(mut s: SettingsState, subject: str, value: str) needs { Text, std.sys.Fs } {
+    let parts = std.text.splitn(subject, "|", 3)
+    if parts.len() < 3 { return }
+    let written: Option<str> = if value.is_empty() {
+        .None
+    } else {
+        match parts[0] {
+            "bool" => .Some(if value == "1" { "true" } else { "false" })
+            "word" => .Some(toml_string(value))
+            "percent" => .Some(percents(value))
+            "whole" => .Some(toml_whole(std.num.parse_f64(value) ?? 0.0))
+            _ => .Some("${std.num.parse_f64(value) ?? 0.0}")
+        }
+    }
+    s.set(parts[1], parts[2], written)
+}
+
+/// Every edit a control can send. A subject made of two parts puts the user's own text last, whatever it holds.
+pub fn SettingsState.perform(mut s: SettingsState, edit: str, subject: str, value: str) needs { Text, Host, Permits, SettingsWindow, std.sys.Fs } {
+    let first = subject.clone()
+    let rest = ""
+    if halves(subject) is .Some((a, b)) {
+        first = a.clone()
+        rest = b.clone()
+    }
+    let on = value == "1"
+    match edit {
+        "set" => s.set_from(subject, value)
+        "url" => SettingsWindow.act("url", subject)
+        "open" => SettingsWindow.act(subject, if subject == "configuration" { s.path } else { "" })
+        "open-configuration" => { s.message = .None; SettingsWindow.act("configuration", s.path) }
+        "dismiss" => { s.message = .None }
+        "login" => SettingsWindow.act("login", value)
+        "preference" => s.prefer(subject, on)
+        "advanced" => if subject == "rule" { s.draft_rule("advanced", "") } else { s.prefer("advanced", !s.prefs.advanced) }
+        "quit-rival" => {
+            for r in s.rivals { if r.name == subject { let _ = r.quit() } }
+            SettingsWindow.act("status", "")
+        }
+        // Mouse & Trackpad
+        "scroll-gestures" => s.enable_scroll_gestures(on)
+        "scroll-fingers" => s.set_scroll_fingers(std.text.parse_i64(value) ?? 3)
+        "scroll-modifier" => s.set("input", "scroll_gesture_modifier", if on { .None } else { .Some("\"none\"") })
+        "overview-fingers" => s.set_overview_fingers(if value == "0" { .None } else { .Some(std.text.parse_i64(value) ?? 3) })
+        // Appearance
+        "color" => s.set_border_color(subject, value)
+        "floating-color" => if on { s.set("decorations.borders", "floating_color", .Some(toml_string(s.border_color("color")))) } else { s.reset_border_color("floating_color") }
+        // Layout
+        "preset" => s.edit_preset(subject, std.num.parse_f64(value) ?? 0.0)
+        "spacing" => s.space(subject, std.num.parse_f64(value) ?? 0.0)
+        "display-same" => s.customize_display(first, rest, on)
+        "display-number" => {
+            let typed = std.num.parse_f64(value) ?? 0.0
+            s.set_display_layout(rest, first, .Some("${if first == "default_column_width" { typed / 100.0 } else { typed }}"))
+        }
+        "edit-display" => { s.editor = .Display(subject.clone()); s.editor_id += 1 }
+        // Keyboard
+        "mod-key" => if modifier_of(subject) is .Some(m) { s.hold_mod(m, on) }
+        "mod-side" => if modifier_of(subject) is .Some(m) { s.save_mod(with_side(m, value, mod_modifiers(s.config.mod_keys))) }
+        "shortcut-side" => if modifier_of(first) is .Some(m) && s.shortcut(rest) is .Some(row) { s.set_shortcut_side(row, m, value) }
+        "remove-shortcut" => if s.shortcut(subject) is .Some(row) { s.remove_shortcut(row) }
+        "restore-shortcut" => if s.shortcut(subject) is .Some(row) { s.restore_shortcut(row) }
+        "new-shortcut" => { s.editor = .Shortcut(ShortcutDraft {}); s.editor_id += 1 }
+        "edit-mouse" => { s.editor = .Shortcut(s.shortcut_draft(true, if subject.is_empty() { .None } else { .Some(subject.clone()) })); s.editor_id += 1 }
+        "remove-mouse" => s.set("keys", subject, .None)
+        // Workspaces
+        "ask-workspace" => s.ask_name(s.t("Add Workspace"), "add-workspace", "")
+        "add-workspace" => s.add_workspace(value)
+        "rename-workspace" => s.rename_workspace(subject, value)
+        "workspace-icon" => s.set_workspace_icon(subject, if value.is_empty() { .None } else { .Some(value.clone()) })
+        "workspace-displays" => s.edit_workspace_displays(rest, first, value)
+        "shift-workspace" => s.shift_workspace(rest, first == "later")
+        "move" => s.move_workspace(rest, if value.is_empty() { .None } else { .Some(value.clone()) })
+        "ask-remove-workspace" => s.ask_removal(subject)
+        "remove-workspace" => s.remove_workspace(subject)
+        // App rules
+        "rule-search" => { s.rule_search = value.clone() }
+        "choose-app" => { s.picking = true; s.find_rule_apps(true) }
+        "pick-app" => { s.picking = false; if value != "cancel" { s.edit_app(subject) } }
+        "edit-rule" => {
+            for i in 0..s.rule_ids.len() { if "${s.rule_ids[i]}" == subject { s.editor_title = s.rule_name(i) } }
+            for g in s.rule_groups() { if "${g.id}" == subject { s.edit_rules(s.rules_of(g)) } }
+        }
+        "remove-rule" => s.remove_rule_group(digits(subject))
+        "shift-rule" => s.shift_rule_group(digits(rest), first == "later")
+        "ask-uninstalled" => s.ask_uninstalled()
+        "remove-uninstalled" => {
+            // The configuration can reload while the question shows: only what is still uninstalled goes.
+            let shown = std.text.split(subject, "\n")
+            s.remove_rules([i for i in s.uninstalled() if shown.contains(s.config.rules[i].app_id ?? "")])
+        }
+        // Subpages
+        "draft" => s.edit_draft(subject, value)
+        "add-part" | "remove-part" => if s.editor is .Rule(d) {
+            let next = d.clone()
+            if edit == "add-part" { next.add_display(value) } else { next.remove_part(digits(subject)) }
+            s.editor = .Rule(next)
+        }
+        "name-workspace" => s.name_workspace(digits(subject), value)
+        "close-editor" => { s.editor = .Nothing }
+        "save-editor" => s.save_editor()
+        // About
+        "welcome" => s.requests.push(.Welcome)
+        "check-updates" => s.requests.push(.CheckUpdates)
+        "install-update" => s.requests.push(.InstallUpdate)
+        "quit" => s.requests.push(.Quit)
+        _ => {}
+    }
+}
+
+priv fn SettingsState.prefer(mut s: SettingsState, name: str, on: bool) needs { SettingsWindow } {
+    match name {
+        "advanced" => { s.prefs.advanced = on }
+        "mod" => { s.prefs.mod_symbol = on; s.keyboard_stale = true }
+        "updates" => { s.prefs.updates = on }
+        _ => { s.prefs.support = on }
+    }
+    SettingsWindow.set_preference(name, if on { 1 } else { 0 })
+}
+
+/// `subject` is the kind, the display when the presets are its own, and what to do.
+priv fn SettingsState.edit_preset(mut s: SettingsState, subject: str, value: f64) needs { Text, std.sys.Fs } {
+    let parts = std.text.split(subject, "|")
+    let op = parts.pop() ?? { return }
+    let kind = parts[0].clone()
+    parts.drop_front(1)
+    let display = std.text.join(parts, "|")
+    let key = if kind == "width" { "preset_column_widths" } else { "preset_window_heights" }
+    let l = s.config.layout
+    let values = if kind == "height" { l.preset_window_heights.clone() } else { l.preset_column_widths.clone() }
+    if !display.is_empty() {
+        let own = s.display_layout(display) ?? { return }
+        values = own.preset_column_widths.clone() ?? { return }
+    }
+    let next = edited_presets(values, op, value) ?? { return }
+    if display.is_empty() { s.set("layout", key, .Some(toml_numbers(next))) } else { s.set_display_layout(display, key, .Some(toml_numbers(next))) }
+}
+
+/// The spacing editor's zones, and `link sides` or `link ends`.
+priv fn SettingsState.space(mut s: SettingsState, zone: str, typed: f64) needs { Text, std.sys.Fs } {
+    let most = if zone.starts_with("reserved") { 512.0 } else { 256.0 }
+    let value = std.f64.clamp(typed, 0.0, most)
+    match zone {
+        "gap" => s.set_window_gap(value)
+        "reserved_top" | "reserved_bottom" => s.set("layout", zone, .Some("$value"))
+        "link sides" => s.toggle_link(.Left)
+        "link ends" => s.toggle_link(.Top)
+        _ => {
+            let edge: ScreenEdge = match zone {
+                "top" => .Top
+                "right" => .Right
+                "bottom" => .Bottom
+                _ => .Left
+            }
+            s.set_screen_margin(.Some(value), s.linked_edges(edge))
+        }
+    }
+}
+
+/// The switches of a display: "same as all displays" for widths, "its own" for an edge.
+priv fn SettingsState.customize_display(mut s: SettingsState, key: str, name: str, on: bool) needs { Text, std.sys.Fs } {
+    let l = s.config.layout
+    let value: Option<str> = match key {
+        "default_column_width" => if on { .None } else { .Some("${l.default_column_width}") }
+        "preset_column_widths" => if on { .None } else { .Some(toml_numbers(l.preset_column_widths)) }
+        _ => {
+            let e = screen_edges().find_index({ e => e.key() == key }) ?? { return }
+            if on { .Some("${l.edge_gap(screen_edges()[e])}") } else { .None }
+        }
+    }
+    s.set_display_layout(name, key, value)
+}
+
+// Recorders
+
+/// The keys a recorder caught. `context` is `draft`, or the row's keys, then its command.
+/// Says whether they were kept, not refused; none when they make no shortcut.
+pub fn SettingsState.record(mut s: SettingsState, context: str, code: u64, held: u64) -> Option<bool> needs { Text, SettingsWindow, std.sys.Fs } {
+    let keys = s.keys.recorded(code, held) ?? { return .None }
+    if context == "draft" {
+        s.edit_draft("keys", keys)
+    } else if halves(context) is .Some((own, command)) {
+        s.save_shortcut(s.shortcut(own), keys, command)
+        return .Some(s.message.is_none())
+    }
+    .Some(true)
+}
+
+priv fn SettingsState.record_button(mut s: SettingsState, button: u64, held: u64) needs { Text, SettingsWindow } {
+    let keys = s.keys.recorded_button(button, held) ?? { return }
+    s.answer_recorder(true, true)
+    s.edit_draft("keys", keys)
+}
+
+/// `taken` ends the recording; `kept` says the shortcut was saved, not refused.
+priv fn SettingsState.answer_recorder(s: SettingsState, taken: bool, kept: bool) needs { SettingsWindow } {
+    let j = JsonWriter.new()
+    j.open("{")
+    j.text_field("what", .Some("recorded"))
+    j.flag_field("taken", taken)
+    j.flag_field("kept", kept)
+    j.close("}")
+    SettingsWindow.push(j.finish())
+}
+
+// Subpages
+
+priv fn SettingsState.draft_rule(mut s: SettingsState, what: str, value: str) needs { SettingsWindow } {
+    let d = if s.editor is .Rule(d) { d.clone() } else { return }
+    if d.edit(what, value, s.config.layout) { s.ask_name(s.t("New Workspace"), "name-workspace", std.text.split(what, "|")[0].clone()) }
+    s.editor = .Rule(d)
+}
+
+priv fn SettingsState.edit_draft(mut s: SettingsState, what: str, value: str) needs { SettingsWindow } {
+    if s.editor is .Shortcut(d) {
+        let next = d.clone()
+        if what == "keys" { next.keys = value.clone() } else { next.edit(what, value, s.config.workspaces.names()) }
+        s.editor = .Shortcut(next)
+        return
+    }
+    s.draft_rule(what, value)
+}
+
+priv fn SettingsState.name_workspace(mut s: SettingsState, part: u64, raw: str) needs { SettingsWindow } {
+    let d = if s.editor is .Rule(d) { d.clone() } else { return }
+    s.message = .None
+    let name = s.new_workspace(raw, .None) ?? {
+        if s.message.clone() is .Some(m) { s.message = .None; s.refuse_rule(m) }
+        return
+    }
+    if !d.workspaces.contains(name) { d.workspaces.push(name.clone()) }
+    d.choose_workspace(part, name)
+    s.editor = .Rule(d)
+}
+
+priv fn SettingsState.save_editor(mut s: SettingsState) needs { Text, SettingsWindow, std.sys.Fs } {
+    s.message = .None
+    if s.editor is .Shortcut(d) {
+        let draft = d.clone()
+        if !draft.is_valid(s.config.workspaces.names()) { return }
+        if draft.mouse { s.save_mouse_binding(draft.original, draft.keys, draft.command()) } else { s.save_shortcut(.None, draft.keys, draft.command()) }
+    } else if s.editor is .Rule(d) {
+        let draft = d.clone()
+        if !draft.is_valid() { return }
+        let edits = draft.edits()
+        s.save_rules(edits, [w.clone() for w in draft.workspaces if edits.any({ e => if e.rule is .Some(r) { r.workspace == .Some(w.clone()) } else { false } })])
+        if s.message.clone() is .Some(m) { s.message = .None; s.refuse_rule(m); return }
+    }
+    if s.message.is_none() { s.editor = .Nothing }
+}
+
+// Questions
+
+/// A sheet. A button's edit gets `field`'s text as its value.
+pub fn SettingsState.ask(s: SettingsState, title: str, text: str, prompt: Option<str>, buttons: Vec<Control>) needs { SettingsWindow } {
+    let j = JsonWriter.new()
+    j.open("{")
+    j.text_field("what", .Some("ask"))
+    j.text_field("title", .Some(title.clone()))
+    j.text_field("text", .Some(text.clone()))
+    if prompt is .Some(p) {
+        j.text_field("prompt", .Some(p.clone()))
+        j.text_field("label", .Some(s.t("Workspace name")))
+    }
+    j.controls("buttons", buttons)
+    j.close("}")
+    SettingsWindow.push(j.finish())
+}
+
+priv fn SettingsState.ask_name(s: SettingsState, title: str, edit: str, subject: str) needs { SettingsWindow } {
+    s.ask(title, "", .Some(s.t("e.g. design")), [Control { style: "default", ..s.button("Add", edit, subject) }, Control { style: "cancel", ..s.button("Cancel", "", "") }])
+}
+
+priv fn SettingsState.ask_removal(s: SettingsState, name: str) needs { Text, SettingsWindow } {
+    let rules = [s.rule_name(i) for i in 0..s.config.rules.len() if s.config.rules[i].workspace == .Some(name.clone())]
+    let text = if rules.is_empty() { "" } else { s.words.fill("Workspace assignments will be removed from these rules. Their other actions will be kept: %@.", [std.text.join(rules, ", ")]) }
+    s.ask(s.words.fill("Delete workspace ‘%@’?", [name.clone()]), text, .None
+        [Control { style: "destructive", ..s.button("Delete Workspace", "remove-workspace", name) }, Control { style: "cancel", ..s.button("Cancel", "", "") }])
+}
+
+priv fn SettingsState.ask_uninstalled(s: SettingsState) needs { SettingsWindow } {
+    let names = s.uninstalled_names()
+    if names.is_empty() { return }
+    s.ask(s.t(if names.len() == 1 { "Remove the rule for an uninstalled app?" } else { "Remove rules for uninstalled apps?" }), std.text.join(names, ", "), .None
+        [Control { style: "destructive", ..s.button("Remove", "remove-uninstalled", std.text.join(names, "\n")) }, Control { style: "cancel", ..s.button("Cancel", "", "") }])
+}
+
+// What the window shows
+
+/// Goes to a page, or to what a search found, and closes the subpage.
+pub fn SettingsState.select(mut s: SettingsState, target: SettingsTarget) needs { Text } {
+    let to = if s.has_target(target) { target.clone() } else { SettingsTarget.Page(target.page()) }
+    s.editor = .Nothing
+    match to {
+        .Shortcut(command) => s.filter_shortcuts(.Command(command.clone()))
+        // A typed search hides the list that holds the option; a plain change of page keeps it.
+        .Option(_) => if to.page() == "keyboard" || s.shortcut_filter is .Command(_) { s.filter_shortcuts(.Query("")) }
+        _ => if s.shortcut_filter is .Command(_) { s.filter_shortcuts(.Query("")) }
+    }
+    if to.page() == "appRules" { s.rule_search = "" }
+    s.reveal = to
+    s.reveal_id += 1
+}
+
+pub fn SettingsState.filter_shortcuts(mut s: SettingsState, f: ShortcutFilter) {
+    s.shortcut_filter = f.clone()
+    s.keyboard_stale = true
+}
+
+/// Sends every part the window holds that changed.
+pub fn SettingsState.refresh(mut s: SettingsState) needs { Text, Mac, BarItems, SettingsWindow } {
+    if !s.is_open { return }
+    if !s.has_target(s.reveal) { s.select(.Page(s.reveal.page())) }
+    if s.shortcut_filter is .Command(c) && !s.commands().contains(c) { s.filter_shortcuts(.Query("")) }
+    if s.reveal.page() == "appRules" && s.asked != .Some(s.rule_apps()) { s.find_rule_apps(true) }
+    if s.pushed.contains_str("menuBar") { s.draw_bar() }
+    for page in PAGES {
+        if !s.pushed.contains_str(page) || page == "keyboard" && !s.keyboard_stale && s.pushed.get_cloned_str(page) != .Some("") { continue }
+        s.push_page(page, s.cards(page))
+    }
+    if s.pushed.contains_str("keyboard") && s.keyboard_stale {
+        let active = s.shortcut_filter.is_active()
+        if active { s.push_page(SHORTCUT_RESULTS, s.shortcut_results()) }
+        let j = JsonWriter.new()
+        j.open("{")
+        j.text_field("what", .Some("filter"))
+        j.text_field("text", .Some(s.shortcut_filter.text()))
+        j.flag_field("active", active)
+        j.close("}")
+        s.push_once("filter", j.finish())
+        s.keyboard_stale = false
+    }
+    s.push_results()
+    let shown = JsonWriter.new()
+    shown.open("{")
+    shown.text_field("what", .Some("select"))
+    shown.text_field("target", .Some(s.reveal.id()))
+    shown.text_field("page", .Some(s.reveal.page()))
+    shown.text_field("anchor", .Some(s.reveal.anchor()))
+    shown.id_field("id", .Some(s.reveal_id))
+    shown.close("}")
+    s.push_once("select", shown.finish())
+    let e = JsonWriter.new()
+    e.open("{")
+    e.text_field("what", .Some("editor"))
+    if s.editor_form() is .Some((title, cards, actions)) {
+        e.id_field("id", .Some(s.editor_id))
+        e.text_field("title", .Some(title))
+        e.cards(cards)
+        e.controls("actions", actions)
+    }
+    e.close("}")
+    s.push_once("editor", e.finish())
+    s.push_picker()
+    if !s.rule_error.is_empty() {
+        s.ask(s.t("Couldn’t Save Rule"), s.rule_error, .None, [Control { style: "cancel", ..s.button("OK", "", "") }])
+        s.rule_error = ""
+    }
+    let m = JsonWriter.new()
+    m.open("{")
+    m.text_field("what", .Some("message"))
+    m.text_field("title", .Some("Defi Settings"))
+    m.text_field("text", .Some(s.message.clone() ?? ""))
+    m.controls("buttons", [Control { style: "cancel", ..s.button("OK", "dismiss", "") }, s.button("Open Configuration File", "open-configuration", "")])
+    m.close("}")
+    s.push_once("message", m.finish())
+}
+
+priv fn SettingsState.push_once(mut s: SettingsState, what: str, document: str) needs { SettingsWindow } {
+    if s.pushed.get_view_str(what) is .Some(last) && last == document { return }
+    SettingsWindow.push(document)
+    s.pushed.insert(what.clone(), document.clone())
+}
+
+priv fn SettingsState.push_page(mut s: SettingsState, page: str, cards: Vec<FormCard>) needs { SettingsWindow } {
+    let j = JsonWriter.new()
+    j.open("{")
+    j.text_field("what", .Some("page"))
+    j.text_field("id", .Some(page.clone()))
+    j.cards(cards)
+    j.close("}")
+    s.push_once(page, j.finish())
+}
+
+priv fn SettingsState.push_results(mut s: SettingsState) needs { Text, SettingsWindow } {
+    let query = std.text.trim(s.query)
+    let j = JsonWriter.new()
+    j.open("{")
+    j.text_field("what", .Some("results"))
+    j.text_field("query", .Some(query.clone()))
+    j.key("entries")
+    j.open("[")
+    for e in s.found(query) {
+        j.open("{")
+        j.text_field("id", .Some(e.target.id()))
+        j.text_field("title", .Some(e.title.clone()))
+        j.text_field("context", .Some(e.context.clone()))
+        j.text_field("detail", .Some(e.detail.clone()))
+        j.close("}")
+    }
+    j.close("]")
+    j.close("}")
+    s.push_once("results", j.finish())
+}
+
+/// The apps to choose from, those with open windows first.
+priv fn SettingsState.push_picker(mut s: SettingsState) needs { SettingsWindow } {
+    let j = JsonWriter.new()
+    j.open("{")
+    j.text_field("what", .Some("picker"))
+    j.flag_field("open", s.picking)
+    if s.picking {
+        for (key, open) in [("open_apps", true), ("installed", false)] {
+            j.key(key)
+            j.open("[")
+            for a in s.apps {
+                if a.windows > 0 != open { continue }
+                j.open("{")
+                j.text_field("id", .Some(a.id.clone()))
+                j.text_field("name", .Some(a.name.clone()))
+                j.text_field("path", .Some(a.path.clone()))
+                if open { j.text_field("open", .Some(s.words.fill("%lld open", ["${a.windows}"]))) }
+                j.close("}")
+            }
+            j.close("]")
+        }
+    }
+    j.close("}")
+    s.push_once("picker", j.finish())
+}

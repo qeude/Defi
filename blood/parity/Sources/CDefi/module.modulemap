@@ -1,0 +1,5 @@
+module CDefi {
+  header "../../../build/defi.h"
+  link "defi"
+  export *
+}

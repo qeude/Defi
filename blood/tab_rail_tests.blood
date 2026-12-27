@@ -1,0 +1,50 @@
+namespace defi
+
+priv fn managed_as(id: u64, title: str) -> Managed {
+    let frame = Rect { x: 0.0, y: 0.0, width: 100.0, height: 100.0 }
+    Managed { tile: Window { id, frame }, subject: Subject { app_id: "app.$id", title: title.clone() }, process: .Some(id.to_i64() + 100) }
+}
+
+priv fn tabs_of(ids: Vec<u64>, focused: u64) -> Column { Column { rows: [Row { id } for id in ids], focused, width: .Fraction(0.5), tabbed: true } }
+
+/// Two displays: a tabbed column and a plain one on the first, one tabbed column on the second.
+priv fn tabbed_state() -> State {
+    let s = State {
+        monitors: [
+            Monitor { id: 1, active: "a", workspaces: [Workspace { id: "a", columns: [tabs_of([1, 2], 1), Column.of(3, .Fraction(0.5), false)] }] }
+            Monitor { id: 2, active: "b", workspaces: [Workspace { id: "b", columns: [tabs_of([4, 5], 0)] }] }
+        ]
+    }
+    for id in 1u64..6 { s.windows.put(id, managed_as(id, "Title $id")) }
+    s
+}
+
+priv fn at_x(id: u64, x: f64) -> Placement { Placement { id, frame: Rect { x, y: 0.0, width: 100.0, height: 100.0 } } }
+
+test "a rail stands beside the shown tab of each tabbed column" {
+    let s = tabbed_state()
+    let places: Vec<Placement> = [at_x(2, 500.0), at_x(1, 900.0), at_x(3, 0.0), at_x(4, 10.0)]
+    let rails = s.shown_rails(places, [1], [], .Some(2))
+    assert rails.len() == 2 && rails[0].frame.x == 10.0 && rails[1].frame.x == 500.0
+    assert !rails[0].focused && rails[1].focused && rails[1].selected == 1
+    assert rails[1].tabs == [RailTab { id: 1, pid: 101, title: "Title 1" }, RailTab { id: 2, pid: 102, title: "Title 2" }]
+    assert s.shown_rails(places, [2, 4], [], .None).is_empty()
+}
+
+test "rails wait on the desktop behind a fullscreen Space" {
+    let s = tabbed_state()
+    let places: Vec<Placement> = [at_x(2, 500.0), at_x(4, 10.0)]
+    let rails = s.shown_rails(places, [], [3], .None)
+    assert rails.len() == 1 && rails[0].tabs[0].id == 4
+    assert s.behind_fullscreen([1, 2, 3, 4, 5], [3]) == [1u64, 2, 3]
+    assert s.behind_fullscreen([1, 2], []).is_empty()
+    s.fullscreen = [4]
+    assert s.shown_rails(places, [], [], .None).len() == 1
+}
+
+test "a title cannot break the message, and a picked tab is read back" {
+    let tabs: Vec<RailTab> = [RailTab { id: 7, pid: 70, title: "a\u{1f}b\u{1e}c" }]
+    assert rails_text([ShownRail { frame: Rect { x: 1.0, y: 2.0, width: 3.0, height: 4.5 }, tabs, selected: 0, focused: true }]) == "1.0,2.0,3.0,4.5\u{1f}1\u{1f}0\u{1f}7\u{1f}70\u{1f}a b c"
+    assert tab_rail_event("tab-picked\u{1f}12") == .Some(.Picked(12))
+    assert tab_rail_event("screens").is_none()
+}

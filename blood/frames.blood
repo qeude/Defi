@@ -1,0 +1,262 @@
+namespace defi
+
+@derive(Copy, Eq)
+pub struct Size { pub width: f64, pub height: f64 }
+
+pub fn Rect.origin(r: Rect) -> Point { Point { x: r.x, y: r.y } }
+
+pub fn Rect.size(r: Rect) -> Size { Size { width: r.width, height: r.height } }
+
+pub fn framed(at: Point, size: Size) -> Rect { Rect { x: at.x, y: at.y, width: size.width, height: size.height } }
+
+pub fn Rect.is_near(a: Rect, b: Rect) -> bool { frame_distance(a, b) < 2.0 }
+
+pub fn Point.distance(a: Point, b: Point) -> f64 { std.f64.abs(a.x - b.x) + std.f64.abs(a.y - b.y) }
+
+/// Whether a size differs enough to be written.
+pub fn Size.differs(a: Size, b: Size) -> bool {
+    std.f64.abs(a.width - b.width) >= 0.5 || std.f64.abs(a.height - b.height) >= 0.5
+}
+
+/// Whether an app kept another size than the one asked.
+pub fn Size.is_refused(kept: Size, asked: Size) -> bool {
+    std.f64.abs(kept.width - asked.width) >= 1.0 || std.f64.abs(kept.height - asked.height) >= 1.0
+}
+
+priv fn display_with(frame: Rect, displays: [Rect]) -> Option<u64> { displays.find_index({ d => d.contains_center(frame) }) }
+
+/// Horizontal navigation keeps an app's own vertical clamp, a few points, never a parked window's place
+/// below its display.
+pub fn keeps_native_y(from: f64, to: f64, horizontal: bool) -> bool { horizontal && std.f64.abs(to - from) < 40.0 }
+
+/// Across displays, which the staircase offsets, or from a parked spot, a window takes its target's height.
+pub fn share_display(start: Rect, target: Rect, displays: [Rect]) -> bool {
+    if displays.len() <= 1 { return true }
+    let i = display_with(start, displays) ?? { return false }
+    displays[i].contains_center(target)
+}
+
+pub fn written_spot(target: Point, from: Point, horizontal: bool) -> Point {
+    Point { x: target.x, y: if keeps_native_y(from.y, target.y, horizontal) { from.y } else { target.y } }
+}
+
+@derive(Copy, Eq)
+pub struct WriteIntent { pub moves: bool, pub resizes: bool }
+
+pub fn write_intent(reference: Rect, target: Rect, positions_only: bool, horizontal: bool) -> WriteIntent {
+    let lifts = !keeps_native_y(reference.y, target.y, horizontal) && std.f64.abs(reference.y - target.y) >= 0.5
+    WriteIntent {
+        moves: std.f64.abs(reference.x - target.x) >= 0.5 || lifts
+        resizes: !positions_only && reference.size().differs(target.size())
+    }
+}
+
+/// What Defi knows of where a window is before it writes to it.
+@derive(Copy)
+pub struct Reference {
+    pub correction: Option<Rect> = .None
+    pub completed: Option<Point> = .None
+    pub target: Option<Rect> = .None
+    pub prefers_completed: bool = false
+    /// A write to this very target was asked but may never have been sent.
+    pub unwritten: bool = false
+    pub unconfirmed: Option<Point> = .None
+    pub native: Option<Rect> = .None
+}
+
+/// The frame a new target is compared to.
+pub fn Reference.frame(r: Reference) -> Option<Rect> {
+    if r.correction.is_some() { return r.correction }
+    let target = r.target ?? { return r.native }
+    // An earlier write the app may still apply elsewhere outlives the superseded one to this target.
+    if r.unwritten && r.unconfirmed is .Some(u) && (std.f64.abs(u.x - target.x) >= 0.5 || std.f64.abs(u.y - target.y) >= 0.5) {
+        return .Some(framed(u, target.size()))
+    }
+    if (r.prefers_completed || r.unwritten) && r.completed is .Some(at) { return .Some(framed(at, target.size())) }
+    if r.unwritten && r.native is .Some(seen) { return .Some(framed(seen.origin(), target.size())) }
+    .Some(target)
+}
+
+/// Whether macOS left a parked window where it was sent; an app with a taller title bar stops a little
+/// higher.
+pub fn parked_holds(actual: Point, target: Point) -> bool {
+    std.f64.abs(actual.x - target.x) <= 1.0 && actual.y <= target.y + 1.0 && actual.y >= target.y - PARKING_SLACK
+}
+
+/// Whether a frame shows at most a sliver on every display.
+pub fn shows_only_a_sliver(frame: Rect, displays: [Rect]) -> bool {
+    for d in displays {
+        let width = std.f64.min(frame.right(), d.right()) - std.f64.max(frame.x, d.x)
+        let height = std.f64.min(frame.bottom(), d.bottom()) - std.f64.max(frame.y, d.y)
+        if width > 0.0 && height > 0.0 && std.f64.min(width, height) > PARKED_SLIVER + 0.5 { return false }
+    }
+    true
+}
+
+/// Where a parked window the app sized differently from its spot keeps its sliver: a spot left of a
+/// display shows the window's right edge, so that edge stays put.
+pub fn sliver_spot(at: Point, planned: Size, actual: Size, displays: [Rect]) -> Point {
+    let kept = Point { x: at.x + planned.width - actual.width, y: at.y }
+    if std.f64.abs(actual.width - planned.width) >= 1.0 && !shows_only_a_sliver(framed(at, actual), displays)
+        && shows_only_a_sliver(framed(kept, actual), displays) { kept } else { at }
+}
+
+/// A frame Defi asked for, until the window is seen there.
+@derive(Copy, Eq)
+pub struct Commit {
+    pub id: u64 = 0
+    pub from: Rect
+    pub target: Rect
+    pub issued: f64
+    pub deadline: f64
+    pub command: Option<u64> = .None
+    pub observed_at: Option<f64> = .None
+    pub verify_at: Option<f64> = .None
+    pub attempts: u64 = 0
+}
+
+pub const FIRST_SETTLEMENT: f64 = 2.5
+
+pub fn quarantine(settling: bool) -> f64 { if settling { 0.18 } else { 0.8 } }
+
+/// Whether `actual` lies between where a commit started and where it goes: the write is still landing.
+pub fn Commit.explains(c: Commit, actual: Rect, target: Rect, now: f64, button_down: bool) -> bool {
+    let slack = 3.0
+    if button_down || now >= c.deadline || frame_distance(target, c.target) > slack { return false }
+    is_between(actual.x, c.from.x, c.target.x, slack) && is_between(actual.y, c.from.y, c.target.y, slack)
+        && is_between(actual.width, c.from.width, c.target.width, slack) && is_between(actual.height, c.from.height, c.target.height, slack)
+}
+
+fn is_between(v: f64, a: f64, b: f64, slack: f64) -> bool { v >= std.f64.min(a, b) - slack && v <= std.f64.max(a, b) + slack }
+
+/// Whether a border must wait for its window's frame. A commit past its deadline never holds one back.
+pub fn borders_wait(live: Vec<u64>, commits: Table<Commit>, now: f64) -> bool {
+    for i in 0..commits.keys.len() {
+        let c = commits.values[i]
+        if c.observed_at.is_none() && c.deadline > now && live.contains(commits.keys[i]) { return true }
+    }
+    false
+}
+
+pub fn needs_repair(actual: Rect, target: Rect) -> bool {
+    std.f64.abs(actual.x - target.x) > 1.0 || std.f64.abs(actual.y - target.y) > 1.0
+        || std.f64.abs(actual.width - target.width) > 1.0 || std.f64.abs(actual.height - target.height) > 1.0
+}
+
+/// A new window seen away from its place, and since when it stays there.
+@derive(Copy, Eq)
+pub struct Drift { pub generation: u64, pub frame: Rect, pub since: f64 }
+
+pub const DRIFT_HOLDS: f64 = 0.06
+
+/// Follows a drift: the new sample, and whether the window stayed there long enough to be repaired.
+pub fn next_drift(before: Option<Drift>, generation: u64, actual: Rect, now: f64) -> (Drift, bool) {
+    if before is .Some(d) && d.generation == generation && frame_distance(d.frame, actual) <= 2.0 {
+        return (Drift { generation, frame: actual, since: d.since }, now - d.since >= DRIFT_HOLDS)
+    }
+    (Drift { generation, frame: actual, since: now }, false)
+}
+
+/// How fast an app takes a frame. Entry to the slow lane needs two slow samples in a row, so a single
+/// spike cannot change how it moves; leaving it follows the prediction.
+@derive(Copy, Eq)
+pub struct Pace { pub predicted: f64, pub slow: bool = false, pub streak: u64 = 0 }
+
+pub fn next_pace(before: Option<Pace>, raw: f64) -> Pace {
+    let sample = held(raw, 0.0, 120.0)
+    let p = before ?? Pace { predicted: sample }
+    if before.is_some() {
+        // One slow write cannot pull the prediction away from the steady state.
+        let taken = std.f64.min(sample, p.predicted + 30.0)
+        let weight = if taken >= p.predicted { 0.75 } else { 0.5 }
+        p.predicted = p.predicted * (1.0 - weight) + taken * weight
+    }
+    if p.slow {
+        p.slow = p.predicted >= 7.0
+        return p
+    }
+    p.streak = if sample >= 12.0 { p.streak + 1 } else { 0 }
+    if p.streak >= 2 {
+        p.streak = 0
+        p.slow = true
+    }
+    p
+}
+
+/// Targets after a layout that left `skipped` windows alone.
+pub fn targets_after(before: Table<Rect>, assigned: Vec<Placement>, skipped: Vec<u64>) -> Table<Rect> {
+    let out: Table<Rect> = Table {}
+    for a in assigned {
+        if !skipped.contains(a.id) { out.put(a.id, a.frame) } else if before.find(a.id) is .Some(f) { out.put(a.id, f) }
+    }
+    out
+}
+
+/// The windows still owed a move: writes under way, and debts not seen at their target.
+pub fn owed_moves(pending: Vec<u64>, debts: Vec<u64>, targets: Table<Rect>, observed: Table<Rect>) -> Vec<u64> {
+    let out = pending.clone()
+    for id in debts {
+        let target = targets.find(id) ?? { continue }
+        let owed = if observed.find(id) is .Some(o) { o.origin().distance(target.origin()) > 1.0 } else { true }
+        if owed { add_id(mut out, id) }
+    }
+    out
+}
+
+pub fn pruned_debts(debts: Vec<u64>, live: Vec<u64>, targets: Table<Rect>, observed: Table<Rect>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for id in debts {
+        let target = targets.find(id) ?? { continue }
+        if !live.contains(id) { continue }
+        if observed.find(id) is .Some(o) && frame_distance(o, target) <= 1.0 { continue }
+        out.push(id)
+    }
+    out
+}
+
+pub fn hidden_after(before: Vec<u64>, wanted: Vec<u64>, skipped: Vec<u64>) -> Vec<u64> {
+    let out = [id for id in wanted if !skipped.contains(id)]
+    for id in before {
+        if skipped.contains(id) { add_id(mut out, id) }
+    }
+    out
+}
+
+/// Whether every window sits where the Overview's zoom ends. A parked one may be clamped vertically, but
+/// must not leak onto a display.
+pub fn exit_is_ready(windows: Vec<u64>, hidden: Vec<u64>, pending: Vec<u64>, unresolved: Vec<u64>, targets: Table<Rect>, seen: Table<Rect>, displays: [Rect]) -> bool {
+    for id in windows {
+        let parked = hidden.contains(id)
+        if pending.contains(id) || (!parked && unresolved.contains(id)) { return false }
+        let target = targets.find(id) ?? { return false }
+        let actual = seen.find(id) ?? { return false }
+        if parked {
+            if displays.is_empty() || !shows_only_a_sliver(actual, displays) { return false }
+        } else if frame_distance(actual, target) > 1.0 { return false }
+    }
+    true
+}
+
+/// macOS clamps a resize to the display at the window's current position, so growth past its right or
+/// bottom edge only fits once the window has moved. The leading edge locates it: a stale size can push
+/// the center off the display.
+pub fn resizes_after_move(from: Rect, to: Rect, displays: [Rect]) -> bool {
+    if display_with(from, displays) is .Some(a) && display_with(to, displays) is .Some(b) && a != b { return true }
+    let i = display_with(Rect { width: 0.0, ..from }, displays) ?? { return false }
+    from.x + to.width > displays[i].right() + 1.0 || from.y + to.height > displays[i].bottom() + 1.0
+}
+
+/// An app's answer to a narrower width: settled once narrower and still for a moment, as an app can clamp
+/// after its write returned; refused once patience runs out.
+@derive(Copy)
+pub struct WidthAnswer { pub refused: f64, pub deadline: f64, pub frame: Option<Rect> = .None, since: Option<f64> = .None }
+
+pub fn WidthAnswer.observe(mut a: WidthAnswer, seen: Option<Rect>, now: f64) -> bool {
+    if seen is .Some(next) {
+        let still = if a.frame is .Some(f) { std.f64.abs(f.width - next.width) < 1.0 } else { false }
+        a.frame = seen
+        if next.width >= a.refused - 0.5 { a.since = .None } else if !still || a.since.is_none() { a.since = .Some(now) }
+    }
+    if a.since is .Some(at) { return now - at >= 0.1 || now >= a.deadline + 0.25 }
+    now >= a.deadline
+}

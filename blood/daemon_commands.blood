@@ -1,0 +1,512 @@
+namespace defi
+
+// Layout commands: from a shortcut, `defi`, a gesture or a click on a card, to the state, the layout and the focus.
+
+/// A command, and where it comes from.
+@derive(Eq)
+pub struct Call {
+    pub line: str
+    /// Counted from 1.
+    pub monitor: Option<i64> = .None
+    /// When the key was pressed.
+    pub input_at: Option<f64> = .None
+    /// When `defi` sent it.
+    pub received_at: Option<f64> = .None
+    /// Who waits for the answer.
+    pub peer: Option<u64> = .None
+    pub gesture: bool = false
+    /// The card of a fullscreen window it was asked on.
+    pub card: Option<u64> = .None
+    frames_read: bool = false
+}
+
+/// An answer that comes after its command returned.
+@derive(Eq)
+pub struct Reply { pub peer: u64, pub response: Response }
+
+/// How long after a command native focus changes count as its echo.
+priv const COMMAND_QUIET: f64 = 0.25
+
+priv const CLOSE_CHECKS: [f64; 6] = [0.05, 0.15, 0.35, 0.7, 1.2, 2.0]
+
+fn command_done() -> Option<Response> { .Some(Response.success("ok")) }
+
+fn command_failed(why: str) -> Option<Response> { .Some(Response.failure(why)) }
+
+/// The workspace a command shows or takes a window to.
+priv fn State.workspace_for(s: State, c: Command, monitor: u64) -> Option<str> {
+    let mi = s.monitor_index(monitor) ?? { return .None }
+    let spot: Option<Spot> = match c {
+        .SwitchWorkspace(name) => { return .Some(name.clone()) }
+        .MoveWindowToWorkspace(name) => { return .Some(name.clone()) }
+        .FocusWorkspace(target) => s.resolve_target(target, mi)
+        .MoveColumnToWorkspace { target, follow } => if follow { s.resolve_target(target, mi) } else { .None }
+        .MoveWindowToTarget { target, follow } => if follow { s.resolve_target(target, mi) } else { .None }
+        .MoveWorkspaceToMonitor(_) => { return .Some(s.monitors[mi].active.clone()) }
+        .FocusWindowPrevious => if s.previous_focus() is .Some(id) { s.spot_of(id) } else { .None }
+        .FocusWindowId(id) => s.spot_of(id)
+        _ => .None
+    }
+    if spot is .Some(at) { .Some(s.workspace_at(at).id.clone()) } else { .None }
+}
+
+/// Whether a command shows another workspace. Focusing a window does only when its own is not shown.
+priv fn State.switches(s: State, c: Command) -> bool {
+    let id = match c {
+        .FocusWindowPrevious => s.previous_focus() ?? { return false }
+        .FocusWindowId(id) => id
+        _ => return c.effects().activates_workspace
+    }
+    let at = s.spot_of(id) ?? { return false }
+    s.monitors[at.monitor].active != s.workspace_at(at).id
+}
+
+/// The display a workspace is on.
+priv fn State.host_of(s: State, workspace: Option<str>) -> Option<u64> {
+    let at = s.workspace_named(workspace ?? { return .None }) ?? { return .None }
+    .Some(s.monitors[at.monitor].id)
+}
+
+/// Strip navigation only selects a fullscreen window; a request that names it also enters its Space.
+priv fn State.entered_by(s: State, c: Command, selected: Option<u64>, card: Option<u64>) -> Option<u64> {
+    match c {
+        .FocusWindowId(id) => .Some(id)
+        .FocusWindowPrevious => s.previous_focus()
+        .ActivateWindow => {
+            let id = card ?? { return selected }
+            let at = s.spot_of(id) ?? { return .None }
+            if s.fullscreen.contains(id) && s.monitors[at.monitor].active == s.workspace_at(at).id { .Some(id) } else { .None }
+        }
+        _ => .None
+    }
+}
+
+/// From a fullscreen Space, `activate-window` goes back to the card of the window shown there. All the fullscreen
+/// windows of an app read as shown, so the selection wins.
+fn State.returned_from(s: State, monitor: u64, shown: Vec<u64>) -> Option<u64> {
+    let mi = s.monitor_index(monitor) ?? { return .None }
+    let here: Vec<u64> = []
+    for id in sorted_ids(shown) {
+        if !s.fullscreen.contains(id) { continue }
+        if s.spot_of(id) is .Some(at) && at.monitor == mi && s.workspace_at(at).id == s.monitors[mi].active { here.push(id) }
+    }
+    if s.selected_on(monitor) is .Some(id) && here.contains(id) { return .Some(id) }
+    if here.is_empty() { .None } else { .Some(here[0]) }
+}
+
+/// Where every window is: its display, for windows on a workspace.
+priv fn State.window_hosts(s: State) -> Table<u64> {
+    let out: Table<u64> = Table {}
+    for m in s.monitors { for w in m.workspaces { for id in w.ids() { out.put(id, m.id) } } }
+    out
+}
+
+/// Commands build on the frames asked for, not on ones the apps have yet to reach or are parked at.
+pub fn Daemon.adopt_floating(mut d: Daemon, monitor: u64) {
+    let w = if d.state.active_workspace(monitor) is .Some(w) { w.floating.clone() } else { return }
+    for id in w {
+        if d.floating.find(id) is .Some(f) { d.state.set_frame(id, f) }
+    }
+}
+
+/// Every focus asked before gives way to a command that switches.
+pub fn Daemon.drop_command_focus(mut d: Daemon) needs { Text } {
+    d.focus.pending = .None
+    d.stop_command_focus(.None)
+    d.stop_workspace_focus(.None)
+    d.focus.queue_workspace(.None)
+}
+
+/// Runs a layout command. No answer means it comes later, in `replies`.
+pub fn Daemon.command(mut d: Daemon, c: Command, call: Call) -> Option<Response> needs { Text } {
+    if d.restoring || d.stopping { return command_failed("window restoration in progress") }
+    let started = d.now
+    d.enter_fullscreen = .None
+    if c is .ToggleCheatsheet {
+        if !d.session_active || d.state.monitors.is_empty() {
+            return command_failed("cheatsheet unavailable before monitor discovery or during an inactive session")
+        }
+        let monitor: Option<u64> = .None
+        if call.monitor is .Some(n) { monitor = .Some(d.monitor_numbered(.Some(n)) ?? { return command_failed("unknown monitor index: $n") }) }
+        d.cheatsheet_input(.Toggle, monitor)
+        return command_done()
+    }
+    d.cheatsheet_input(.Dismiss, .None)
+    if c is .RecentWindows(action) {
+        d.orders.push(.Recent { action, call: call.clone() })
+        return if call.peer.is_some() { .None } else { command_done() }
+    }
+    d.orders.push(.CloseRecent)
+    match c {
+        .ToggleOverview => return d.toggle_overview()
+        .OpenSettings => {
+            d.orders.push(.OpenSettings)
+            return command_done()
+        }
+        .Spawn(script) => {
+            d.orders.push(.Spawn { script: script.clone(), peer: call.peer })
+            return if call.peer.is_some() { .None } else { command_done() }
+        }
+        _ => {}
+    }
+    if c is .CloseWindow(named) && (named.is_some() || call.monitor.is_some() || !d.overview) {
+        let id = named
+        if id.is_none() {
+            let monitor = if call.monitor.is_some() { d.monitor_numbered(call.monitor) } else { d.active }
+            if monitor is .Some(m) { id = d.state.selected_on(m) }
+        }
+        return d.close_window(id)
+    }
+    if d.overview {
+        if c is .ActivateWindow | .ActivateFloating { return command_failed("the overview is open; choose a window there instead") }
+        if c is .ToggleScratchpad | .ToggleScratchpadWindow { return command_failed("the overview is open; close it to use the scratchpad") }
+        if call.monitor.is_none() && (c.effects().edits_layout || c is .CloseWindow(_)) {
+            d.orders.push(.EditCard { command: c.clone(), call: call.clone() })
+            return if call.peer.is_some() { .None } else { command_done() }
+        }
+    }
+    let monitor = d.monitor_numbered(call.monitor) ?? {
+        if call.monitor is .Some(n) { return command_failed("unknown monitor index: $n") }
+        return command_failed(CommandError.NoMonitor.message())
+    }
+    let floats = if d.state.selected_on(monitor) is .Some(id) { d.floats(id) } else { true }
+    if floats { d.adopt_floating(monitor) }
+    let desk = d.command_desk()
+    let wanted = d.state.resolve(c, .Some(monitor), desk.frames)
+    let effects = wanted.effects()
+    if !call.frames_read && d.drag.unread && (d.state.switches(wanted) || effects.changes_workspace || effects.crosses_monitors) {
+        // The pointer may just have moved a floating window: the command takes it from where it is.
+        let ids = if d.state.active_workspace(monitor) is .Some(w) { w.floating.clone() } else { [] }
+        if !ids.is_empty() {
+            d.orders.push(.ReadFrames { ids, call: Call { frames_read: true, ..call.clone() } })
+            return .None
+        }
+    }
+    let input_at = call.input_at ?? call.received_at ?? started
+    d.intents.record_command(input_at)
+    if wanted is .ActivateWindow && call.card.is_none()
+        && d.state.returned_from(monitor, d.desktop.shown_fullscreen) is .Some(id)
+    {
+        if d.state.selected_on(monitor) != .Some(id) { d.clicked(id, input_at) }
+        d.orders.push(.ReturnToCard(id))
+        return command_done()
+    }
+    d.enter_fullscreen = d.state.entered_by(wanted, d.state.selected_on(monitor), call.card)
+    if wanted is .ActivateWindow {
+        if d.enter_fullscreen is .Some(id) { let _ = d.seek(id, Wish { input_at: .Some(input_at) }) }
+        return command_done()
+    }
+    // Only a key press brings the cursor along: `defi` and gestures leave it.
+    let warp_at: Option<f64> = if d.config.input.mouse_follows_focus && call.received_at.is_none() && !call.gesture { call.input_at } else { .None }
+    if wanted is .FocusMonitor(direction) { return d.focus_monitor(monitor, direction, input_at, warp_at, desk) }
+
+    let target = d.state.workspace_for(wanted, monitor)
+    let slide = d.state.slide_to(target)
+    let next = d.state.clone()
+    let ran = try next.run(wanted, .Some(monitor), desk)
+    if ran is .Err(e) { return .Some(Response.failure(e.message())) }
+    let changed = next != d.state
+    let host = d.state.host_of(target)
+    if !changed && d.is_no_op(wanted, host) { return d.nothing_changed(wanted, call, monitor, input_at) }
+    d.apply_command(wanted, call, monitor, input_at, warp_at, target, slide, move next, changed)
+    command_done()
+}
+
+/// Whether a command that leaves the state as it is has nothing left to do. The selection runs ahead of macOS: asked
+/// again, a switch must retry the focus its window never received.
+priv fn Daemon.is_no_op(d: Daemon, c: Command, host: Option<u64>) -> bool {
+    if c.effects().focuses_floating { return false }
+    if !(c is .SwitchWorkspace(_) | .FocusWorkspace(_) | .FocusWindowPrevious | .FocusWindowId(_)) { return true }
+    let m = host ?? { return true }
+    if d.active != .Some(m) { return false }
+    if d.state.selected_on(m) is .Some(id) { d.has_keyboard(id) } else { true }
+}
+
+priv fn Daemon.nothing_changed(mut d: Daemon, c: Command, call: Call, monitor: u64, input_at: f64) -> Option<Response> needs { Text } {
+    // Its key press would stop the focus an earlier command still waits for.
+    let waiting = if d.focus.pending.is_some() { d.focus.pending.clone() } else { d.focus.submitted.clone() }
+    if waiting is .Some(r) && input_at > r.input_at {
+        if d.focus.submitted.is_some() { d.stop_command_focus(.Some(r.window)) }
+        d.focus.pending = .Some(CommandFocus { input_at, ..r.clone() })
+    }
+    if d.focus.workspace.clone() is .Some(r) && input_at > r.input_at {
+        if d.focus.workspace_generation == .Some(r.generation) { d.stop_workspace_focus(.Some(r.window)) }
+        d.focus.queue_workspace(.Some(WorkspaceFocus { input_at, ..r.clone() }))
+    }
+    let refusal = d.state.resize_refusal(c, .Some(monitor), d.viewports())
+    d.trace("command-no-op command=${call.line}")
+    d.orders.push(.Noted { generation: d.generation, line: call.line.clone(), input_at, monitor: .Some(monitor), idle: .Some(if refusal is .Some(r) { r.message() } else { "" }) })
+    let why = refusal ?? {
+        d.refresh_overview()
+        return command_done()
+    }
+    if d.state.width_retry(c, .Some(monitor), d.state, d.viewports()) is .Some(r) && d.retries_width(r, c, call.peer, why.message()) {
+        return if call.peer.is_some() { .None } else { command_done() }
+    }
+    if d.state.selected_on(monitor) is .Some(id) { d.orders.push(.Refused(id)) }
+    d.refresh_overview()
+    .Some(Response.success(why.message()))
+}
+
+priv fn Daemon.focus_monitor(
+    mut d: Daemon, from: u64, direction: Direction, input_at: f64, warp_at: Option<f64>, desk: Desk,
+) -> Option<Response> needs { Text } {
+    let to = spatial_monitor(from, direction, desk.frames) ?? { return command_done() }
+    d.generation += 1
+    d.latest_command = std.f64.max(d.latest_command, input_at)
+    d.quiet_until = d.now + COMMAND_QUIET
+    d.forget_pointer(d.state.selected_on(to))
+    d.drop_command_focus()
+    d.preempt_drag()
+    d.active = .Some(to)
+    // After the switch: a glide started before it would light the border it leaves.
+    d.return_pan()
+    // The warp takes the pointer out of the last window it entered; going back there must focus it.
+    if warp_at.is_some() { d.rearm_pointer() }
+    if d.state.selected_on(to) is .Some(id) {
+        let _ = d.seek(id, Wish { input_at: .Some(input_at), warp_at })
+    } else if warp_at is .Some(at) && frame_of(desk.viewports, to) is .Some(frame) {
+        d.orders.push(.Warp { frame, at })
+    }
+    d.redraw()
+    command_done()
+}
+
+/// Draws the rings again after the selection moved without a layout.
+pub fn Daemon.redraw(mut d: Daemon) { d.lay_out(Pass { source: "selection" }) }
+
+priv fn Daemon.apply_command(
+    mut d: Daemon, c: Command, call: Call, monitor: u64, input_at: f64, warp_at: Option<f64>, target: Option<str>, slide: Option<Slide>
+    move next: State, changed: bool,
+) needs { Text } {
+    let before = d.state.clone()
+    let effects = c.effects()
+    let selected = before.selected_on(monitor)
+    let panned = d.release_pan()
+    d.generation += 1
+    d.latency.begin(d.generation, input_at)
+    d.orders.push(.Noted { generation: d.generation, line: call.line.clone(), input_at, monitor: .Some(monitor), idle: .None })
+    d.trace("command-start cg=${d.generation} command=${call.line} source=${if call.received_at.is_some() { "ipc" } else if call.input_at.is_some() { "hotkey" } else { "internal" }}")
+    d.focus.displaced = .None
+    // Recovery from an older request must not bring back the app being left.
+    if c is .FocusColumn(_) { d.forget_recovery(.None, true) }
+    d.forget_pointer(selected)
+    let focus_at = call.input_at ?? d.now
+    d.latest_command = std.f64.max(d.latest_command, focus_at)
+    d.guard = .None
+    let switches = before.switches(c)
+    let viewports = d.viewports()
+
+    // A floating window the command moved in place; one that changed display moves with the display rules.
+    let stepped: Vec<u64> = []
+    for i in 0..before.windows.keys.len() {
+        let id = before.windows.keys[i]
+        let was = before.windows.values[i].tile.frame
+        if !before.windows.values[i].floating { continue }
+        if next.windows.get(id) is .Some(w) && w.floating && w.tile.frame != was { stepped.push(id) }
+    }
+    let edits = effects.edits_layout || effects.resizes || !stepped.is_empty()
+    let ribbon = c is .FocusColumn(_)
+    if switches || effects.changes_workspace || effects.crosses_monitors || edits || ribbon {
+        d.rearm_pointer()
+        d.preempt_drag()
+    }
+    let left: Option<str> = .None
+    if before.monitor_index(before.host_of(target) ?? monitor) is .Some(mi) { left = .Some(before.monitors[mi].active.clone()) }
+    if switches {
+        d.quiet_until = d.now + COMMAND_QUIET
+        d.drop_command_focus()
+    }
+    d.cancel_width()
+    let retry: Option<WidthRetry> = if changed { next.width_retry(c, .Some(monitor), before, viewports) } else { .None }
+    if changed { d.state = move next }
+    if retry is .Some(r) { d.schedule_width_after(r, c) }
+
+    let hosts_before = before.window_hosts()
+    let hosts = d.state.window_hosts()
+    if effects.changes_workspace && !switches { d.sent = sent_travel(before, d.state, d.desktop.displays) }
+    for i in 0..before.windows.keys.len() {
+        let id = before.windows.keys[i]
+        if before.windows.values[i].floating && !d.floats(id) && d.state.windows.get(id) is .Some(w) {
+            d.state.last_floating.put(id, d.floating.find(id) ?? w.tile.frame)
+        }
+    }
+    let result = d.state.host_of(target) ?? {
+        if effects.crosses_monitors && effects.follows && selected is .Some(id) { hosts.value_of(id) ?? monitor } else { monitor }
+    }
+    let affected: Vec<u64> = [monitor]
+    add_id(mut affected, result)
+    if panned is .Some(m) { add_id(mut affected, m) }
+    let forced = stepped.clone()
+    let crossed = false
+    if effects.crosses_monitors {
+        for i in 0..hosts_before.keys.len() {
+            let id = hosts_before.keys[i]
+            let now = hosts.value_of(id)
+            if now == .Some(hosts_before.values[i]) { continue }
+            crossed = true
+            add_id(mut affected, hosts_before.values[i])
+            if now is .Some(m) { add_id(mut affected, m) }
+            if d.floats(id) {
+                add_id(mut forced, id)
+                d.rebase_floating(id, hosts_before.values[i], viewports, viewports)
+            }
+        }
+        for i in 0..hosts.keys.len() {
+            let id = hosts.keys[i]
+            if !d.floats(id) || hosts_before.value_of(id) == .Some(hosts.values[i]) { continue }
+            if d.floating.find(id) is .Some(f) { d.state.set_frame(id, f) } else if d.state.windows.get(id) is .Some(w) { d.floating.put(id, w.tile.frame) }
+        }
+    }
+    for id in d.state.windows.keys.clone() {
+        if !d.floats(id) || (if before.windows.get(id) is .Some(w) { w.floating } else { false }) { continue }
+        add_id(mut forced, id)
+        let frame = if d.state.windows.get(id) is .Some(w) { w.tile.frame } else { continue }
+        let viewport: Option<Rect> = if hosts.value_of(id) is .Some(m) { frame_of(viewports, m) } else { .None }
+        if d.state.scratchpad.contains(id) && !before.scratchpad.contains(id) {
+            d.floating.put(id, if viewport is .Some(v) { scratchpad_frame(v, d.state.scratchpad.len() - 1) } else { frame })
+            continue
+        }
+        let place = if viewport is .Some(v) { constrained_floating_frame(frame, v) } else { frame }
+        d.floating.put(id, place)
+        d.state.set_frame(id, place)
+    }
+    for id in stepped {
+        if d.state.windows.get(id) is .Some(w) { d.floating.put(id, w.tile.frame) }
+        if c.resizes_floating() { let _ = take_id(mut d.display_moved, id) }
+    }
+    if d.overview && !stepped.is_empty() {
+        for id in stepped { add_id(mut d.overview_floating, id) }
+        add_id(mut d.overview_edited, monitor)
+    }
+
+    let chosen = d.state.selected_on(result)
+    let moves_focus = crossed && effects.follows
+    let focuses = switches || (if chosen is .Some(id) {
+        moves_focus || chosen != selected || (effects.focuses_floating && d.floats(id))
+    } else { false })
+    let other = d.active != .Some(result)
+    if focuses { d.active = .Some(result) }
+    d.latency.expects_focus(d.generation, focuses && chosen.is_some())
+    if !switches && d.focus.submitted.clone() is .Some(r) && chosen.is_some() && chosen != .Some(r.window) { d.stop_command_focus(.None) }
+    d.state.aim_strips(viewports)
+    let scrolls = d.settle_scroll()
+
+    // The focus waits until its window has landed.
+    d.queue_focus(before, c, monitor, result, chosen, selected, switches, focuses, left, focus_at, warp_at)
+
+    let command: Option<u64> = .Some(d.generation)
+    let monitors: Option<Vec<u64>> = .Some(affected.clone())
+    let shown = false
+    if !switches {
+        if edits { shown = d.show_reflow(monitors.clone(), forced.clone(), command) }
+        if !shown && !edits && scrolls {
+            d.show_scroll(monitors.clone(), forced.clone(), command)
+            shown = true
+        }
+    }
+    if !shown {
+        let glide: Option<Slide> = if switches && !crossed { d.safe_slide(slide) } else { .None }
+        if glide.is_some() {
+            d.lay_out(Pass { monitors, animated: true, positions_only: true, focus_follows: true, slide: glide, command, source: "workspace-transition" })
+            d.needs_look = true
+        } else {
+            let source = if switches { "workspace-command" } else if panned.is_some() { "command-animation" } else { "command" }
+            // A new tab lands over the old one before the old one parks, so the column never shows empty.
+            d.lay_out(Pass { monitors, animated: panned.is_some(), positions_only: ribbon, staged: switches, focus_follows: focuses, floating: forced, command, source })
+        }
+    }
+    if switches {
+        // Focusing a window leaves a fullscreen Space; after a switch to a workspace with none, the display must
+        // leave it by itself.
+        let leaves = chosen.is_none() && d.fullscreen_monitors().contains(result)
+        d.orders.push(.LeaveFullscreen { monitor: result, leaves })
+        // An empty workspace has no window to bring the pointer to, only its display.
+        if chosen.is_none() && other && warp_at is .Some(at) && frame_of(viewports, result) is .Some(frame) { d.orders.push(.Warp { frame, at }) }
+    }
+    d.finish_pending()
+    d.save_soon()
+    d.refresh_overview()
+}
+
+priv fn Daemon.queue_focus(
+    mut d: Daemon, before: State, c: Command, monitor: u64, result: u64, chosen: Option<u64>, selected: Option<u64>, switches: bool, focuses: bool
+    move left: Option<str>, focus_at: f64, warp_at: Option<f64>,
+) needs { Text } {
+    let waiting = d.focus.workspace.clone()
+    d.stop_workspace_focus(.None)
+    d.focus.queue_workspace(.None)
+    let generation = d.generation
+    if switches {
+        let mi = d.state.monitor_index(result) ?? { return }
+        let id = chosen ?? { return }
+        d.focus.queue_workspace(.Some(WorkspaceFocus {
+            monitor: result, workspace: d.state.monitors[mi].active.clone(), previous_workspace: left, window: id, restores_previous: c is .SwitchWorkspace(_)
+            generation, input_at: focus_at, warp_at
+        }))
+        return
+    }
+    if waiting is .Some(r) && r.monitor == monitor && d.state.selected_on(r.monitor) == .Some(r.window)
+        && d.state.monitor_index(r.monitor) is .Some(mi) && d.state.monitors[mi].active == r.workspace
+    { d.focus.queue_workspace(.Some(WorkspaceFocus { generation, input_at: focus_at, warp_at, retries: 0, ..r.clone() })) }
+    let id = chosen ?? { return }
+    let source = left ?? { return }
+    if focuses {
+        d.focus.pending = .Some(CommandFocus { window: id, previous: selected, monitor: result, source_workspace: source.clone(), generation, input_at: focus_at, warp_at })
+        return
+    }
+    // A command that changes no focus keeps the one still on its way.
+    let old = if d.focus.pending.is_some() { d.focus.pending.clone() } else { d.focus.submitted.clone() }
+    if old is .Some(r) && r.window == id {
+        d.focus.pending = .Some(CommandFocus { monitor: result, generation, input_at: focus_at, warp_at, retries: 0, ..r.clone() })
+    }
+}
+
+/// Moves a floating window's frame from one display to the one it is on now.
+pub fn Daemon.rebase_floating(mut d: Daemon, id: u64, from: u64, before: Vec<MonitorFrame>, after: Vec<MonitorFrame>) {
+    let frame = d.floating.find(id) ?? { return }
+    let old = frame_of(before, from)
+    let new: Option<Rect> = if d.state.monitor_of(id) is .Some(m) { frame_of(after, m) } else { .None }
+    if old is .Some(o) && new is .Some(n) {
+        let next = rebased_floating_frame(frame, o, n)
+        d.floating.put(id, next)
+        if d.state.windows.at(id) is .Some(i) && d.state.windows.values[i].width_request is .Some(r) {
+            d.state.windows.values[i].width_request = .Some(WidthRequest { center_x: next.x + next.width / 2.0, ..r })
+        }
+    } else {
+        d.floating.drop(id)
+    }
+}
+
+/// Presses the close button. The window stays managed until macOS destroys it: one that answers with a sheet keeps
+/// its place and focus.
+pub fn Daemon.close_window(mut d: Daemon, window: Option<u64>) -> Option<Response> {
+    let id = window ?? { return command_failed("no focused window to close") }
+    let i = d.desktop.windows.at(id) ?? { return command_failed("unknown window: $id") }
+    if !d.state.windows.holds(id) { return command_failed("unknown window: $id") }
+    let pid = d.desktop.windows.values[i].pid
+    d.orders.push(.Close { pid, token: d.desktop.windows.values[i].token })
+    d.intents.record(InputEvent { at: d.now, closes: true })
+    d.follow_close(pid, d.now, .Some(id))
+    .Some(Response.success("closing $id"))
+}
+
+/// Apps report a closed window late or not at all: its app is read again until it is gone.
+pub fn Daemon.follow_close(mut d: Daemon, pid: u64, at: f64, window: Option<u64>) {
+    let count = d.windows_of_app(pid)
+    for delay in CLOSE_CHECKS { d.after(delay, .CloseCheck { pid, at, window, count }) }
+}
+
+priv fn Daemon.windows_of_app(d: Daemon, pid: u64) -> u64 {
+    let n: u64 = 0
+    for w in d.state.windows.values { if w.process == .Some(pid.to_i64()) { n += 1 } }
+    n
+}
+
+pub fn Daemon.check_close(mut d: Daemon, pid: u64, at: f64, window: Option<u64>, count: u64) {
+    if !d.is_open() || d.intents.latest_close != at || d.intents.latest > at { return }
+    if window is .Some(id) && !d.state.windows.holds(id) { return }
+    if d.windows_of_app(pid) < count { return }
+    d.trace("window-close-retry pid=$pid")
+    d.orders.push(.Read(pid))
+}

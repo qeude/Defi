@@ -1,0 +1,341 @@
+namespace defi
+
+// The widths and frames apps choose for themselves: noticed, learned, and asked again.
+
+@derive(Copy, Eq)
+pub struct Mismatch { pub id: u64, pub actual: Rect, pub target: Rect }
+
+/// Windows seen elsewhere than asked, and since when.
+pub struct Mismatches {
+    pub now: Vec<Mismatch> = []
+    first: Table<Mismatch> = Table {}
+    since: Table<f64> = Table {}
+    /// The last one of each window, for sizes an app clamps.
+    last: Table<Mismatch> = Table {}
+}
+
+priv const LASTING: f64 = 0.5
+
+pub fn Mismatches.forget(mut m: Mismatches, id: u64) {
+    m.first.drop(id)
+    m.since.drop(id)
+    m.last.drop(id)
+}
+
+/// A size nobody must learn from.
+pub fn Mismatches.disregard(mut m: Mismatches, id: u64) {
+    m.forget(id)
+    m.now.retain({ x => x.id != id })
+}
+
+pub fn Mismatches.rename(mut m: Mismatches, from: u64, to: u64) {
+    m.first.drop(from)
+    m.since.drop(from)
+    m.last.rename(from, to)
+}
+
+priv fn Rect.sits_at(r: Rect, o: Rect) -> bool { std.f64.abs(r.x - o.x) <= 1.0 && std.f64.abs(r.y - o.y) <= 1.0 }
+
+/// The same refused width twice for one target, in place.
+priv fn Mismatch.settles(m: Mismatch, before: Option<Mismatch>) -> bool {
+    let p = before ?? { return false }
+    p.target == m.target && std.f64.abs(m.actual.width - m.target.width) >= 2.0 && std.f64.abs(p.actual.width - m.actual.width) <= 1.0
+        && p.actual.sits_at(m.target) && m.actual.sits_at(m.target)
+}
+
+/// Two reports of one size for an unchanged target: the app clamps its size itself, possibly after the write.
+priv fn Mismatch.clamps(m: Mismatch, before: Option<Mismatch>) -> bool {
+    let p = before ?? { return false }
+    p.target == m.target && (std.f64.abs(m.actual.width - m.target.width) >= 1.0 || std.f64.abs(m.actual.height - m.target.height) >= 1.0)
+        && std.f64.abs(p.actual.width - m.actual.width) <= 1.0 && std.f64.abs(p.actual.height - m.actual.height) <= 1.0
+}
+
+priv fn Rect.rounds_to(a: Rect, b: Rect) -> bool {
+    std.f64.abs(a.x - b.x) < 1.0 && std.f64.abs(a.y - b.y) < 1.0 && std.f64.abs(a.width - b.width) < 1.0 && std.f64.abs(a.height - b.height) < 1.0
+}
+
+/// Notes the mismatches of this look. Returns those whose width has lasted.
+pub fn Mismatches.observe(mut m: Mismatches, found: Vec<Mismatch>, fresh: Vec<u64>, gone: Vec<u64>, now: f64) -> Vec<Mismatch> {
+    let lasting: Vec<Mismatch> = []
+    let first = m.first.clone()
+    let since = m.since.clone()
+    let cleared = fresh.clone()
+    cleared.append_copy(gone)
+    for id in cleared {
+        m.first.drop(id)
+        m.since.drop(id)
+    }
+    for x in found {
+        if !fresh.contains(x.id) { continue }
+        let before = first.find(x.id)
+        let same = x.settles(before)
+        let start = since.find(x.id)
+        let continues = same && start.is_some()
+        m.first.put(x.id, if continues { before ?? x } else { x })
+        if std.f64.abs(x.actual.width - x.target.width) < 2.0 || !x.actual.sits_at(x.target) { continue }
+        let at = if continues { start ?? now } else { now }
+        m.since.put(x.id, at)
+        if same && now - at >= LASTING { lasting.push(x) }
+    }
+    m.now = found.clone()
+    lasting
+}
+
+/// Whether a size must still last before it is believed.
+pub fn Mismatches.is_waiting(m: Mismatches, now: f64) -> bool { m.since.values.any({ at => now - at < LASTING }) }
+
+/// A width question for an app, and who hears its answer.
+pub struct Asked {
+    at: f64
+    pub retry: WidthRetry
+    pub peer: Option<u64> = .None
+    /// What `defi` hears when the app refuses again.
+    refusal: str
+    answer: WidthAnswer
+}
+
+pub struct Widths {
+    /// Waits until the command's own motion has landed.
+    pub scheduled: Option<WidthRetry> = .None
+    tries: u64 = 0
+    pub asked: Option<Asked> = .None
+    /// Windows that refused a width while they opened, by that width.
+    openings: Table<f64> = Table {}
+    pub waits: u64 = 0
+    opening_tries: u64 = 0
+    last: Option<(Command, f64)> = .None
+}
+
+/// Longer than the gap between two repeats of a held key, so a hold asks once, at its end.
+priv const WIDTH_DELAY: f64 = 0.3
+/// Longer than macOS's 0.5 s before a held key first repeats.
+priv const HELD_KEY: f64 = 0.6
+/// How long an app has to take a narrower width.
+priv const WIDTH_LOOK: f64 = 0.05
+
+/// Asks once the command's own motion has landed. A newer command replaces it.
+pub fn Daemon.schedule_width(mut d: Daemon, r: WidthRetry) {
+    d.cancel_width()
+    d.widths.scheduled = .Some(r.clone())
+    d.widths.tries = 0
+    d.after(WIDTH_DELAY, .WidthRetry)
+}
+
+pub fn Daemon.cancel_width(mut d: Daemon) {
+    d.alarms.retain({ a => a.what != .WidthRetry && a.what != .WidthLook })
+    d.widths.scheduled = .None
+    if d.widths.asked is .Some(a) {
+        d.orders.push(.Answered(a.at))
+        if a.peer is .Some(peer) { d.refuse_width(peer, a.refusal) }
+    }
+    d.widths.asked = .None
+}
+
+priv fn Daemon.refuse_width(mut d: Daemon, peer: u64, why: str) { d.replies.push(Reply { peer, response: Response.success(why) }) }
+
+pub fn Daemon.width_retry_due(mut d: Daemon) {
+    let r = d.widths.scheduled.clone() ?? { return }
+    if !d.state.retry_is_current(r) || d.overview {
+        d.widths.scheduled = .None
+        return
+    }
+    if d.can_ask_width(r) {
+        d.ask_width(r, .None, "")
+        return
+    }
+    d.widths.tries += 1
+    if d.widths.tries >= 10 { d.widths.scheduled = .None } else { d.after(WIDTH_DELAY, .WidthRetry) }
+}
+
+pub fn Daemon.schedule_width_after(mut d: Daemon, r: WidthRetry, c: Command) {
+    d.widths.last = .Some((c.clone(), d.now))
+    d.schedule_width(r)
+}
+
+/// A width command changed nothing. True when the app is asked, or will be; false means refuse now.
+pub fn Daemon.retries_width(mut d: Daemon, r: WidthRetry, c: Command, peer: Option<u64>, refusal: str) -> bool {
+    let repeats = if d.widths.last is .Some(x) { x.0 == c && d.now - x.1 < HELD_KEY } else { false }
+    d.widths.last = .Some((c.clone(), d.now))
+    if d.widths.scheduled.is_none() {
+        let same = if d.widths.asked is .Some(a) { a.retry == r } else { false }
+        if repeats || same { return false }
+        d.cancel_width()
+        if d.can_ask_width(r) {
+            d.ask_width(r, peer, refusal)
+            return true
+        }
+    }
+    // Windows may move for longer than `defi` waits, so it does not claim a refusal.
+    d.schedule_width(r)
+    if peer is .Some(p) { d.replies.push(Reply { peer: p, response: Response.success("ok") }) }
+    true
+}
+
+priv fn Daemon.can_ask_width(d: Daemon, r: WidthRetry) -> bool {
+    // A window's owner still looked for moves nothing, and the asked window sits out its layout.
+    if d.pending_work().any({ w => w != "width-retry" && w != "desktop-sync" && w != "transient-windows" }) { return false }
+    if d.drag.resizing.is_some() || d.stage.hidden.contains(r.window) { return false }
+    let w = d.state.windows.get(r.window) ?? { return false }
+    std.f64.abs(w.tile.frame.width - r.refused) < 1.0
+}
+
+priv fn Daemon.ask_width(mut d: Daemon, r: WidthRetry, peer: Option<u64>, refusal: str) {
+    d.cancel_width()
+    let i = d.desktop.windows.at(r.window) ?? { return }
+    let from = d.stage.seen.find(r.window) ?? d.desktop.windows.values[i].managed.tile.frame
+    let to = Rect { width: r.width, ..from }
+    let w = d.desktop.windows.values[i].clone()
+    d.widths.asked = .Some(Asked { at: d.now, retry: r.clone(), peer, refusal: refusal.clone(), answer: WidthAnswer { refused: r.refused, deadline: d.now + 0.6 } })
+    d.trace("width-retry window=${r.window} width=${r.width}")
+    if r.follows_command { d.orders.push(.HoldForAnswer(r.window)) }
+    let writes = d.stage.writer.submit([Sent { id: r.window, token: w.token, pid: w.pid, from, to, moves: false, resizes: true, timeout: 0.25 }])
+    d.orders.push(.Write(write_message(writes, false, [o.physical for o in d.desktop.displays])))
+    d.after(WIDTH_LOOK, .WidthLook)
+}
+
+/// The app's frame since it was asked: it may shrink late, or in steps.
+pub fn Daemon.width_answered(mut d: Daemon, frame: Option<Rect>) needs { Text } {
+    if d.widths.asked.is_none() { return }
+    let a = d.widths.asked.take() ?? { return }
+    let done = a.answer.observe(frame, d.now)
+    if !done {
+        d.widths.asked = .Some(move a)
+        d.after(WIDTH_LOOK, .WidthLook)
+        return
+    }
+    let r = a.retry.clone()
+    d.widths.openings.drop(r.window)
+    let actual = frame ?? Rect { x: 0.0, y: 0.0, width: r.refused, height: 0.0 }
+    d.trace("width-retry-answer window=${r.window} width=${actual.width}")
+    if actual.width >= r.refused - 0.5 {
+        d.orders.push(.Answered(a.at))
+        if r.follows_command { d.orders.push(.Refused(r.window)) }
+        if a.peer is .Some(p) { d.refuse_width(p, a.refusal) }
+        // The question left its target behind: the next layout writes the column's width again if it must.
+        return
+    }
+    let taken = !d.overview && d.drag.resizing.is_none() && d.state.accept_retry(r, actual.width, d.viewports())
+    if taken {
+        let monitors: Option<Vec<u64>> = if d.state.monitor_of(r.window) is .Some(m) { .Some([m]) } else { .None }
+        d.generation += 1
+        d.state.set_frame(r.window, actual)
+        d.stage.sight(r.window, actual, d.now)
+        d.orders.push(.StartFrom { window: r.window, frame: actual })
+        if !d.show_reflow(monitors.clone(), [], .None) {
+            let _ = d.settle_scroll()
+            d.lay_out(Pass { monitors, source: "width-retry" })
+        }
+        d.save_soon()
+    } else {
+        // Taken, but the user moved on: the window returns to its column's width.
+        d.lay_out(Pass {})
+    }
+    d.orders.push(.Answered(a.at))
+    if a.peer is .Some(p) {
+        if taken { d.replies.push(Reply { peer: p, response: Response.success("ok") }) } else { d.refuse_width(p, a.refusal) }
+    }
+}
+
+/// Asks once more when the window has finished opening: an app still loading may refuse a width it takes a moment
+/// later.
+priv fn Daemon.schedule_opening_width(mut d: Daemon, id: u64, delay: f64) {
+    let w = d.state.windows.get(id) ?? { return }
+    let refused = w.tile.min_width ?? { return }
+    d.widths.waits += 1
+    d.after(delay, .OpeningWait { window: id, refused })
+}
+
+pub fn Daemon.opening_wait_over(mut d: Daemon, id: u64, refused: f64) {
+    d.widths.waits -= 1
+    d.widths.openings.put(id, refused)
+    d.ask_openings()
+}
+
+/// Asks the windows on screen that still wait for their question; every look tries again, as one may be on another
+/// workspace.
+pub fn Daemon.ask_openings(mut d: Daemon) {
+    for id in d.widths.openings.keys.clone() {
+        let kept = if d.state.windows.get(id) is .Some(w) { w.tile.min_width == d.widths.openings.find(id) } else { false }
+        if !kept { d.widths.openings.drop(id) }
+    }
+    if d.overview || d.alarms.any({ a => a.what == .OpeningWidths }) { return }
+    let due = false
+    for id in d.widths.openings.keys.clone() {
+        if d.stage.hidden.contains(id) { continue }
+        let r = d.state.opening_width_retry(id, d.viewports()) ?? { continue }
+        due = true
+        if d.widths.scheduled.is_none() && d.widths.asked.is_none() && d.can_ask_width(r) {
+            d.ask_width(r, .None, "")
+            break
+        }
+    }
+    if due && d.widths.opening_tries < 10 {
+        d.widths.opening_tries += 1
+        d.after(WIDTH_DELAY, .OpeningWidths)
+    } else {
+        d.widths.opening_tries = 0
+    }
+}
+
+/// Takes the sizes apps insist on, so the next command starts from what is there.
+pub fn Daemon.accept_clamps(mut d: Daemon) {
+    for m in d.mismatches.now.clone() {
+        let before = d.mismatches.last.find(m.id)
+        d.mismatches.last.put(m.id, m)
+        if d.floating.find(m.id) is .Some(wanted) {
+            // A report about an older target must not undo a newer move, nor does an app that has not answered refuse it.
+            if before == .Some(m) && m.target.rounds_to(wanted) && d.stage.writer.landed.find(m.id) != .Some(false) { d.accept_floating(m.id, m.actual) }
+            continue
+        }
+        let w = d.state.windows.get(m.id) ?? { continue }
+        let covered = if w.tile.acceptance is .Some(a) {
+            std.f64.abs(a.requested.width - m.target.width) < 1.0 && std.f64.abs(a.requested.height - m.target.height) < 1.0
+        } else { false }
+        if !covered && m.clamps(before) { d.state.accept_frame(m.id, m.actual, m.target, true) }
+    }
+    d.mismatches.last.keep(d.state.windows.keys)
+}
+
+/// The next move or center starts from where macOS left a floating window.
+priv fn Daemon.accept_floating(mut d: Daemon, id: u64, frame: Rect) {
+    if d.stage.hidden.contains(id) { return }
+    // A refused width settles in `learn_widths`, which centers the window again.
+    if d.state.windows.get(id) is .Some(w) && w.width_request is .Some(r) && r.accepted.is_none() { return }
+    d.floating.put(id, frame)
+    d.state.set_frame(id, frame)
+    d.stage.accept(id, frame, d.now)
+}
+
+/// Learns the bounds apps keep their windows to.
+pub fn Daemon.learn_widths(mut d: Daemon, lasting: Vec<Mismatch>) {
+    for m in lasting {
+        let w = d.state.windows.find(m.id) ?? { continue }
+        // An app that refuses a width outright reports no change: only the lasting mismatch shows it.
+        if w.width_request is .Some(r) && r.accepted.is_none() && d.floating.find(m.id) is .Some(f) && f.width == m.target.width {
+            d.floating.put(m.id, d.settled_floating(m.id, Rect { width: m.actual.width, ..f }, false))
+            continue
+        }
+        // A few points off is the app snapping, absorbed by a neighbour, not a bound.
+        if std.f64.abs(m.actual.width - m.target.width) <= SNAP_LIMIT || w.tile.intrinsic { continue }
+        let wider = m.actual.width > m.target.width
+        if (w.tile.min_width.is_some() && !wider) || w.tile.max_width.is_some() || d.state.stale_widths.contains(m.id) { continue }
+        // While a window opens, only a minimum its app answered with counts: a loading app leaves any width.
+        let left = (d.stage.settle_by.find(m.id) ?? 0.0) - d.now
+        if left > 0.0 && !(wider && d.stage.writer.refused_width(m.id, m.target.width, m.actual.width)) { continue }
+        if d.state.learn_width_bound(m.id, m.actual, d.viewports()) && left > 0.0 { d.schedule_opening_width(m.id, left) }
+    }
+}
+
+/// Where a floating window settled after a width command: centred as before when the app chose another width.
+pub fn Daemon.settled_floating(mut d: Daemon, id: u64, frame: Rect, by_user: bool) -> Rect {
+    let before = d.state.windows.find(id) ?? { return frame }
+    let pending = if before.width_request is .Some(r) { r.accepted.is_none() } else { false }
+    d.state.settle_floating_width(id, frame.width, by_user)
+    if !pending { return frame }
+    let w = d.state.windows.get(id) ?? { return frame }
+    let r = w.width_request ?? { return frame }
+    if r.accepted.is_none() { return frame }
+    let m = d.state.monitor_of(id) ?? { return frame }
+    let viewport = frame_of(d.viewports(), m) ?? { return frame }
+    resized_floating_frame(frame, frame.width, r.center_x, viewport)
+}

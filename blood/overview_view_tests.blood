@@ -1,0 +1,114 @@
+namespace defi
+
+priv fn same_to(a: f64, b: f64) -> bool { std.f64.abs(a - b) < 1e-9 }
+
+priv fn wide_room(zoom: f64, active: u64, count: u64) -> Room {
+    Room { bounds: Rect { x: 0.0, y: 0.0, width: 1512.0, height: 900.0 }, zoom, active, count }
+}
+
+test "small scrolls add up on either axis" {
+    let r = wide_room(0.25, 1, 9)
+    let look = Vista { strips: [0.0] }
+    for _ in 0..100 {
+        look = r.scrolled(look, Scrolled { x: 0.0, y: -1.0, precise: true }, .None, [3.0], false)
+        look = r.scrolled(look, Scrolled { x: -1.0, y: 0.0, precise: true }, .Some(0), [3.0], false)
+    }
+    assert std.f64.abs(look.row - 100.0 / r.stride()) < 1e-6
+    assert std.f64.abs(look.strips[0] - 100.0 / r.width()) < 1e-6
+    let up = r.scrolled(Vista { strips: [0.0] }, Scrolled { x: -3.0, y: -20.0, precise: true }, .Some(0), [3.0], false)
+    assert(up.row > 0.0 && up.strips[0] == 0.0)
+}
+
+test "a swipe moves the Overview as many columns and workspaces as the strip" {
+    let r = wide_room(0.5, 1, 9)
+    let aside = r.scrolled(Vista { strips: [0.0] }, r.swiped(-1500.0, 0.0), .Some(0), [3.0], false)
+    assert(same_to(aside.strips[0], 1.0))
+    let below = r.scrolled(Vista { strips: [0.0] }, r.swiped(0.0, -375.0), .None, [3.0], false)
+    assert(same_to(below.row, 1.0))
+}
+
+test "a glide moves every axis at one pace and never flies past a short travel" {
+    let spring = AnimationConfig { damping_ratio: 1.0 }
+    let g = Glide {
+        from: Vista { row: 0.0, pan: 1.0, strips: [0.0, 2.0] }, to: Vista { row: 2.0, pan: -1.0, strips: [4.0, 2.0] }
+        speed: Vista { strips: [0.0, 0.0] }, start: 1.0, spring
+    }
+    let half = g.at(1.06).0
+    let progress = half.row / 2.0
+    assert(progress > 0.4 && progress < 0.6)
+    assert(same_to(half.strips[0], 4.0 * progress) && same_to(half.pan, 1.0 - 2.0 * progress) && half.strips[1] == 2.0)
+    // A frame due before the launch shows the start.
+    assert(g.at(0.0).0 == g.at(1.0).0)
+    assert(!g.is_over(1.1) && g.is_over(1.5))
+    let reversal = Glide { from: Vista { row: 0.1 }, to: Vista {}, speed: Vista { row: 40.0 }, start: 0.0, spring }
+    let farthest: f64 = 0.0
+    for i in 0..60 { farthest = std.f64.max(farthest, reversal.at(i.to_f64() / 120.0).0.row) }
+    assert(farthest > 0.1 && farthest < 0.13)
+}
+
+test "a free pan moves both axes and stays on the strips in view" {
+    // The first strip is long, the second short, the third empty; the second is active.
+    let r = wide_room(0.5, 1, 3)
+    let ends: Vec<f64> = [3.0, 1.0, 0.0]
+    let start = Vista { strips: [0.0, 0.5, 0.0] }
+    let diagonal = r.scrolled(start, r.swiped(-375.0, -187.5), .None, ends, true)
+    assert(same_to(diagonal.pan, 0.25) && same_to(diagonal.row, 0.5) && diagonal.strips == start.strips)
+    let margin = (900.0 / 422.0 - 1.0) / 2.0
+    let right = r.scrolled(start, Scrolled { x: -100_000.0, y: 0.0, precise: false }, .None, ends, true)
+    let left = r.scrolled(start, Scrolled { x: 100_000.0, y: 0.0, precise: false }, .None, ends, true)
+    assert(same_to(right.pan, (3.0 + margin) / 2.0))
+    assert(same_to(left.pan, -(1.0 + margin)))
+    assert(same_to(r.scrolled(start, r.swiped(-4500.0, 0.0), .None, ends, true).pan, 3.0))
+    let (low, high) = r.pan_range(Vista { row: 1.0, ..start.clone() }, ends)
+    assert(same_to(low, -(0.5 + margin)) && same_to(high, margin))
+    let wheel = r.scrolled(start, Scrolled { x: -3.0, y: -20.0, precise: false }, .None, ends, true)
+    assert(wheel.pan == 0.0 && wheel.row > 0.0)
+}
+
+test "a strip resting past its end does not jump back" {
+    let r = wide_room(0.25, 0, 1)
+    let step = 1.0 / r.width()
+    let cases: Vec<(f64, f64, f64, f64)> = [(-0.25, 1.0, 1.0, -0.25), (-0.25, -1.0, 1.0, -0.25 + step), (1.25, -1.0, 1.0, 1.25), (1.25, 1.0, 1.0, 1.25 - step), (0.5, 100_000.0, 1.0, 0.0), (0.5, -100_000.0, 1.0, 1.0)]
+    for (from, x, end, wanted) in cases {
+        let to = r.scrolled(Vista { strips: [from] }, Scrolled { x, y: 0.0, precise: true }, .Some(0), [end], false)
+        assert std.f64.abs(to.strips[0] - wanted) < 1e-6
+    }
+}
+
+test "a strip a window left stays within its columns" {
+    let to = aligned_vista(Vista { pan: 1.2, strips: [0.0, 2.0] }, 0, 1.0, .Some(1), [3.0, 1.0])
+    assert to == Vista { strips: [1.0, 1.0] }
+    assert aligned_vista(Vista { strips: [0.0, -0.25] }, 0, 0.0, .Some(1), [3.0, 1.0]).strips == [0.0, -0.25]
+}
+
+/// The place in the ribbons, in screens, of a point of the panel.
+priv fn under(p: Point, r: Room, v: Vista) -> Point {
+    Point { x: (p.x - 756.0) / (1512.0 * r.ribbon() / 900.0) + v.pan, y: (p.y - 480.0 - (1.0 - v.row) * r.stride()) / r.ribbon() }
+}
+
+test "a pinch keeps what is under the fingers" {
+    let display = Rect { x: 0.0, y: 0.0, width: 1512.0, height: 900.0 }
+    let zooms: Vec<(f64, f64)> = [(0.5, 0.25), (0.5, 0.75), (0.3, 0.6)]
+    for (from, to) in zooms {
+        let r = Room { bounds: Rect { x: 0.0, y: 60.0, width: 1512.0, height: 840.0 }, zoom: from, active: 1, count: 3 }
+        let next = Room { zoom: to, ..r }
+        let look = Vista { row: 0.3, pan: 0.1, strips: [0.0, 0.0, 0.0] }
+        let p = Point { x: 700.0, y: 60.0 + 420.0 + 0.7 * r.stride() - 0.2 * r.ribbon() }
+        let after = r.zoomed(look, to, p, display)
+        assert(same_to(under(p, r, look).x, under(p, next, after).x))
+        assert(same_to(under(p, r, look).y, under(p, next, after).y))
+    }
+}
+
+test "a zoom eases to the fingers and stops there" {
+    let zoom: f64 = 0.5
+    let frames: u64 = 0
+    while zoom != 0.25 && frames < 100 {
+        let next = eased_zoom(zoom, 0.25, 1.0 / 120.0)
+        assert(next < zoom)
+        zoom = next
+        frames += 1
+    }
+    assert(frames > 5 && frames < 40)
+    assert(same_to(pinched_zoom(0.5, 3.0), 0.75) && same_to(pinched_zoom(0.2, -0.9), 0.1))
+}

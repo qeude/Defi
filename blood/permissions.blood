@@ -1,0 +1,130 @@
+namespace defi
+
+// What macOS allows, and the other window managers that fight over frames. The daemon calls `Permits.watch` once at
+// start (prompting unless onboarding shows); `.Granted` comes once, then window management starts. After it, and
+// outside onboarding, `Permits.ask_screen_recording`. `accessibility()` answers `defi status` and the panels.
+
+pub shareable extern service Permits {
+    /// 1 when macOS trusts the process, 2 more when it does for every app.
+    fn accessibility() -> u64 = "defi_permits_accessibility"
+    fn watch(prompt: u64) = "defi_permits_watch"
+    fn ask_accessibility() = "defi_permits_ask_accessibility"
+    fn ask_screen_recording() = "defi_permits_ask_screen_recording"
+    fn open(url: [u8]) = "defi_permits_open"
+    fn edge_tiling() -> u64 = "defi_permits_edge_tiling"
+    fn running() -> u64 = "defi_permits_running"
+    fn quit(pid: u64, bundle: [u8], process: [u8]) -> u64 = "defi_permits_quit"
+}
+
+pub const ACCESSIBILITY_PANE: str = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
+pub const SCREEN_RECORDING_PANE: str = "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
+pub const DESKTOP_AND_DOCK_PANE: str = "x-apple.systempreferences:com.apple.Desktop-Settings.extension"
+
+/// Limited: macOS 27.3 can allow only the apps the user picked, and Defi manages every app.
+@derive(Copy, Eq, Show)
+pub enum Access { Denied, Limited, Granted }
+
+pub fn access_of(trust: u64) -> Access { if trust & 2 != 0 { .Granted } else if trust & 1 != 0 { .Limited } else { .Denied } }
+
+pub fn accessibility() -> Access needs { Permits } { access_of(Permits.accessibility()) }
+
+pub fn Access.text(a: Access) -> str {
+    match a {
+        .Denied => "denied"
+        .Limited => "limited"
+        .Granted => "granted"
+    }
+}
+
+/// macOS 27.3 renamed the permission and has the user add Defi by hand.
+pub fn grants_by_hand() -> bool needs { Host } { Host.system_at_least(27, 3) == 1 }
+
+pub fn access_name(by_hand: bool) -> str { if by_hand { "System & App Protection Override" } else { "Accessibility" } }
+
+/// The menu bar's item that repairs the permission.
+pub fn Access.action(a: Access, by_hand: bool) -> Option<str> {
+    match a {
+        .Granted => .None
+        .Limited => .Some("Allow Defi to Control All Apps…")
+        .Denied => .Some(if by_hand { "Set Up System & App Protection Override…" } else { "Grant Accessibility Permission…" })
+    }
+}
+
+pub fn Access.onboarding_detail(a: Access, by_hand: bool) -> str {
+    if a == .Limited { return "Choose Apps limits Defi to selected apps. Open System Settings, remove Defi with −, add it again with +, and pick Override System Protections." }
+    if a == .Denied && by_hand {
+        return "macOS 27.3+ needs you to add Defi by hand. Click Grant…, then in System Settings click +, choose Choose App…, pick Defi, choose Override System Protections, and confirm the warnings."
+    }
+    "Moves, focuses, and arranges windows. Picks up automatically with no restart needed."
+}
+
+pub fn Access.settings_note(a: Access, by_hand: bool) -> Option<str> {
+    if !by_hand { return .None }
+    match a {
+        .Granted => .None
+        .Denied => .Some("macOS 27.3+ no longer shows a grant prompt. Open System & App Protection Override, click +, choose Choose App…, pick Defi, click Override System Protections, confirm every warning, then enter your Mac password.")
+        .Limited => .Some("Defi can currently control only selected apps. Open System & App Protection Override, remove Defi with −, add it again with +, and click Override System Protections.")
+    }
+}
+
+/// Where macOS tiles a dragged window, and Defi scrolls the strip or aims at a column's top.
+@derive(Copy, Eq)
+pub struct EdgeTiling { pub sides: bool, pub top: bool }
+
+pub fn edge_tiling() -> EdgeTiling needs { Permits } {
+    let on = Permits.edge_tiling()
+    EdgeTiling { sides: on & 1 != 0, top: on & 2 != 0 }
+}
+
+pub enum PermitsEvent { Granted }
+
+pub fn permits_event(text: str) -> Option<PermitsEvent> { if text == "accessibility-granted" { .Some(.Granted) } else { .None } }
+
+/// Another window manager or snapper that is running. `process` is set for one without an app.
+@derive(Eq)
+pub struct Rival { pub name: str, pub pid: u64, pub bundle: str = "", pub process: str = "" }
+
+/// Dedicated window managers only: launchers that can also tile, like Raycast, would be false alarms.
+priv const RIVAL_BUNDLES: Vec<(str, str)> = [
+    ("com.crowdcafe.windowmagnet", "Magnet"), ("com.knollsoft.rectangle", "Rectangle"), ("com.knollsoft.hookshot", "Rectangle Pro")
+    ("bobko.aerospace", "AeroSpace"), ("com.amethyst.amethyst", "Amethyst"), ("com.mrkai77.loop", "Loop"), ("com.manytricks.moom", "Moom")
+    ("com.manytricks.moom-classic", "Moom"), ("com.manytricks.moom.direct", "Moom"), ("com.hegenberg.bettersnaptool", "BetterSnapTool")
+    ("co.highlyopinionated.swish", "Swish"), ("com.mizage.direct.divvy", "Divvy"), ("com.mizage.divvy", "Divvy")
+    ("com.divisiblebyzero.spectacle", "Spectacle"), ("com.sempliva.tiles", "Tiles"), ("org.shiftitapp.shiftit", "ShiftIt")
+    ("com.irradiatedsoftware.sizeup", "SizeUp"), ("com.irradiatedsoftware.cinch", "Cinch"), ("com.irradiatedsoftware.cinch-direct", "Cinch")
+    ("com.lightpillar.mosaic", "Mosaic"), ("com.lightpillar.mosaic-setapp", "Mosaic"), ("com.lightpillar.windowtidy", "WindowTidy")
+    ("com.bentobox.app", "BentoBox"), ("cool.wins.wins", "Wins"), ("com.heavylightapps.lasso", "Lasso"), ("com.app1piece.1piece", "1Piece")
+    ("com.cordlessdog.stay", "Stay"), ("com.funk-isoft.displaymaid", "Display Maid"), ("pl.wojciechkulik.flashspace", "FlashSpace")
+    ("com.koekeishiya.yabai", "yabai")
+]
+
+/// Daemons without an app, which AppKit does not list.
+priv const RIVAL_PROCESSES: Vec<(str, str)> = [("yabai", "yabai"), ("paneru", "Paneru"), ("rift", "Rift")]
+
+priv fn known_rival(table: Vec<(str, str)>, key: str) -> Option<str> {
+    for t in table { if t.0 == key { return .Some(t.1.clone()) } }
+    .None
+}
+
+/// The rivals among running apps and processes, one per product, by name.
+pub fn rivals_among(running: Vec<Rival>) -> Vec<Rival> {
+    let seen: Vec<str> = []
+    let out: Vec<Rival> = []
+    for r in running {
+        let app = r.bundle != ""
+        let known = known_rival(if app { RIVAL_BUNDLES } else { RIVAL_PROCESSES }, std.text.lower(if app { r.bundle } else { r.process })) ?? { continue }
+        if seen.contains(known) { continue }
+        seen.push(known.clone())
+        let name = std.text.trim(r.name)
+        out.push(Rival { name: if app && name != "" { name } else { known }, ..r.clone() })
+    }
+    out.sort_by({ a, b => std.text.cmp(std.text.lower(a.name), std.text.lower(b.name)) })
+    out
+}
+
+pub fn running_rivals() -> Vec<Rival> needs { Mac, Permits } {
+    rivals_among([Rival { pid: digits(r[0]), bundle: r[1].clone(), name: r[2].clone(), process: r[3].clone() } for r in rows_in(taken(Permits.running()))])
+}
+
+/// Quits it, unless its process now runs something else.
+pub fn Rival.quit(r: Rival) -> bool needs { Permits } { Permits.quit(r.pid, r.bundle, r.process) == 1 }

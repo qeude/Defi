@@ -1,0 +1,452 @@
+namespace defi
+
+/// A configuration file as its lines, so an edit keeps every comment and blank line around it.
+pub struct Document {
+    priv lines: Vec<str>
+    priv newline: str
+    priv ends_with_newline: bool
+}
+
+/// A table's header line and the line its section ends at.
+@derive(Copy)
+priv struct Section { header: u64, end: u64 }
+
+priv struct Header { name: str, is_array: bool }
+
+priv struct Comment { line: u64, text: str }
+
+/// Where an assignment ends, and the comments its lines carry.
+priv struct ValueSpan { end: u64, comments: Vec<Comment> }
+
+const QUOTE: u8 = 34
+const APOSTROPHE: u8 = 39
+const BACKSLASH: u8 = 92
+const HASH: u8 = 35
+const EQUALS: u8 = 61
+
+pub fn Document.of(source: str) -> Document {
+    let newline: str = if source.contains("\r\n") { "\r\n" } else { "\n" }
+    // A mixed file splits at every newline and is written back with one style.
+    let lines = std.text.split(std.text.replace(source, "\r\n", "\n"), "\n")
+    let ends_with_newline = source.ends_with("\n")
+    if ends_with_newline { lines.truncate(lines.len() - 1) }
+    if lines.len() == 1 && lines[0].is_empty() { lines.clear() }
+    Document { lines, newline, ends_with_newline }
+}
+
+pub fn Document.render(d: Document) -> str {
+    let text = std.text.join(d.lines, d.newline)
+    if d.ends_with_newline { "$text${d.newline}" } else { text }
+}
+
+/// Spaces and tabs only, as TOML counts blanks.
+priv fn is_blank_byte(b: u8) -> bool { b == 32 || b == 9 }
+
+priv fn trimmed(line: str) -> str { std.text.trim_bytes(line, { b => is_blank_byte(b) }) }
+
+priv fn is_blank(line: str) -> bool { trimmed(line).is_empty() }
+
+priv fn is_tripled(line: str, i: u64) -> bool {
+    i + 2 < line.len && line.byte(i + 1) == line.byte(i) && line.byte(i + 2) == line.byte(i)
+}
+
+/// A multiline string may end with quotes of its own: the last three close it.
+priv fn closes_multiline(line: str, i: u64) -> bool { is_tripled(line, i) && !is_tripled(line, i + 1) }
+
+/// Where `target` first stands outside quotes; `stop` ends the search.
+priv fn unquoted(line: str, target: u8, stop: Option<u8>) -> Option<u64> {
+    let quote: u8 = 0
+    let delimiter: u64 = 1
+    let i: u64 = 0
+    while i < line.len {
+        let b = line.byte(i)
+        if quote != 0 {
+            if b == BACKSLASH && quote == QUOTE {
+                i += 2
+            } else if b == quote && (delimiter == 1 || closes_multiline(line, i)) {
+                quote = 0
+                i += delimiter
+            } else {
+                i += 1
+            }
+        } else if b == QUOTE || b == APOSTROPHE {
+            quote = b
+            delimiter = if is_tripled(line, i) { 3 } else { 1 }
+            i += delimiter
+        } else if b == target {
+            return .Some(i)
+        } else if stop == .Some(b) {
+            return .None
+        } else {
+            i += 1
+        }
+    }
+    .None
+}
+
+priv fn comment_start(line: str) -> Option<u64> { unquoted(line, HASH, .None) }
+
+priv fn equals_at(line: str) -> Option<u64> { unquoted(line, EQUALS, .Some(HASH)) }
+
+/// The comment of a line, with the blanks before it.
+priv fn trailing_comment(line: str) -> str {
+    let start = comment_start(line) ?? { return "" }
+    while start > 0 && is_blank_byte(line.byte(start - 1)) { start -= 1 }
+    line[start..].clone()
+}
+
+priv fn uncommented(line: str) -> str {
+    match comment_start(line) {
+        .Some(at) => line[0..at].clone()
+        .None => line.clone()
+    }
+}
+
+/// Splits a dotted key into its unquoted parts, so `a."b"` and `a . 'b'` both name `a.b`.
+priv fn dotted_key(raw: str) -> Vec<str> {
+    let parts: Vec<str> = []
+    let part = std.text.Builder.new()
+    let quote: u32 = 0
+    let escaped = false
+    for c in raw.chars() {
+        if quote != 0 {
+            if escaped {
+                part.push_char(c)
+                escaped = false
+            } else if quote == 34 && c == 92 {
+                escaped = true
+            } else if c == quote {
+                quote = 0
+            } else {
+                part.push_char(c)
+            }
+        } else if c == 34 || c == 39 {
+            quote = if c == 34 { 34 } else { 39 }
+        } else if c == 46 {
+            parts.push(part.to_str())
+            part.clear()
+        } else if !std.text.is_whitespace(c) {
+            part.push_char(c)
+        }
+    }
+    parts.push(part.to_str())
+    parts
+}
+
+priv fn canonical_name(table: str) -> str { std.text.join([quoted_key(p) for p in dotted_key(table)], ".") }
+
+priv fn header_in(line: str) -> Option<Header> {
+    let value = trimmed(uncommented(line))
+    if !value.starts_with("[") || !value.ends_with("]") || value.len < 2 { return .None }
+    let is_array = value.starts_with("[[") && value.ends_with("]]") && value.len > 4
+    if !is_array && value.starts_with("[[") { return .None }
+    let edge: u64 = if is_array { 2 } else { 1 }
+    .Some(Header { name: canonical_name(value[edge..value.len - edge]), is_array })
+}
+
+/// A key as TOML spells it; bare keys are ASCII letters, digits, `_` and `-`.
+pub fn quoted_key(key: str) -> str {
+    let bare = !key.is_empty()
+    for i in 0..key.len {
+        let b = key.byte(i)
+        if !std.text.is_ascii_alnum(b) && b != 95 && b != 45 { bare = false }
+    }
+    if bare { key.clone() } else { "\"${std.text.replace(std.text.replace(key, "\\", "\\\\"), "\"", "\\\"")}\"" }
+}
+
+pub fn toml_string(value: str) -> str {
+    let escaped = std.text.replace(std.text.replace(std.text.replace(value, "\\", "\\\\"), "\"", "\\\""), "\n", "\\n")
+    "\"$escaped\""
+}
+
+pub fn toml_strings(values: Vec<str>) -> str { "[${std.text.join([toml_string(v) for v in values], ", ")}]" }
+
+priv fn assigned_key(line: str) -> Option<str> {
+    let equals = equals_at(line) ?? { return .None }
+    let key = trimmed(line[0..equals])
+    if key.is_empty() { return .None }
+    if key.len >= 2 && key.starts_with("\"") && key.ends_with("\"") {
+        let inner: str = key[1..key.len - 1].clone()
+        return .Some(std.text.replace(std.text.replace(inner, "\\\"", "\""), "\\\\", "\\"))
+    }
+    if key.len >= 2 && key.starts_with("'") && key.ends_with("'") { return .Some(key[1..key.len - 1].clone()) }
+    .Some(key)
+}
+
+priv fn Document.next_header(d: Document, from_: u64) -> Option<u64> {
+    for i in from_..d.lines.len() {
+        if header_in(d.lines[i]).is_some() { return .Some(i) }
+    }
+    .None
+}
+
+/// The comments right above a header belong to it, blank lines between them included.
+priv fn Document.leading_comments(d: Document, header: u64) -> u64 {
+    let end = header
+    while end > 0 && is_blank(d.lines[end - 1]) { end -= 1 }
+    let start = end
+    while start > 0 && trimmed(d.lines[start - 1]).starts_with("#") { start -= 1 }
+    if start < end { start } else { header }
+}
+
+priv fn Document.section_end(d: Document, header: u64) -> u64 {
+    match d.next_header(header + 1) {
+        .Some(next) => d.leading_comments(next)
+        .None => d.lines.len()
+    }
+}
+
+priv fn Document.headers(d: Document, table: str, is_array: bool) -> Vec<u64> {
+    let name = canonical_name(table)
+    let out: Vec<u64> = []
+    for i in 0..d.lines.len() {
+        if header_in(d.lines[i]) is .Some(h) && h.is_array == is_array && h.name == name { out.push(i) }
+    }
+    out
+}
+
+priv fn Document.section(d: Document, table: str, occurrence: u64) -> Option<Section> {
+    let headers = d.headers(table, table == "rules")
+    if occurrence >= headers.len() { return .None }
+    .Some(Section { header: headers[occurrence], end: d.section_end(headers[occurrence]) })
+}
+
+/// Where each entry of an array of tables starts and ends, with the comments above it.
+priv fn Document.entries(d: Document, table: str) -> Vec<Section> {
+    [Section { header: d.leading_comments(h), end: d.section_end(h) } for h in d.headers(table, true)]
+}
+
+priv fn Document.top_end(d: Document) -> u64 {
+    match d.next_header(0) {
+        .Some(h) => d.leading_comments(h)
+        .None => d.lines.len()
+    }
+}
+
+/// Follows strings, arrays and inline tables until the value that starts after `equals` is whole.
+priv fn Document.extent(d: Document, start: u64, equals: u64) -> ValueSpan {
+    let square: u64 = 0
+    let curly: u64 = 0
+    let quote: u8 = 0
+    let multiline = false
+    let escaped = false
+    let comments: Vec<Comment> = []
+    for n in start..d.lines.len() {
+        let line = d.lines[n].clone()
+        let i: u64 = if n == start { equals + 1 } else { 0 }
+        escaped = false
+        while i < line.len {
+            let b = line.byte(i)
+            if quote != 0 {
+                if multiline && b == quote && !escaped && closes_multiline(line, i) {
+                    i += 3
+                    quote = 0
+                    multiline = false
+                    continue
+                }
+                if escaped {
+                    escaped = false
+                } else if quote == QUOTE && b == BACKSLASH {
+                    escaped = true
+                } else if !multiline && b == quote {
+                    quote = 0
+                }
+                i += 1
+                continue
+            }
+            if b == HASH {
+                comments.push(Comment { line: n, text: trailing_comment(line) })
+                break
+            }
+            if b == QUOTE || b == APOSTROPHE {
+                quote = b
+                multiline = is_tripled(line, i)
+                i += if multiline { 3 } else { 1 }
+                continue
+            }
+            match b {
+                91 => { square += 1 }
+                93 => { square = square.saturating_sub(1) }
+                123 => { curly += 1 }
+                125 => { curly = curly.saturating_sub(1) }
+                _ => {}
+            }
+            i += 1
+        }
+        if square == 0 && curly == 0 && quote == 0 { return ValueSpan { end: n + 1, comments } }
+    }
+    ValueSpan { end: d.lines.len(), comments }
+}
+
+priv fn Document.assignment(d: Document, key: str, from_: u64, to: u64) -> Option<u64> {
+    let i = from_
+    while i < to {
+        if assigned_key(d.lines[i]) is .Some(k) && k == key { return .Some(i) }
+        i = match equals_at(d.lines[i]) {
+            .Some(equals) => d.extent(i, equals).end
+            .None => i + 1
+        }
+    }
+    .None
+}
+
+/// Replaces the lines `from_..to`.
+priv fn Document.splice(mut d: Document, from_: u64, to: u64, with: Vec<str>) {
+    let out: Vec<str> = []
+    for i in 0..from_ { out.push(d.lines[i].clone()) }
+    for line in with { out.push(line.clone()) }
+    for i in to..d.lines.len() { out.push(d.lines[i].clone()) }
+    d.lines = out
+}
+
+priv fn with_value(line: str, equals: u64, value: str) -> str {
+    let comment = trailing_comment(line)
+    let end = comment_start(line) ?? line.len
+    let start = equals + 1
+    while start < end && is_blank_byte(line.byte(start)) { start += 1 }
+    let tail = end
+    while tail > start && is_blank_byte(line.byte(tail - 1)) { tail -= 1 }
+    let trailing: str = if comment.is_empty() { line[tail..end].clone() } else { comment }
+    "${line[0..start]}$value$trailing"
+}
+
+priv fn Document.drop_blank_tail(mut d: Document) {
+    while !d.lines.is_empty() && is_blank(d.lines[d.lines.len() - 1]) { d.lines.truncate(d.lines.len() - 1) }
+    if !d.lines.is_empty() { d.lines.push("") }
+}
+
+/// Sets `key` in `[table]`, or in the top level when `table` is empty; no value removes it.
+/// `occurrence` counts the entries of `[[rules]]`.
+pub fn Document.set_entry(mut d: Document, table: str, key: str, value: Option<str>, occurrence: u64) {
+    let start: u64 = 0
+    let end: u64 = 0
+    if table.is_empty() {
+        end = d.top_end()
+    } else if d.section(table, occurrence) is .Some(s) {
+        start = s.header + 1
+        end = s.end
+    } else {
+        if table == "rules" || value.is_none() { return }
+        d.drop_blank_tail()
+        d.lines.push("[$table]")
+        start = d.lines.len()
+        end = start
+    }
+    if d.assignment(key, start, end) is .Some(at) {
+        let equals = equals_at(d.lines[at]) ?? { return }
+        let extent = d.extent(at, equals)
+        let with: Vec<str> = []
+        if value is .Some(v) { with.push(with_value(d.lines[at], equals, v)) }
+        for c in extent.comments {
+            if value.is_none() || c.line > at { with.push(c.text.clone()) }
+        }
+        d.splice(at, extent.end, with)
+        return
+    }
+    let written = value ?? { return }
+    // Keep the blank lines that separate this table from the next one after the new key.
+    while end > start && is_blank(d.lines[end - 1]) { end -= 1 }
+    d.splice(end, end, ["${quoted_key(key)} = $written"])
+}
+
+pub fn Document.set(mut d: Document, table: str, key: str, value: Option<str>) { d.set_entry(table, key, value, 0) }
+
+/// Writes TOML values as the inline table `key`, or into `[table.key]` when the file has one.
+pub fn Document.set_map(mut d: Document, table: str, key: str, values: Vec<(str, str)>) {
+    let sorted: Vec<(str, str)> = values.clone()
+    sorted.sort_by({ a, b => std.text.cmp(a.0, b.0) })
+    let nested = "$table.$key"
+    let section = d.section(nested, 0) ?? {
+        let written = std.text.join(["${toml_string(e.0)} = ${e.1}" for e in sorted], ", ")
+        d.set(table, key, if sorted.is_empty() { .None } else { .Some("{ $written }") })
+        return
+    }
+    if sorted.is_empty() {
+        d.remove_table(nested)
+        return
+    }
+    let i = section.header + 1
+    while i < d.lines.len() && header_in(d.lines[i]).is_none() {
+        let equals = equals_at(d.lines[i])
+        if assigned_key(d.lines[i]) is .Some(name) && equals is .Some(at) {
+            if sorted.any({ e => e.0 == name }) { i = d.extent(i, at).end } else { d.set(nested, name, .None) }
+        } else {
+            i += 1
+        }
+    }
+    for e in sorted {
+        let current = d.value(nested, e.0, 0)
+        if current is .Some(v) && v == e.1 { continue }
+        d.set(nested, e.0, .Some(e.1.clone()))
+    }
+}
+
+/// The value's source text as the file spells it, without a trailing comment.
+pub fn Document.value(d: Document, table: str, key: str, occurrence: u64) -> Option<str> {
+    let start: u64 = 0
+    let end: u64 = d.next_header(0) ?? d.lines.len()
+    if !table.is_empty() {
+        let s = d.section(table, occurrence) ?? { return .None }
+        start = s.header + 1
+        end = s.end
+    }
+    let at = d.assignment(key, start, end) ?? { return .None }
+    let equals = equals_at(d.lines[at]) ?? { return .None }
+    let first: str = d.lines[at][equals + 1..].clone()
+    let opening = trimmed(first)
+    // A `#` inside a multiline string is text; `comment_start` reads one line at a time.
+    let verbatim = opening.starts_with("'''") || opening.starts_with("\"\"\"")
+    let parts: Vec<str> = [if verbatim { first } else { uncommented(first) }]
+    for i in at + 1..d.extent(at, equals).end {
+        parts.push(if verbatim { d.lines[i].clone() } else { uncommented(d.lines[i]) })
+    }
+    .Some(std.text.trim(std.text.join(parts, "\n")))
+}
+
+/// Whether the file sets the key in any TOML form. `value` and `set` only see it under its own `[table]` header.
+pub fn Document.defines(d: Document, table: str, key: str) -> bool {
+    let root = toml.parse_bytes_with(d.render(), .V1_1) ?? { return false }
+    let path: Vec<str> = if table.is_empty() { [] } else { dotted_key(table) }
+    path.push(key.clone())
+    root.select(path).is_some()
+}
+
+pub fn Document.append_entry(mut d: Document, table: str, values: Vec<(str, str)>) {
+    if table.is_empty() { return }
+    d.drop_blank_tail()
+    d.lines.push("[[$table]]")
+    for e in values { d.lines.push("${quoted_key(e.0)} = ${e.1}") }
+    d.ends_with_newline = true
+}
+
+/// Removes a standard table with its header and the comments right above it.
+pub fn Document.remove_table(mut d: Document, table: str) {
+    if table.is_empty() { return }
+    let s = d.section(table, 0) ?? { return }
+    d.splice(d.leading_comments(s.header), s.end, [])
+}
+
+pub fn Document.entry_count(d: Document, table: str) -> u64 { d.headers(table, true).len() }
+
+pub fn Document.remove_entry(mut d: Document, table: str, occurrence: u64) {
+    let entries = d.entries(table)
+    if occurrence < entries.len() { d.splice(entries[occurrence].header, entries[occurrence].end, []) }
+}
+
+pub fn Document.move_entry(mut d: Document, table: str, source: u64, destination: u64) {
+    let entries = d.entries(table)
+    if source >= entries.len() || destination >= entries.len() || source == destination { return }
+    let order: Vec<u64> = [i for i in 0..entries.len() if i != source]
+    order.push(source)
+    let at = order.len() - 1
+    while at > destination {
+        order.swap(at, at - 1)
+        at -= 1
+    }
+    let chunks: Vec<Vec<str>> = [[d.lines[i].clone() for i in entries[from_].header..entries[from_].end] for from_ in order]
+    let left = entries.len()
+    while left > 0 {
+        left -= 1
+        d.splice(entries[left].header, entries[left].end, chunks[left])
+    }
+}

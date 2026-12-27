@@ -1,0 +1,224 @@
+namespace defi
+
+/// Removes the column pinned to `edge`, keeping the focused column where it is when possible.
+pub fn Workspace.remove_pinned(mut w: Workspace, edge: Edge) -> Option<Column> {
+    let .Some(i) = Pins.of(w.columns).at(edge) else { return .None }
+    let column = w.columns.try_remove(i)
+    if w.focused > i { w.focused -= 1 }
+    w.focused = std.num.min(w.focused, w.columns.len().saturating_sub(1))
+    column
+}
+
+/// Adds a pinned column at its edge, keeping the focused column, and settles the strip at once.
+pub fn Workspace.insert_pinned(mut w: Workspace, move column: Column, settings: Settings) {
+    if column.pin is .Some(e) && e == .Left {
+        insert_at(mut w.columns, 0, move column)
+        if w.columns.len() > 1 { w.focused += 1 }
+    } else {
+        w.columns.push(move column)
+    }
+    w.repair_scroll(settings)
+    w.scroll = w.target_scroll
+}
+
+/// Moves each pinned column to its end of the columns and returns any other claim to the strip,
+/// keeping the focused column.
+pub fn Workspace.normalize_pins(mut w: Workspace) {
+    let pins = Pins.of(w.columns)
+    let last = w.columns.len().saturating_sub(1)
+    let stray = false
+    for i in 0..w.columns.len() {
+        if w.columns[i].pin.is_some() && !pins.holds(i) { stray = true }
+    }
+    if !stray && (pins.left ?? 0) == 0 && (pins.right ?? last) == last { return }
+    let order: Vec<u64> = []
+    if pins.left is .Some(i) { order.push(i) }
+    for i in 0..w.columns.len() {
+        if !pins.holds(i) { order.push(i) }
+    }
+    if pins.right is .Some(i) { order.push(i) }
+    let columns: Vec<Column> = []
+    let focused: u64 = 0
+    for i in order {
+        let column = w.columns[i].clone()
+        if !pins.holds(i) { column.pin = .None }
+        if i == w.focused { focused = columns.len() }
+        columns.push(move column)
+    }
+    w.columns = columns
+    w.focused = focused
+}
+
+/// The strip while a pin changes: `anchor` is the place of the first column in view.
+priv struct Reflow { strip: Vec<Column>, anchor: u64, after: u64 }
+
+priv fn Reflow.insert(mut r: Reflow, move column: Column, at: u64) {
+    column.pin = .None
+    insert_at(mut r.strip, at, move column)
+    if at < r.anchor { r.anchor += 1 }
+}
+
+/// Pins the focused column to `edge`, or returns it to the strip when it is already there. A column
+/// already at that edge takes the focused column's place. An unpinned column returns at the edge of
+/// the view it was pinned to. The strip keeps its first visible column in place.
+pub fn Workspace.toggle_pin(mut w: Workspace, edge: Edge, s: Screen) fails { Refusal } {
+    if w.focused >= w.columns.len() { fail .EmptyWorkspace }
+    w.normalize_pins()
+    let visible = visible_columns(w, s)
+    let pins = Pins.of(w.columns)
+    // Pinned columns sit at the ends, so a strip place is a column place less the left pin.
+    let offset: u64 = if pins.left.is_some() { 1 } else { 0 }
+    let left: Option<Column> = .None
+    let right: Option<Column> = .None
+    let r = Reflow { strip: [], anchor: 0, after: 0 }
+    for i in 0..w.columns.len() {
+        let column = w.columns[i].clone()
+        if (pins.left ?? std.u64.MAX) == i {
+            left = .Some(move column)
+        } else if (pins.right ?? std.u64.MAX) == i {
+            right = .Some(move column)
+        } else {
+            r.strip.push(move column)
+        }
+    }
+    r.after = r.strip.len()
+    if visible is .Some(v) {
+        r.anchor = v.0 - offset
+        r.after = v.1 - offset + 1
+    }
+
+    let moved = w.columns[w.focused].clone()
+    let first_window = moved.rows[0].id
+    if moved.pin is .Some(pin) {
+        if pin == .Left { left = .None } else { right = .None }
+        if pin == edge {
+            r.insert(move moved, if pin == .Left { r.anchor } else { std.num.min(r.after, r.strip.len()) })
+        } else {
+            // The two pinned columns trade edges.
+            moved.pin = .Some(edge)
+            let occupant = if edge == .Left { std.mem.take(mut left) } else { std.mem.take(mut right) }
+            if occupant is .Some(_) {
+                let .Some(other) = move occupant else { return }
+                other.pin = .Some(pin)
+                if pin == .Left { left = .Some(move other) } else { right = .Some(move other) }
+            }
+            if edge == .Left { left = .Some(move moved) } else { right = .Some(move moved) }
+        }
+    } else {
+        let place = w.focused - offset
+        let _ = r.strip.try_remove(place)
+        if place < r.anchor { r.anchor -= 1 }
+        let occupant = if edge == .Left { std.mem.take(mut left) } else { std.mem.take(mut right) }
+        if occupant is .Some(_) {
+            let .Some(other) = move occupant else { return }
+            r.insert(move other, place)
+        }
+        moved.pin = .Some(edge)
+        if edge == .Left { left = .Some(move moved) } else { right = .Some(move moved) }
+    }
+
+    let columns: Vec<Column> = []
+    let shift: u64 = if left.is_some() { 1 } else { 0 }
+    if left is .Some(c) { columns.push(c.clone()) }
+    let in_strip = r.strip.len()
+    for c in r.strip { columns.push(c.clone()) }
+    if right is .Some(c) { columns.push(c.clone()) }
+    w.columns = columns
+    w.focused = w.column_of(first_window) ?? 0
+    let ribbon = Ribbon.of(w.columns, s)
+    let anchor = if r.anchor < in_strip { ribbon.lefts[r.anchor + shift] } else { 0.0 }
+    w.scroll = std.f64.min(anchor, ribbon.furthest())
+    w.target_scroll = w.scroll
+    w.target_scroll = scroll_target(w, s).offset
+}
+
+/// What a pinned column's resize may do: how wide its slot gets, and how far, in points, the strip
+/// scrolls from where it is heading before its first and after its last column.
+@derive(Copy, Eq)
+pub struct PinReach { pub edge: Edge, pub maximum: f64, pub before: f64, pub after: f64 }
+
+/// How many points the strip scrolls back when the column leaves it `room` more points: none, unless
+/// a gap would open past its last column. A strip at its end stays there.
+priv fn PinReach.scrolls_back(r: PinReach, room: f64) -> f64 {
+    if room > 0.0 { return std.f64.min(std.f64.max(room - r.after, 0.0), std.f64.max(r.before, 0.0)) }
+    if r.edge == .Right && r.before > 0.5 && std.f64.abs(r.after) < 0.5 { room } else { 0.0 }
+}
+
+/// How far the strip moves on screen when the column's inner edge moves by `delta`.
+pub fn PinReach.strip_shift(r: PinReach, delta: f64) -> f64 {
+    if r.edge == .Left { delta + r.scrolls_back(-delta) } else { r.scrolls_back(delta) }
+}
+
+/// The scrolling columns' total width, in points.
+priv fn Measures.content(m: Measures) -> f64 {
+    let total: f64 = 0.0
+    for i in 0..m.widths.len() {
+        if !m.pins.holds(i) { total += m.widths[i] }
+    }
+    total
+}
+
+pub fn pin_reach(w: Workspace, edge: Edge, s: Screen) -> Option<PinReach> {
+    let m = Measures.of(w.columns, s)
+    let .Some(i) = m.pins.at(edge) else { return .None }
+    let before = w.target_scroll * m.strip.width
+    .Some(PinReach {
+        edge
+        maximum: std.f64.max(m.whole.width * m.pins.largest_share(), minimum_slot_width(w.columns[i], s))
+        before
+        after: m.content() - m.strip.width - before
+    })
+}
+
+/// `offset` strip widths of `old`, in points of `new`: columns held to the room between the pins
+/// change width with it, and the strip keeps its place in them.
+priv fn followed(offset: f64, old: Measures, new: Measures) -> f64 {
+    let left = offset * old.strip.width
+    let place: f64 = 0.0
+    let j: u64 = 0
+    for i in 0..old.widths.len() {
+        if old.pins.holds(i) { continue }
+        while j < new.widths.len() && new.pins.holds(j) { j += 1 }
+        if j >= new.widths.len() { break }
+        if left > 0.0 && old.widths[i] > 0.0 {
+            let part = std.f64.min(left / old.widths[i], 1.0)
+            place += part * new.widths[j]
+            left -= part * old.widths[i]
+        }
+        j += 1
+    }
+    place + left
+}
+
+/// Keeps the strip against a pinned column whose width changed since `previous`, as against an edge
+/// of the screen: scroll offsets count in the strip's width, which changed with it.
+pub fn Workspace.follow_pin_resize(mut w: Workspace, previous: Workspace, s: Screen) {
+    let old_pins = Pins.of(previous.columns)
+    let new_pins = Pins.of(w.columns)
+    let resized: Option<Edge> = .None
+    for edge in [Edge.Left, Edge.Right] {
+        if resized.is_some() { continue }
+        if new_pins.at(edge) is .Some(now) && old_pins.at(edge) is .Some(was) {
+            if previous.columns[was].width != w.columns[now].width { resized = .Some(edge) }
+        }
+    }
+    let .Some(edge) = resized else { return }
+    let .Some(reach) = pin_reach(previous, edge, s) else { return }
+    let old = Measures.of(previous.columns, s)
+    let new = Measures.of(w.columns, s)
+    let width = new.strip.width
+    let target = followed(w.target_scroll, old, new)
+    let after = new.content() - width - target
+    let back = if width > old.strip.width {
+        std.f64.min(std.f64.max(-after, 0.0), std.f64.max(target, 0.0))
+    } else if reach.scrolls_back(width - old.strip.width) < 0.0 {
+        -after
+    } else {
+        0.0
+    }
+    w.scroll = (followed(w.scroll, old, new) - back) / width
+    w.target_scroll = (target - back) / width
+    if w.scroll_focus is .Some(f) && f.held is .Some(offset) {
+        w.scroll_focus = .Some(ScrollFocus { held: .Some((followed(offset, old, new) - back) / width), ..f })
+    }
+}

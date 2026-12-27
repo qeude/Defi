@@ -1,0 +1,191 @@
+namespace defi
+
+const NEAR: str = "[layout]\ndefault_column_width = 0.4\ngaps = 0\n[workspaces]\nnames = [\"a\", \"b\"]\n"
+
+/// What macOS does as the closed window's neighbours take its place.
+@derive(Copy, Eq)
+enum After { Neighbour, OtherWorkspace, OtherDisplay, Nothing, Stale, Shortcut, SameApp }
+
+test "windows move once while macOS says which one has the keyboard" {
+    provide { Text } {
+        for after in [After.Neighbour, .OtherWorkspace, .OtherDisplay, .Nothing, .Stale, .Shortcut, .SameApp] {
+            for animated in [true, false] {
+                let s = Sim.desk("$NEAR[animation]\nenabled = $animated\n", two_displays())
+                s.tell("workspace b")
+                let far = s.add()
+                s.tell("focus-monitor right")
+                let side = [s.add(), s.add()]
+                s.tell("focus-monitor left")
+                s.tell("workspace a")
+                let w: Vec<u64> = []
+                for n in 0..6 {
+                    let _ = n
+                    let next = s.next_window()
+                    if after == .SameApp { next.pid = 4242 }
+                    w.push(s.put(move next))
+                }
+                s.tell("focus-window-id ${w[1]}")
+                s.run(1.5)
+                let side_frames = [s.frame(id) for id in side]
+                let closes = if after == .Nothing || after == .Stale { w[2] } else { w[1] }
+                let start = s.moves.len()
+                if after == .Shortcut { s.d.intents.record(InputEvent { at: s.now + 0.001, focus: .Some(.Keyboard), press: true }) }
+                s.now += 0.002
+                s.close(closes)
+                let given: Option<u64> = match after {
+                    .Neighbour => .Some(w[2])
+                    .OtherWorkspace => .Some(far)
+                    .OtherDisplay => .Some(side[0])
+                    .Nothing | .Stale | .SameApp => .None
+                    .Shortcut => .Some(w[3])
+                }
+                s.run(0.03)
+                if given is .Some(id) && s.at(id) is .Some(i) {
+                    s.keyed.put(s.windows[i].pid, id)
+                    s.activate(s.windows[i].pid)
+                }
+                s.rest()
+                let expected = match after {
+                    .Nothing | .Stale => w[1]
+                    .Shortcut => w[3]
+                    // The app chose among its own windows, on this workspace.
+                    .SameApp => w[5]
+                    _ => w[2]
+                }
+                assert s.d.selected() == .Some(expected)
+                assert s.key() == .Some(expected)
+                assert s.shown() == "a"
+                if after != .Shortcut { for id in w { assert s.moves_of(id, start) <= 1 } }
+                assert [s.frame(id) for id in side] == side_frames
+                assert s.leaks().is_empty()
+                assert s.settled() == []
+            }
+        }
+    }
+}
+
+test "a late focus never rolls back a newer one or a workspace switch" {
+    provide { Text } {
+        let s = Sim.desk("[workspaces]\nnames = [\"a\", \"b\"]\n")
+        s.tell("workspace a")
+        let w1 = s.add()
+        let w2 = s.add()
+        s.tell("workspace b")
+        let w3 = s.add()
+        s.slow.put(w1 + 500, 0.6)
+        s.slow.put(w2 + 500, 0.3)
+        for line in ["workspace a", "focus-window-id $w1", "focus-window-id $w2", "workspace b"] {
+            s.key_press(line)
+            s.run(0.02)
+        }
+        s.rest()
+        assert s.shown() == "b" && s.d.selected() == .Some(w3) && s.key() == .Some(w3)
+        assert !s.parked(w3) && s.parked(w1) && s.parked(w2)
+    }
+}
+
+/// Four wide columns, the first one focused, whose apps answer late.
+priv fn slow_strip(displays: Vec<Display>) -> (Sim, Vec<u64>) needs { Text, std.test.Asserts } {
+    let s = Sim.desk("[input]\nmouse_follows_focus = false\n[layout]\ndefault_column_width = 0.8\n", displays)
+    let ids: Vec<u64> = [s.add(), s.add(), s.add(), s.add()]
+    s.tell("focus-column first")
+    s.run(1.0)
+    for id in ids { s.slow.put(id + 500, 0.3) }
+    (s, ids)
+}
+
+test "a newer command takes the keyboard from a focus still waiting for its window" {
+    provide { Text } {
+        for line in ["focus-column last", "focus-workspace down"] {
+            let (s, ids) = slow_strip([])
+            for key in ["right", "right", "left"] { s.key_press("focus-column $key") }
+            assert s.d.selected() == .Some(ids[1])
+            s.key_press(line)
+            s.rest()
+            if line == "focus-column last" {
+                assert s.key() == .Some(ids[3])
+            } else {
+                assert s.d.selected().is_none()
+                assert s.key() != .Some(ids[1])
+            }
+            assert s.settled() == []
+        }
+    }
+}
+
+test "a window whose write failed does not take the keyboard before it stands in place" {
+    provide { Text } {
+        let (s, ids) = slow_strip([])
+        s.stuck.push(ids[1])
+        let before = s.key()
+        s.key_press("focus-column right")
+        s.run(0.5)
+        assert s.key() == before
+        s.stuck = []
+        s.run(6.0)
+        s.rest()
+        assert s.key() == .Some(ids[1])
+        assert s.settled() == []
+    }
+}
+
+test "dragging the edge of a background window gives it the keyboard once released" {
+    provide { Text } {
+        let s = Sim.desk("[layout]\ndefault_column_width = 0.3\n")
+        let a = s.add()
+        let b = s.add()
+        s.tell("focus-column first")
+        s.click(b)
+        s.rest()
+        let f = s.frame(a)
+        let edge = Point { x: f.right() - 1.0, y: 400.0 }
+        // macOS leaves the keyboard with the app that had it.
+        s.mouse(.LeftDown, .Some(a), edge)
+        s.run(0.05)
+        for n in 1..5 {
+            if s.at(a) is .Some(i) { s.windows[i].frame.width = f.width + 20.0 * n.to_f64() }
+            s.mouse(.LeftDragged, .Some(a), Point { x: edge.x + 20.0 * n.to_f64(), y: 400.0 })
+            s.send(.Notice { pid: a + 500, token: .Some(a + 1000), what: .Moved, at: s.now })
+            s.run(0.03)
+        }
+        assert s.key() == .Some(b)
+        s.mouse(.LeftUp, .Some(a), Point { x: edge.x + 80.0, y: 400.0 })
+        s.rest()
+        assert s.key() == .Some(a) && s.d.selected() == .Some(a)
+        assert s.frame(a).width == f.width + 80.0
+        assert s.settled() == []
+    }
+}
+
+test "a Dock click shows a minimized window's workspace before macOS shows the window" {
+    provide { Text } {
+        let s = Sim.desk("[workspaces]\nnames = [\"a\", \"b\"]\n")
+        s.tell("workspace a")
+        let neighbour = s.add()
+        let w = s.next_window()
+        let minimized = s.put(move w)
+        s.minimize([minimized])
+        s.rest()
+        s.tell("workspace b")
+        let other = s.add()
+        s.rest()
+        s.on_top(SimWindow { layer: 20, frame: Rect { x: 0.0, y: 0.0, width: 1440.0, height: 900.0 }, ..sim_window(800, 79) })
+        s.now += 1.0
+        s.mouse(.LeftDown, .Some(800), Point { x: 700.0, y: 890.0 })
+        s.d.intents.record(InputEvent { at: s.now, focus: .Some(.Mouse(.Some(800))), press: true })
+        s.run(0.02)
+        s.mouse(.LeftUp, .Some(800), Point { x: 700.0, y: 890.0 })
+        s.run(0.02)
+        s.activate(minimized + 500)
+        s.run(0.15)
+        assert s.shown() == "a"
+        assert !s.parked(neighbour) && s.parked(other)
+        assert s.d.awaits_return()
+        s.minimize([minimized], false)
+        s.keyed.put(minimized + 500, minimized)
+        s.activate(minimized + 500)
+        s.rest()
+        assert s.shown() == "a" && s.d.selected() == .Some(minimized) && s.key() == .Some(minimized)
+        assert !s.d.awaits_return()
+    }
+}

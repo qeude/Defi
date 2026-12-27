@@ -1,0 +1,121 @@
+namespace defi
+
+pub enum WorkspaceEditError {
+    Unknown(str)
+    Exists(str)
+    Invalid(str)
+    /// Rules that would lose their workspace, by index; clear them to go on.
+    InRules(Vec<u64>)
+    /// Shortcuts whose command names the workspace.
+    InShortcuts(Vec<str>)
+}
+
+/// The trimmed name, if it can name a new workspace, or rename `old`.
+pub fn Config.new_workspace_name(c: Config, raw: str, old: Option<str>) -> str fails { WorkspaceEditError } {
+    let name = std.text.trim(raw)
+    if old == .Some(name.clone()) || c.workspaces.index_of(name).is_some() { fail .Exists(name) }
+    if !valid_workspace_name(name) { fail .Invalid(name) }
+    name
+}
+
+pub fn Config.shortcuts_naming(c: Config, workspace: str) -> Vec<str> {
+    [b.keys.clone() for b in c.key_overrides if renamed_command(b.command, workspace, "").is_some()]
+}
+
+priv fn renamed_command(command: str, old: str, name: str) -> Option<str> {
+    let parsed = parse_command(command) ?? { return .None }
+    let target: str = match parsed {
+        .SwitchWorkspace(id) | .MoveWindowToWorkspace(id) | .SendWindowToWorkspace(id) => id.clone()
+        .FocusWorkspace(.Named(n)) => n.clone()
+        .MoveColumnToWorkspace { target: .Named(n), .. } | .MoveWindowToTarget { target: .Named(n), .. } => n.clone()
+        _ => { return .None }
+    }
+    if target != old { return .None }
+    let parts = std.text.split_whitespace(command)
+    parts[1] = name.clone()
+    // These verbs read `up` and `down` as relative moves; their -name forms always take a name.
+    if (name == "up" || name == "down") && ["move-window-to-workspace", "send-window-to-workspace",
+        "move-column-to-workspace", "send-column-to-workspace"].any({ v => v == parts[0] }) {
+        parts[0] = "${parts[0]}-name"
+    }
+    .Some(std.text.join(parts, " "))
+}
+
+pub fn Document.add_workspace(mut d: Document, raw: str, c: Config) -> str fails { WorkspaceEditError } {
+    let name = c.new_workspace_name(raw, .None)?
+    let names = c.workspaces.names()
+    names.push(name.clone())
+    d.set("workspaces", "names", .Some(toml_strings(names)))
+    name
+}
+
+pub fn Document.write_icons(mut d: Document, named: Vec<NamedWorkspace>) {
+    d.set_map("workspaces", "icons", [(w.name.clone(), toml_string(w.icon.clone() ?? "")) for w in named if w.icon.is_some()])
+}
+
+priv fn Document.write_names(mut d: Document, named: Vec<NamedWorkspace>) {
+    d.write_icons(named)
+    d.set("workspaces", "names", .Some(toml_strings([w.name.clone() for w in named])))
+}
+
+pub fn Document.write_display_ids(mut d: Document, named: Vec<NamedWorkspace>) {
+    d.set_map("workspaces", "monitor_ids", [
+        (w.name.clone(), if w.monitor_ids.len() == 1 { toml_string(w.monitor_ids[0]) } else { toml_strings(w.monitor_ids) })
+        for w in named if !w.monitor_ids.is_empty()
+    ])
+}
+
+pub fn Document.write_displays(mut d: Document, named: Vec<NamedWorkspace>) {
+    d.write_display_ids(named)
+    d.set_map("workspaces", "monitors", [(w.name.clone(), "${w.monitor ?? 0}") for w in named if w.monitor.is_some()])
+}
+
+/// Whether the file itself makes that workspace the default, rather than its place in the list.
+priv fn Document.names_default(d: Document, name: str, c: Config) -> bool {
+    c.workspaces.default_name is .Some(n) && n == name && d.defines("workspaces", "default")
+}
+
+/// Renames a persistent workspace and every place the configuration refers to it: icons,
+/// displays, the default, rules, and keyboard and mouse bindings. Returns the trimmed new name.
+pub fn Document.rename_workspace(mut d: Document, old: str, raw: str, c: Config) -> str fails { WorkspaceEditError } {
+    let index = c.workspaces.index_of(old) ?? { fail .Unknown(old.clone()) }
+    let name = c.new_workspace_name(raw, .Some(old.clone()))?
+    let named = c.workspaces.named.clone()
+    named[index].name = name.clone()
+    let was_default = d.names_default(old, c)
+    d.write_names(named)
+    d.write_displays(named)
+    if was_default { d.set("workspaces", "default", .Some(toml_string(name))) }
+    for i in 0..c.rules.len() {
+        if c.rules[i].workspace is .Some(n) && n == old {
+            d.set_entry("rules", "workspace", .Some(toml_string(name)), i)
+        }
+    }
+    for b in c.key_overrides {
+        if renamed_command(b.command, old, name) is .Some(command) { d.set("keys", b.keys, .Some(toml_string(command))) }
+    }
+    name
+}
+
+/// Removes a persistent workspace with its icon, displays, and default. A rule that assigned it
+/// loses that assignment, or goes away when nothing else is left in it.
+pub fn Document.remove_workspace(mut d: Document, name: str, c: Config, clears_rules: bool) fails { WorkspaceEditError } {
+    let index = c.workspaces.index_of(name) ?? { fail .Unknown(name.clone()) }
+    let rules: Vec<u64> = [i for i in 0..c.rules.len() if c.rules[i].workspace is .Some(n) && n == name]
+    if !rules.is_empty() && !clears_rules { fail .InRules(rules) }
+    let shortcuts = c.shortcuts_naming(name)
+    if !shortcuts.is_empty() { fail .InShortcuts(shortcuts) }
+    let named = c.workspaces.named.clone()
+    let _ = named.try_remove(index)
+    d.write_names(named)
+    if d.names_default(name, c) {
+        d.set("workspaces", "default", if named.is_empty() { .None } else { .Some(toml_string(named[0].name)) })
+    }
+    d.write_displays(named)
+    rules.reverse()
+    for i in rules {
+        let left = c.rules[i].clone()
+        left.workspace = .None
+        if left.has_actions() { d.set_entry("rules", "workspace", .None, i) } else { d.remove_entry("rules", i) }
+    }
+}

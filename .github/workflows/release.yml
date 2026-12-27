@@ -55,6 +55,8 @@ jobs:
             [[ "$GITHUB_REF" == refs/heads/main ]] || exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
+      - run: script/blood.sh check
+      - run: script/blood.sh test
       - run: swift build
       # As in unit_tests.sh: the Settings window tests share a main thread with every other AppKit test,
       # and on a hosted runner they fail without a process of their own.

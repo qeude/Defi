@@ -1,0 +1,43 @@
+namespace defi
+
+// Questions about where the Overview looks and what its filter finds.
+
+priv fn run_of(v: Vec<f64>, from: u64, n: u64) -> Vec<f64> { [v[from + i] for i in 0..n] }
+
+priv fn Vista.put(l: Vista, mut out: Vec<f64>) {
+    out.push(l.row)
+    out.push(l.pan)
+    for s in l.strips { out.push(s) }
+}
+
+priv fn parts_of(t: str) -> Vec<str> { if t == "" { [] } else { std.text.split(t, ";") } }
+
+/// Every number `overview_view.blood` works out for one display, from one list of them.
+fn describe_look(f: Vec<str>) -> str needs { Text } {
+    let v = [decimal(t) for t in std.text.split(f[1], ",")]
+    let n = v[5].to_u64()
+    let r = Room { bounds: Rect { x: v[0], y: v[1], width: v[2], height: v[3] }, zoom: v[4], active: v[6].to_u64(), count: n }
+    let look = Vista { row: v[7], pan: v[8], strips: run_of(v, 24 + 0 * n, n) }
+    let ends = run_of(v, 24 + 1 * n, n)
+    let strip: Option<u64> = if v[12] < 0.0 { .None } else { .Some(v[12].to_u64()) }
+    let out: Vec<f64> = []
+    r.scrolled(look, Scrolled { x: v[9], y: v[10], precise: v[11] == 1.0 }, strip, ends, v[13] == 1.0).put(mut out)
+    let (low, high) = r.pan_range(look, ends)
+    out.push(low)
+    out.push(high)
+    r.zoomed(look, v[14], Point { x: v[15], y: v[16] }, Rect { x: 0.0, y: 0.0, width: v[17], height: v[18] }).put(mut out)
+    let s = r.swiped(v[9], v[10])
+    out.push(s.x)
+    out.push(s.y)
+    out.push(side_speed(v[15], v[2]))
+    let spring = AnimationConfig { stiffness: v[22], damping_ratio: v[23] }
+    out.push(glide_rests(spring))
+    let g = Glide { from: look.clone(), to: Vista { row: v[19], pan: v[20], strips: run_of(v, 24 + 2 * n, n) }, speed: Vista { row: v[9], pan: v[10], strips: run_of(v, 24 + 3 * n, n) }, start: 5.0, spring }
+    let (place, speed) = g.at(5.0 + v[21])
+    place.put(mut out)
+    speed.put(mut out)
+    out.push(if g.is_over(5.0 + v[21]) { 1.0 } else { 0.0 })
+    let score = filter_score(f[2], FilterDocument { title: f[3].clone(), app_names: parts_of(f[4]), app: f[5].clone(), keywords: parts_of(f[6]), workspace: optional_field(f[7]) })
+    out.push(if score is .Some(s) { s.to_f64() } else { -1.0 })
+    std.text.join(["$x" for x in out], ",")
+}

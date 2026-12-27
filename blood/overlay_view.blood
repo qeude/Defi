@@ -1,0 +1,79 @@
+namespace defi
+
+// What the daemon knows, as the overlay takes it. Pure.
+
+pub fn Daemon.overlay_view(d: Daemon) -> OverlayView {
+    let windows: Table<OverlayWindow> = Table {}
+    for i in 0..d.desktop.windows.keys.len() {
+        let id = d.desktop.windows.keys[i]
+        let w = d.desktop.windows.values[i].clone()
+        windows.put(id, OverlayWindow {
+            pid: w.pid, app: w.managed.subject.app_id.clone(), title: w.managed.subject.title.clone(), frame: d.stage.seen.find(id) ?? w.managed.tile.frame
+        })
+    }
+    let viewports = d.viewports()
+    let displays: Vec<MotionDisplay> = []
+    for m in d.state.monitors {
+        let viewport = frame_of(viewports, m.id) ?? { continue }
+        let owned: Vec<u64> = []
+        for w in m.workspaces {
+            for c in w.columns { owned.append_copy(c.ids()) }
+            owned.append_copy(w.floating)
+            owned.append_copy(w.scratchpad)
+        }
+        displays.push(MotionDisplay { id: m.id, viewport, windows: owned })
+    }
+    let cards: Table<Rect> = Table {}
+    for plan in d.plans { for p in plan.strip_cards { cards.put(p.id, p.frame) } }
+    OverlayView {
+        now: d.now, displays, windows, selected: d.selected(), pinned: d.pinned(), fullscreen: d.state.fullscreen.clone(), covering: d.desktop.shown_fullscreen.clone(), cards
+        away: d.desktop.hidden.clone()
+    }
+}
+
+/// The rails of the workspaces that show.
+pub fn Daemon.active_rails(d: Daemon) -> Table<TabRail> {
+    let out: Table<TabRail> = Table {}
+    for m in d.state.monitors {
+        let i = m.active_index() ?? { continue }
+        let rails = tab_rails(m.workspaces[i].columns)
+        for k in 0..rails.keys.len() { out.put(rails.keys[k], rails.values[k].clone()) }
+    }
+    out
+}
+
+/// A layout about to be written, before `Stage.apply` takes it in: `view` gains how far each display slides.
+pub fn Daemon.motion_layout(d: Daemon, s: Scene, mut view: OverlayView) -> MotionLayout {
+    for i in 0..view.displays.len() {
+        let m = view.displays[i].clone()
+        view.displays[i] = MotionDisplay { slide: s.shifts.find(m.id), laid_out: s.laid_out.contains(m.id), ..m }
+    }
+    MotionLayout {
+        source: s.source.clone(), animated: s.animated, places: s.places.clone(), strip: s.strip.clone(), hidden: s.hidden.clone(), was_hidden: d.stage.hidden.clone()
+        skipped: s.skipped.clone(), opened: d.stage.opened.clone(), dropped: s.dropped, zoomed: s.zoomed, sent: s.sent.clone(), floating: s.floating.clone(), scratchpad: d.state.scratchpad.clone()
+        rails: d.active_rails()
+    }
+}
+
+/// `trackpad`: the finger that drags is on one, which can tap as the window meets its width limit.
+pub fn Daemon.carry_limits(d: Daemon, id: u64, trackpad: bool) -> CarryLimits {
+    let out = CarryLimits { haptics: trackpad && d.config.input.haptics }
+    if d.state.windows.get(id) is .Some(w) {
+        out.min_width = w.tile.min_width
+        out.max_width = w.tile.max_width
+    }
+    for m in d.state.monitors {
+        let i = m.active_index() ?? { continue }
+        let viewport = frame_of(d.viewports(), m.id) ?? { continue }
+        let settings = d.state.settings_on(m.id)
+        let w = m.workspaces[i].clone()
+        let pins = Pins.of(w.columns)
+        for edge in [Edge.Left, Edge.Right] {
+            let at = pins.at(edge) ?? { continue }
+            if !w.columns[at].ids().contains(id) { continue }
+            let r = pin_reach(w, edge, d.state.screen(w.columns, viewport, settings)) ?? { continue }
+            out.reach = .Some(PinReach { maximum: r.maximum - w.columns[at].gaps(settings.gaps), ..r })
+        }
+    }
+    out
+}

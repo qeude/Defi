@@ -1,0 +1,18 @@
+namespace defi
+
+test "the cards lie under the first window that shows" {
+    let s = tabbed_state()
+    s.fullscreen = [3]
+    let scene = CardScene { cards: [at_x(3, 5.0), at_x(99, 0.0)], places: [at_x(1, 0.0), at_x(2, 0.0)], hidden: [1], selected: .Some(3), covering: [3], accent: 255 }
+    assert s.cards_text(scene) == "3\u{1f}2\u{1f}255\u{1f}1\u{1f}3:103\u{1e}3\u{1f}1\u{1f}5.0,0.0,100.0,100.0\u{1f}app.3\u{1f}Title 3"
+    scene.hidden = [1, 2]
+    scene.covering = []
+    assert s.cards_text(scene).starts_with("3\u{1f}1\u{1f}255\u{1f}\u{1f}")
+}
+
+test "what a card says is read back" {
+    assert(card_event("card-opened\u{1f}0") is .Some(.Opened(w)) && w.is_none())
+    assert(card_event("card-picked\u{1f}8") is .Some(.Picked(id)) && id == 8)
+    assert(card_event("cards-covered\u{1f}4,5") is .Some(.Covered(list)) && list == [4u64, 5])
+    assert(card_event("cards-covered\u{1f}") is .Some(.Covered(list)) && list.is_empty())
+}

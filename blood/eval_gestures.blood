@@ -1,0 +1,399 @@
+namespace defi
+
+/// Parity-only: what a scenario keeps besides the state.
+struct Extras {
+    retry: Option<WidthRetry> = .None
+    switcher: Switcher = Switcher {}
+    cheatsheet: Cheatsheet = Cheatsheet {}
+    drop: Option<MouseDrop> = .None
+    edge: Option<DragScroll> = .None
+    settlement: Option<Settlement> = .None
+    click: Option<ClickIntent> = .None
+    focus: Focus = Focus {}
+    command: Option<CommandFocus> = .None
+    command_attempt: u64 = 0
+    workspace: Option<WorkspaceFocus> = .None
+    workspace_attempt: u64 = 0
+    pointer: Option<PointerFocus> = .None
+    pointer_attempt: u64 = 0
+    /// What the event stream last sent.
+    sent: StreamState = StreamState { workspaces: WorkspaceReport { focused_monitor: .None, overview_open: false, monitors: [] }, windows: [] }
+}
+
+fn Extras.play(mut x: Extras, f: Vec<str>, mut s: State, desk: Desk, config: Config) -> str needs { Text } {
+    let views = desk.viewports
+    match f[0] {
+        "answer" => {
+            let r = x.retry.clone() ?? { return "-" }
+            x.retry = .None
+            "${s.accept_retry(r, decimal(f[1]), views)}"
+        }
+        "report" => {
+            let names: Table<str> = Table {}
+            for (id, name) in labels(f[4]) { names.put(id, name.clone()) }
+            let r = Reported {
+                state: s.clone(), displays: numbered(f[1]), focused_monitor: maybe_id(f[2]), overview_open: f[3] == "true"
+                app_names: [(100, "One/Two"), (102, "Three")]
+            }
+            let now = r.stream()
+            let windows = window_list_json(now.windows, WindowFacts { targets: Table {}, observed: Table {}, parked: numbered(f[5]) })
+            let desks = now.workspaces.json(.Some(DisplayFacts { names, frames: desk.displays.clone(), visible: desk.viewports.clone() }))
+            let events = now.since(x.sent)
+            let people = if now.windows.is_empty() { now.workspaces.lines() } else { "${now.workspaces.lines()}\n${window_lines(now.windows)}" }
+            let first = now.snapshot()
+            x.sent = now
+            "$windows\n$desks\n$first$events$people"
+        }
+        "opening" => {
+            x.retry = s.opening_width_retry(count(f[1]), views)
+            retry_text(x.retry)
+        }
+        "recent" => {
+            match f[1] {
+                "scope" => {
+                    let scope: Option<RecentScope> = match f[2] {
+                        "all" => .Some(.All)
+                        "monitor" => .Some(.Monitor)
+                        "workspace" => .Some(.Workspace)
+                        _ => .None
+                    }
+                    x.switcher.set_scope(scope, s)
+                }
+                "retain" => x.switcher.retain_managed(s)
+                "close" => return id_text(x.switcher.close())
+                _ => x.switcher.step(f[1] == "next", f[2] == "true", maybe_id(f[3]), s)
+            }
+            let scope = match x.switcher.scope {
+                .All => "all"
+                .Monitor => "monitor"
+                .Workspace => "workspace"
+            }
+            "${ids_text(x.switcher.windows)} ${x.switcher.selection} $scope ${id_text(x.switcher.monitor)}"
+        }
+        "sheet" => {
+            let input: CheatsheetInput = match f[1] {
+                "modifiers" => .ModifiersChanged { matches: f[2] == "true", released: f[3] == "true" }
+                "key" => .KeyDown { modifiers_held: f[2] == "true" }
+                "elapsed" => .HoldElapsed
+                "toggle" => .Toggle
+                _ => .Dismiss
+            }
+            x.cheatsheet.handle(input, f[4] == "true")
+            "${x.cheatsheet.visible} ${x.cheatsheet.hold_pending}"
+        }
+        "aimed" => {
+            let id = count(f[1])
+            let held = HeldStrip.of(id, s, views)
+            let next: Option<MouseDrop> = .None
+            if held is .Some(h) { next = h.drop_at(point_of(f[2]), x.drop, f[3] == "true", s, views, desk.frames) }
+            let moved = s.slot_moved(id, x.drop, next, views, desk.frames)
+            let hint: Option<Rect> = .None
+            if next is .Some(d) { hint = s.drop_hint(id, d, views) }
+            let rejected = s.rejected_frame(next, views)
+            let frames = s.held_frames(id, next, views, desk.frames)
+            x.drop = next
+            "${drop_text(x.drop)} $moved ${maybe_rect_text(hint)} ${maybe_rect_text(rejected)} ${frames_text(frames)}"
+        }
+        "dropped" => {
+            let d = x.drop.clone() ?? { return "-" }
+            x.drop = .None
+            "${s.drop_window(count(f[1]), d, views, desk.frames)}"
+        }
+        "dragged" => {
+            let initial: Option<Rect> = if f[3] == "-" { .None } else { .Some(rect_of(f[3])) }
+            let id = count(f[1])
+            let was = s.was_dragged(id, rect_of(f[2]), views, desk.frames)
+            "$was ${s.finish_drag(id, rect_of(f[2]), initial, views, desk.frames)}"
+        }
+        "edge" => {
+            x.edge = DragScroll.of(count(f[1]), s, views, desk.frames)
+            "${x.edge.is_some()}"
+        }
+        "push" => {
+            let e = x.edge.clone() ?? { return "-" }
+            let p = point_of(f[1])
+            let changed = e.advance(p, decimal(f[2]), decimal(f[3]))
+            let t = e.target_pointer(p)
+            let kept = s.stays_in_view(e.window, Anchor { offset: e.offset, ..e.anchor.clone() }, views)
+            let out = "$changed ${e.offset} ${e.in_zone()} ${e.scrolled()} ${e.is_current(s, views, desk.frames)} ${t.x},${t.y} $kept"
+            x.edge = .Some(e)
+            out
+        }
+        "applied" => {
+            if x.edge.clone() is .Some(e) { s = e.applied(s) }
+            x.edge = .None
+            "-"
+        }
+        "settled" => {
+            if f[1] == "begin" {
+                x.settlement = .Some(Settlement.begin(1, 1, rect_of(f[2]), rect_of(f[2]), decimal(f[3]), settlement_duration(f[4] == "true")))
+                return "-"
+            }
+            let t = x.settlement ?? { return "-" }
+            let done = t.advance(rect_of(f[2]), decimal(f[3]))
+            x.settlement = .Some(t)
+            "$done ${t.changed} ${t.next_check} ${number_text(t.stable_since)}"
+        }
+        "edit" => {
+            let c = parse_command(f[3]) ?? { return "?" }
+            let before = s.clone()
+            let shown: Table<Rect> = Table {}
+            if f[4] != "-" { shown.put(count(f[2]), rect_of(f[4])) }
+            let done = if f[1] == "window" {
+                try s.edit_window(c, count(f[2]), views, desk.displays, shown)
+            } else {
+                try s.edit_picked(c, picked_of(f[1], count(f[2]), before), views, desk.displays, shown)
+            }
+            match done {
+                .Ok(frames) => frames_text(frames)
+                .Err(e) => {
+                    s = before
+                    error_text(e)
+                }
+            }
+        }
+        "land" => {
+            let id = count(f[1])
+            let target: DropTarget = match f[3] {
+                "column" => .NewColumn { workspace: f[4].clone(), column: count(f[5]) }
+                "stack" => .Stack { workspace: f[4].clone(), column: count(f[5]), row: count(f[6]) }
+                "floating" => .Floating { workspace: f[4].clone(), frame: rect_of(f[5]) }
+                _ => .NewWorkspace(count(f[5]))
+            }
+            let done = try s.drop_picked(picked_of("card", id, s), count(f[2]), target, views, Table {})
+            match done {
+                .Ok(l) => "${l.monitor} ${l.workspace} ${l.window} ${frames_text(l.frames)}"
+                .Err(e) => error_text(e)
+            }
+        }
+        "show" => {
+            let done = try s.show_picked(count(f[1]), f[2])
+            match done {
+                .Ok(id) => id_text(id)
+                .Err(e) => error_text(e)
+            }
+        }
+        "click" => {
+            let click: Option<(f64, Option<u64>)> = if f[1] == "-" { .None } else { .Some((decimal(f[1]), maybe_id(f[2]))) }
+            x.click = next_click_intent(x.click, decimal(f[3]), FocusReading {
+                click, focused: maybe_id(f[4]), focus_changed: f[5] == "true", released: f[6] == "true", rebindable: f[7] == "true"
+            })
+            let intent = if x.click is .Some(c) { "${c.at} ${id_text(c.window)} ${c.observed} ${c.released}" } else { "-" }
+            let latest = decimal(f[8])
+            let wants = click_wants(count(f[4]), maybe_id(f[2]), maybe_decimal(f[1]), latest, f[5] == "true")
+            "$intent $wants ${press_explains_focus(decimal(f[9]), latest, decimal(f[10]))}"
+        }
+        "claim" => {
+            let c = FocusClaim {
+                changed: f[1] == "true", button_down: f[2] == "true", click_pending: f[3] == "true", click_ready: f[4] == "true"
+                click_current: f[5] == "true", keyboard_current: f[6] == "true", same_app_current: f[7] == "true"
+                suppressed: f[8] == "true", activated_at: maybe_decimal(f[9]), latest_command: decimal(f[10])
+            }
+            "${c.is_ready()}"
+        }
+        "guard" => {
+            let g = RemovalGuard { monitor: count(f[1]), workspace: f[2].clone(), input_at: decimal(f[3]) }
+            let d = g.decide(maybe_id(f[4]), f[5] == "true", decimal(f[6]), s)
+            let text = match d {
+                .Accept => "accept"
+                .Wait(id) => "wait ${id_text(id)}"
+                .Preserve(id) => "preserve ${id_text(id)}"
+            }
+            "$text ${id_text(d.fallback(true))} ${id_text(d.fallback(false))}"
+        }
+        "focus" => "${x.play_focus(f, mut s, views, config)} ${x.focus.text()}"
+        _ => "?"
+    }
+}
+
+priv fn picked_of(kind: str, id: u64, s: State) -> Picked {
+    let at = s.spot_of(id) ?? { return Picked { window: id, app: "", monitor: 0, workspace: "" } }
+    let app = if s.windows.get(id) is .Some(w) { w.subject.app_id.clone() } else { "" }
+    let monitor = s.monitors[at.monitor].id
+    Picked { window: id, app: if kind == "stale" { "other" } else { app }, monitor, workspace: s.workspace_at(at).id.clone() }
+}
+
+priv fn error_text(e: OverviewError) -> str { "$e" }
+
+priv fn point_of(s: str) -> Point {
+    let parts = std.text.split(s, ",")
+    Point { x: decimal(parts[0]), y: decimal(parts[1]) }
+}
+
+priv fn frames_text(t: Table<Rect>) -> str {
+    std.text.join(["${t.keys[i]}:${rect_text(t.values[i])}" for i in 0..t.keys.len()], " ")
+}
+
+fn retry_text(r: Option<WidthRetry>) -> str {
+    if r is .Some(v) {
+        "${v.window} ${v.workspace} ${v.width} ${v.refused} ${width_text(.Some(v.column_width))} ${width_text(.Some(v.current_width))} ${v.follows_command}"
+    } else {
+        "-"
+    }
+}
+
+priv fn drop_text(d: Option<MouseDrop>) -> str {
+    match d {
+        .None => "-"
+        .Some(.Column(i)) => "column $i"
+        .Some(.Stack(p)) => "stack ${p.monitor} ${p.workspace} ${p.column} ${p.row}"
+        .Some(.Rejected(p)) => "rejected ${p.monitor} ${p.workspace} ${p.column} ${p.row}"
+        .Some(.Display { monitor, workspace, gap }) => "display $monitor $workspace $gap"
+    }
+}
+
+// Focus requests travel as `window|previous|monitor|workspace|generation|input|warp|retries`, those of a
+// workspace with `restores` before the generation.
+
+priv fn command_focus(s: str) -> CommandFocus {
+    let f = std.text.split(s, "|")
+    CommandFocus {
+        window: count(f[0]), previous: maybe_id(f[1]), monitor: count(f[2]), source_workspace: f[3].clone()
+        generation: count(f[4]), input_at: decimal(f[5]), warp_at: maybe_decimal(f[6]), retries: count(f[7])
+    }
+}
+
+priv fn CommandFocus.text(r: CommandFocus) -> str {
+    "${r.window}|${id_text(r.previous)}|${r.monitor}|${r.source_workspace}|${r.generation}|${r.input_at}|${number_text(r.warp_at)}|${r.retries}"
+}
+
+priv fn workspace_focus(s: str) -> WorkspaceFocus {
+    let f = std.text.split(s, "|")
+    WorkspaceFocus {
+        window: count(f[0]), previous_workspace: optional_field(f[1]), monitor: count(f[2]), workspace: f[3].clone()
+        restores_previous: f[4] == "true", generation: count(f[5]), input_at: decimal(f[6]), warp_at: maybe_decimal(f[7]), retries: count(f[8])
+    }
+}
+
+priv fn WorkspaceFocus.text(r: WorkspaceFocus) -> str {
+    "${r.window}|${maybe_text(r.previous_workspace)}|${r.monitor}|${r.workspace}|${r.restores_previous}|${r.generation}|${r.input_at}|${number_text(r.warp_at)}|${r.retries}"
+}
+
+priv fn pointer_text(p: Option<PointerFocus>) -> str {
+    if p is .Some(r) { "${r.window}|${r.generation}|${r.at}|${r.retries}" } else { "-" }
+}
+
+priv fn Focus.text(f: Focus) -> str {
+    let displaced = match f.displaced {
+        .None => "-"
+        .Some(.Command { request, at }) => "c${request.text()}@$at"
+        .Some(.Workspace { request, at }) => "w${request.text()}@$at"
+    }
+    let pending = if f.pending is .Some(r) { r.text() } else { "-" }
+    let submitted = if f.submitted is .Some(r) { r.text() } else { "-" }
+    let workspace = if f.workspace is .Some(r) { r.text() } else { "-" }
+    "[${id_text(f.last_pointer)} $pending $submitted $workspace ${id_text(f.workspace_generation)} $displaced ${pointer_text(f.submitted_pointer)} ${pointer_text(f.pending_pointer)} ${f.pointer_generation}]"
+}
+
+fn result_named(name: str) -> FocusResult {
+    for r in [
+        FocusResult.Completed, FocusResult.CompletedWithoutMutation, FocusResult.FrameSuperseded, FocusResult.Superseded
+        FocusResult.SupersededAfterMutation, FocusResult.Cancelled, FocusResult.CancelledAfterMutation
+        FocusResult.CancelledAfterInputMutation, FocusResult.FailedAfterMutation
+    ] {
+        if std.text.lower("$r") == std.text.lower("FocusResult.$name") { return r }
+    }
+    .Failed
+}
+
+priv fn effect_text(e: FocusEffect) -> str {
+    match e {
+        .Stale => "stale"
+        .Settled => "settled"
+        .SelectionChanged(m) => "changed $m"
+    }
+}
+
+priv fn Extras.play_focus(mut x: Extras, f: Vec<str>, mut s: State, views: Vec<MonitorFrame>, config: Config) -> str needs { Text } {
+    match f[1] {
+        "queue" => {
+            x.focus.pending = .Some(command_focus(f[2]))
+            "-"
+        }
+        "submit" => {
+            let r = x.focus.pending.clone() ?? { return "-" }
+            x.command_attempt = x.focus.submit_command(r)
+            x.command = .Some(r)
+            "-"
+        }
+        "finish" => {
+            let r = x.command.clone() ?? { return "-" }
+            effect_text(x.focus.finish_command(r, x.command_attempt, result_named(f[2]), count(f[3]), f[4] == "true", mut s))
+        }
+        "queue-workspace" => {
+            x.focus.queue_workspace(.Some(workspace_focus(f[2])))
+            "-"
+        }
+        "submit-workspace" => {
+            let r = x.focus.workspace.clone() ?? { return "-" }
+            x.workspace_attempt = x.focus.submit_workspace(r)
+            x.workspace = .Some(r)
+            "-"
+        }
+        "finish-workspace" => {
+            let r = x.workspace.clone() ?? { return "-" }
+            effect_text(x.focus.finish_workspace(r, x.workspace_attempt, result_named(f[2]), count(f[3]), f[4] == "true", mut s))
+        }
+        "observe" => {
+            let input = config.input.clone()
+            input.focus_follows_mouse = f[8] == "true"
+            let e = x.focus.observe_pointer(PointerSighting {
+                window: maybe_id(f[2]), at: decimal(f[3]), latest_input: decimal(f[4]), ready: f[5] == "true"
+                restores_native: f[6] == "true", active_monitor: maybe_id(f[7])
+            }, views, input, s)
+            match e {
+                .Stale => "stale"
+                .Redundant => "redundant"
+                .Changed { recover, request } => {
+                    if request.is_some() { x.pointer = request }
+                    "changed ${id_text(recover)} ${pointer_text(request)}"
+                }
+            }
+        }
+        "resume" => match x.focus.resume_pointer(decimal(f[2]), f[3] == "true", maybe_id(f[4])) {
+            .Waiting => "waiting"
+            .Stale => "stale"
+            .Ready(r) => {
+                x.pointer = .Some(r)
+                "ready ${pointer_text(.Some(r))}"
+            }
+        }
+        "submit-pointer" => {
+            let r = x.pointer ?? { return "-" }
+            x.pointer_attempt = x.focus.submit_pointer(r)
+            "-"
+        }
+        "finish-pointer" => {
+            let r = x.pointer ?? { return "-" }
+            let e = x.focus.finish_pointer(r, x.pointer_attempt, PointerOutcome {
+                result: result_named(f[2]), latest_input: decimal(f[3]), under: maybe_id(f[4]), command_generation: count(f[5])
+                active_monitor: maybe_id(f[6]), most_scroll: maybe_decimal(f[7]), again: f[8] == "true"
+            }, views, mut s)
+            match e {
+                .Stale => "stale"
+                .Ignored { rearm } => "ignored $rearm"
+                .Recover(id) => "recover ${id_text(id)}"
+                .SelectionChanged(m) => "changed $m"
+                .ResumeDisplaced => "resume"
+                .Refresh => "refresh"
+            }
+        }
+        "interrupt" => {
+            let command = if x.focus.pending.is_some() { x.focus.pending.clone() } else { x.focus.submitted.clone() }
+            let workspace = x.focus.workspace.clone()
+            let displaced = x.focus.displaced.clone()
+            x.focus.interrupt()
+            x.focus.requeue(command, workspace, displaced, s)
+            "-"
+        }
+        "discard" => {
+            x.focus.discard_superseded(count(f[2]))
+            "-"
+        }
+        "rebind" => {
+            let r = x.focus.rebind([(count(f[2]), count(f[3]))], f[4] == "true")
+            "${id_text(r.command)} ${id_text(r.workspace)}"
+        }
+        _ => "?"
+    }
+}

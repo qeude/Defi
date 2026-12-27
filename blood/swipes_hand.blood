@@ -1,0 +1,276 @@
+namespace defi
+
+/// The bits of Command, Control, Option and Shift in an event's flags, and those that say which key of a pair is held.
+pub const COMMAND_BIT: u64 = 0x100000
+pub const CONTROL_BIT: u64 = 0x40000
+pub const OPTION_BIT: u64 = 0x80000
+pub const SHIFT_BIT: u64 = 0x20000
+priv const PLAIN_BITS: u64 = 0x1e0000
+pub const SIDE_BITS: u64 = 0x207f
+
+/// The modifiers of an event, without their sides.
+pub fn plain_bits(flags: u64) -> u64 { flags & PLAIN_BITS }
+
+pub fn sided_bits(flags: u64) -> u64 { flags & (PLAIN_BITS | SIDE_BITS) }
+
+/// How long after macOS's own scroll ended the fingers count as lifted, and how long a silent trackpad does.
+priv const LIFT_CONFIRMATION: f64 = 0.06
+priv const SILENCE: f64 = 0.5
+
+/// The settings the trackpad follows. `free` says which axes macOS's own swipes leave to Defi.
+@repr(C) @derive(Copy, Eq)
+pub struct HandSetup {
+    /// The fingers of the strip's swipe: 2 for scroll events, 3 or 4 for touches, 0 when gestures are off.
+    pub fingers: u64 = 0
+    /// The modifier it needs, 0 for none.
+    pub held: u64 = 0
+    pub speed: f64 = 1.0
+    /// The fingers of the Overview's swipe, 0 when it is off.
+    pub overview: u64 = 0
+    pub natural: bool = true
+    pub free_across: bool = true
+    pub free_down: bool = true
+    pub overview_free: bool = true
+}
+
+/// A touch or scroll event's own fields: `at` in the hotkeys' convention, `clock` in real seconds.
+@repr(C) @derive(Copy)
+pub struct HandEvent { pub at: f64 = 0.0, pub clock: f64 = 0.0, pub flags: u64 = 0, pub x: f64 = 0.0, pub y: f64 = 0.0 }
+
+/// Everything known of the hand on the trackpad. `now` is the thread's own clock, `open` whether the Overview is shown,
+/// `announced` the modifiers the latest flags event told of: a Hyper key remapped in software shows only there.
+@repr(C) @derive(Copy)
+pub struct Hand {
+    pub setup: HandSetup = HandSetup {}
+    recognizer: Recognizer = Recognizer {}
+    fingers: FingerSwipe = FingerSwipe {}
+    strip: StripSwipe = StripSwipe {}
+    overview: OverviewSwipe = OverviewSwipe {}
+    resting: Resting = Resting {}
+    /// The event of the latest finger that landed: its modifiers decide for a swipe that begins over from there.
+    landed: HandEvent = HandEvent {}
+    landed_announced: u64 = 0
+    /// Counts the touches, so a wait for a lift ends only that one.
+    step: u64 = 0
+    /// The latest touches' event, and when this thread heard of them.
+    last: HandEvent = HandEvent {}
+    heard: f64 = 0.0
+    scroll_ended: f64 = 0.0
+    watches: bool = false
+    /// The modifier counts where a scroll begins, so its momentum stays with the swipe after a release.
+    scroll_held: bool = false
+}
+
+pub fn Hand.of(setup: HandSetup) -> Hand {
+    Hand {
+        setup, recognizer: Recognizer { shifted: setup.held & SHIFT_BIT != 0 }, fingers: FingerSwipe { fingers: setup.fingers }
+        overview: OverviewSwipe { swipe: FingerSwipe { fingers: setup.overview } }
+    }
+}
+
+/// The system's trackpad settings changed: a swipe under way keeps what it began with.
+pub fn Hand.adopt(mut h: Hand, natural: bool, free_across: bool, free_down: bool, overview_free: bool) {
+    h.setup = HandSetup { natural, free_across, free_down, overview_free, ..h.setup }
+}
+
+fn Hand.reads_touches(h: Hand) -> bool { h.setup.fingers >= 3 }
+
+fn Hand.has_modifier(h: Hand, flags: u64, announced: u64) -> bool { (sided_bits(flags) | announced) & h.setup.held == h.setup.held }
+
+/// One event of the trackpad's touches. `aspect` is the trackpad's height over its width.
+pub fn Hand.follow(mut h: Hand, now: Contacts, e: HandEvent, aspect: f64, announced: u64, open: bool, heard: f64, mut out: Asks) {
+    h.step += 1
+    // macOS may have kept the last hand's lift to itself, and its fingers' identities serve again.
+    if e.clock - h.last.clock >= SLIP { h.resting = Resting {} }
+    h.last = e
+    h.heard = heard
+    let (touches, began) = h.resting.swiping(now, e.clock, if h.reads_touches() { h.setup.fingers } else { 0 }, h.setup.overview)
+    if h.resting.landed == e.clock {
+        h.landed = e
+        h.landed_announced = announced
+    }
+    // The swipe was theirs since they landed, unless one was already under way.
+    if began is .Some(landing) && h.recognizer.pan().is_none() && !h.strip.is_panning() && !h.overview.is_active() {
+        h.fingers.restart()
+        h.overview.restart(h.landed.clock)
+        h.swipe(landing, HandEvent { x: e.x, y: e.y, ..h.landed }, aspect, h.landed_announced, open, mut out)
+    }
+    h.swipe(touches, e, aspect, announced, open, mut out)
+    h.watch(heard, open, mut out)
+}
+
+fn Hand.swipe(mut h: Hand, touches: Contacts, e: HandEvent, aspect: f64, announced: u64, open: bool, mut out: Asks) {
+    // The swipe with fewer fingers goes first: it knows whether a finger more ends it or it keeps them all.
+    let first = h.setup.overview < h.setup.fingers
+    if first { h.swipe_overview(touches, e, open, mut out) }
+    if h.reads_touches() { h.swipe_strip(touches, e, aspect, announced, open, mut out) }
+    if !first { h.swipe_overview(touches, e, open, mut out) }
+}
+
+fn Hand.swipe_strip(mut h: Hand, touches: Contacts, e: HandEvent, aspect: f64, announced: u64, open: bool, mut out: Asks) {
+    let step = h.fingers.update(touches, e.clock) ?? { return }
+    if step.phase == BEGAN { h.fingers.natural = h.setup.natural }
+    // The Overview's swipe keeps its fingers until they lift.
+    if step.phase == BEGAN && h.overview.is_active() { return }
+    let way = if h.fingers.natural { 1.0 } else { -1.0 }
+    // Positions are shares of the trackpad's width and height: the same finger travel counts the same on both axes.
+    let scroll = Scroll { dx: step.dx * way, dy: step.dy * aspect * way, held: h.has_modifier(e.flags, announced), ..h.lifting(step, e) }
+    h.route_strip(scroll, open, mut out)
+}
+
+fn Hand.lifting(h: Hand, step: SwipeStep, e: HandEvent) -> Scroll {
+    Scroll {
+        phase: step.phase, landing: h.fingers.is_landing(), another: step.phase == CANCELLED, x: e.x, y: e.y, at: e.at, clock: e.clock
+        left: if step.phase == ENDED { h.fingers.first_left() } else { .None }
+    }
+}
+
+fn Hand.route_strip(mut h: Hand, scroll: Scroll, open: bool, mut out: Asks) {
+    // The Overview scrolls with the strip's swipe, so one hand moves both.
+    if open {
+        if h.strip.update(scroll, h.setup.free_across, h.setup.free_down) is .Some(by) {
+            out.add(.OverviewScrolled { dx: by.0 * h.setup.speed, dy: by.1 * h.setup.speed, x: scroll.x, y: scroll.y })
+        }
+    } else {
+        // The Overview closed under it: a swipe left running would keep the next ones from opening it.
+        h.strip = StripSwipe {}
+    }
+    if scroll.phase == BEGAN && scroll.held {
+        h.recognizer.horizontal = h.setup.free_across
+        h.recognizer.vertical = h.setup.free_down
+    }
+    // Disabled while the Overview is open: it only ends a strip pan the Overview opened over.
+    let _ = h.route(scroll, open, mut out)
+}
+
+fn Hand.swipe_overview(mut h: Hand, touches: Contacts, e: HandEvent, open: bool, mut out: Asks) {
+    if h.setup.overview == 0 { return }
+    let asked = h.overview.update(touches, e.clock, e.at, open)
+    // The strip's swipe keeps its fingers until they lift, one that joins them late included.
+    if h.reads_touches() && (h.recognizer.pan().is_some() || h.strip.is_panning()) && !h.overview.is_active() {
+        h.overview.ignore()
+        return
+    }
+    let one = asked ?? { return }
+    // Mission Control already answers this swipe.
+    if one is .OverviewBegan { .. } && !h.setup.overview_free {
+        h.overview.ignore()
+        return
+    }
+    out.add(one)
+}
+
+/// Whether the gesture took the scroll.
+fn Hand.route(mut h: Hand, scroll: Scroll, open: bool, mut out: Asks) -> bool {
+    let before = h.recognizer.pan()
+    let asked = Asks {}
+    let taken = h.recognizer.handle(scroll, !open, mut asked)
+    if taken && scroll.momentum == 0 && scroll.phase != CHANGED && scroll.phase != ENDED && scroll.phase != CANCELLED { out.add(.DismissSheet) }
+    let after = h.recognizer.pan()
+    if after is .Some(pan) && after != before { out.add(.Travelled { id: pan.0, travel: pan.1, clock: scroll.clock }) }
+    for i in 0..asked.count { out.add(asked.at[i]) }
+    taken
+}
+
+/// Whether Defi takes a scroll event from what lies under the pointer.
+pub fn Hand.scroll(mut h: Hand, scroll: Scroll, flags: u64, announced: u64, open: bool, now: f64, mut out: Asks) -> bool {
+    if scroll.phase == ENDED && (h.reads_touches() || h.setup.overview != 0) {
+        // macOS sends no touches for the lift itself. Its own scroll, which runs beside the swipe, ends right then.
+        h.scroll_ended = now
+        out.add(.Wait { what: .ScrollEnd, delay: 0.0 })
+    }
+    if h.setup.overview != 0 && h.overview.takes_scroll(scroll.phase, scroll.momentum, scroll.clock) { return true }
+    let held = h.has_modifier(flags, announced)
+    if h.reads_touches() {
+        if h.setup.held != 0 && (scroll.phase == BEGAN || scroll.phase == MAY_BEGIN) { h.scroll_held = held }
+        if (h.setup.held == 0 || h.scroll_held || open) && h.fingers.takes_scroll(scroll.phase, scroll.momentum) { return true }
+        // With more fingers, two-finger swipes stay the apps'; the wheel still steps.
+        if scroll.phase != 0 || scroll.momentum != 0 { return false }
+    }
+    h.setup.fingers != 0 && h.setup.held != 0 && h.route(Scroll { held, shift: flags & SHIFT_BIT != 0, ..scroll }, open, mut out)
+}
+
+/// Whether the scroll is what a strip swipe's fingers leave behind as they lift, so no newer input.
+pub fn Hand.left_scroll(mut h: Hand, phase: i64, momentum: i64, clock: f64) -> bool {
+    h.reads_touches() && (h.setup.held == 0 || h.scroll_held) && h.fingers.left_scroll(phase, momentum, clock)
+}
+
+fn Hand.is_down(h: Hand) -> bool { h.fingers.is_down() || h.overview.swipe.is_down() }
+
+fn Hand.slips(h: Hand) -> bool { h.fingers.is_slipping() || h.overview.swipe.is_slipping() }
+
+/// A wait asked by `Swiped.Wait` is over.
+pub fn Hand.waited(mut h: Hand, what: HandWait, open: bool, now: f64, mut out: Asks) {
+    match what {
+        .Lift { step } => if step == h.step { h.lift(open, mut out) }
+        .Silence => {
+            h.watches = false
+            h.watch(now, open, mut out)
+        }
+        // It also ends when a finger joins: fingers still down report again within this delay.
+        .ScrollEnd => if h.is_down() {
+            if h.slips() { h.lift(open, mut out) } else { out.add(.Wait { what: .Lift { step: h.step }, delay: LIFT_CONFIRMATION }) }
+        }
+    }
+}
+
+/// Without that scroll, silence tells: fingers on the trackpad report about every 10 ms, even at rest.
+fn Hand.watch(mut h: Hand, now: f64, open: bool, mut out: Asks) {
+    if h.slips() {
+        // The last fingers of a hand often report once more after the scroll ended.
+        if now - h.scroll_ended < LIFT_CONFIRMATION { h.lift(open, mut out) } else { out.add(.Wait { what: .Lift { step: h.step }, delay: SLIP + 0.02 }) }
+        return
+    }
+    if !h.is_down() || h.watches { return }
+    let left = SILENCE - (now - h.heard)
+    if left <= 0.0 {
+        h.lift(open, mut out)
+        return
+    }
+    h.watches = true
+    out.add(.Wait { what: .Silence, delay: left })
+}
+
+fn Hand.lift(mut h: Hand, open: bool, mut out: Asks) {
+    h.resting = Resting {}
+    if h.fingers.is_down() {
+        if h.fingers.update(Contacts {}, h.last.clock) is .Some(step) { h.route_strip(h.lifting(step, h.last), open, mut out) }
+    }
+    if h.overview.swipe.is_down() {
+        if h.overview.update(Contacts {}, h.last.clock, h.last.at, open) is .Some(ended) { out.add(ended) }
+    }
+}
+
+/// The event taps were off for a moment: the Overview never freezes halfway.
+pub fn Hand.interrupted(mut h: Hand, at: f64, open: bool, mut out: Asks) {
+    h.step += 1
+    if h.overview.is_active() {
+        if h.overview.update(Contacts {}, at, at, open) is .Some(ended) { out.add(ended) }
+    }
+}
+
+/// The strip's swipe under way, once the content follows it.
+pub fn Hand.panning(h: Hand) -> Option<u64> { if h.recognizer.pan() is .Some(p) { .Some(p.0) } else { .None } }
+
+/// As `Heard.row`; the shim keeps a `Wait` for itself.
+pub fn Swiped.row(s: Swiped) -> [f64; 10] {
+    match s {
+        .Began { id, vertical, x, y, at } => numbers([20.0, at, id.to_f64(), as_row(vertical), x, y])
+        .Travelled { id, travel, clock } => numbers([21.0, clock, id.to_f64(), travel])
+        .Ended { id, travel, velocity, at } => numbers([22.0, at, id.to_f64(), travel, velocity])
+        .Cancelled { id } => numbers([23.0, 0.0, id.to_f64()])
+        .Column { right, at } => numbers([24.0, at, as_row(right)])
+        .Workspace { down, at } => numbers([25.0, at, as_row(down)])
+        .OverviewBegan { opening, at } => numbers([26.0, at, as_row(opening)])
+        .OverviewMoved { progress } => numbers([27.0, progress])
+        .OverviewEnded { commit, velocity } => numbers([28.0, as_row(commit), velocity])
+        .OverviewScrolled { dx, dy, x, y } => numbers([29.0, dx, dy, x, y])
+        .Pinched { by, x, y } => numbers([31.0, by, x, y])
+        .Wait { what, delay } => match what {
+            .Lift { step } => numbers([30.0, delay, 0.0, step.to_f64()])
+            .Silence => numbers([30.0, delay, 1.0])
+            .ScrollEnd => numbers([30.0, delay, 2.0])
+        }
+        .DismissSheet => numbers([10.0])
+    }
+}

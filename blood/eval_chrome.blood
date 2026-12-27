@@ -1,0 +1,94 @@
+namespace defi
+
+/// Questions on the menu bar and the cheatsheet for `parity/`, asked like those of `defi_text`.
+@export("defi_chrome")
+pub fn defi_chrome(input: [u8], mut out: [u8]) -> u64 needs { Text } {
+    let f = std.text.split(std.text.from_utf8_lossy(input), FIELD)
+    let answer = match f[0] {
+        "marks" => {
+            let c = asked_bar(f[1])
+            let o = std.text.split(f[1], ",")
+            let g = Glyphs {}
+            for row in asked_list(f[2], ";") {
+                let w = std.text.split(row, "=")
+                if w[0] == "icon" { g.icons.insert(w[1].clone(), real(w[2])) } else { g.labels.insert(w[1].clone(), real(w[2])) }
+            }
+            let sides = [marks_of(MenuBar { monitors: asked_monitors(side), config: c }.displayed(), c, g, o[10] == "1", o[11] == "1") for side in [f[3].clone(), f[4].clone()]]
+            let m = Morph { from: sides[0].clone(), to: sides[1].clone(), start: 0.0 }.at(real(f[5]))
+            let k = Ink {}
+            k.marks(m)
+            "${asked_numbers(k.numbers)}\n${std.text.join(k.texts, ",")}\n${std.text.join([m.workspace_at(real(x)) ?? "-" for x in std.text.split(f[6], ",")], ",")}"
+        }
+        "bars" => {
+            let c = asked_bar(f[1])
+            let strong = std.text.split(f[1], ",")[11] == "1"
+            let sides = [bars_of(asked_strip(side), c, strong) for side in [f[2].clone(), f[3].clone()]]
+            let m = Morph { from: sides[0].clone(), to: sides[1].clone(), start: 0.0 }.at(real(f[4]))
+            let k = Ink {}
+            k.bars(m)
+            "${asked_numbers(k.numbers)}\n${std.text.join([if m.window_at(real(x)) is .Some(id) { "$id" } else { "-" } for x in std.text.split(f[5], ",")], ",")}"
+        }
+        "sheet" => match try parse_config(std.bytes.of_str(f[1])) {
+            .Err(e) => "refused ${e.message()}"
+            .Ok(c) => {
+                let keys: Vec<SheetKey> = []
+                for b in c.keys { if parse_chord(b.keys, c.mod_keys) is .Some(chord) { keys.push(SheetKey { held: chord.held.clone(), key: chord.key.clone(), command: b.command.clone() }) } }
+                sheet_text(sheet_groups(keys, c.mod_keys, c.input.mod_drag_moves_windows, f[2] == "1"))
+            }
+        }
+        _ => "unknown question"
+    }
+    let bytes = std.bytes.of_str(answer)
+    if bytes.len() > out.len() { return 0 }
+    for i in 0..bytes.len() { out[i] = bytes[i] }
+    bytes.len()
+}
+
+priv fn asked_list(text: str, by: str) -> Vec<str> { if text == "" { [] } else { std.text.split(text, by) } }
+
+priv fn asked_numbers(all: Vec<f64>) -> str { std.text.join(["$n" for n in all], " ") }
+
+/// Style, indicator, outlined, equal, displays, columns, icons, colors, width, enabled, update, contrast.
+priv fn asked_bar(text: str) -> MenuBarConfig {
+    let o = std.text.split(text, ",")
+    let styles: Vec<LabelStyle> = [.Name, .Icon, .IconAndName, .Number, .Nothing]
+    let indicators: Vec<Indicator> = [.Dot, .Pill, .Box, .Circle]
+    let shows: Vec<MenuDisplays> = [.All, .Current, .Active]
+    MenuBarConfig {
+        workspace_style: styles[digits(o[0])], indicator: indicators[digits(o[1])], inactive_style: if o[2] == "1" { .Outlined } else { .Filled }
+        equal_width: o[3] == "1", show: shows[digits(o[4])], columns: o[5] == "1", columns_style: if o[6] == "1" { .Icons } else { .Bars }
+        columns_app_colors: o[7] == "1", columns_width: real(o[8])
+    }
+}
+
+priv fn asked_monitors(text: str) -> Vec<BarMonitor> {
+    let out: Vec<BarMonitor> = []
+    for row in asked_list(text, "|") {
+        let parts = std.text.split(row, ";")
+        let head = std.text.split(parts[0], ":")
+        let m = BarMonitor { id: digits(head[0]), is_focused: head[1] == "1", active: head[2].clone(), workspaces: [] }
+        for i in 1..parts.len() {
+            let w = std.text.split(parts[i], ":")
+            m.workspaces.push(BarWorkspace { id: w[0].clone(), label: w[1].clone(), icon: some_text(w[2]), position: digits(w[3]), is_empty: w[4] == "1" })
+        }
+        out.push(m)
+    }
+    out
+}
+
+priv fn asked_strip(text: str) -> Option<BarMonitor> {
+    if text == "" { return .None }
+    let parts = std.text.split(text, ";")
+    let head = std.text.split(parts[0], ":")
+    let m = BarMonitor { id: 1, is_focused: true, active: "1", workspaces: [], screen_width: real(head[0]), focused_column: if head[1] == "" { .None } else { .Some(digits(head[1])) } }
+    for i in 1..parts.len() {
+        let c = std.text.split(parts[i], ":")
+        let windows: Vec<BarWindow> = []
+        for w in std.text.split(c[4], "+") {
+            let n = std.text.split(w, "/")
+            windows.push(BarWindow { id: digits(n[0]), process: if n[1] == "" { .None } else { .Some(digits(n[1]).to_i64()) } })
+        }
+        m.columns.push(BarColumn { x: real(c[0]), width: real(c[1]), focused: digits(c[2]), tabbed: c[3] == "1", windows })
+    }
+    .Some(m)
+}

@@ -1,0 +1,91 @@
+namespace defi
+
+test "it opens by itself only on a first launch, and again until it is finished" {
+    assert(!is_first_launch(false, false, "0.14.0") && is_first_launch(false, false, ""))
+    // The same launch records its version; macOS then restarts Defi before the last step.
+    assert(is_first_launch(false, true, "0.14.0") && !is_first_launch(true, true, "0.14.0"))
+}
+
+test "the tutorial holds the last step back until its missions are done" {
+    let o = Onboarding {}
+    let _ = o.apply(.Next)
+    assert o.step == 1
+    let _ = o.apply(.Next)
+    let _ = o.apply(.Next)
+    let _ = o.apply(.Go(3))
+    assert(o.step == TUTORIAL && !o.reaches(3) && o.mission() == 0)
+    let _ = o.apply(.Held)
+    assert(o.sheet && o.mission() == 1)
+    let _ = o.apply(.Press(.Right))
+    assert(o.column == 2 && !o.sheet && o.mission() == 2)
+    let _ = o.apply(.Press(.Down))
+    assert(o.workspace == 1 && o.mission() == 3)
+    let _ = o.apply(.Press(.Resize))
+    assert(o.wide && o.mission() == 4)
+    let _ = o.apply(.Press(.Overview))
+    assert(o.overview && o.mission() == 5 && o.reaches(3))
+    let _ = o.apply(.Press(.Left))
+    assert(!o.overview && o.column == 1)
+    for _ in 0..3 { let _ = o.apply(.Next) }
+    assert(o.step == 3 && o.forward)
+    let _ = o.apply(.Back)
+    assert(o.step == TUTORIAL && !o.forward)
+    assert o.apply(.Finish) == .Some(.End(TourEnd { settings: false }))
+}
+
+test "columns stop at the ends, and keys count only in the tutorial" {
+    let o = Onboarding { step: TUTORIAL }
+    for _ in 0..5 { let _ = o.apply(.Press(.Right)) }
+    assert o.column == 3
+    for _ in 0..5 { let _ = o.apply(.Press(.Left)) }
+    assert o.column == 0
+    let early = Onboarding {}
+    let _ = early.apply(.Press(.Right))
+    let _ = early.apply(.Held)
+    assert(early.column == 1 && !early.sheet && early.mission() == 0)
+    let _ = o.apply(.SkipTutorial)
+    assert o.step == 3
+}
+
+test "a granted permission is never asked for, and limited access is not granted" {
+    let o = Onboarding {}
+    assert !o.look(.Limited, false, [])
+    assert o.apply(.GrantAccessibility) == .Some(.AskAccessibility { prompt: false })
+    assert o.apply(.GrantScreenRecording) == .Some(.AskScreenRecording)
+    assert o.look(.Granted, true, [])
+    assert !o.look(.Granted, true, [])
+    assert(o.apply(.GrantAccessibility) == .None && o.apply(.GrantScreenRecording) == .None)
+    assert !o.look(.Limited, true, [])
+}
+
+test "a quit window manager goes at once, and comes back if it is still there" {
+    let magnet = Rival { name: "Magnet", pid: 42, bundle: "com.crowdcafe.windowmagnet" }
+    let o = Onboarding { rivals: [magnet.clone()] }
+    assert o.apply(.Quit(42)) == .Some(.Quit(magnet.clone()))
+    assert(o.rivals == [] && o.apply(.Quit(42)) == .None)
+    let _ = o.look(.Granted, true, [magnet])
+    assert o.rivals.len() == 1
+}
+
+test "the keycaps follow the configured modifier" {
+    let cases: Vec<(str, Vec<str>)> = [
+        ("ctrl+alt", ["⌃|control||262144", "⌥|option||524288"]), ("cmd+shift", ["⇧|shift||131072", "⌘|command||1048576"])
+        ("lalt", ["⌥|option|left %@|524320"]), ("ralt+lalt", ["⌥|option|left %@|524320", "⌥|option|right %@|524352"]), ("bad", ["⌃|control||262144", "⌥|option||524288"])
+    ]
+    for (mod_keys, caps) in cases {
+        let text = provide { Text } { Onboarding {}.text(mod_keys, false) }
+        assert [std.text.join([r[1].clone(), r[2].clone(), r[3].clone(), r[4].clone()], "|") for r in rows_in(text) if r[0] == "cap"] == caps
+    }
+}
+
+priv fn sample_labels(names: Vec<str>) -> Vec<str> { [w.label.clone() for w in sample_bar(WorkspacesConfig { named: [NamedWorkspace { name: n.clone() } for n in names] }).workspaces] }
+
+test "the menu bar example shows the user's workspaces, or one" {
+    assert sample_labels([]) == ["Code", "2", "3"]
+    assert sample_labels(["a", "b"]) == ["a", "b", "3"]
+    assert sample_labels(["a", "b", "c", "d"]) == ["a", "b", "c", "4"]
+}
+
+test "events are read" {
+    assert(tour_event("tour${FIELD}go${FIELD}2") == .Some(.Go(2)) && tour_event("tour${FIELD}left") == .Some(.Press(.Left)) && tour_event("focus${FIELD}x") == .None)
+}

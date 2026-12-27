@@ -1,0 +1,380 @@
+namespace defi
+
+// What a swipe of the fingers moves on one display: its strip sideways, its stack of workspaces up and down. Pure.
+//
+// The daemon asks `State.pan` on `Swiped.Began`, hands the `StripPan` to the overlay with the windows that move, and tells
+// it with `started` where the overlay really had the content. `Swiped.Travelled` goes from the fingers to the overlay
+// without passing here: the content lies at `shift(travel)`. `Swiped.Ended` is answered by `State.release_pan`.
+// Shifts are points along the axis: positive moves content right, or down.
+
+/// Scroll points that move the strip by a display's width, and the workspaces by one.
+pub const PAN_WIDTH_TRAVEL: f64 = 1500.0
+pub const PAN_WORKSPACE_TRAVEL: f64 = 375.0
+/// How far a released flick carries, as seconds of its speed: Niri's deceleration, 0.997 a millisecond.
+pub const PAN_PROJECTION: f64 = 0.33283308295761904
+/// One full step of a blind swipe over a fullscreen window, which commits at half of it.
+pub const FULLSCREEN_STEP: f64 = 240.0
+
+@repr(C) @derive(Copy)
+pub struct StripPan {
+    pub id: u64
+    pub monitor: u64
+    pub vertical: bool = false
+    /// A fullscreen Space hides the strip: at most one step, on release.
+    pub blind: bool = false
+    /// Where the overlay drew the content when the gesture began, from rest.
+    pub start: f64 = 0.0
+    pub scale: f64
+    pub low: f64 = 0.0
+    pub high: f64 = 0.0
+    pub dimension: f64
+    pub stiffness: f64
+    /// Sideways: the resting offset, and the strip width offsets are measured in.
+    pub rest: f64 = 0.0
+    pub strip: f64 = 1.0
+    /// Otherwise the distance of one step, and how many it may go back and forward.
+    pub step: f64 = 0.0
+    pub back: i64 = 0
+    pub forward: i64 = 0
+}
+
+pub fn StripPan.started(mut p: StripPan, start: f64) {
+    p.start = start
+    p.low = std.f64.min(p.low, start)
+    p.high = std.f64.max(p.high, start)
+}
+
+pub fn StripPan.shift(p: StripPan, travel: f64) -> f64 {
+    rubber_banded(p.start + travel * p.scale, Extent { low: p.low, high: p.high }, p.dimension, p.stiffness)
+}
+
+/// How fast the drawn content moves as the fingers lift, so the release continues it: past an end, at the rubber band's
+/// slope, which fades an outward flick with the stretch and keeps an inward one pulling back.
+pub fn StripPan.release_speed(p: StripPan, travel: f64, velocity: f64) -> f64 {
+    let raw = p.start + travel * p.scale
+    let over = std.f64.max(std.f64.max(p.low - raw, raw - p.high), 0.0)
+    let give = over * p.stiffness / p.dimension + 1.0
+    held(velocity * p.scale * (if over > 0.0 { p.stiffness / (give * give) } else { 1.0 }), -10000.0, 10000.0)
+}
+
+/// The step a release lands on.
+pub fn StripPan.landing_step(p: StripPan, travel: f64, momentum: f64) -> i64 {
+    let steps = std.f64.round((p.start + (travel + momentum) * p.scale) / -p.step)
+    held(steps, p.back.to_f64(), p.forward.to_f64()).to_i64()
+}
+
+/// Commits past the threshold the pill and the haptics show, or on a flick that keeps the swipe's direction.
+pub fn StripPan.blind_step(p: StripPan, travel: f64, velocity: f64) -> i64 {
+    let settled = p.landing_step(travel, 0.0)
+    if settled != 0 { return settled }
+    let gone = travel * p.scale
+    let speed = velocity * p.scale
+    if gone * speed <= 0.0 || std.f64.abs(gone) < p.step * 0.15 || std.f64.abs(speed) < 450.0 { return 0 }
+    std.num.clamp(if gone < 0.0 { 1i64 } else { -1 }, p.back, p.forward)
+}
+
+/// The scroll offsets of a sideways swipe: where the strip is, and where it would come to rest.
+fn StripPan.offsets(p: StripPan, travel: f64, momentum: f64) -> (f64, f64) {
+    (p.rest - p.shift(travel) / p.strip, p.rest - (p.start + (travel + momentum) * p.scale) / p.strip)
+}
+
+pub fn StripPan.rests_at(p: StripPan, travel: f64, momentum: f64, w: Workspace, s: Screen, snaps: bool) -> Option<Rest> {
+    let (current, projected) = p.offsets(travel, momentum)
+    if snaps { .Some((SnapRests.of(w, s, p.rest) ?? { return .None }).snap(current, projected)) } else { (FreeRests.of(w, s) ?? { return .None }).rest(current, projected) }
+}
+
+/// A running swipe, and what the overlay draws of it.
+pub struct Panned {
+    pub pan: StripPan
+    pub viewport: Rect
+    pub workspace: str
+    /// The windows that travel. The others stay: pinned columns hold their edge, and stay for every workspace.
+    pub moving: Vec<u64>
+    /// The windows of the workspaces next to it, where they would show.
+    pub neighbors: Table<Rect>
+    /// Over a fullscreen window, what lies one step back and one forward.
+    pub back: Option<PanTarget> = .None
+    pub forward: Option<PanTarget> = .None
+}
+
+/// What the pill over a fullscreen window names.
+@derive(Eq)
+pub enum PanTarget { Window(u64), Workspace { index: u64, name: Option<str> } }
+
+/// The display under the pointer as the gesture starts, as Niri's output under the cursor.
+pub fn pan_monitor(at: Point, displays: Vec<MonitorFrame>) -> Option<u64> {
+    for d in displays {
+        if d.frame.contains_center(Rect { x: at.x, y: at.y, width: 0.0, height: 0.0 }) { return .Some(d.id) }
+    }
+    .None
+}
+
+/// The column a blind swipe would select, pinned ones as the keys do.
+fn Workspace.column_beside(w: Workspace, d: Direction, s: Screen) -> Option<u64> {
+    let there = w.clone()
+    there.focus_column(d, s) ?? {}
+    if there.focused == w.focused { .None } else { .Some(there.focused) }
+}
+
+pub struct PanAsk {
+    pub id: u64
+    pub vertical: bool
+    pub monitor: u64
+    pub display: Rect
+    pub viewport: Rect
+    pub speed: f64
+    /// The display shows a fullscreen Space.
+    pub blind: bool
+}
+
+/// What a swipe moves, the strips at rest. None when there is nothing to move.
+pub fn State.pan(s: State, a: PanAsk, floating: Table<Rect>) -> Option<Panned> {
+    let mi = s.monitor_index(a.monitor) ?? { return .None }
+    let index = s.monitors[mi].active_index() ?? { return .None }
+    let m = s.monitors[mi].clone()
+    let w = m.workspaces[index].clone()
+    if !a.vertical && w.columns.is_empty() { return .None }
+    let settings = s.settings_on(a.monitor)
+    let screen = s.screen(w.columns, a.viewport, settings)
+    let pinned = pinned_windows(w.columns)
+    let tabs = inactive_tabs(w.columns)
+    let out = Panned {
+        pan: StripPan {
+            id: a.id, monitor: a.monitor, vertical: a.vertical, blind: a.blind, rest: w.target_scroll
+            strip: Measures.of(w.columns, screen).strip.width, scale: a.speed, step: a.display.height
+            dimension: if a.vertical { 0.05 * a.display.height } else { a.viewport.width }, stiffness: if a.vertical { 0.5 } else { 0.55 }
+        }
+        viewport: a.viewport
+        workspace: w.id.clone()
+        moving: []
+        neighbors: Table {}
+    }
+    for c in w.columns {
+        for r in c.rows { if !pinned.contains(r.id) && !tabs.contains(r.id) { out.moving.push(r.id) } }
+    }
+    let before = if index > 0 { 1i64 } else { 0 }
+    let after = if index + 1 < m.workspaces.len() { 1i64 } else { 0 }
+    if a.blind {
+        out.pan.step = FULLSCREEN_STEP
+        if a.vertical {
+            if before > 0 { out.back = .Some(.Workspace { index: index - 1, name: m.workspaces[index - 1].name.clone() }) }
+            if after > 0 { out.forward = .Some(.Workspace { index: index + 1, name: m.workspaces[index + 1].name.clone() }) }
+        } else {
+            if w.column_beside(.Left, screen) is .Some(c) { out.back = blind_column(w, c) }
+            if w.column_beside(.Right, screen) is .Some(c) { out.forward = blind_column(w, c) }
+        }
+        out.pan.back = if out.back.is_some() { -1 } else { 0 }
+        out.pan.forward = if out.forward.is_some() { 1 } else { 0 }
+    } else if a.vertical {
+        // Niri's switch: one workspace either way, past which a stiff rubber band holds.
+        out.pan.scale = a.display.height / PAN_WORKSPACE_TRAVEL * a.speed
+        out.pan.back = -before
+        out.pan.forward = after
+        out.pan.low = -after.to_f64() * a.display.height
+        out.pan.high = before.to_f64() * a.display.height
+        for id in w.floating { add_id(mut out.moving, id) }
+        let pins = Pins.of(w.columns)
+        for way in [-before, after] {
+            if way == 0 { continue }
+            let other = m.workspaces[(index.to_i64() + way).to_u64()].clone()
+            // Laid out as it will show, beside the pinned columns that stay put.
+            for pin in [pins.left, pins.right] {
+                if pin is .Some(i) { other.insert_pinned(w.columns[i].clone(), settings) }
+            }
+            let hidden = inactive_tabs(other.columns)
+            let places = compute_layout(other.columns, other.scroll, s.screen(other.columns, a.viewport, settings))
+            for id in other.floating {
+                if floating.find(id) is .Some(frame) { places.push(Placement { id, frame }) }
+            }
+            for p in places {
+                if pinned.contains(p.id) || hidden.contains(p.id) { continue }
+                out.neighbors.put(p.id, Rect { y: p.frame.y + way.to_f64() * a.display.height, ..p.frame })
+                add_id(mut out.moving, p.id)
+            }
+        }
+    } else {
+        // The cards of fullscreen windows end the strip, as for key presses.
+        let extents = scroll_extents(w, screen)
+        let low = extents[0].low
+        let high = extents[0].high
+        for e in extents {
+            low = std.f64.min(low, e.low)
+            high = std.f64.max(high, e.high)
+        }
+        out.pan.scale = a.viewport.width / PAN_WIDTH_TRAVEL * a.speed
+        out.pan.low = std.f64.min((w.target_scroll - high) * out.pan.strip, 0.0)
+        out.pan.high = std.f64.max((w.target_scroll - low) * out.pan.strip, 0.0)
+    }
+    .Some(out)
+}
+
+priv fn blind_column(w: Workspace, column: u64) -> Option<PanTarget> { .Some(.Window(w.columns[column].focused_window() ?? { return .None })) }
+
+/// What the fingers left behind.
+@derive(Copy)
+pub enum PanRelease {
+    /// The desktop changed under the swipe: the windows show where they are.
+    Drop
+    /// Nothing changed: the content glides back at `speed`, and an interrupted focus goes on.
+    Back { speed: f64 }
+    /// One step of `focus-workspace` or `focus-column`, forward or back.
+    Step { vertical: bool, forward: bool, speed: f64 }
+    /// The strip rests elsewhere, already in the state.
+    Rest { rest: Rest, speed: f64 }
+}
+
+pub fn State.release_pan(mut s: State, p: Panned, travel: f64, velocity: f64, viewport: Option<Rect>, snaps: bool) -> PanRelease {
+    let mi = s.monitor_index(p.pan.monitor) ?? { return .Drop }
+    let wi = s.monitors[mi].active_index() ?? { return .Drop }
+    if viewport != .Some(p.viewport) || s.monitors[mi].active != p.workspace { return .Drop }
+    if p.pan.blind {
+        let step = p.pan.blind_step(travel, velocity)
+        return if step == 0 { .Back { speed: 0.0 } } else { .Step { vertical: p.pan.vertical, forward: step > 0, speed: 0.0 } }
+    }
+    let speed = p.pan.release_speed(travel, velocity)
+    let momentum = velocity * PAN_PROJECTION
+    if p.pan.vertical {
+        let step = p.pan.landing_step(travel, momentum)
+        return if step == 0 { .Back { speed } } else { .Step { vertical: true, forward: step > 0, speed } }
+    }
+    let w = s.monitors[mi].workspaces[wi].clone()
+    let screen = s.screen(w.columns, p.viewport, s.settings_on(p.pan.monitor))
+    let rest = p.pan.rests_at(travel, momentum, w, screen, snaps) ?? { return .Drop }
+    if s.settle_gesture(p.pan.monitor, p.workspace, rest) { .Rest { rest, speed } } else { .Drop }
+}
+
+/// The pill over a fullscreen window: how far it is in, how far past its place, and whether a release commits.
+@derive(Copy, Eq)
+pub struct Pill { pub forward: bool, pub progress: f64, pub overpull: f64, pub armed: bool }
+
+/// Travel, as a share of a step, under which the pill stays hidden.
+priv const PILL_SHOWS: f64 = 0.04
+priv const PILL_COMMITS: f64 = 0.5
+
+pub fn StripPan.pill(p: StripPan, travel: f64) -> Option<Pill> {
+    let raw = -(travel * p.scale) / p.step
+    let size = std.f64.abs(raw)
+    if size < PILL_SHOWS || (if raw < 0.0 { p.back } else { p.forward }) == 0 { return .None }
+    .Some(Pill {
+        forward: raw > 0.0, progress: std.f64.min(size / PILL_COMMITS, 1.0), armed: std.f64.round(raw) != 0.0
+        overpull: if size > PILL_COMMITS { 1.0 - std.f64.exp(-(size - PILL_COMMITS) * 1.4) } else { 0.0 }
+    })
+}
+
+/// Nothing at the threshold the pill shows from, so the fingers bring it in and take it back.
+pub fn Pill.opacity(p: Pill) -> f64 { held((p.progress - PILL_SHOWS / PILL_COMMITS) / 0.25, 0.0, 1.0) * (0.45 + 0.45 * p.progress) }
+
+// The taps on the trackpad each time the column a release would land on changes.
+
+pub const MOST_RESTS: u64 = 64
+
+/// Where a swipe can land, read once as it begins and flat: the shim looks it up without the brain.
+@repr(C) @derive(Copy)
+pub struct Detents {
+    pub pan: StripPan
+    pub snaps: bool = false
+    /// The columns' rests, or their extents and middles; none for a swipe in steps.
+    pub count: u64 = 0
+    column: [u64; 64] = [0; 64]
+    a: [f64; 64] = [0.0; 64]
+    b: [f64; 64] = [0.0; 64]
+    middle: [f64; 64] = [0.0; 64]
+    focused: u64 = 0
+    left: i64 = -1
+    right: i64 = -1
+    low: f64 = 0.0
+    high: f64 = 0.0
+    landing: i64 = 0
+    known: bool = false
+    tapped: f64 = -1.0
+}
+
+pub fn Detents.of(p: Panned, s: State, snaps: bool) -> Option<Detents> {
+    let out = Detents { pan: p.pan, snaps }
+    if p.pan.blind || p.pan.vertical { return .Some(out) }
+    let mi = s.monitor_index(p.pan.monitor) ?? { return .None }
+    let w = s.monitors[mi].workspaces[s.monitors[mi].index_of(p.workspace) ?? { return .None }]
+    let screen = s.screen(w.columns, p.viewport, s.settings_on(p.pan.monitor))
+    if w.columns.len() > MOST_RESTS { return .None }
+    if snaps {
+        let g = SnapRests.of(w, screen, p.pan.rest) ?? { return .None }
+        out.count = g.rests.len()
+        out.focused = g.focused
+        for i in 0..out.count {
+            out.column[i] = g.rests[i].column
+            out.a[i] = g.rests[i].offset
+        }
+    } else {
+        let g = FreeRests.of(w, screen) ?? { return .None }
+        out.count = g.extents.len()
+        out.low = g.range.low
+        out.high = g.range.high
+        out.left = if g.pins.left is .Some(i) { i.to_i64() } else { -1 }
+        out.right = if g.pins.right is .Some(i) { i.to_i64() } else { -1 }
+        for i in 0..out.count {
+            out.a[i] = g.extents[i].low
+            out.b[i] = g.extents[i].high
+            out.middle[i] = g.middles[i]
+        }
+    }
+    .Some(out)
+}
+
+pub fn Detents.land(d: Detents, travel: f64) -> Option<i64> {
+    if d.pan.blind || d.pan.vertical { return .Some(d.pan.landing_step(travel, 0.0)) }
+    let (current, projected) = d.pan.offsets(travel, 0.0)
+    if d.snaps {
+        let rests: Vec<Rest> = [Rest { column: d.column[i], offset: d.a[i], focus: .None } for i in 0..d.count]
+        return .Some(SnapRests { rests, focused: d.focused, start: d.pan.rest }.landing(current).to_i64())
+    }
+    let g = FreeRests {
+        extents: [Extent { low: d.a[i], high: d.b[i] } for i in 0..d.count], middles: [d.middle[i] for i in 0..d.count], windows: [], range: Extent { low: d.low, high: d.high }
+        pins: Pins { left: if d.left < 0 { .None } else { .Some(d.left.to_u64()) }, right: if d.right < 0 { .None } else { .Some(d.right.to_u64()) } }
+    }
+    .Some((g.column(current, projected) ?? { return .None }).to_i64())
+}
+
+/// Whether to tap now: at most every 0.05 s, so a fast flick across many columns taps once instead of buzzing. The
+/// first landing is where the swipe starts, so it never taps.
+pub fn Detents.taps(mut d: Detents, travel: f64, now: f64) -> bool {
+    let landing = d.land(travel) ?? { return false }
+    if d.known && landing == d.landing { return false }
+    let taps = d.known && now - d.tapped >= 0.05
+    d.known = true
+    d.landing = landing
+    if taps { d.tapped = now }
+    taps
+}
+
+/// The shim of `native/swipes.m`: under a pan, it taps the trackpad and moves the pill, without the brain.
+pub shareable extern service Swipes {
+    /// Until `release`, or the next pan. `haptics` is the setting.
+    fn follow(pan: Detents, haptics: u64) = "defi_swipes_follow"
+    fn release() = "defi_swipes_release"
+}
+
+@export("defi_detents_size")
+pub fn detents_size() -> u64 { std.mem.size_of<Detents>() }
+
+@export("defi_detents_taps")
+pub fn detents_taps(mut d: Detents, travel: f64, now: f64) -> u64 { if d.taps(travel, now) { 1 } else { 0 } }
+
+/// The pan's number, and whether it is blind.
+@export("defi_detents_pan")
+pub fn detents_pan(d: Detents, mut blind: u64) -> u64 {
+    blind = if d.pan.blind { 1 } else { 0 }
+    d.pan.id
+}
+
+/// What `defi_pill_move` takes: the way, how far in, how far past, the opacity, and whether a release commits.
+@export("defi_detents_pill")
+pub fn detents_pill(d: Detents, travel: f64, mut out: [f64]) {
+    if out.len < 5 { return }
+    for i in 0..5u64 { out[i] = 0.0 }
+    let p = d.pan.pill(travel) ?? { return }
+    out[0] = if p.forward { 1.0 } else { -1.0 }
+    out[1] = p.progress
+    out[2] = p.overpull
+    out[3] = p.opacity()
+    out[4] = if p.armed { 1.0 } else { 0.0 }
+}

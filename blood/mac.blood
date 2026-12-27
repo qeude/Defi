@@ -1,0 +1,438 @@
+namespace defi
+
+/// macOS, as the shim of `native/mac.m`, `apps.m` and `events.m` carries it. Nothing here waits on another app: a
+/// question about one is answered by an event.
+pub shareable extern service Mac {
+    fn open() -> i32 = "defi_mac_open"
+    fn run() = "defi_mac_run"
+    fn quit() = "defi_mac_quit"
+    fn now() -> f64 = "defi_mac_now"
+    fn drain() = "defi_mac_drain"
+    fn next() -> u64 = "defi_mac_next"
+    fn take(mut out: [u8]) -> u64 = "defi_mac_take"
+    fn displays() -> u64 = "defi_mac_displays"
+    fn surfaces() -> u64 = "defi_mac_surfaces"
+    fn ask(question: u64, ids: [u8]) = "defi_mac_ask"
+    fn ask_wait() -> u64 = "defi_mac_ask_wait"
+    fn asked() -> u64 = "defi_mac_asked"
+    fn traits(ids: [u8]) -> u64 = "defi_mac_traits"
+    fn fullscreen_displays() -> u64 = "defi_mac_fullscreen_displays"
+    fn fullscreen_windows(ids: [u8]) -> u64 = "defi_mac_fullscreen_windows"
+    fn session() -> u64 = "defi_mac_session"
+    fn trusted() -> u64 = "defi_mac_trusted"
+    fn read(pid: u64) = "defi_mac_read"
+    fn forget(pid: u64) = "defi_mac_forget"
+    fn keep(pid: u64, tokens: [u8]) = "defi_mac_keep"
+    fn read_focus(front: u64) = "defi_mac_read_focus"
+    fn identify(pid: u64) = "defi_mac_identify"
+    fn write(text: [u8]) = "defi_mac_write"
+    fn drop_writes() = "defi_mac_drop_writes"
+    fn settle_writes() = "defi_mac_settle_writes"
+    fn measure(pid: u64, token: u64, tag: u64) = "defi_mac_measure"
+    fn close(pid: u64, token: u64) -> u64 = "defi_mac_close"
+    fn bounds(ids: [u8]) -> u64 = "defi_mac_bounds"
+    fn focus(text: [u8]) = "defi_mac_focus"
+    fn enter_video(pid: u64, video: u64, card: u64) = "defi_mac_enter_video"
+    fn cancel_focus(request: u64) = "defi_mac_cancel_focus"
+    fn drop_focus(request: u64) = "defi_mac_drop_focus"
+    fn raise(text: [u8]) = "defi_mac_raise"
+}
+
+/// A running app.
+@derive(Eq)
+pub struct RunningApp {
+    pub pid: u64
+    /// It has a Dock icon; the others never show managed windows.
+    pub regular: bool = false
+    pub hidden: bool = false
+    pub quit: bool = false
+    pub bundle: str = ""
+    pub name: str = ""
+}
+
+/// The name rules know an app by.
+pub fn RunningApp.identity(a: RunningApp) -> str {
+    if a.bundle != "" { a.bundle.clone() } else if a.name != "" { a.name.clone() } else { "pid-${a.pid}" }
+}
+
+/// One window as its app described it. A flag is absent when the app does not have it.
+@derive(Eq)
+pub struct WindowReading {
+    pub token: u64
+    /// The app did not answer about this window.
+    pub failed: bool = false
+    /// The window is gone.
+    pub invalid: bool = false
+    /// WindowServer's number, when macOS gives it.
+    pub number: Option<u64> = .None
+    pub minimized: Option<bool> = .None
+    pub frame: Option<Rect> = .None
+    pub title: str = ""
+    pub role: Option<str> = .None
+    pub subrole: Option<str> = .None
+    pub modal: Option<bool> = .None
+    /// None until the app described its title bar.
+    pub controls: Option<Controls> = .None
+    /// The frames of its tab groups showing two tabs or more.
+    pub tabs: Vec<Rect> = []
+    pub parent: Option<u64> = .None
+    pub sheets: Vec<u64> = []
+    /// False for a window Defi knew that its app no longer lists.
+    pub listed: bool = true
+}
+
+@derive(Copy, Eq)
+pub struct Controls { pub close: Option<bool>, pub resizable: bool, pub fullscreen: Option<bool>, pub zoom: Option<bool> }
+
+@derive(Eq)
+pub struct AppReading {
+    pub pid: u64
+    /// Why its window list could not be read: an Accessibility error, or 0.
+    pub error: i64 = 0
+    /// Its notifications reach Defi.
+    pub covered: bool = false
+    pub focused: Option<u64> = .None
+    pub enhanced: Option<bool> = .None
+    pub took_ms: f64 = 0.0
+    pub at: f64 = 0.0
+    pub windows: Vec<WindowReading> = []
+}
+
+/// What Accessibility says has the keyboard.
+@derive(Eq)
+pub struct FocusRead {
+    /// When it was asked.
+    pub at: f64
+    /// The app Accessibility names, and the one asked for its window.
+    pub app: Option<u64> = .None
+    pub asked: Option<u64> = .None
+    pub token: Option<u64> = .None
+    /// Of a window discovery does not know.
+    pub subrole: Option<str> = .None
+    pub modal: bool = false
+    pub frame: Option<Rect> = .None
+}
+
+@derive(Copy, Eq)
+pub enum Notice { Focused, Main, Created, Destroyed, Minimized, Restored, Moved }
+
+@derive(Copy, Eq)
+pub enum AppChange { Running, Active, Launched, Hidden, Shown, Quit, Found }
+
+@derive(Copy, Eq)
+pub enum SessionChange { WillSleep, DidWake, ScreensSleep, ScreensWake, Left, Back }
+
+@derive(Copy, Eq)
+pub enum Press { LeftDown, LeftUp, LeftDragged, RightDown, RightUp, OtherDown, OtherUp }
+
+@derive(Copy, Eq)
+pub struct MouseEvent {
+    pub at: f64
+    pub press: Press
+    pub button: i64
+    pub window: Option<u64>
+    pub x: f64
+    pub y: f64
+    /// A modifier key was held.
+    pub modified: bool
+    pub trackpad: bool
+    pub clicks: u64 = 1
+}
+
+/// How a request for the keyboard ended.
+@derive(Copy, Eq)
+pub struct FocusDone {
+    pub request: u64
+    pub result: FocusResult
+    pub started: f64
+    pub ended: f64
+    pub selecting_ms: f64 = 0.0
+    pub activating_ms: f64 = 0.0
+    pub waiting_ms: f64 = 0.0
+    pub raising_ms: f64 = 0.0
+}
+
+pub enum MacEvent {
+    /// Every app already running has been named.
+    Ready
+    App { change: AppChange, at: f64, app: RunningApp }
+    Read(AppReading)
+    Notice { pid: u64, token: Option<u64>, what: Notice, at: f64 }
+    Focus(FocusRead)
+    WindowShown { at: f64, window: u64 }
+    WindowAnimates
+    Screens
+    Space
+    Session(SessionChange)
+    Mouse(MouseEvent)
+    Wrote(Wrote)
+    /// The mean time an app took for each of its writes.
+    Paced { pid: u64, ms: f64 }
+    Measured { token: u64, why: MeasureFor, asked: f64, frame: Option<Rect> }
+    Focused(FocusDone)
+    Unknown(str)
+}
+
+priv const FIELD: str = "\u{1f}"
+priv const ROW: str = "\u{1e}"
+
+priv fn real(s: str) -> f64 { std.num.parse_f64(s) ?? 0.0 }
+
+priv fn digits(s: str) -> u64 { std.text.parse_u64(s) ?? 0 }
+
+priv fn some_number(s: str) -> Option<u64> { match digits(s) { 0 => .None, n => .Some(n) } }
+
+priv fn some_text(s: str) -> Option<str> { if s == "" { .None } else { .Some(s.clone()) } }
+
+priv fn some_flag(s: str) -> Option<bool> { if s == "" || s == "n" { .None } else { .Some(s == "1") } }
+
+priv fn some_real(s: str) -> Option<f64> { if s == "" { .None } else { .Some(real(s)) } }
+
+priv fn some_rect(s: str) -> Option<Rect> {
+    let n = std.text.split(s, ",")
+    if n.len() != 4 { return .None }
+    .Some(Rect { x: real(n[0]), y: real(n[1]), width: real(n[2]), height: real(n[3]) })
+}
+
+priv fn rows_in(text: str) -> Vec<Vec<str>> {
+    if text == "" { return [] }
+    [std.text.split(r, FIELD) for r in std.text.split(text, ROW)]
+}
+
+priv fn controls_of(s: str) -> Option<Controls> {
+    let c = std.text.split(s, ",")
+    if c.len() != 4 { return .None }
+    .Some(Controls { close: some_flag(c[0]), resizable: c[1] == "1", fullscreen: some_flag(c[2]), zoom: some_flag(c[3]) })
+}
+
+priv fn window_reading(r: Vec<str>) -> WindowReading {
+    let tabs: Vec<Rect> = []
+    for t in std.text.split(r[10], "|") {
+        if some_rect(t) is .Some(f) { tabs.push(f) }
+    }
+    let sheets: Vec<u64> = []
+    for s in std.text.split(r[12], ",") {
+        if some_number(s) is .Some(n) { sheets.push(n) }
+    }
+    WindowReading {
+        token: digits(r[0]), failed: r[1] != "0", invalid: r[1] == "-25202", number: some_number(r[2]), minimized: some_flag(r[3])
+        frame: some_rect(r[4]), title: r[5].clone(), role: some_text(r[6]), subrole: some_text(r[7]), modal: some_flag(r[8])
+        controls: controls_of(r[9]), tabs: move tabs, parent: some_number(r[11]), sheets: move sheets, listed: r[13] == "1"
+    }
+}
+
+priv fn app_reading(rows: Vec<Vec<str>>) -> AppReading {
+    let h = rows[0].clone()
+    let windows: Vec<WindowReading> = []
+    for i in 1..rows.len() { windows.push(window_reading(rows[i])) }
+    AppReading {
+        pid: digits(h[1]), error: std.text.parse_i64(h[2]) ?? 0, covered: h[3] == "1", focused: some_number(h[4])
+        enhanced: some_flag(h[5]), took_ms: real(h[6]), at: real(h[7]), windows: move windows
+    }
+}
+
+priv fn notice_named(s: str) -> Option<Notice> {
+    match s {
+        "AXFocusedWindowChanged" => .Some(.Focused)
+        "AXMainWindowChanged" => .Some(.Main)
+        "AXWindowCreated" => .Some(.Created)
+        "AXUIElementDestroyed" => .Some(.Destroyed)
+        "AXWindowMiniaturized" => .Some(.Minimized)
+        "AXWindowDeminiaturized" => .Some(.Restored)
+        "AXWindowMoved" => .Some(.Moved)
+        "AXWindowResized" => .Some(.Moved)
+        "AXMoved" => .Some(.Moved)
+        "AXResized" => .Some(.Moved)
+        _ => .None
+    }
+}
+
+priv fn change_named(s: str) -> AppChange {
+    match s {
+        "running" => .Running
+        "active" => .Active
+        "launched" => .Launched
+        "hidden" => .Hidden
+        "shown" => .Shown
+        "quit" => .Quit
+        _ => .Found
+    }
+}
+
+priv fn press_of(s: str) -> Option<Press> {
+    match s {
+        "1" => .Some(.LeftDown)
+        "2" => .Some(.LeftUp)
+        "3" => .Some(.RightDown)
+        "4" => .Some(.RightUp)
+        "6" => .Some(.LeftDragged)
+        "25" => .Some(.OtherDown)
+        "26" => .Some(.OtherUp)
+        _ => .None
+    }
+}
+
+priv fn some_pair(s: str) -> Option<(f64, f64)> {
+    let n = std.text.split(s, ",")
+    if n.len() != 2 { return .None }
+    .Some((real(n[0]), real(n[1])))
+}
+
+priv fn focus_result(s: str) -> FocusResult {
+    match s {
+        "completed" => .Completed
+        "unchanged" => .CompletedWithoutMutation
+        "superseded" => .Superseded
+        "superseded-after" => .SupersededAfterMutation
+        "cancelled" => .Cancelled
+        "cancelled-after" => .CancelledAfterMutation
+        "cancelled-after-input" => .CancelledAfterInputMutation
+        "failed-after" => .FailedAfterMutation
+        _ => .Failed
+    }
+}
+
+pub fn read_event(text: str) -> MacEvent {
+    let rows = rows_in(text)
+    if rows.is_empty() { return .Unknown("") }
+    let f = rows[0].clone()
+    match f[0] {
+        "ready" => .Ready
+        "read" => .Read(app_reading(rows))
+        "app" => .App {
+            change: change_named(f[1]), at: real(f[2])
+            app: RunningApp { pid: digits(f[3]), regular: f[4] == "1", hidden: f[5] == "1", quit: f[6] == "1", bundle: f[7].clone(), name: f[8].clone() }
+        }
+        "note" => {
+            let what = notice_named(f[3]) ?? { return .Unknown(text.clone()) }
+            .Notice { pid: digits(f[1]), token: some_number(f[2]), what, at: real(f[4]) }
+        }
+        "focus" => .Focus(FocusRead {
+            at: real(f[1]), app: some_number(f[2]), asked: some_number(f[3]), token: some_number(f[4]), subrole: some_text(f[5])
+            modal: f[6] == "1", frame: some_rect(f[7])
+        })
+        "window-shown" => .WindowShown { at: real(f[1]), window: digits(f[2]) }
+        "window-animates" => .WindowAnimates
+        "screens" => .Screens
+        "space" => .Space
+        "will-sleep" => .Session(.WillSleep)
+        "did-wake" => .Session(.DidWake)
+        "screens-sleep" => .Session(.ScreensSleep)
+        "screens-wake" => .Session(.ScreensWake)
+        "session-left" => .Session(.Left)
+        "session-back" => .Session(.Back)
+        "mouse" => {
+            let press = press_of(f[2]) ?? { return .Unknown(text.clone()) }
+            .Mouse(MouseEvent {
+                at: real(f[1]), press, button: std.text.parse_i64(f[3]) ?? 0, window: some_number(f[4]), x: real(f[5]), y: real(f[6])
+                modified: f[7] == "1", trackpad: f[8] == "1", clicks: digits(f[9])
+            })
+        }
+        "wrote" => .Wrote(Wrote {
+            pid: digits(f[1]), token: digits(f[2]), generation: digits(f[3])
+            outcome: if f[4] == "done" { .Done } else if f[4] == "skipped" { .Skipped } else { .Failed }
+            at: real(f[5]), moved: f[6] == "1", seen: if some_pair(f[7]) is .Some(p) { .Some(Point { x: p.0, y: p.1 }) } else { .None }
+            resized: f[8] == "1", kept: if some_pair(f[9]) is .Some(p) { .Some(Size { width: p.0, height: p.1 }) } else { .None }, ms: real(f[11])
+        })
+        "batch" => .Paced { pid: digits(f[1]), ms: real(f[3]) }
+        "measured" => .Measured { token: digits(f[2]), why: if f[3] == "0" { .Parking } else { .Settling }, asked: real(f[4]), frame: some_rect(f[5]) }
+        "focused" => .Focused(FocusDone {
+            request: digits(f[1]), result: focus_result(f[2]), started: real(f[3]), ended: real(f[4]), selecting_ms: real(f[5]), activating_ms: real(f[6])
+            waiting_ms: real(f[7]), raising_ms: real(f[8])
+        })
+        _ => .Unknown(text.clone())
+    }
+}
+
+/// The answer whose size the shim just returned.
+pub fn taken(size: u64) -> str needs { Mac } { if size == 0 { "" } else { text_from(size) { mut out => Mac.take(mut out) } } }
+
+pub fn next_event() -> Option<MacEvent> needs { Mac } {
+    let size = Mac.next()
+    if size == 0 { .None } else { .Some(read_event(taken(size))) }
+}
+
+/// What is said of a window that opens until the answer to `Mac.ask` is there.
+pub fn opening_heard() -> Option<str> needs { Mac } {
+    let size = Mac.ask_wait()
+    if size == 0 { .None } else { .Some(taken(size)) }
+}
+
+pub fn read_displays() -> Vec<Display> needs { Mac } {
+    let out: Vec<Display> = []
+    for r in rows_in(taken(Mac.displays())) {
+        let frame = some_rect(r[2]) ?? { continue }
+        let physical = some_rect(r[3]) ?? { continue }
+        out.push(Display { id: digits(r[0]), stable_id: some_text(r[1]), frame, physical, notch: real(r[4]), refresh: real(r[5]), name: some_text(r[6]) })
+    }
+    out
+}
+
+/// None when WindowServer's list cannot be read.
+pub fn read_surfaces() -> Option<Vec<Surface>> needs { Mac } { surfaces_in(taken(Mac.surfaces())) }
+
+pub fn surfaces_in(text: str) -> Option<Vec<Surface>> {
+    let rows = rows_in(text)
+    if rows.is_empty() { return .None }
+    let out: Vec<Surface> = []
+    for r in rows {
+        let frame = some_rect(r[5]) ?? { continue }
+        out.push(Surface {
+            id: digits(r[0]), pid: digits(r[1]), layer: std.text.parse_i64(r[2]) ?? 0, onscreen: r[3] == "1", alpha: real(r[4]), frame
+            owner: r[6].clone(), title: r[7].clone()
+        })
+    }
+    .Some(out)
+}
+
+/// What WindowServer adds about a window: the sizes its app accepts, its parent, and its kind.
+@derive(Copy, Eq)
+pub struct SurfaceTraits {
+    pub parent: Option<u64> = .None
+    pub tags: u64 = 0
+    pub min_width: Option<f64> = .None
+    pub max_width: Option<f64> = .None
+    pub min_height: Option<f64> = .None
+    pub max_height: Option<f64> = .None
+}
+
+priv fn id_list(ids: Vec<u64>) -> str { std.text.join(["$i" for i in ids], ",") }
+
+pub fn read_traits(ids: Vec<u64>) -> Table<SurfaceTraits> needs { Mac } { traits_in(taken(Mac.traits(id_list(ids)))) }
+
+pub fn traits_in(text: str) -> Table<SurfaceTraits> {
+    let out: Table<SurfaceTraits> = Table {}
+    for r in rows_in(text) {
+        if traits_row(r) is .Some(t) { out.put(digits(r[0]), t) }
+    }
+    out
+}
+
+/// The traits in a row of the shim: the window's number, then what WindowServer says of it.
+pub fn traits_row(r: Vec<str>) -> Option<SurfaceTraits> {
+    if r.len() < 7 { return .None }
+    .Some(SurfaceTraits {
+        parent: some_number(r[1]), tags: digits(r[2]), min_width: some_real(r[3]), max_width: some_real(r[4]), min_height: some_real(r[5]), max_height: some_real(r[6])
+    })
+}
+
+/// A list the shim starts with "known", or None when macOS did not say.
+pub fn known_ids(text: str) -> Option<Vec<u64>> {
+    let parts = std.text.split(text, ",")
+    if parts[0] != "known" { return .None }
+    .Some([digits(parts[i]) for i in 1..parts.len()])
+}
+
+pub fn read_fullscreen_displays() -> Option<Vec<u64>> needs { Mac } { known_ids(taken(Mac.fullscreen_displays())) }
+
+pub fn read_fullscreen_windows(ids: Vec<u64>) -> Option<Vec<u64>> needs { Mac } { known_ids(taken(Mac.fullscreen_windows(id_list(ids)))) }
+
+/// Where WindowServer shows these windows.
+pub fn read_bounds(ids: Vec<u64>) -> Table<Rect> needs { Mac } {
+    let out: Table<Rect> = Table {}
+    if ids.is_empty() { return out }
+    for r in rows_in(taken(Mac.bounds(id_list(ids)))) {
+        if some_rect(r[1]) is .Some(f) { out.put(digits(r[0]), f) }
+    }
+    out
+}

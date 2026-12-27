@@ -1,0 +1,267 @@
+namespace defi
+
+pub struct StripOffset { pub monitor: u64, pub workspace: str, pub offset: f64 }
+
+/// Applies the scroll offsets the Overview left. Returns the monitors whose strip moved.
+pub fn State.apply_offsets(mut s: State, offsets: Vec<StripOffset>) -> Vec<u64> {
+    let changed: Vec<u64> = []
+    for o in offsets {
+        if !std.f64.is_finite(o.offset) { continue }
+        let mi = s.monitor_index(o.monitor) ?? { continue }
+        let wi = s.monitors[mi].index_of(o.workspace) ?? { continue }
+        let w = s.monitors[mi].workspaces[wi]
+        if w.scroll == o.offset && w.target_scroll == o.offset { continue }
+        s.monitors[mi].workspaces[wi].scroll = o.offset
+        s.monitors[mi].workspaces[wi].target_scroll = o.offset
+        add_id(mut changed, o.monitor)
+    }
+    changed
+}
+
+/// Splits the stacks that no longer fit their display. A workspace waiting for its own display keeps
+/// its stacks for when it returns.
+pub fn State.separate_stacks(mut s: State, viewports: Vec<MonitorFrame>) -> bool {
+    let changed = false
+    for mi in 0..s.monitors.len() {
+        let monitor = s.monitors[mi].id
+        let viewport = frame_of(viewports, monitor) ?? { continue }
+        let settings = s.settings_on(monitor)
+        for wi in 0..s.monitors[mi].workspaces.len() {
+            let w = s.monitors[mi].workspaces[wi]
+            if (w.affinity ?? monitor) != monitor || !w.columns.any({ c => c.rows.len() > 1 }) { continue }
+            let screen = s.screen(w.columns, viewport, settings)
+            if separate_overfull_stacks(mut s.monitors[mi].workspaces[wi], screen, s.fullscreen.clone()) { changed = true }
+        }
+    }
+    changed
+}
+
+/// Aims every strip at its selected column. Every command, snapshot, display and configuration change
+/// ends here, so stacks settle everywhere.
+pub fn State.aim_strips(mut s: State, viewports: Vec<MonitorFrame>) {
+    let _ = s.separate_stacks(viewports)
+    for mi in 0..s.monitors.len() {
+        let monitor = s.monitors[mi].id
+        let viewport = frame_of(viewports, monitor) ?? { continue }
+        let settings = s.settings_on(monitor)
+        for wi in 0..s.monitors[mi].workspaces.len() {
+            let w = s.monitors[mi].workspaces[wi]
+            let to = scroll_target(w, s.screen(w.columns, viewport, settings))
+            s.monitors[mi].workspaces[wi].target_scroll = to.offset
+            s.monitors[mi].workspaces[wi].scroll_focus = to.focus
+        }
+    }
+}
+
+/// What a real frame says of its column's width.
+@derive(Copy)
+priv struct WidthLesson { slot: f64, width: f64, x: f64 }
+
+/// The slot width that a window's real frame asks for, none when it matches the target.
+priv fn lesson(w: Workspace, ci: u64, id: u64, actual: Rect, s: Screen) -> Option<WidthLesson> {
+    let c = w.columns[ci]
+    let target: Option<Rect> = .None
+    for p in compute_layout(w.columns, w.scroll, s) {
+        if p.id == id { target = .Some(p.frame) }
+    }
+    let frame = target ?? { return .None }
+    let strip = strip_viewport(s.viewport, s.settings.gaps).width
+    let asked = width_in_points(c.width, strip)
+    let gaps = c.gaps(s.settings.gaps)
+    let least: f64 = 0.0
+    let most: Option<f64> = .None
+    let bounded = true
+    for r in c.rows {
+        let window = s.window(r.id)
+        if window is .Some(t) && t.min_width is .Some(v) { least = std.f64.max(least, v + gaps) }
+        if window is .Some(t) && t.max_width is .Some(v) {
+            most = .Some(std.f64.max(v + gaps, most ?? (v + gaps)))
+        } else {
+            bounded = false
+        }
+    }
+    let capped = if bounded { std.f64.min(asked, most ?? asked) } else { asked }
+    // Beside pinned columns, a column may be drawn narrower than the width it keeps.
+    let limit = column_width_limit(ci, w.columns, Measures.of(w.columns, s), s)
+    let slot = std.f64.min(std.f64.max(capped, least), limit ?? std.f64.INFINITY)
+    let width = std.f64.max(slot + actual.width - frame.width, NARROWEST_COLUMN)
+    if std.f64.abs(width - slot) >= 1.0 { .Some(WidthLesson { slot, width, x: frame.x }) } else { .None }
+}
+
+/// The column of a window whose width a real frame may teach: tiled, on the workspace shown, and at a
+/// size Defi chose.
+priv struct Taught { at: Spot, column: u64, screen: Screen }
+
+priv fn State.taught(s: State, id: u64, viewports: Vec<MonitorFrame>) -> Option<Taught> {
+    if s.windows.get(id) is .Some(w) && w.tile.intrinsic { return .None }
+    for monitor in 0..s.monitors.len() {
+        let viewport = frame_of(viewports, s.monitors[monitor].id) ?? { continue }
+        for workspace in 0..s.monitors[monitor].workspaces.len() {
+            let w = s.monitors[monitor].workspaces[workspace]
+            let column = w.column_of(id) ?? { continue }
+            if w.id != s.monitors[monitor].active { return .None }
+            let screen = s.screen(w.columns, viewport, s.settings_on(s.monitors[monitor].id))
+            return .Some(Taught { at: Spot { monitor, workspace }, column, screen })
+        }
+    }
+    .None
+}
+
+/// Takes the width the user gave a tiled window by dragging its edge.
+pub fn State.learn_width(mut s: State, id: u64, actual: Rect, viewports: Vec<MonitorFrame>) -> bool {
+    let t = s.taught(id, viewports) ?? { return false }
+    let at = t.at
+    let ci = t.column
+    let w = s.workspace_at(at).to_owned()
+    // A frame that already matches its bounded target carries no user width.
+    let bounded = lesson(w, ci, id, actual, t.screen) ?? { return false }
+    // The real frame proves the window accepts this width; drop only contradicted bounds, even when the
+    // column already has this width.
+    if s.windows.at(id) is .Some(i) {
+        if s.windows.values[i].tile.min_width is .Some(v) && actual.width < v - 0.5 { s.windows.values[i].tile.min_width = .None }
+        if s.windows.values[i].tile.max_width is .Some(v) && actual.width > v + 0.5 { s.windows.values[i].tile.max_width = .None }
+    }
+    // Without the window's own bounds, the gap allowance maps the observed frame to its slot. The user
+    // chose this width: a settled snap is stale, and an app that does snap settles again.
+    let free = w.clone()
+    free.columns[ci].width = .Pixels(bounded.slot)
+    let screen = s.screen(w.columns, t.screen.viewport, t.screen.settings)
+    let loose = screen.clone()
+    if loose.windows.find_index({ x => x.id == id }) is .Some(i) {
+        loose.windows[i].min_width = .None
+        loose.windows[i].max_width = .None
+        loose.windows[i].acceptance = .None
+    }
+    let learned = lesson(free, ci, id, actual, loose) ?? { return false }
+    if s.windows.at(id) is .Some(i) { s.windows.values[i].tile.acceptance = .None }
+    let settled = s.screen(w.columns, t.screen.viewport, t.screen.settings)
+    let next = w.clone()
+    next.columns[ci].width = .Pixels(learned.width)
+    // A dragged edge ends the maximize.
+    next.columns[ci].restore_width = .None
+    if next.columns[ci].pin.is_some() {
+        // A pinned column stays at its edge, and the strip follows its inner one.
+        next.follow_pin_resize(w, settled)
+    } else {
+        // A dragged left edge keeps the window where it was released: the ribbon before it scrolls by
+        // the same amount, as the overlay showed during the drag.
+        let shift = learned.x - actual.x
+        if std.f64.abs(shift) >= 1.0 { next.scroll += shift / Measures.of(next.columns, settled).strip.width }
+    }
+    s.monitors[at.monitor].workspaces[at.workspace] = next
+    s.aim_strips(viewports)
+    true
+}
+
+/// Takes a width an app refused as a bound of its window.
+pub fn State.learn_width_bound(mut s: State, id: u64, actual: Rect, viewports: Vec<MonitorFrame>) -> bool {
+    let t = s.taught(id, viewports) ?? { return false }
+    let w = s.workspace_at(t.at)
+    if w.columns[t.column].restore_width.is_some() { return false }
+    let learned = lesson(w, t.column, id, actual, t.screen) ?? { return false }
+    let i = s.windows.at(id) ?? { return false }
+    let tile = s.windows.values[i].tile
+    let width = actual.width
+    if learned.width > learned.slot + 0.5 && width > (tile.min_width ?? 0.0) + 0.5 {
+        s.windows.values[i].tile.min_width = .Some(width)
+        if tile.max_width is .Some(v) && v < width { s.windows.values[i].tile.max_width = .None }
+    } else if learned.width < learned.slot - 0.5 && width < (tile.max_width ?? std.f64.INFINITY) - 0.5 {
+        s.windows.values[i].tile.max_width = .Some(width)
+        if tile.min_width is .Some(v) && v > width { s.windows.values[i].tile.min_width = .None }
+    } else {
+        return false
+    }
+    s.aim_strips(viewports)
+    true
+}
+
+/// Turns a native vertical resize of a stacked window into the stack's proportions. The neighbour
+/// across the dragged edge absorbs the difference; a window moved as a whole, an outer edge of the
+/// stack, a single window or one on a hidden workspace carries no height.
+pub fn State.learn_height(mut s: State, id: u64, actual: Rect, viewports: Vec<MonitorFrame>) -> bool {
+    let t = s.taught(id, viewports) ?? { return false }
+    let viewport = t.screen.viewport
+    if !(viewport.height > 0.0) { return false }
+    let w = s.workspace_at(t.at)
+    let c = w.columns[t.column]
+    let rows = [r for r in c.rows if !s.fullscreen.contains(r.id)]
+    if c.tabbed || rows.len() <= 1 { return false }
+    let index = rows.find_index({ r => r.id == id }) ?? { return false }
+    let target: Option<Rect> = .None
+    for p in compute_layout(w.columns, w.scroll, t.screen) {
+        if p.id == id { target = .Some(p.frame) }
+    }
+    let frame = target ?? { return false }
+    let top_moved = std.f64.abs(actual.y - frame.y) >= 1.0
+    let bottom_moved = std.f64.abs(actual.y + actual.height - frame.y - frame.height) >= 1.0
+    if std.f64.abs(actual.height - frame.height) < 1.0 || top_moved == bottom_moved { return false }
+    // The stack's own top and bottom edges stay at the column edges.
+    if (bottom_moved && index + 1 >= rows.len()) || (!bottom_moved && index == 0) { return false }
+    let absorber = if bottom_moved { index + 1 } else { index - 1 }
+    let current = stack_shares(rows, .Some(viewport.height), t.screen)
+    // The slot that holds the observed frame, also when a maximum height capped the frame.
+    let share = share_of_height(actual.height, index, rows.len(), viewport.height, t.screen.settings.gaps)
+    let shares = with_share(current, index, share, .Some(absorber))
+    for i in 0..c.rows.len() {
+        let at = rows.find_index({ r => r.id == s.workspace_at(t.at).columns[t.column].rows[i].id })
+        s.monitors[t.at.monitor].workspaces[t.at.workspace].columns[t.column].rows[i].height =
+            if at is .Some(k) { .Some(shares[k]) } else { .None }
+    }
+    // The user chose this height: a settled snap is stale.
+    if s.windows.at(id) is .Some(i) { s.windows.values[i].tile.acceptance = .None }
+    true
+}
+
+/// Selects the column a scroll gesture settled on, resting at `offset`. Returns false when the
+/// workspace no longer shows or the column is gone.
+pub fn State.settle_gesture(mut s: State, monitor: u64, workspace: str, rest: Rest) -> bool {
+    if !std.f64.is_finite(rest.offset) { return false }
+    let mi = s.monitor_index(monitor) ?? { return false }
+    if s.monitors[mi].active != workspace { return false }
+    let wi = s.monitors[mi].index_of(workspace) ?? { return false }
+    if rest.column >= s.monitors[mi].workspaces[wi].columns.len() { return false }
+    s.monitors[mi].workspaces[wi].focused = rest.column
+    s.monitors[mi].workspaces[wi].layer = .Tiled
+    s.monitors[mi].workspaces[wi].scroll = rest.offset
+    s.monitors[mi].workspaces[wi].target_scroll = rest.offset
+    // Recorded as a key press records it, so later layouts keep the same placement.
+    s.monitors[mi].workspaces[wi].scroll_focus = rest.focus
+    true
+}
+
+pub fn State.set_frame(mut s: State, id: u64, frame: Rect) {
+    if s.windows.at(id) is .Some(i) { s.windows.values[i].tile.frame = frame }
+}
+
+/// Records the width a floating window took after a width command asked for one.
+pub fn State.settle_floating_width(mut s: State, id: u64, width: f64, by_user: bool) {
+    let i = s.windows.at(id) ?? { return }
+    let r = s.windows.values[i].width_request ?? { return }
+    if r.accepted.is_some() { return }
+    s.windows.values[i].width_request = if by_user || std.f64.abs(width - r.requested) < 1.0 {
+        .None
+    } else {
+        .Some(WidthRequest { accepted: .Some(width), ..r })
+    }
+}
+
+/// Records the size an app settled at for a request. A height-bounded window keeps any clamp; any other
+/// tiled window keeps a snap of a few points, which a neighbour absorbs. A read right after a write can
+/// still show the old size, so a snap is only learnt once settled.
+pub fn State.accept_frame(mut s: State, id: u64, frame: Rect, requested: Rect, settled: bool) {
+    let i = s.windows.at(id) ?? { return }
+    let w = s.windows.values[i].tile
+    let governed = !s.windows.values[i].floating && !w.intrinsic && !s.fullscreen.contains(id)
+    let a = Acceptance { requested, accepted: frame }
+    let real = std.f64.is_finite(frame.width) && std.f64.is_finite(frame.height) && frame.width > 0.0 && frame.height > 0.0
+    let differs = std.f64.abs(frame.width - requested.width) >= 1.0 || std.f64.abs(frame.height - requested.height) >= 1.0
+    if governed && real && differs && (w.max_height.is_some() || (settled && a.is_snap())) {
+        s.windows.values[i].tile.acceptance = .Some(a)
+    }
+    // Settled taller than asked beyond a snap: the app enforces a minimum height its metadata does not
+    // declare (Finder declares none, keeps 252 pt), so the stack plans for it.
+    if settled && governed && std.f64.is_finite(frame.height) && frame.height - requested.height > SNAP_LIMIT
+        && frame.height > (w.min_height ?? 0.0)
+    { s.windows.values[i].tile.min_height = .Some(frame.height) }
+    s.windows.values[i].tile.frame = frame
+}

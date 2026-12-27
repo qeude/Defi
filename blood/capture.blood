@@ -1,0 +1,38 @@
+namespace defi
+
+// The pictures of windows and desktops the overlay, the Overview and the recent windows draw. The shim keeps them warm
+// by itself; the daemon calls:
+//   when the displays showing a fullscreen Space change   `Captures.fullscreen`, the wallpaper is taken again after it
+//   before the Overview opens, and to warm it             `refresh_pictures`, then `show_pictures` with those it zooms
+//   on a memory pressure notice                           `Captures.pressure` with its level
+//   any input                                             nothing: `defi_capture_wake` is for the event tap
+//   for `defi status`                                     `capture_status`
+
+pub shareable extern service Captures {
+    fn overview(windows: [u8], displays: [u8], landing: u64) = "defi_capture_overview"
+    fn shown(ids: [u8]) = "defi_capture_shown"
+    fn fullscreen(displays: [u8]) = "defi_capture_fullscreen"
+    fn pressure(level: u64) = "defi_capture_pressure"
+    fn status() -> u64 = "defi_capture_status"
+}
+
+/// A window of the Overview, and its distance from the view: 0 for one in sight.
+@derive(Eq)
+pub struct WantedPicture { pub id: u64, pub pid: u64, pub app: str, pub frame: Rect, pub distance: f64 }
+
+/// `landing` takes what is in view again; without it, only missing, resized and old pictures are.
+pub fn refresh_pictures(windows: Vec<WantedPicture>, displays: Vec<u64>, landing: bool) needs { Captures } {
+    let rows = [std.text.join(["${w.id}", "${w.pid}", plain_field(w.app), rect_field(w.frame), "${w.distance}"], FIELD) for w in windows]
+    Captures.overview(std.text.join(rows, ROW), id_list(displays), bit_of(landing))
+}
+
+/// These windows show: their pictures stay sharp the longest.
+pub fn show_pictures(ids: Vec<u64>) needs { Captures } { Captures.shown(id_list(ids)) }
+
+@derive(Copy, Eq)
+pub struct CaptureStatus { pub bytes: u64 = 0, pub failures: u64 = 0, pub busy: bool = false }
+
+pub fn capture_status() -> CaptureStatus needs { Captures, Mac } {
+    let f = std.text.split(taken(Captures.status()), ",")
+    CaptureStatus { bytes: digits(f[0]), failures: digits(f[1]), busy: f[2] == "1" }
+}

@@ -1,0 +1,392 @@
+namespace defi
+
+// The thread that owns everything Defi knows. It reads what the shims posted, steps the `Daemon`, then carries out what
+// it ordered. `programs/daemon.blood` starts it beside AppKit's own thread.
+
+pub bundle Machine = {
+    Announcer, BarItems, Borders, Captures, Cursor, FullscreenCards, Host, Input, Mac, Overlays, Overviews, Panels, Permits,
+    Prefs, Program, Releases, SettingsWindow, Stairs, Swipes, TabRails, Text, Tour,
+    std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Stdio, std.sys.Unix
+}
+
+/// Someone waits for an answer that must come before `until`.
+pub struct Waiting { pub peer: u64, pub until: f64 }
+
+pub struct Brain {
+    pub d: Daemon
+    pub server: Server
+    pub overlay: Overlay = Overlay {}
+    pub rings: Rings = Rings {}
+    pub keys: Keys = Keys {}
+    pub overview: Overview = Overview {}
+    pub arrangement: Arrangement = Arrangement {}
+    pub updater: Updater = Updater {}
+    pub whats_new: WhatsNew = WhatsNew {}
+    pub bar: MenuBar
+    pub sheet: SheetHost = SheetHost {}
+    pub recent: RecentHost = RecentHost {}
+    pub names: NameHost = NameHost {}
+    pub settings: SettingsState
+    pub tour: Option<Onboarding> = .None
+    pub recorder: Recorder
+    pub cache: ReplyCache = ReplyCache {}
+    pub throttle: Throttle = Throttle {}
+    pub saves: SaveThrottle = SaveThrottle {}
+    pub trace: TraceRing = TraceRing {}
+    pub config_path: str
+    /// Where the workspaces and the desk are kept between two daemons, and the login session they belong to.
+    pub topology_path: str
+    pub desk_path: str
+    pub session: str
+    pub version: VersionInfo
+    pub app_names: Vec<(i64, str)> = []
+    /// When WindowServer's list was last read.
+    pub surfaces_at: f64 = 0.0
+    /// The last thing macOS told.
+    pub happened_at: f64 = 0.0
+    /// When the Spaces were last read.
+    spaces_at: f64 = 0.0
+    pub covered: Option<Vec<u64>> = .None
+    pub space_until: f64 = 0.0
+    pub waiting: Vec<Waiting> = []
+    /// Who asked for updates.
+    pub update_peers: Vec<u64> = []
+    pub access: Access = .Denied
+    pub input_retry: Option<f64> = .None
+    pub tiling_at: Option<f64> = .None
+    pub rails: str = ""
+    pub movable: Vec<u64> = []
+    pub native: Option<u64> = .None
+    /// The desk last told to other apps.
+    pub posted: str = ""
+    pub fullscreen_displays: Vec<u64> = []
+    /// Something shown may have changed since the last turn.
+    pub touched: bool = true
+    /// The latest layout, drawn once its windows are written.
+    pub scene: Option<Scene> = .None
+    pub sheet_stale: bool = true
+    pub started_input: bool = false
+    pub said_settings: SettingsUpdates = SettingsUpdates {}
+    pub wakes: u64 = 0
+    pub looks: u64 = 0
+    pub typing: bool = false
+    pub switching: bool = false
+    pub running: bool = true
+}
+
+pub fn nanoseconds(at: f64) -> u64 { if at <= 0.0 { 0 } else { (at * 1000000000.0).to_u64() } }
+
+/// Writes a line for whoever reads the log of the service.
+pub fn tell(line: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln("[defi] $line") }
+
+/// A line for the trace, which the diagnostics keep when it tells of trouble.
+pub fn Brain.note(mut b: Brain, line: str) needs { std.sys.Clock } {
+    b.trace.add(b.d.now, line)
+    if is_anomaly(line) { b.recorder.anomaly(b.d.now, line, std.sys.Clock.wall(), b.d.now) }
+}
+
+priv fn sooner_of(at: Option<f64>, best: f64) -> f64 { if at is .Some(t) { std.f64.min(t, best) } else { best } }
+
+/// Runs until Defi quits.
+pub fn Brain.run(mut b: Brain) needs { Machine } {
+    while b.running {
+        Mac.drain()
+        b.turn()
+        if !b.running { return }
+        let wait = b.patience()
+        match try b.server.wait(wait) {
+            .Ok(_) => {}
+            .Err(_) => std.sys.Clock.sleep(std.time.millis(2))
+        }
+        b.wakes += 1
+        b.d.now = Mac.now()
+        let arrived = b.server.serve(nanoseconds(b.d.now))
+        if arrived.subscribed { b.touched = true }
+        for r in arrived.requests { b.request(r) }
+    }
+}
+
+/// How long nothing has to run, in nanoseconds. `d.now` is when the turn began.
+priv fn Brain.patience(b: Brain) -> Option<u64> needs { Mac } {
+    if !b.d.orders.is_empty() || b.touched { return .Some(0) }
+    let next = std.f64.INFINITY
+    for at in [
+        b.d.next_due(), b.overview.due(), b.rings.next_at(), b.sheet.due_at(), b.recent.due_at(), b.updater.due_at(), b.whats_new.due_at()
+        b.recorder.due_at(), b.throttle.due_at(), b.saves.wake_at, b.input_retry, b.tiling_at
+    ] { next = sooner_of(at, next) }
+    // The end of the staircase says so itself.
+    if !b.arrangement.settling { next = sooner_of(b.d.look_due(), next) }
+    for w in b.waiting { next = std.f64.min(next, w.until) }
+    if b.server.due() is .Some(ns) { next = std.f64.min(next, ns.to_f64() / 1000000000.0) }
+    if next == std.f64.INFINITY { return .None }
+    .Some(nanoseconds(next - Mac.now()))
+}
+
+/// One turn: what happened, what is due, a look at the desktop, and what follows.
+priv fn Brain.turn(mut b: Brain) needs { Machine } {
+    b.d.now = Mac.now()
+    while next_event() is .Some(e) {
+        b.d.now = Mac.now()
+        b.rings.clock = b.d.now
+        b.hear(e)
+        b.carry()
+        if !b.running { return }
+    }
+    b.d.now = Mac.now()
+    b.rings.clock = b.d.now
+    b.d.tick()
+    b.carry()
+    if !b.running { return }
+    b.follow_overlay()
+    if (b.d.arrangement_stale || b.arrangement.pending) && b.d.session_active && b.d.managing && b.keys.works && !b.arrangement.settling && !b.d.stopping {
+        b.arrange()
+    }
+    if !b.arrangement.settling && b.d.may_look() {
+        b.look()
+        b.carry()
+    }
+    b.run_timers()
+    b.carry()
+    if b.running && b.touched { b.publish() }
+}
+
+/// What the overlay does now, as far as the daemon waits for it.
+pub fn Brain.follow_overlay(mut b: Brain) needs { Overlays, Program } {
+    let ready: Vec<u64> = []
+    if b.overlay.enabled && Program.captures() != 0 {
+        for o in b.d.desktop.displays { if Overlays.ready(o.id) != 0 { ready.push(o.id) } }
+    }
+    b.d.overlay_on = !ready.is_empty()
+    b.d.overlay_displays = move ready
+    b.d.moving = Overlays.is_moving() != 0
+    if b.d.carrying || b.d.button_down { b.d.carrying = Overlays.carrying() != 0 }
+    b.d.stretching = Overlays.stretching() != 0
+}
+
+@derive(Copy, Eq)
+pub enum Question { Surfaces, Traits, FullscreenDisplays, FullscreenWindows }
+
+pub fn Brain.read_surfaces(mut b: Brain) needs { Machine } {
+    b.surfaces_at = Mac.now()
+    b.d.desktop.surfaces = surfaces_in(b.ask(.Surfaces, []))
+}
+
+/// What WindowServer answers. It is slow while an app opens a window, and that window is held meanwhile.
+pub fn Brain.ask(mut b: Brain, q: Question, ids: Vec<u64>) -> str needs { Machine } {
+    let which: u64 = match q { .Surfaces => 0, .Traits => 1, .FullscreenDisplays => 2, .FullscreenWindows => 3 }
+    Mac.ask(which, id_list(ids))
+    while opening_heard() is .Some(text) { if overlay_event(text) is .Some(e) { b.hear_overlay(e) } }
+    taken(Mac.asked())
+}
+
+/// Applies the staircase, or finds that nothing changed.
+priv fn Brain.arrange(mut b: Brain) needs { Machine } {
+    b.d.arrangement_stale = false
+    if refresh_displays(mut b.arrangement, b.desk_path, b.session) { b.desk_changed() }
+    b.took_desk()
+}
+
+/// The displays stand elsewhere: frames known before mean nothing.
+pub fn Brain.desk_changed(mut b: Brain) needs { Machine } {
+    b.d.stage.reset([o.frame for o in b.d.desktop.displays])
+    b.overlay.forget()
+    b.d.close_panels()
+    b.d.displays_changed()
+    b.d.arrangement_stale = false
+    let _ = refresh_displays(mut b.arrangement, b.desk_path, b.session)
+}
+
+pub fn Brain.took_desk(mut b: Brain) {
+    if b.d.desk != b.arrangement.desk || b.d.arrangement != b.arrangement.status {
+        b.d.desk = b.arrangement.desk.clone()
+        b.d.arrangement = b.arrangement.status.clone()
+        b.touched = true
+    }
+    b.d.displays_stale = true
+    b.d.needs_look = true
+}
+
+priv fn Brain.look(mut b: Brain) needs { Machine } {
+    b.looks += 1
+    if b.surfaces_at <= b.happened_at || b.d.now - b.surfaces_at > 0.01 { b.read_surfaces() }
+    let sampled = b.surfaces_at
+    for pid in b.d.desktop.unnamed(b.d.own) { Mac.identify(pid) }
+    let displays: Option<Vec<Display>> = .None
+    if b.d.displays_stale {
+        let found = read_displays()
+        // None for a moment while macOS switches them.
+        if !found.is_empty() {
+            b.d.displays_stale = false
+            b.settings.set_displays(found)
+            displays = .Some(move found)
+        }
+    }
+    // Asking takes milliseconds, and only a Space that changes makes one appear.
+    let covered = b.covered.clone()
+    if covered != .Some([]) || b.d.now < b.space_until || b.d.now - b.spaces_at > 1.0 {
+        covered = known_ids(b.ask(.FullscreenDisplays, []))
+        b.covered = covered.clone()
+        b.spaces_at = b.d.now
+    }
+    if covered is .Some(ids) && ids != b.fullscreen_displays {
+        b.fullscreen_displays = ids.clone()
+        Captures.fullscreen(id_list(ids))
+    }
+    let in_space = known_ids(b.ask(.FullscreenWindows, b.d.desktop.space_candidates()))
+    let g = Glance {
+        at: sampled, displays, in_space, fullscreen_displays: covered
+        quitting: [pid for pid in b.d.leaving_apps() if Program.exiting(pid) != 0]
+    }
+    b.d.look(g)
+    for line in std.mem.take(mut b.d.desktop.traces) { b.note(line) }
+    b.touched = true
+}
+
+/// What the program itself waits for.
+priv fn Brain.run_timers(mut b: Brain) needs { Machine } {
+    let now = b.d.now
+    if b.overview.due() is .Some(at) && at <= now {
+        b.overview.tick(now)
+        b.carry_overview_out()
+    }
+    if b.rings.next_at() is .Some(at) && at <= now { run_borders(b.rings.tick(now)) }
+    if b.sheet.due_at() is .Some(at) && at <= now {
+        let scene = b.sheet_scene(.None)
+        let shown = b.sheet.due(scene)
+        b.sheet_turned(shown)
+    }
+    if b.recent.due_at() is .Some(at) && at <= now {
+        let scene = b.recent_scene(.None)
+        b.recent.due(b.d.state, scene)
+    }
+    if b.updater.due_at() is .Some(at) && at <= now {
+        update_due(mut b.updater, now)
+        b.touched = true
+    }
+    if b.whats_new.due_at() is .Some(at) && at <= now { b.whats_new.show() }
+    if b.throttle.due(now) is .Some(text) { Announcer.announce(std.bytes.of_str(text)) }
+    if b.saves.due(now) is .Some(c) { b.apply_saved(c) }
+    if b.input_retry is .Some(at) && at <= now {
+        b.input_retry = .None
+        b.start_input()
+    }
+    if b.tiling_at is .Some(at) && at <= now {
+        b.tiling_at = .None
+        Panels.tiling_notice()
+    }
+    let late = [w.peer for w in b.waiting if w.until <= now]
+    for peer in late { b.answer(peer, Response.failure("Defi did not answer in time; the command was not applied", "timeout")) }
+    b.record_commands()
+    let records = b.recorder.due(now)
+    if !records.is_empty() { let _ = try append_records(diagnostics_folder(home_dir()), records, LOG_LIMIT, LOG_FILES) }
+}
+
+pub fn Brain.record_commands(mut b: Brain) needs { Machine } {
+    if b.d.latency.done.is_empty() { return }
+    for t in std.mem.take(mut b.d.latency.done) {
+        b.recorder.ended(t, std.sys.Clock.wall(), b.d.now)
+        if t.slow() is .Some(why) && b.recorder.reserve_mark(b.d.now) {
+            let status = b.d.status(b.outside(true))
+            b.recorder.mark(status, b.trace.text(), .Some(why), std.sys.Clock.wall(), b.d.now)
+        }
+    }
+}
+
+/// Tells everything that shows the desk, or listens to it, how it is now.
+priv fn Brain.publish(mut b: Brain) needs { Machine } {
+    b.touched = false
+    let now = b.d.now
+    let movable = b.d.movable()
+    if movable != b.movable {
+        Input.movable(movable)
+        b.movable = move movable
+    }
+    MenuBar.refresh(mut b.bar, b.d.state, b.d.active, b.d.arranged(), b.d.viewports(), b.d.config.menu_bar, b.updater, now)
+    b.names.announce(b.d.state, b.d.active, !b.d.config.workspaces.show_name_on_switch || !b.d.session_active || b.d.overview, b.d.animates())
+    b.tell_settings()
+    let stream = b.d.reported(b.app_names).stream()
+    let text = stream.workspaces.json(.None)
+    if text != b.posted {
+        if b.throttle.submit(text, now) is .Some(t) { Announcer.announce(std.bytes.of_str(t)) }
+        b.posted = move text
+    }
+    if !b.server.has_subscribers() {
+        b.server.forget()
+        return
+    }
+    b.server.publish(stream, nanoseconds(now))
+    if b.d.idle_line() is .Some(line) { b.server.tell_idle(line) }
+}
+
+/// The updater's state, in the words of the About page.
+priv fn Brain.tell_settings(mut b: Brain) needs { Text, Mac, BarItems, SettingsWindow } {
+    let u = b.updater
+    let status = match u.status {
+        .Checking => b.settings.t("Checking…")
+        .Installing => b.settings.t("Updating…")
+        .UpToDate => b.settings.t("Defi is up to date.")
+        .Failed(why) => b.settings.t(why)
+        .Idle => ""
+    }
+    let next = SettingsUpdates { eligible: u.eligible, available: u.available(), status, busy: u.status is .Checking || u.status is .Installing }
+    if next == b.said_settings { return }
+    b.said_settings = next.clone()
+    b.settings.set_updates(next)
+}
+
+pub fn Brain.sheet_scene(b: Brain, monitor: Option<u64>) -> SheetScene {
+    let on = if monitor.is_some() { monitor } else { b.d.active }
+    if on.is_none() && !b.d.state.monitors.is_empty() { on = .Some(b.d.state.monitors[0].id) }
+    SheetScene {
+        hold_enabled: b.d.config.cheatsheet_on_hold, session_active: b.d.session_active, monitor: on, animates: b.d.animates(), now: b.d.now
+        last_input: b.d.intents.latest
+    }
+}
+
+/// The sheet just showed or hid, which changes what the keys do.
+pub fn Brain.sheet_turned(mut b: Brain, shown: Option<bool>) needs { Input } {
+    if shown is .Some(on) { Input.mode(SHEET_SHOWN, if on { 1 } else { 0 }) }
+}
+
+pub fn Brain.recent_scene(b: Brain, monitor: Option<i64>) -> RecentScene {
+    RecentScene { monitor: b.d.monitor_numbered(monitor), overview_open: b.d.overview, previews: b.d.config.overview.window_previews, now: b.d.now }
+}
+
+/// What only the program knows. The expensive part is read for `status` alone.
+pub fn Brain.outside(b: Brain, whole: bool) -> Outside needs { Machine } {
+    let out = Outside {
+        version: b.version.clone(), accessibility: b.access.text(), screen_recording: b.capture_state(), config_path: b.config_path.clone()
+        menu_bar: b.d.config.menu_bar.enabled, hotkeys: b.keys.works && b.keys.trouble() is .None | .Held(_), bindings: b.keys.plan.rows.len()
+        cheatsheet: b.sheet.is_visible(), app_names: b.app_names.clone()
+    }
+    if !whole { return out }
+    out.accessibility = accessibility().text()
+    out.rivals = [r.name.clone() for r in running_rivals()]
+    let counts: [u64; 4] = [0; 4]
+    Input.counts(mut counts)
+    let warps: [u64; 3] = [0; 3]
+    Cursor.counts(mut warps)
+    let pictures = capture_status()
+    out.counters = [
+        ("axPending", "${b.d.moving}")
+        ("settling", "${b.d.stage.commits.keys.len()}")
+        ("snapshots", "${b.looks}/${b.wakes}")
+        ("captured", "${counts[1]}")
+        ("tapReenables", "${counts[2]}")
+        ("pointerTransitions", "${counts[3]}")
+        ("cursorWarps", "${warps[0]}/${warps[1]}/${warps[2]}")
+        ("displayPointerWarps", "${Stairs.warps()}")
+        ("windowCaptureMiB", fixed(pictures.bytes.to_f64() / 1048576.0, 2))
+        ("windowCaptureFailures", "${pictures.failures}")
+    ]
+    let texts = "${b.rings.status()} ${overview_report()}"
+    for token in std.text.split(texts, " ") {
+        let parts = std.text.split(token, "=")
+        if parts.len() == 2 { out.counters.push((parts[0].clone(), parts[1].clone())) }
+    }
+    out
+}
+
+priv fn Brain.capture_state(b: Brain) -> str needs { Program } {
+    if !b.d.config.overview.window_previews { "disabled" } else if Program.captures() != 0 { "granted" } else { "notDetermined" }
+}

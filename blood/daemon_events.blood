@@ -1,0 +1,440 @@
+namespace defi
+
+// What macOS says happened, turned into reads, looks and requests; and what the passing time calls for.
+
+/// When to read again an app whose windows just changed: it reports them late.
+priv const SOON: [f64; 4] = [0.05, 0.15, 0.35, 0.7]
+/// While an app starts, until it shows a window.
+priv const LAUNCH: [f64; 10] = [0.05, 0.15, 0.35, 0.7, 1.2, 2.0, 3.5, 5.5, 8.0, 12.0]
+/// Until the window that took the keyboard is known.
+priv const FOCUS_AGAIN: [f64; 7] = [0.05, 0.15, 0.35, 0.7, 1.2, 2.0, 3.5]
+priv const SPACE_AGAIN: [f64; 5] = [0.05, 0.15, 0.3, 0.5, 0.8]
+priv const DISPLAYS_AGAIN: [f64; 5] = [0.05, 0.2, 0.5, 1.0, 2.0]
+/// How long the first look waits for the apps already running to describe their windows.
+priv const FIRST_READS: f64 = 2.0
+/// A press on the Dock explains the activation that follows it this closely.
+priv const DOCK_PRESS: f64 = 1.0
+
+/// Whether someone sees this session.
+@derive(Copy, Eq)
+pub struct Presence { pub awake: bool = true, pub lit: bool = true, pub here: bool = true }
+
+pub fn Presence.is_active(p: Presence) -> bool { p.awake && p.lit && p.here }
+
+/// Takes what macOS said. The program answers `Read` itself with `Daemon.app_read`, as it needs more of WindowServer.
+pub fn Daemon.happened(mut d: Daemon, e: MacEvent) needs { Text } {
+    match e {
+        .Ready => {
+            d.first_by = .Some(d.now + FIRST_READS)
+            d.needs_look = true
+            d.after(FIRST_READS, .Look)
+        }
+        .App { change, at, app } => d.app_changed(change, at, app)
+        .Read(r) => d.app_read(r, Table {})
+        .Notice { pid, token, what, at } => d.noticed(pid, token, what, at)
+        .Focus(f) => {
+            d.read = f.clone()
+            d.needs_look = true
+        }
+        .WindowShown { at, window } => d.window_shown(at, window)
+        .WindowAnimates => {}
+        .Screens => d.displays_changed()
+        .Space => {
+            d.counts.events += 1
+            d.look_again_at(SPACE_AGAIN)
+            // Accessibility only lists the windows of the Space that shows.
+            for pid in d.desktop.apps.keys.clone() { d.read_app(pid, []) }
+        }
+        .Session(change) => d.presence_changed(change)
+        .Mouse(m) => d.mouse(m)
+        .Wrote(w) => d.wrote(w)
+        .Paced { pid, ms } => d.stage.writer.measured_pace(pid, ms)
+        .Measured { token, why, asked, frame } => {
+            let _ = asked
+            if d.desktop.id_of(token) is .Some(id) { d.checked(id, why, frame, true) }
+        }
+        .Focused(done) => {
+            d.focus_done(done)
+            d.needs_look = true
+        }
+        .Unknown(_) => {}
+    }
+    d.finish_pending()
+}
+
+priv fn Daemon.look_again_at(mut d: Daemon, delays: [f64]) {
+    d.needs_look = true
+    for delay in delays { d.after(delay, .Look) }
+}
+
+/// Reads an app now if Defi may, and again at these moments.
+priv fn Daemon.read_app(mut d: Daemon, pid: u64, again: [f64]) {
+    if !d.managing || !d.session_active { return }
+    let reads = if d.desktop.apps.get(pid) is .Some(a) { a.app.is_read() } else { false }
+    if !reads { return }
+    d.orders.push(.Read(pid))
+    for delay in again { d.after(delay, .ReadApp(pid)) }
+}
+
+priv fn Daemon.app_changed(mut d: Daemon, change: AppChange, at: f64, app: RunningApp) needs { Text } {
+    d.counts.events += 1
+    if app.pid == d.own && !app.regular {
+        // Defi's own panels take no focus from the apps.
+        return
+    }
+    let reads = d.desktop.follow_app(app, change)
+    match change {
+        .Active => d.app_activated(app.pid, at)
+        .Quit => {
+            d.intents.forget_app(app.pid)
+            d.windows_changed()
+            d.orders.push(.Forget(app.pid))
+            d.look_again_at(SOON)
+        }
+        .Launched => {
+            if !reads { return }
+            d.read_app(app.pid, [])
+            for delay in LAUNCH { d.after(delay, .ReadNew(app.pid)) }
+        }
+        .Hidden => {
+            d.windows_changed()
+            d.look_again_at(SOON)
+        }
+        .Shown => {
+            d.windows_changed()
+            d.read_app(app.pid, SOON)
+        }
+        .Running | .Found => { if reads { d.read_app(app.pid, []) } }
+    }
+}
+
+/// A window opened, closed or hid: what macOS focuses next may follow from that alone.
+priv fn Daemon.windows_changed(mut d: Daemon) {
+    d.lifecycle = true
+    if d.removed_at.is_none() { d.removed_at = .Some(d.intents.latest) }
+    d.needs_look = true
+}
+
+priv fn Daemon.app_activated(mut d: Daemon, pid: u64, at: f64) needs { Text } {
+    d.intents.activate(pid, d.now)
+    // Activations come in order: once another app has taken over, a finished focus echoes no more.
+    for id in d.focuser.echoes.keys.clone() {
+        if d.pid_of(id) != .Some(pid) && d.focuser.echoes.find(id) is .Some(e) && e.completed_at.is_some() { d.focuser.echoes.drop(id) }
+    }
+    d.intents.record_activation(pid, at)
+    d.keyboard_moved(.Some(pid))
+    if !d.is_open() { return }
+    let mine = [id for id in d.desktop.windows_of(pid) if d.desktop.is_listed(id)]
+    if mine.is_empty() {
+        let pressed: Option<u64> = if d.intents.focus is .Some(i) && i.source is .Mouse(id) && at - i.at < DOCK_PRESS { id } else { .None }
+        if pressed is .Some(id) && d.is_dock(id) { d.app_returns(pid, at) }
+        return
+    }
+    // Its front window is the one macOS brings forward, before its app says so.
+    let front: Option<u64> = .None
+    if d.desktop.surfaces is .Some(list) {
+        if list.find_index({ s => s.pid == pid && s.layer == 0 && s.onscreen }) is .Some(i) { front = .Some(list[i].id) }
+    }
+    if front is .Some(id) && !mine.contains(id) { front = .None }
+    if front.is_none() { front = d.desktop.last_focused.value_of(pid) }
+    if front.is_none() && mine.len() == 1 { front = .Some(mine[0]) }
+    if front is .Some(id) { d.activated(id, at) }
+}
+
+/// The keyboard went to another window, or another app: it is asked which until it says.
+priv fn Daemon.keyboard_moved(mut d: Daemon, pid: Option<u64>) {
+    if !d.focus_event.pending {
+        d.focus_event.pids = []
+        d.focus_event.unknown = false
+    }
+    d.focus_event.count += 1
+    d.focus_event.pending = true
+    d.focus_event.at = d.now
+    if pid is .Some(p) { add_id(mut d.focus_event.pids, p) } else { d.focus_event.unknown = true }
+    d.intents.observe_focus(.None, pid)
+    d.needs_look = true
+    if !d.managing || !d.session_active { return }
+    d.orders.push(.ReadFocus(d.intents.active ?? 0))
+    d.alarms.retain({ a => !(a.what is .FocusAgain(_)) })
+    for delay in FOCUS_AGAIN { d.after(delay, .FocusAgain(d.focus_event.count)) }
+}
+
+priv fn Daemon.noticed(mut d: Daemon, pid: u64, token: Option<u64>, what: Notice, at: f64) {
+    d.counts.events += 1
+    let id: Option<u64> = if token is .Some(t) { d.desktop.id_of(t) } else { .None }
+    match what {
+        .Focused => {
+            d.keyboard_moved(.Some(pid))
+            d.read_app(pid, [])
+        }
+        .Main => d.read_app(pid, [])
+        .Created => d.read_app(pid, [0.05, 0.15, 0.35])
+        .Destroyed => {
+            if id is .Some(x) {
+                add_id(mut d.desktop.destroyed, x)
+                d.desktop.dead.put(x, at)
+            }
+            d.windows_changed()
+            d.read_app(pid, [0.05])
+        }
+        .Minimized => {
+            if id is .Some(x) { add_id(mut d.desktop.minimized, x) }
+            d.windows_changed()
+            d.read_app(pid, [0.05])
+        }
+        .Restored => {
+            d.windows_changed()
+            d.read_app(pid, [0.05, 0.15])
+        }
+        .Moved => {
+            let x = id ?? { return }
+            add_id(mut d.moved, x)
+            d.stage.writer.look_soon(x, d.now)
+            d.needs_look = true
+            // A fullscreen window that moves is on its way back to the desktop.
+            if d.desktop.shown_fullscreen.contains(x) { d.look_again_at(SPACE_AGAIN) }
+        }
+    }
+    let _ = at
+}
+
+/// WindowServer put a window on screen, before its app says it opened.
+priv fn Daemon.window_shown(mut d: Daemon, at: f64, window: u64) {
+    let _ = at
+    if d.desktop.windows.holds(window) { return }
+    let s = d.owner_of_surface(window) ?? { return }
+    if s.layer == 0 && s.pid != d.own { d.read_app(s.pid, []) }
+}
+
+/// Takes in an app's windows.
+pub fn Daemon.app_read(mut d: Daemon, r: AppReading, traits: Table<SurfaceTraits>) needs { Text } {
+    let before = d.desktop.windows_of(r.pid)
+    d.desktop.absorb(r, traits, d.config, d.now)
+    if d.desktop.windows_of(r.pid) != before {
+        d.lifecycle = true
+        d.found_since = true
+    }
+    d.needs_look = true
+}
+
+/// The displays are being plugged, unplugged or arranged, which takes macOS a moment.
+pub fn Daemon.displays_changed(mut d: Daemon) {
+    d.counts.displays += 1
+    d.displays_stale = true
+    d.arrangement_stale = true
+    d.needs_look = true
+    d.display_checks = [d.now + delay for delay in DISPLAYS_AGAIN]
+    d.alarms.retain({ a => a.what != .Display })
+    for at in d.display_checks { d.alarms.push(Later { at, what: .Display }) }
+}
+
+priv fn Daemon.presence_changed(mut d: Daemon, change: SessionChange) needs { Text } {
+    let was = d.presence.is_active()
+    match change {
+        .WillSleep => { d.presence.awake = false }
+        .DidWake => { d.presence.awake = true }
+        .ScreensSleep => { d.presence.lit = false }
+        .ScreensWake => { d.presence.lit = true }
+        .Left => { d.presence.here = false }
+        .Back => { d.presence.here = true }
+    }
+    let active = d.presence.is_active()
+    if active != was { d.set_active(active) }
+}
+
+/// While nobody sees the session, Defi asks nothing of macOS; then it reads everything again.
+pub fn Daemon.set_active(mut d: Daemon, active: bool) needs { Text } {
+    if d.session_active == active { return }
+    if !active {
+        d.cheatsheet_input(.Dismiss, .None)
+        d.orders.push(.CloseRecent)
+    }
+    d.cancel_pan()
+    d.looks = []
+    d.session_active = active
+    d.generation += 1
+    d.orders.push(.ForgetKeys)
+    if !active {
+        d.drop_requests()
+        d.end_gesture(false)
+        d.drag.generation += 1
+        d.display_checks = []
+        d.mismatches = Mismatches {}
+        d.cancel_width()
+        d.needs_look = false
+        d.trace("desktop session inactive")
+        return
+    }
+    d.arrangement_stale = true
+    d.displays_stale = true
+    d.read_everything(true)
+    d.trace("desktop session active; refreshing desktop")
+}
+
+/// Stops every focus and frame on its way.
+pub fn Daemon.drop_requests(mut d: Daemon) needs { Text } {
+    d.focus.interrupt()
+    d.focus.pending = .None
+    d.focus.queue_workspace(.None)
+    d.stop_command_focus(.None)
+    d.stop_workspace_focus(.None)
+    d.stop_pointer_focus(.None)
+    d.rearm_pointer()
+    d.rested = .None
+    d.stage.reset([o.frame for o in d.desktop.displays])
+    d.orders.push(.DropWrites)
+    d.orders.push(.DropFocus(d.focuser.drop_all()))
+}
+
+/// Reads every app. `forgets` drops what was known of their windows' Accessibility elements, stale after a sleep.
+pub fn Daemon.read_everything(mut d: Daemon, forgets: bool) {
+    if !d.managing || !d.session_active { return }
+    for a in d.desktop.apps.values {
+        if !a.app.is_read() { continue }
+        if forgets { d.orders.push(.Forget(a.app.pid)) }
+        d.orders.push(.Read(a.app.pid))
+    }
+    d.watchdog_at = d.now + WATCHDOG
+    d.needs_look = true
+}
+
+/// An app answered a frame write.
+priv fn Daemon.wrote(mut d: Daemon, w: Wrote) {
+    let s = d.stage.writer.answer(w) ?? { return }
+    if (w.moved || w.resized) && d.stage.commits.find(s.id) is .Some(c) && c.command is .Some(g) { d.latency.written(g, s.id, w.at) }
+    if w.outcome == .Failed && !w.moved && !w.resized { d.read_app(s.pid, []) }
+    // A parked window answers with the size it keeps: the next look at its workspace starts from there.
+    if s.parked && w.kept is .Some(size) && d.stage.hidden.contains(s.id) && d.state.windows.get(s.id) is .Some(k) {
+        d.state.set_frame(s.id, framed(k.tile.frame.origin(), size))
+    }
+    d.needs_look = true
+    d.finish_leaving()
+}
+
+/// WindowServer's frames of the windows asked for with `Order.Sights`; its answer can be older than the last write.
+pub fn Daemon.sights(mut d: Daemon, asks: Vec<Ask>, frames: Table<Rect>) {
+    for a in asks { d.checked(a.id, a.why, frames.find(a.id), false) }
+}
+
+priv fn Daemon.checked(mut d: Daemon, id: u64, why: MeasureFor, frame: Option<Rect>, from_app: bool) {
+    let found = match why {
+        .Parking => d.stage.writer.check_parked(id, frame, from_app, d.now)
+        .Settling => d.stage.writer.check_settling(id, frame, from_app, d.now)
+    }
+    match found {
+        .Holds => {}
+        .Unknown => {
+            if from_app { return }
+            let i = d.desktop.windows.at(id) ?? { return }
+            let w = d.desktop.windows.values[i].clone()
+            d.orders.push(.Measure { ask: Ask { id, token: w.token, pid: w.pid, why } })
+        }
+        .Repair(s) => {
+            d.trace("frame-repair window=$id x=${s.to.x} y=${s.to.y}")
+            let writes = d.stage.writer.submit([s])
+            d.orders.push(.Write(write_message(writes, false, [o.physical for o in d.desktop.displays])))
+        }
+    }
+}
+
+/// Runs what is due at `d.now`.
+pub fn Daemon.tick(mut d: Daemon) needs { Text } {
+    let due: Vec<Alarm> = []
+    let kept: Vec<Later> = []
+    for a in d.alarms { if a.at <= d.now { due.push(a.what) } else { kept.push(a) } }
+    d.alarms = move kept
+    for what in due { d.rings(what) }
+    let _ = d.end_restoring()
+    d.answer_idle()
+    if !d.is_open() { return }
+
+    let asks = d.stage.writer.due(d.now)
+    if !asks.is_empty() { d.orders.push(.Sights(asks)) }
+    if !d.stage.unproven(d.now).is_empty() { d.needs_look = true }
+    for pid in d.desktop.reads_due(d.now) { d.read_app(pid, []) }
+    if d.desktop.desktop_back_at > d.drag.read_at && d.desktop.desktop_back_at <= d.now { d.needs_look = true }
+    for at in d.desktop.leaving.values { if at is .Some(t) && t <= d.now { d.needs_look = true } }
+    if d.drag.settlement is .Some(s) && s.next_check <= d.now { d.needs_look = true }
+    if d.drag.tick is .Some(at) && at <= d.now {
+        d.drag.tick = .None
+        d.orders.push(.TrackDrag)
+    }
+    d.watch()
+    d.finish_pending()
+}
+
+/// Reads the whole desktop now and then, in case a notification was lost.
+priv fn Daemon.watch(mut d: Daemon) {
+    if d.now < watchdog_ready_at(d.watchdog_at, WATCHDOG, d.intents.latest) { return }
+    if d.watchdog.holds(d.now, d.counts.events, d.intents.latest) {
+        d.watchdog_at = d.now + WATCHDOG
+        return
+    }
+    d.watchdog.record(d.now, d.found_since, d.counts.events, d.intents.latest)
+    d.found_since = false
+    d.read_everything(false)
+}
+
+priv fn Daemon.rings(mut d: Daemon, what: Alarm) needs { Text } {
+    match what {
+        .WidthRetry => d.width_retry_due()
+        .WidthLook => { if d.widths.asked is .Some(a) { d.orders.push(.WidthSeen(a.retry.window)) } }
+        .OpeningWidths => d.ask_openings()
+        .OpeningWait { window, refused } => d.opening_wait_over(window, refused)
+        .ReturnOver(at) => {
+            if d.returning is .Some(r) && r.at == at {
+                d.returning = .None
+                d.redraw()
+            }
+        }
+        .ReadApp(pid) => d.read_app(pid, [])
+        .ReadNew(pid) => { if d.desktop.windows_of(pid).is_empty() { d.read_app(pid, []) } }
+        .FocusAgain(count) => {
+            if d.focus_event.pending && d.focus_event.count == count && d.is_open() {
+                d.orders.push(.ReadFocus(d.intents.active ?? 0))
+                d.needs_look = true
+            }
+        }
+        .Display => {
+            d.display_checks.retain({ at => at > d.now })
+            d.displays_stale = true
+            d.needs_look = true
+        }
+        .Save => {
+            if d.saved { return }
+            d.saved = true
+            d.orders.push(.Save)
+        }
+        .Look => { d.needs_look = true }
+        .PointerRest => d.pointer_rested()
+        .CloseCheck { pid, at, window, count } => d.check_close(pid, at, window, count)
+        .ZoomLook(until) => d.zoom_look(until)
+        .ZoomRelease(until) => d.release_zoom(until)
+        .LeaveOver(session) => { if d.leaving is .Some(l) && l.session == session { d.finish_leaving() } }
+    }
+}
+
+/// Whether the first look may run: every running app has said what it shows, or had time to.
+pub fn Daemon.knows_apps(d: Daemon) -> bool {
+    let by = d.first_by ?? { return false }
+    d.now >= by || !d.desktop.apps.values.any({ a => a.app.is_read() && !a.seen })
+}
+
+/// The apps whose quitting explains a focus macOS moved.
+pub fn Daemon.leaving_apps(d: Daemon) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if d.selected() is .Some(id) && d.state.windows.get(id) is .Some(w) && w.process is .Some(p) { add_id(mut out, p.to_u64()) }
+    if d.intents.replaced is .Some(p) { add_id(mut out, p) }
+    out
+}
+
+/// Accessibility was granted, and the welcome window is closed: Defi takes the windows.
+pub fn Daemon.begin_managing(mut d: Daemon) {
+    if d.managing || d.stopping { return }
+    d.managing = true
+    d.displays_stale = true
+    d.first_by = .Some(d.now + FIRST_READS)
+    d.after(FIRST_READS, .Look)
+    d.read_everything(false)
+    d.trace("Accessibility permission granted; window management started")
+}

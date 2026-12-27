@@ -1,0 +1,659 @@
+namespace defi
+
+// The fingers on the trackpad, read into swipes of the strip, of the workspaces and of the Overview. Pure, and flat:
+// `native/swipes.m` keeps one `Hand` and steps it on the thread of the event taps, without waiting for the brain.
+// `swipes_hand.blood` joins the pieces.
+
+/// Scroll points per trackpad width: a swipe across the whole trackpad moves the strip two displays at the default speed.
+pub const TRAVEL_PER_WIDTH: f64 = 3000.0
+/// How long a finger may slip off before the swipe counts as ended.
+pub const SLIP: f64 = 0.12
+/// The fingers of a hand land a few hundredths of a second apart. Nothing moves on screen until a fourth would have
+/// landed; four fingers wait for no fifth.
+pub const LANDING: f64 = 0.04
+/// A finger more makes it another gesture this long after the fingers landed. Later, the swipe keeps its fingers until they
+/// lift, and a thumb brushing the trackpad changes nothing.
+priv const UNDECIDED: f64 = 0.15
+/// How long after the lift a new trackpad scroll is still the swipe's leftover: fingers rarely leave together, and macOS
+/// scrolls with the last ones.
+priv const LEFTOVER_SCROLL: f64 = 0.25
+/// GNOME Shell's and Niri's threshold before a swipe picks its axis.
+pub const AXIS_LOCK: f64 = 16.0
+/// The release velocity reads this much history, as AppKit's scroll views do.
+priv const STRIP_HISTORY: f64 = 0.07
+/// Fingers resting this long before they lift release without momentum.
+priv const LIFT_PAUSE: f64 = 0.05
+priv const WHEEL_COOLDOWN: f64 = 0.15
+/// How far the fingers go before a contact that stayed put is no part of their swipe, and how far one goes to take part.
+priv const RESTING_TRAVEL: f64 = 120.0
+priv const STILL: f64 = 12.0
+
+/// The phases of a scroll, as macOS numbers them.
+pub const BEGAN: i64 = 1
+pub const CHANGED: i64 = 2
+pub const ENDED: i64 = 4
+pub const CANCELLED: i64 = 8
+pub const MAY_BEGIN: i64 = 128
+priv const MOMENTUM_ENDED: i64 = 3
+
+/// A finger: positions are shares of the trackpad, from its bottom left.
+@repr(C) @derive(Copy)
+pub struct Contact { pub id: i64 = 0, pub x: f64 = 0.0, pub y: f64 = 0.0 }
+
+fn Contact.gone(c: Contact, from: Contact) -> f64 { std.f64.hypot(c.x - from.x, c.y - from.y) * TRAVEL_PER_WIDTH }
+
+pub const MOST_CONTACTS: u64 = 12
+
+@repr(C) @derive(Copy)
+pub struct Contacts { pub count: u64 = 0, pub at: [Contact; 12] = [Contact {}; 12] }
+
+pub fn Contacts.find(c: Contacts, id: i64) -> Option<Contact> {
+    for i in 0..c.count { if c.at[i].id == id { return .Some(c.at[i]) } }
+    .None
+}
+
+pub fn Contacts.has(c: Contacts, id: i64) -> bool { c.find(id).is_some() }
+
+pub fn Contacts.put(mut c: Contacts, one: Contact) {
+    for i in 0..c.count {
+        if c.at[i].id == one.id {
+            c.at[i] = one
+            return
+        }
+    }
+    if c.count == MOST_CONTACTS { return }
+    c.at[c.count] = one
+    c.count += 1
+}
+
+fn Contacts.only(c: Contacts, keep: Contact -> bool) -> Contacts {
+    let out = Contacts {}
+    for i in 0..c.count { if keep(c.at[i]) { out.put(c.at[i]) } }
+    out
+}
+
+fn Contacts.all(c: Contacts, holds: Contact -> bool) -> bool { c.only({ one => !holds(one) }).count == 0 }
+
+/// What the fingers did lately, for the speed they leave at.
+@repr(C) @derive(Copy)
+struct Track { count: u64 = 0, times: [f64; 64] = [0.0; 64], deltas: [f64; 64] = [0.0; 64] }
+
+fn Track.push(mut t: Track, delta: f64, at: f64) {
+    if t.count > 0 && at < t.times[t.count - 1] { return }
+    let from: u64 = if t.count == 64 { 1 } else { 0 }
+    while from < t.count && at > t.times[from] + STRIP_HISTORY + SLIP { from += 1 }
+    for i in from..t.count {
+        t.times[i - from] = t.times[i]
+        t.deltas[i - from] = t.deltas[i]
+    }
+    t.count -= from
+    t.times[t.count] = at
+    t.deltas[t.count] = delta
+    t.count += 1
+}
+
+fn Track.speed(t: Track, lift: f64, window: f64) -> f64 {
+    let first: Option<f64> = .None
+    let moved: Option<f64> = .None
+    let sum = 0.0
+    for i in 0..t.count {
+        if t.times[i] > lift || lift > t.times[i] + window { continue }
+        if first.is_none() { first = .Some(t.times[i]) }
+        if t.deltas[i] != 0.0 { moved = .Some(t.times[i]) }
+        sum += t.deltas[i]
+    }
+    let last = moved ?? { return 0.0 }
+    let start = first ?? { return 0.0 }
+    if lift - last > LIFT_PAUSE || lift <= start { 0.0 } else { sum / (lift - start) }
+}
+
+/// Niri's swipe tracker: the travel over the kept history divided by its duration. Idle time before the lift counts: a
+/// pause releases without momentum. Fingers that turn back while the last ones leave say more than the speed the first one
+/// left at.
+fn Track.velocity(t: Track, left: f64, window: f64) -> f64 {
+    let leaving = t.speed(left, window)
+    if t.count == 0 || t.times[t.count - 1] <= left { return leaving }
+    let after = 0.0
+    for i in 0..t.count { if t.times[i] > left { after += t.deltas[i] } }
+    if after * leaving < 0.0 { t.speed(t.times[t.count - 1], window) } else { leaving }
+}
+
+/// One scroll event, or one step of a finger swipe.
+@derive(Copy)
+pub struct Scroll {
+    pub phase: i64 = 0
+    pub momentum: i64 = 0
+    pub dx: f64 = 0.0
+    pub dy: f64 = 0.0
+    pub line_x: i64 = 0
+    pub line_y: i64 = 0
+    pub held: bool = false
+    pub shift: bool = false
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+    /// In the hotkeys' convention, for ordering against other input.
+    pub at: f64 = 0.0
+    /// Real seconds, for speeds and cooldowns.
+    pub clock: f64 = 0.0
+    /// Another finger may still land and make this another gesture: nothing moves on screen yet.
+    pub landing: bool = false
+    /// Cancelled because a finger more made it another gesture, not because macOS stopped the scroll.
+    pub another: bool = false
+    /// When the first finger left, for fingers that lifted one after the other.
+    pub left: Option<f64> = .None
+}
+
+/// What the trackpad asks for. Travel is in scroll points, signed like the event: negative reveals what lies right, or below.
+@derive(Copy, Eq, Show)
+pub enum Swiped {
+    /// A pan started at a point of the desktop: sideways along the strip, or vertical through the workspaces.
+    Began { id: u64, vertical: bool, x: f64, y: f64, at: f64 }
+    /// How far the running pan went in all, at real seconds `clock`.
+    Travelled { id: u64, travel: f64, clock: f64 }
+    /// The fingers lifted; `velocity` is the travel per second just before.
+    Ended { id: u64, travel: f64, velocity: f64, at: f64 }
+    /// The swipe turned out to be another gesture: the content goes back to rest.
+    Cancelled { id: u64 }
+    /// A step of a wheel with the modifier held.
+    Column { right: bool, at: f64 }
+    Workspace { down: bool, at: f64 }
+    /// The Overview's swipe chose the way that opens or closes it. One that opens it also runs `toggle-overview`.
+    OverviewBegan { opening: bool, at: f64 }
+    /// How far the fingers took the transition, from 0 to 1.
+    OverviewMoved { progress: f64 }
+    /// `velocity` is the progress per second toward finishing the swipe, 0 when the fingers rested first.
+    OverviewEnded { commit: bool, velocity: f64 }
+    /// The strip's swipe while the Overview is open, on one axis, with the pointer at a point of the desktop.
+    OverviewScrolled { dx: f64, dy: f64, x: f64, y: f64 }
+    /// A pinch over the open Overview, as `NSEvent.magnification` counts it. The shim sends it.
+    Pinched { by: f64, x: f64, y: f64 }
+    /// Calls `Hand.waited` this much later, behind the touches still to come.
+    Wait { what: HandWait, delay: f64 }
+    /// A held modifier that drives a gesture asks for no cheatsheet.
+    DismissSheet
+}
+
+@derive(Copy, Eq, Show)
+pub enum HandWait {
+    /// The fingers lifted unless they reported again since this step.
+    Lift { step: u64 }
+    /// The trackpad's silence, or macOS's own scroll, may have ended the swipe.
+    Silence
+    ScrollEnd
+}
+
+@derive(Copy)
+pub struct Asks { pub count: u64 = 0, pub at: [Swiped; 12] = [Swiped.DismissSheet; 12] }
+
+pub fn Asks.add(mut a: Asks, one: Swiped) {
+    if a.count == 12 { return }
+    a.at[a.count] = one
+    a.count += 1
+}
+
+/// Owns every gesture that starts with the modifier held, from the first touch through its momentum, so the app under the
+/// pointer never sees half of it. One that starts without the modifier is never taken, even if it is pressed later. Once it
+/// moved 16 points it picks an axis for good, and only then does the content follow the fingers.
+@repr(C) @derive(Copy)
+pub struct Recognizer {
+    /// Whether Shift is part of the modifier: it then cannot turn a wheel sideways.
+    pub shifted: bool = false
+    /// The axes macOS leaves free.
+    pub horizontal: bool = true
+    pub vertical: bool = true
+    swallows_momentum: bool = false
+    /// The running gesture.
+    on: bool = false
+    locked: bool = false
+    down: bool = false
+    /// The pan was announced: the axis can be known while fingers still land.
+    began: bool = false
+    waits: bool = false
+    id: u64 = 0
+    x: f64 = 0.0
+    y: f64 = 0.0
+    travel: f64 = 0.0
+    /// Fingers that land one after the other move before the content may: the travel it still has to catch up with.
+    owed: f64 = 0.0
+    track: Track = Track {}
+    last_wheel: f64 = -1000000000.0
+}
+
+/// The content gains on the fingers from rest, fastest at first, over three times what it owes them.
+fn Recognizer.caught_up(r: Recognizer) -> f64 {
+    if r.owed == 0.0 { return r.travel }
+    let share = std.num.clamp(r.travel / (3.0 * r.owed), 0.0, 1.0)
+    r.travel + r.owed * share * (2.0 - share)
+}
+
+/// All the fingers did, for a swipe that ends before the content caught up.
+fn Recognizer.whole(r: Recognizer) -> f64 { r.travel + r.owed }
+
+/// The running pan's travel so far.
+pub fn Recognizer.pan(r: Recognizer) -> Option<(u64, f64)> {
+    if r.on && r.began { .Some((r.id, r.caught_up())) } else { .None }
+}
+
+/// Whether the gesture takes the event; what it asks for is added to `out`.
+pub fn Recognizer.handle(mut r: Recognizer, e: Scroll, enabled: bool, mut out: Asks) -> bool {
+    match e.phase {
+        BEGAN | MAY_BEGIN => {
+            r.swallows_momentum = false
+            // Both come for the same touch.
+            if e.phase == BEGAN && r.on && !r.locked { return true }
+            // A gesture whose end was lost, as the tap was disabled, ends here.
+            if r.on && r.began { out.add(.Ended { id: r.id, travel: r.whole(), velocity: 0.0, at: e.at }) }
+            r.on = false
+            if !enabled || !e.held { return false }
+            r = Recognizer {
+                shifted: r.shifted, horizontal: r.horizontal, vertical: r.vertical, last_wheel: r.last_wheel, on: true, id: r.id + 1, waits: e.landing
+            }
+            true
+        }
+        CHANGED => {
+            if !r.on { return false }
+            r.follow(e, mut out)
+            true
+        }
+        ENDED | CANCELLED => {
+            if !r.on { return false }
+            r.on = false
+            r.swallows_momentum = true
+            if !r.locked { return true }
+            if e.another {
+                if r.began { out.add(.Cancelled { id: r.id }) }
+                return true
+            }
+            // A flick over before the fingers had settled still counts, whole.
+            if !r.began { out.add(.Began { id: r.id, vertical: r.down, x: e.x, y: e.y, at: e.at }) }
+            let velocity = if e.phase == ENDED { r.track.velocity(e.left ?? e.clock, STRIP_HISTORY) } else { 0.0 }
+            out.add(.Ended { id: r.id, travel: r.whole(), velocity, at: e.at })
+            true
+        }
+        _ => {
+            if e.momentum != 0 {
+                let taken = r.swallows_momentum
+                if e.momentum == MOMENTUM_ENDED { r.swallows_momentum = false }
+                return taken
+            }
+            r.step_wheel(e, enabled, mut out)
+        }
+    }
+}
+
+fn Recognizer.follow(mut r: Recognizer, e: Scroll, mut out: Asks) {
+    if r.locked {
+        let before = r.caught_up()
+        r.travel += if r.down { e.dy } else { e.dx }
+        if r.travel * r.owed < 0.0 {
+            // Fingers that turn back undo what the content still owed them first.
+            let left = r.owed + r.travel
+            let owes = left * r.owed > 0.0
+            r.owed = if owes { left } else { 0.0 }
+            r.travel = if owes { 0.0 } else { left }
+        }
+        let moved = r.caught_up() - before
+        r.track.push(moved, e.clock)
+    } else {
+        r.x += e.dx
+        r.y += e.dy
+        // The distance that decides is not applied: the content starts from rest, without a jump.
+        if r.x * r.x + r.y * r.y >= AXIS_LOCK * AXIS_LOCK {
+            r.down = std.f64.abs(r.y) > std.f64.abs(r.x)
+            // macOS owns that axis for this swipe.
+            if !(if r.down { r.vertical } else { r.horizontal }) {
+                r.on = false
+                return
+            }
+            r.locked = true
+            if r.waits { r.travel = (if r.down { r.y } else { r.x }) * (1.0 - AXIS_LOCK / std.f64.hypot(r.x, r.y)) }
+            r.track.push(0.0, e.clock)
+        }
+    }
+    if r.locked && !r.began && !e.landing {
+        r.began = true
+        r.owed = r.travel
+        r.travel = 0.0
+        out.add(.Began { id: r.id, vertical: r.down, x: e.x, y: e.y, at: e.at })
+    }
+}
+
+/// A wheel, or a smooth device without phases: one step per line, workspaces at most one per 150 ms, like Niri's binds.
+fn Recognizer.step_wheel(mut r: Recognizer, e: Scroll, enabled: bool, mut out: Asks) -> bool {
+    if !enabled || !e.held || r.on { return false }
+    let sideways = if e.line_x != 0 || r.shifted || !e.shift { e.line_x } else { e.line_y }
+    if sideways != 0 {
+        out.add(.Column { right: sideways < 0, at: e.at })
+    } else if e.line_y != 0 && e.clock - r.last_wheel >= WHEEL_COOLDOWN {
+        r.last_wheel = e.clock
+        out.add(.Workspace { down: e.line_y < 0, at: e.at })
+    }
+    true
+}
+
+/// Tells the fingers of a swipe from a thumb or palm resting beside them, which macOS leaves out of its own swipes.
+@repr(C) @derive(Copy)
+pub struct Resting {
+    origins: Contacts = Contacts {}
+    /// Where each contact was when the latest one landed, so a finger landing late has time to follow.
+    since: Contacts = Contacts {}
+    pub landed: f64 = 0.0
+    moved: Contacts = Contacts {}
+    resting: Contacts = Contacts {}
+}
+
+/// The touches that swipe, and where they landed once the other contacts are found to rest. `strip` and `overview` are the
+/// counts of fingers Defi's swipes take, 0 for none.
+pub fn Resting.swiping(mut r: Resting, now: Contacts, at: f64, strip: u64, overview: u64) -> (Contacts, Option<Contacts>) {
+    let known = r.origins
+    if !now.all({ c => known.has(c.id) }) {
+        r.since = now
+        r.landed = at
+    }
+    let origins = Contacts {}
+    for i in 0..now.count { origins.put(known.find(now.at[i].id) ?? now.at[i]) }
+    r.origins = origins
+    r.moved = r.moved.only({ c => now.has(c.id) })
+    r.resting = r.resting.only({ c => now.has(c.id) })
+    let still = r.resting
+    let since = r.since
+    for i in 0..now.count { if now.at[i].gone(origins.find(now.at[i].id) ?? now.at[i]) >= STILL { r.moved.put(now.at[i]) } }
+    let moved = r.moved
+    let candidates = now.only({ c => !still.has(c.id) })
+    let movers = candidates.only({ c => moved.has(c.id) })
+    if movers.count == candidates.count || movers.count == 0 || movers.count != strip && movers.count != overview
+        || !movers.all({ c => c.gone(since.find(c.id) ?? c) >= RESTING_TRAVEL }) { return (candidates, .None) }
+    for i in 0..candidates.count { if !moved.has(candidates.at[i].id) { r.resting.put(candidates.at[i]) } }
+    let began = Contacts {}
+    for i in 0..movers.count { began.put(since.find(movers.at[i].id) ?? movers.at[i]) }
+    (movers, .Some(began))
+}
+
+@derive(Copy)
+pub struct SwipeStep { pub phase: i64, pub dx: f64 = 0.0, pub dy: f64 = 0.0 }
+
+/// Turns the touches of trackpad gesture events into the phases of a scroll gesture, for swipes with three or four fingers,
+/// which send no scroll events.
+@repr(C) @derive(Copy)
+pub struct FingerSwipe {
+    pub fingers: u64 = 0
+    /// A swipe runs with these.
+    on: bool = false
+    has_moved: bool = false
+    /// Every finger landed and moved: the content may follow.
+    settled: bool = false
+    /// The fingers left belong to another gesture until every one lifts, whatever count they pass on the way.
+    waits_for_lift: bool = false
+    takes_momentum: bool = false
+    leaves_scroll: bool = false
+    slipping: bool = false
+    has_left: bool = false
+    /// The direction macOS scrolls in, read as a swipe begins: without natural scrolling the strip moves against the fingers.
+    pub natural: bool = true
+    slipped: f64 = 0.0
+    /// When the first finger left, for a swipe whose fingers all lifted within the slip.
+    left: f64 = 0.0
+    lifted: f64 = -1000000000.0
+    started: f64 = 0.0
+    x: f64 = 0.0
+    y: f64 = 0.0
+    touches: Contacts = Contacts {}
+    /// Fingers that landed on a swipe under way.
+    bystanders: Contacts = Contacts {}
+    /// Where each finger landed, until it moves. One that never does is a resting thumb: no swipe with this many fingers.
+    still: Contacts = Contacts {}
+}
+
+pub fn FingerSwipe.is_landing(s: FingerSwipe) -> bool { s.on && !s.settled }
+
+pub fn FingerSwipe.is_slipping(s: FingerSwipe) -> bool { s.slipping }
+
+/// Fingers this swipe follows, or waits to see lift.
+pub fn FingerSwipe.is_down(s: FingerSwipe) -> bool { s.on || s.waits_for_lift }
+
+pub fn FingerSwipe.first_left(s: FingerSwipe) -> Option<f64> { if s.has_left { .Some(s.left) } else { .None } }
+
+/// The fingers left are this swipe's after all: the others only rest.
+pub fn FingerSwipe.restart(mut s: FingerSwipe) { s.waits_for_lift = false }
+
+/// Whether a trackpad scroll comes from the swipe's own fingers, so it is no newer input that would cancel the focus the
+/// swipe asked for. A wheel step, which has no phase, never is.
+pub fn FingerSwipe.left_scroll(mut s: FingerSwipe, phase: i64, momentum: i64, time: f64) -> bool {
+    if phase == 0 && momentum == 0 { return false }
+    if phase == BEGAN || phase == MAY_BEGIN { s.leaves_scroll = time - s.lifted < LEFTOVER_SCROLL }
+    s.leaves_scroll
+}
+
+/// macOS also scrolls with fingers its swipes leave free: while they rest on the trackpad, momentum included, that scroll
+/// belongs to the swipe, not to what lies under the pointer. A wheel step never does: macOS may have kept the lift from Defi.
+pub fn FingerSwipe.takes_scroll(mut s: FingerSwipe, phase: i64, momentum: i64) -> bool {
+    if s.on && (phase != 0 || momentum != 0) {
+        s.takes_momentum = true
+        // Fingers that stay down past the slip scroll on: the active tap took this scroll's start.
+        s.leaves_scroll = true
+        return true
+    }
+    // The scroll's own end may come after the lift reaches Defi; a new scroll or a wheel step ends the taking.
+    if !s.takes_momentum || momentum == 0 && phase != ENDED && phase != CANCELLED {
+        s.takes_momentum = false
+        return false
+    }
+    if momentum == MOMENTUM_ENDED { s.takes_momentum = false }
+    true
+}
+
+/// The scroll phase and travel since the previous event, or none when the fingers did not move. `time` times a slip.
+pub fn FingerSwipe.update(mut s: FingerSwipe, now: Contacts, time: f64) -> Option<SwipeStep> {
+    if now.count == 0 { s.waits_for_lift = false }
+    if !s.on {
+        if now.count > s.fingers { s.waits_for_lift = true }
+        if now.count != s.fingers || s.waits_for_lift { return .None }
+        s = FingerSwipe {
+            on: true, touches: now, still: now, started: time, has_moved: false, settled: false, x: 0.0, y: 0.0, bystanders: Contacts {}, ..s
+        }
+        return .Some(SwipeStep { phase: BEGAN })
+    }
+    let before = s.touches
+    let aside = s.bystanders
+    let stayed = now.only({ c => before.has(c.id) })
+    let landed = now.only({ c => !before.has(c.id) && !aside.has(c.id) })
+    // A finger that slipped off comes back, or another takes its place.
+    let room = std.num.min(s.fingers - stayed.count, landed.count)
+    if landed.count > room {
+        if !s.has_moved || time - s.started < UNDECIDED {
+            s.on = false
+            s.slipping = false
+            s.lifted = time
+            s.waits_for_lift = true
+            return .Some(SwipeStep { phase: CANCELLED })
+        }
+        for i in room..landed.count { s.bystanders.put(landed.at[i]) }
+    }
+    s.still = s.still.only({ c => if stayed.find(c.id) is .Some(n) { n.gone(c) < STILL } else { true } })
+    // A finger that takes another's place moves for it.
+    if room > 0 { s.still = s.still.only({ c => stayed.has(c.id) }) }
+    let swiping = stayed
+    for i in 0..room { swiping.put(landed.at[i]) }
+    if swiping.count == s.fingers && stayed.count > 0 {
+        s.slipping = false
+        if s.still.count == 0 && (s.fingers >= 4 || time - s.started >= LANDING) { s.settled = true }
+    } else {
+        // A fast swipe drops a finger for a moment; lifting them all ends it at once.
+        if !s.slipping { s.slipped = time }
+        s.slipping = true
+        if stayed.count == 0 || time - s.slipped >= SLIP {
+            s.has_left = now.count == 0 && time - s.slipped < SLIP
+            s.left = s.slipped
+            s.on = false
+            s.slipping = false
+            s.lifted = time
+            s.waits_for_lift = s.bystanders.count > 0 && now.count > 0
+            return .Some(SwipeStep { phase: if s.has_moved && s.still.count > 0 { CANCELLED } else { ENDED } })
+        }
+    }
+    s.touches = swiping
+    // The fingers that stayed carry the swipe: one that slips, returns or is swapped makes no jump.
+    let dx = 0.0
+    let dy = 0.0
+    for i in 0..stayed.count {
+        if before.find(stayed.at[i].id) is .Some(from) {
+            dx = dx + stayed.at[i].x - from.x
+            dy = dy + from.y - stayed.at[i].y
+        }
+    }
+    dx = dx / stayed.count.to_f64()
+    dy = dy / stayed.count.to_f64()
+    if dx == 0.0 && dy == 0.0 { return .None }
+    s.x += dx
+    s.y += dy
+    if std.f64.hypot(s.x, s.y) * TRAVEL_PER_WIDTH >= AXIS_LOCK { s.has_moved = true }
+    .Some(SwipeStep { phase: CHANGED, dx: dx * TRAVEL_PER_WIDTH, dy: dy * TRAVEL_PER_WIDTH })
+}
+
+/// The strip's swipe in the Overview: the same axis lock, then travel along that axis only.
+@repr(C) @derive(Copy)
+pub struct StripSwipe { recognizer: Recognizer = Recognizer {}, vertical: bool = false }
+
+pub fn StripSwipe.is_panning(s: StripSwipe) -> bool { s.recognizer.pan().is_some() }
+
+/// The travel since the previous step. `across` and `down` are the axes macOS leaves free, read as the swipe begins.
+pub fn StripSwipe.update(mut s: StripSwipe, step: Scroll, across: bool, down: bool) -> Option<(f64, f64)> {
+    if step.phase == BEGAN {
+        s.recognizer.horizontal = across
+        s.recognizer.vertical = down
+    }
+    let before = s.recognizer.pan()
+    let asked = Asks {}
+    // The Overview is Defi's own: its swipe needs no modifier.
+    s.recognizer.handle(Scroll { held: true, ..step }, true, mut asked)
+    // A swipe the Overview closed under ends here: its rest is not this one's.
+    if step.phase == BEGAN { return .None }
+    if asked.count > 0 { if asked.at[0] is .Began { vertical, .. } { s.vertical = vertical } }
+    let delta = 0.0
+    let ended = false
+    if asked.count > 0 {
+        if asked.at[asked.count - 1] is .Ended { travel, .. } {
+            // What the fingers did before the scroll followed, for a flick over by then.
+            delta = travel - (if before is .Some(b) { b.1 } else { 0.0 })
+            ended = true
+        }
+    }
+    if !ended {
+        let b = before ?? { return .None }
+        let now = s.recognizer.pan() ?? { return .None }
+        if now.0 != b.0 { return .None }
+        delta = now.1 - b.1
+    }
+    if delta == 0.0 { .None } else if s.vertical { .Some((0.0, delta)) } else { .Some((delta, 0.0)) }
+}
+
+/// The travel of a whole transition: a little over a fifth of the trackpad's height.
+pub const OVERVIEW_TRAVEL: f64 = 650.0
+/// Vertical travel before the Overview starts to follow, about two millimeters: a brushed trackpad shows nothing.
+pub const OVERVIEW_START: f64 = 80.0
+/// A swipe this far along another way is not the Overview's, even if it turns.
+priv const OTHER_WAY: f64 = 240.0
+/// Shorter than the strip's: fingers that turn back undo the zoom at once.
+priv const OVERVIEW_HISTORY: f64 = 0.045
+/// Slower releases settle by distance alone, and a flick finishes only a swipe this far along: a twitch opens nothing.
+priv const OVERVIEW_FLICK: f64 = 500.0
+priv const OVERVIEW_FLICK_PROGRESS: f64 = 0.1
+
+@repr(C, u8) @derive(Copy, Eq)
+enum OverviewStage { Waiting, Ignored, Opening, Closing }
+
+/// Niri's four-finger vertical swipe: the Overview follows the fingers, and the release finishes the way they were moving,
+/// or past halfway when they had stopped.
+@repr(C) @derive(Copy)
+pub struct OverviewSwipe {
+    pub swipe: FingerSwipe = FingerSwipe {}
+    x: f64 = 0.0
+    y: f64 = 0.0
+    stage: OverviewStage = .Ignored
+    /// The latest swipe went up or down, even with nothing to open or close.
+    vertical: bool = false
+    /// The fingers first went another way.
+    turned: bool = false
+    /// The landing of a swipe that began over, without a contact that only rests, until its first step.
+    restarted: bool = false
+    restarted_at: f64 = 0.0
+    track: Track = Track {}
+    /// Where each finger touched down.
+    origins: Contacts = Contacts {}
+}
+
+/// Whether the Overview follows the fingers.
+pub fn OverviewSwipe.is_active(s: OverviewSwipe) -> bool { s.stage == .Opening || s.stage == .Closing }
+
+pub fn OverviewSwipe.restart(mut s: OverviewSwipe, at: f64) {
+    s.swipe.restart()
+    s.restarted = true
+    s.restarted_at = at
+}
+
+/// As the last fingers leave a swipe up or down they announce a scroll: the momentum of the swipe goes on after it, and
+/// would move the open Overview.
+pub fn OverviewSwipe.takes_scroll(mut s: OverviewSwipe, phase: i64, momentum: i64, time: f64) -> bool {
+    let left = s.swipe.left_scroll(phase, momentum, time)
+    s.swipe.takes_scroll(phase, momentum) || (left && s.vertical)
+}
+
+/// Leaves the rest of this swipe alone.
+pub fn OverviewSwipe.ignore(mut s: OverviewSwipe) { s.stage = .Ignored }
+
+fn OverviewSwipe.progress(s: OverviewSwipe) -> f64 {
+    std.num.clamp(((if s.stage == .Opening { -s.y } else { s.y }) - OVERVIEW_START) / OVERVIEW_TRAVEL, 0.0, 1.0)
+}
+
+pub fn OverviewSwipe.update(mut s: OverviewSwipe, now: Contacts, time: f64, at: f64, open: bool) -> Option<Swiped> {
+    let step = s.swipe.update(now, time) ?? { return .None }
+    if step.phase != CHANGED {
+        if step.phase != BEGAN || time != s.restarted_at { s.restarted = false }
+        if step.phase == BEGAN { s.vertical = false }
+        let ended: Option<Swiped> = .None
+        if s.is_active() {
+            if step.phase == CANCELLED {
+                ended = .Some(.OverviewEnded { commit: false, velocity: 0.0 })
+            } else {
+                let left = s.track.velocity(s.swipe.first_left() ?? time, OVERVIEW_HISTORY)
+                let speed = if s.stage == .Opening { -left } else { left }
+                let far = s.progress()
+                let commit = if std.f64.abs(speed) >= OVERVIEW_FLICK { speed > 0.0 && far >= OVERVIEW_FLICK_PROGRESS } else { far >= 0.5 }
+                ended = .Some(.OverviewEnded { commit, velocity: speed / OVERVIEW_TRAVEL })
+            }
+        }
+        s = OverviewSwipe {
+            origins: now, x: 0.0, y: 0.0, track: Track {}, turned: false, stage: if step.phase == BEGAN { .Waiting } else { .Ignored }, ..s
+        }
+        return ended
+    }
+    s.x += step.dx
+    s.y += step.dy
+    // All the travel until the resting contact was told apart: it has no speed, and nothing followed it yet.
+    let replay = s.restarted
+    s.restarted = false
+    s.track.push(if replay { 0.0 } else { step.dy }, time)
+    if s.is_active() { return .Some(.OverviewMoved { progress: s.progress() }) }
+    if s.stage == .Ignored || s.x * s.x + s.y * s.y < OVERVIEW_START * OVERVIEW_START { return .None }
+    if std.f64.abs(s.y) > std.f64.abs(s.x) { s.vertical = true }
+    // Up opens, down closes. Landing fingers may lean or dip a little first: the Overview then opens from rest.
+    if std.f64.abs(s.y) <= std.f64.abs(s.x) || (s.y < 0.0) == open {
+        if s.x * s.x + s.y * s.y >= OTHER_WAY * OTHER_WAY { s.stage = .Ignored }
+        s.turned = true
+        return .None
+    }
+    let up = s.y < 0.0
+    let start = if up { -OVERVIEW_START } else { OVERVIEW_START }
+    if s.turned || replay { s.y = start }
+    // A resting palm or thumb never moves: wait until every contact has moved the swipe's way, held at the start meanwhile, so
+    // a lagging finger opens from rest.
+    let origins = s.origins
+    let way = if up { TRAVEL_PER_WIDTH } else { -TRAVEL_PER_WIDTH }
+    if s.swipe.is_landing() || !now.all({ c => if origins.find(c.id) is .Some(o) { (c.y - o.y) * way >= OVERVIEW_START / 2.0 } else { true } }) {
+        s.x = 0.0
+        s.y = start
+        return .None
+    }
+    s.stage = if open { .Closing } else { .Opening }
+    .Some(.OverviewBegan { opening: !open, at })
+}

@@ -1,0 +1,92 @@
+help
+--help
+-h focus-column
+help focus-column
+help set-column-width
+help place-window
+help spawn-sh
+help nope
+help focs-column
+help a b
+help config
+focus-column --help
+commands
+commands --json
+completions zsh
+completions bash
+completions fish
+completions tcsh
+completions
+--json completions tcsh
+--socket /tmp/none.sock focus-column right
+--socket /tmp/none.sock --json focus-column right
+--socket /tmp/none.sock focus-colum right
+--socket /tmp/none.sock focus-column sideways
+--socket /tmp/none.sock focus-column
+--socket /tmp/none.sock set-column-width x
+--socket /tmp/none.sock set-window-height x
+--socket /tmp/none.sock focus-window-id x
+--socket /tmp/none.sock focus-workspace-position 0
+--socket /tmp/none.sock wait-idle 900
+--socket /tmp/none.sock --window 3 list-windows
+--socket /tmp/none.sock --window x focus-column right
+--monitor 0 focus-column right
+--timeout 0 wait-idle
+--socket /tmp/none.sock list-windows --json
+--socket /tmp/none.sock subscribe
+--socket /tmp/none.sock subscribe --event
+--socket /tmp/none.sock subscribe nope
+--socket /tmp/none.sock --json wait-idle
+--socket /tmp/none.sock place-window 1 nowhere
+--socket /tmp/none.sock set-reserved-area top 900
+service
+service dance
+triage --agent
+triage --agent no-such-agent-here
+--json triage --agent no-such-agent-here
+config
+config --help
+config path
+config path --json
+config --file
+config --file c.toml check
+config --file c.toml get layout.gaps
+config --file c.toml get layout.nope
+config --file c.toml get mod
+config --file c.toml get rules.1.app_id
+config --file c.toml get rules.2.app_id
+config --file c.toml get rules.0.app_id
+config --file c.toml get rules
+config --file c.toml get .a
+config --file c.toml get 'keys."mod-shift-y"'
+config --file c.toml get keys.mod-shift-y --json
+config --file c.toml set layout.gaps 12
+config --file c.toml set layout.gaps wide
+config --file c.toml set mod ctrl-alt
+config --file c.toml set keys.alt-h focus-column left
+config --file c.toml set keys.alt-h set-column-width 50% --help
+config --file c.toml set animation.enabled false
+config --file c.toml set rules.2.app_id c.d
+config --file c.toml set rules.3.app_id c.d
+config --file c.toml set rules.1 x
+config --file c.toml set rules.1.title Doc
+config --file c.toml set nope.nope 3
+config --file c.toml unset layout.gaps
+config --file c.toml unset layout.nope
+config --file c.toml unset rules.1
+config --file c.toml unset rules.5
+config --file c.toml workspace add mail
+config --file c.toml workspace add dev
+config --file c.toml workspace add "'a b'"
+config --file c.toml workspace rename dev code
+config --file c.toml workspace rename nope code
+config --file c.toml workspace remove dev
+config --file c.toml workspace remove web
+config --file c.toml workspace remove web --clear-rules
+config --file c.toml workspace dance
+config --file missing.toml check
+config --file missing.toml get mod
+config --file missing.toml unset mod
+config check c.toml
+config --json --file c.toml check
+config --file c.toml check --json

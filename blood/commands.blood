@@ -1,0 +1,574 @@
+namespace defi
+
+@derive(Eq, Show)
+pub enum WorkspaceTarget {
+    Relative(Direction)
+    /// Counts from 1 in the monitor's stack.
+    Position(u64)
+    Named(str)
+    LastActive
+}
+
+@derive(Copy, Eq, Show)
+pub enum HeightChange {
+    /// A share of the column height.
+    Share(f64)
+    Adjust(f64)
+    Points(f64)
+}
+
+/// The windows the recent windows switcher lists.
+@derive(Copy, Eq)
+pub enum RecentScope { All, Monitor, Workspace }
+
+/// A step of the recent windows switcher, which focuses nothing until confirmed.
+@derive(Copy, Eq, Show)
+pub enum RecentAction {
+    Next
+    Previous
+    NextInApp
+    PreviousInApp
+    ShowAll
+    ShowMonitor
+    ShowWorkspace
+    ShowNext
+    Confirm
+    Cancel
+}
+
+/// Whether the step moves the selection, which opens a closed switcher.
+pub fn RecentAction.is_step(a: RecentAction) -> bool {
+    a == .Next || a == .Previous || a == .NextInApp || a == .PreviousInApp
+}
+
+@derive(Eq, Show)
+pub enum Command {
+    FocusColumn(Direction)
+    FocusColumnOrMonitor(Direction)
+    FocusFloating(Direction)
+    MoveColumn(Direction)
+    MoveWindow(Direction)
+    MoveColumnToMonitor(Direction)
+    MoveColumnOrToMonitor(Direction)
+    MoveWindowToMonitor(Direction)
+    FocusWindow(Direction)
+    FocusWindowOrWorkspace(Direction)
+    MoveWindowOrToWorkspace(Direction)
+    FocusWindowPrevious
+    FocusWindowId(u64)
+    /// Presses the close button of the focused window, or of the one named.
+    CloseWindow(Option<u64>)
+    RecentWindows(RecentAction)
+    /// The workspace is an ID or a name.
+    MoveWindowToWorkspace(str)
+    SendWindowToWorkspace(str)
+    SwitchWorkspace(str)
+    FocusWorkspace(WorkspaceTarget)
+    MoveColumnToWorkspace { target: WorkspaceTarget, follow: bool }
+    MoveWindowToTarget { target: WorkspaceTarget, follow: bool }
+    ReorderWorkspace(Direction)
+    MoveWorkspaceToMonitor(Direction)
+    FocusMonitor(Direction)
+    CycleWidth(Direction)
+    MaximizeColumn
+    SetColumnWidth(WidthChange)
+    ExpandColumn
+    SetWindowHeight(HeightChange)
+    ResetWindowHeight
+    SwitchPresetHeight
+    CenterColumn
+    CenterVisibleColumns
+    /// Pins the focused column to an edge, or returns it to the strip from that edge.
+    PinColumn(Edge)
+    ToggleTabbed
+    ToggleFloating
+    ToggleScratchpadWindow
+    ToggleScratchpad
+    /// Goes to the floating window focused last, or from one back to the column it left.
+    ActivateFloating
+    ActivateWindow
+    JoinWindow(Direction)
+    UnjoinWindows
+    ConsumeOrExpel(Direction)
+    SwapWindow(Direction)
+    ToggleCheatsheet
+    ToggleOverview
+    OpenSettings
+    Spawn(str)
+}
+
+/// What a layout command changes.
+@derive(Copy, Eq)
+pub struct Effects {
+    pub edits_layout: bool = false
+    pub resizes: bool = false
+    pub activates_workspace: bool = false
+    pub changes_workspace: bool = false
+    pub focuses_floating: bool = false
+    pub crosses_monitors: bool = false
+    pub follows: bool = false
+}
+
+pub fn Command.effects(c: Command) -> Effects {
+    match c {
+        .CycleWidth(_) | .MaximizeColumn | .SetColumnWidth(_) | .ExpandColumn | .PinColumn(_) | .ToggleTabbed
+        | .JoinWindow(_) | .UnjoinWindows | .ConsumeOrExpel(_) | .SwapWindow(_) | .SetWindowHeight(_)
+        | .ResetWindowHeight | .SwitchPresetHeight => Effects { edits_layout: true, resizes: true }
+        .MoveColumn(_) | .MoveWindow(_) | .ToggleFloating | .ToggleScratchpadWindow => Effects { edits_layout: true }
+        .ToggleScratchpad => Effects { resizes: true, focuses_floating: true, crosses_monitors: true }
+        .MoveColumnToMonitor(_) | .MoveWindowToMonitor(_) =>
+            Effects { resizes: true, crosses_monitors: true, follows: true }
+        .MoveWorkspaceToMonitor(_) =>
+            Effects { resizes: true, activates_workspace: true, crosses_monitors: true, follows: true }
+        .MoveColumnToWorkspace { follow, .. } | .MoveWindowToTarget { follow, .. } => if follow {
+            Effects { activates_workspace: true, changes_workspace: true, crosses_monitors: true, follows: true }
+        } else {
+            Effects { resizes: true, changes_workspace: true, crosses_monitors: true }
+        }
+        .SendWindowToWorkspace(_) => Effects { resizes: true, changes_workspace: true, crosses_monitors: true }
+        .MoveWindowToWorkspace(_) =>
+            Effects { activates_workspace: true, changes_workspace: true, crosses_monitors: true, follows: true }
+        .SwitchWorkspace(_) | .FocusWorkspace(_) | .FocusWindowId(_) | .FocusMonitor(_) =>
+            Effects { activates_workspace: true }
+        .FocusFloating(_) => Effects { focuses_floating: true }
+        .ActivateFloating | .FocusColumn(_) | .FocusColumnOrMonitor(_) | .MoveColumnOrToMonitor(_)
+        | .FocusWindow(_) | .FocusWindowOrWorkspace(_) | .MoveWindowOrToWorkspace(_) | .FocusWindowPrevious
+        | .RecentWindows(_) | .CenterColumn | .CenterVisibleColumns | .ActivateWindow | .ReorderWorkspace(_)
+        | .ToggleCheatsheet | .ToggleOverview | .OpenSettings | .Spawn(_) | .CloseWindow(_) => Effects {}
+    }
+}
+
+/// The layout edits that move a selected floating window in place.
+pub fn Command.moves_floating(c: Command) -> bool { c is .MoveColumn(_) || c is .MoveWindow(_) }
+
+/// The width commands that resize a selected floating window; as in Niri, the others leave it alone.
+pub fn Command.resizes_floating(c: Command) -> bool { c is .SetColumnWidth(_) || c is .CycleWidth(_) }
+
+@derive(Copy, Eq, Show)
+pub enum ReservedEdge { Top, Bottom }
+
+/// Where `place-window` puts a window. Workspaces are named by ID, name, or `current`; places count
+/// from 1.
+@derive(Eq, Show)
+pub enum WindowPlace {
+    Column { workspace: str, index: u64 }
+    Stack { workspace: str, column: u64, row: u64 }
+    /// In points from the top left of the display's usable area.
+    Floating { workspace: str, frame: Rect }
+    NewWorkspace { display: u64, position: u64 }
+}
+
+/// A verb the daemon answers itself, without the layout reducer.
+@derive(Eq, Show)
+pub enum DaemonVerb {
+    ListWorkspaces { json: bool }
+    ListWindows { json: bool }
+    Status { json: bool }
+    Version
+    /// Answers once no motion, frame write, focus write or desktop sync is pending.
+    WaitIdle(f64)
+    /// Runs a layout edit on this window as if it were selected, without moving focus.
+    OnWindow { window: u64, command: str }
+    /// Without a window, places the selected one.
+    PlaceWindow { window: Option<u64>, place: WindowPlace }
+    CheckForUpdates
+    InstallUpdate
+    QuitConflicting
+    Trace
+    BorderAudit
+    Restore
+    /// `quit` restores the windows; `handoff` leaves them for the next daemon.
+    Stop { hands_off: bool }
+    SetReservedArea { edge: ReservedEdge, points: f64 }
+    ClearReservedArea
+    DiagnosticMark
+}
+
+@derive(Eq, Show)
+pub enum Verb {
+    Layout(Command)
+    Daemon(DaemonVerb)
+}
+
+/// The key a recent answer is cached under; none for a verb that changes state.
+pub fn Verb.cache_key(v: Verb) -> Option<str> {
+    match v {
+        .Daemon(.ListWorkspaces { json }) => .Some("list-workspaces:$json")
+        .Daemon(.ListWindows { json }) => .Some("list-windows:$json")
+        .Daemon(.Status { json }) => .Some("status:$json")
+        .Daemon(.Version) => .Some("version")
+        .Daemon(.Trace) => .Some("trace")
+        _ => .None
+    }
+}
+
+/// False for a verb that runs a shell with Defi's own grants, so the socket refuses it.
+pub fn verb_allowed_over_ipc(line: str) -> bool {
+    match try parse_verb(line) {
+        .Ok(.Layout(.Spawn(_))) => false
+        .Ok(.Daemon(.OnWindow { command, .. })) => verb_allowed_over_ipc(command)
+        _ => true
+    }
+}
+
+@derive(Eq, Show)
+pub enum ParseError {
+    Empty
+    UnknownCommand(str)
+    MissingArgument(str)
+    InvalidDirection(str)
+    InvalidPosition(str)
+    InvalidWidth(str)
+    InvalidWindowId(str)
+    InvalidHeight(str)
+    InvalidValue(str)
+}
+
+pub fn ParseError.message(e: ParseError) -> str {
+    match e {
+        .Empty => "empty command"
+        .UnknownCommand(name) => "unknown command '$name'"
+        .MissingArgument(label) => "expected $label"
+        .InvalidDirection(v) => "invalid direction '$v'"
+        .InvalidPosition(v) => "invalid position '$v': expected a number from 1"
+        .InvalidWidth(v) => "invalid width '$v': expected 60%, +10%, -10% or points"
+        .InvalidWindowId(v) => "invalid window ID '$v': see defi list-windows"
+        .InvalidHeight(v) => "invalid height '$v': expected 50%, +10%, -10% or points"
+        .InvalidValue(v) => "invalid value '$v'"
+    }
+}
+
+/// A stable name scripts can match, as `defi --json` reports it.
+pub fn ParseError.code(e: ParseError) -> str {
+    match e {
+        .UnknownCommand(_) => "unknown-command"
+        .Empty | .MissingArgument(_) => "usage"
+        _ => "invalid-argument"
+    }
+}
+
+pub const WAIT_IDLE_SECONDS: f64 = 5.0
+pub const LONGEST_WAIT_IDLE: f64 = 60.0
+
+pub fn parse_command(line: str) -> Command fails { ParseError } {
+    match parse_verb(line)? {
+        .Layout(c) => c
+        .Daemon(_) => fail .UnknownCommand(first_word(line))
+    }
+}
+
+priv fn first_word(line: str) -> str {
+    let (from, to) = std.text.next_word(line, 0)
+    if from == 0 { line[from..to].clone() } else { "" }
+}
+
+pub fn parse_verb(line: str) -> Verb fails { ParseError } {
+    let (from, to) = std.text.next_word(line, 0)
+    if from == to { fail .Empty }
+    let name = line[from..to].clone()
+    let rest = std.text.trim(line[to..])
+    let args = std.text.split_whitespace(rest)
+    if daemon_verb(name, args, rest)? is .Some(v) { return .Daemon(v.clone()) }
+    .Layout(layout_command(name, args, rest)?)
+}
+
+priv fn layout_command(name: str, args: Vec<str>, rest: str) -> Command fails { ParseError } {
+    match name {
+        "focus-column" => .FocusColumn(direction(args)?)
+        "focus-column-or-monitor" => .FocusColumnOrMonitor(sideways(args)?)
+        "focus-floating" => .FocusFloating(direction(args)?)
+        "move-column" => .MoveColumn(one_of(args, [Direction.Left, .Right, .First, .Last])?)
+        "move-column-or-to-monitor" => .MoveColumnOrToMonitor(sideways(args)?)
+        "move-window" => .MoveWindow(upright(args)?)
+        "move-column-to-monitor" => .MoveColumnToMonitor(monitorward(args)?)
+        "move-window-to-monitor" => .MoveWindowToMonitor(monitorward(args)?)
+        "focus-window" => .FocusWindow(direction(args)?)
+        "focus-window-or-workspace" => .FocusWindowOrWorkspace(upright(args)?)
+        "move-window-or-to-workspace" => .MoveWindowOrToWorkspace(upright(args)?)
+        "focus-window-previous" => .FocusWindowPrevious
+        "recent-windows" => .RecentWindows(recent_action(args)?)
+        "move-window-to-workspace" => if relative(args)? is .Some(d) {
+            .MoveWindowToTarget { target: .Relative(d), follow: true }
+        } else {
+            .MoveWindowToWorkspace(argument(args, "workspace")?)
+        }
+        "send-window-to-workspace" => if relative(args)? is .Some(d) {
+            .MoveWindowToTarget { target: .Relative(d), follow: false }
+        } else {
+            .SendWindowToWorkspace(argument(args, "workspace")?)
+        }
+        "move-column-to-workspace" => .MoveColumnToWorkspace { target: relative_or_named(args)?, follow: true }
+        "send-column-to-workspace" => .MoveColumnToWorkspace { target: relative_or_named(args)?, follow: false }
+        "move-column-to-workspace-name" => .MoveColumnToWorkspace { target: named(args)?, follow: true }
+        "send-column-to-workspace-name" => .MoveColumnToWorkspace { target: named(args)?, follow: false }
+        "move-column-to-workspace-position" => .MoveColumnToWorkspace { target: positioned(args)?, follow: true }
+        "move-window-to-workspace-position" => .MoveWindowToTarget { target: positioned(args)?, follow: true }
+        "send-window-to-workspace-position" => .MoveWindowToTarget { target: positioned(args)?, follow: false }
+        "move-window-to-workspace-name" => .MoveWindowToTarget { target: named(args)?, follow: true }
+        "send-window-to-workspace-name" => .MoveWindowToTarget { target: named(args)?, follow: false }
+        "workspace" => .SwitchWorkspace(argument(args, "workspace")?)
+        "focus-workspace" => .FocusWorkspace(.Relative(upright(args)?))
+        "focus-workspace-position" => .FocusWorkspace(positioned(args)?)
+        "focus-workspace-name" => .FocusWorkspace(named(args)?)
+        "focus-workspace-previous" => .FocusWorkspace(.LastActive)
+        "reorder-workspace" => .ReorderWorkspace(upright(args)?)
+        "move-workspace-to-monitor" => .MoveWorkspaceToMonitor(monitorward(args)?)
+        "focus-monitor" => .FocusMonitor(monitorward(args)?)
+        "cycle-width" => .CycleWidth(direction(args)?)
+        "maximize-column" => .MaximizeColumn
+        "set-column-width" => .SetColumnWidth(width_change(argument(args, "width")?)?)
+        "expand-column-to-available-width" => .ExpandColumn
+        "set-window-height" => .SetWindowHeight(height_change(argument(args, "height")?)?)
+        "switch-preset-window-height" => .SwitchPresetHeight
+        "reset-window-height" => .ResetWindowHeight
+        "center-column" => .CenterColumn
+        "center-visible-columns" => .CenterVisibleColumns
+        "pin-column" => {
+            let value = argument(args, "edge")?
+            if args.len() == 1 && value == "left" { return .PinColumn(.Left) }
+            if args.len() == 1 && value == "right" { return .PinColumn(.Right) }
+            fail .InvalidDirection(value)
+        }
+        "toggle-column-tabbed-display" => .ToggleTabbed
+        "toggle-floating" => .ToggleFloating
+        "toggle-scratchpad" => .ToggleScratchpad
+        "toggle-scratchpad-window" => .ToggleScratchpadWindow
+        "activate-floating" => .ActivateFloating
+        "activate-window" => .ActivateWindow
+        "join-window" => .JoinWindow(direction(args)?)
+        "unjoin-windows" => .UnjoinWindows
+        "consume-or-expel-window" => .ConsumeOrExpel(sideways(args)?)
+        "swap-window" => .SwapWindow(sideways(args)?)
+        "toggle-cheatsheet" => .ToggleCheatsheet
+        "toggle-overview" => .ToggleOverview
+        "open-settings" => .OpenSettings
+        "focus-window-id" => .FocusWindowId(window_id(argument(args, "window-id")?)?)
+        "close-window" => .CloseWindow(if args.is_empty() { .None } else { .Some(window_id(args[0].clone())?) })
+        "spawn-sh" => {
+            if rest.is_empty() { fail .MissingArgument("command") }
+            .Spawn(rest.clone())
+        }
+        _ => fail .UnknownCommand(name.clone())
+    }
+}
+
+/// None when the name is no daemon verb.
+priv fn daemon_verb(name: str, args: Vec<str>, rest: str) -> Option<DaemonVerb> fails { ParseError } {
+    .Some(match name {
+        "list-workspaces" => .ListWorkspaces { json: json_option(args)? }
+        "list-windows" => .ListWindows { json: json_option(args)? }
+        "status" => .Status { json: json_option(args)? }
+        "wait-idle" => {
+            if args.len() > 1 { fail .MissingArgument("[seconds]") }
+            if args.is_empty() { return .Some(.WaitIdle(WAIT_IDLE_SECONDS)) }
+            let seconds = number(args[0])
+            if !(seconds > 0.0 && seconds <= LONGEST_WAIT_IDLE) { fail .InvalidValue(args[0].clone()) }
+            .WaitIdle(seconds)
+        }
+        "on-window" => {
+            let id = argument(args, "window-id")?
+            let window = window_id(id)?
+            let command = std.text.trim(rest[id.len..])
+            if command.is_empty() { fail .MissingArgument("command") }
+            .OnWindow { window, command }
+        }
+        "place-window" => placement(args)?
+        "set-reserved-area" => {
+            let points = if args.len() == 2 { number(args[1]) } else { std.f64.NAN }
+            if !(points >= 0.0 && points <= 512.0) || (args[0] != "top" && args[0] != "bottom") {
+                fail .MissingArgument("top|bottom <0...512>")
+            }
+            .SetReservedArea { edge: if args[0] == "top" { .Top } else { .Bottom }, points }
+        }
+        "version" | "check-for-updates" | "install-update" | "quit-conflicting-window-managers" | "trace"
+        | "border-audit" | "restore" | "quit" | "handoff" | "clear-reserved-area" | "diagnostic-mark" => {
+            if !args.is_empty() { fail .MissingArgument(name.clone()) }
+            match name {
+                "version" => .Version
+                "check-for-updates" => .CheckForUpdates
+                "install-update" => .InstallUpdate
+                "quit-conflicting-window-managers" => .QuitConflicting
+                "trace" => .Trace
+                "border-audit" => .BorderAudit
+                "restore" => .Restore
+                "quit" => .Stop { hands_off: false }
+                "handoff" => .Stop { hands_off: true }
+                "clear-reserved-area" => .ClearReservedArea
+                _ => .DiagnosticMark
+            }
+        }
+        _ => return .None
+    })
+}
+
+priv fn json_option(args: Vec<str>) -> bool fails { ParseError } {
+    if args.is_empty() { return false }
+    if args.len() == 1 && args[0] == "--json" { return true }
+    fail .MissingArgument("--json")
+}
+
+/// `<id|focused> column|stack|floating|new-workspace ...`
+priv fn placement(args: Vec<str>) -> DaemonVerb fails { ParseError } {
+    let name = argument(args, "window-id")?
+    let window: Option<u64> = if name == "focused" { .None } else { .Some(window_id(name)?) }
+    let kind = if args.len() > 1 { args[1].clone() } else { "" }
+    let usage = match kind {
+        "column" => "column <workspace> <index>"
+        "stack" => "stack <workspace> <column> <row>"
+        "floating" => "floating <workspace> <x> <y> <width> <height>"
+        "new-workspace" => "new-workspace <display> <position>"
+        _ => fail .MissingArgument("column|stack|floating|new-workspace")
+    }
+    let wanted: u64 = if kind == "stack" { 5 } else if kind == "floating" { 7 } else { 4 }
+    if args.len() != wanted { fail .MissingArgument(usage) }
+    let place: WindowPlace = match kind {
+        "column" => .Column { workspace: args[2].clone(), index: place_number(args[3])? }
+        "stack" => .Stack { workspace: args[2].clone(), column: place_number(args[3])?, row: place_number(args[4])? }
+        "floating" => {
+            let x = points_of(args[3])?
+            let y = points_of(args[4])?
+            let width = points_of(args[5])?
+            let height = points_of(args[6])?
+            if !(width > 0.0 && height > 0.0) { fail .InvalidValue("${width}x$height") }
+            .Floating { workspace: args[2].clone(), frame: Rect { x, y, width, height } }
+        }
+        _ => .NewWorkspace { display: place_number(args[2])?, position: place_number(args[3])? }
+    }
+    .PlaceWindow { window, place }
+}
+
+priv fn argument(args: Vec<str>, label: str) -> str fails { ParseError } {
+    if args.is_empty() { fail .MissingArgument(label.clone()) }
+    args[0].clone()
+}
+
+/// NaN when `s` is no number.
+priv fn number(s: str) -> f64 { std.num.parse_f64(s) ?? std.f64.NAN }
+
+priv fn points_of(s: str) -> f64 fails { ParseError } {
+    let v = number(s)
+    if !std.f64.is_finite(v) { fail .InvalidValue(s.clone()) }
+    v
+}
+
+priv fn place_number(s: str) -> u64 fails { ParseError } {
+    let v = std.num.parse_i64(s) ?? 0
+    if v <= 0 { fail .InvalidPosition(s.clone()) }
+    v.to_u64()
+}
+
+priv fn window_id(s: str) -> u64 fails { ParseError } {
+    try { std.num.parse_u64(s)? } catch { _ => fail ParseError.InvalidWindowId(s.clone()) }
+}
+
+pub fn direction_named(s: str) -> Option<Direction> {
+    match s {
+        "left" => .Some(.Left)
+        "right" => .Some(.Right)
+        "up" => .Some(.Up)
+        "down" => .Some(.Down)
+        "next" => .Some(.Next)
+        "previous" | "prev" => .Some(.Previous)
+        "first" => .Some(.First)
+        "last" => .Some(.Last)
+        _ => .None
+    }
+}
+
+priv fn direction(args: Vec<str>) -> Direction fails { ParseError } {
+    let word = argument(args, "direction")?
+    direction_named(word) ?? { fail .InvalidDirection(word) }
+}
+
+priv fn one_of(args: Vec<str>, allowed: [Direction]) -> Direction fails { ParseError } {
+    let d = direction(args)?
+    for a in allowed {
+        if a == d { return d }
+    }
+    fail .InvalidDirection(args[0].clone())
+}
+
+priv fn upright(args: Vec<str>) -> Direction fails { ParseError } { one_of(args, [Direction.Up, .Down])? }
+
+priv fn sideways(args: Vec<str>) -> Direction fails { ParseError } { one_of(args, [Direction.Left, .Right])? }
+
+priv fn monitorward(args: Vec<str>) -> Direction fails { ParseError } {
+    one_of(args, [Direction.Left, .Right, .Up, .Down, .Next, .Previous])?
+}
+
+/// `up` or `down`; none for the name of a workspace.
+priv fn relative(args: Vec<str>) -> Option<Direction> fails { ParseError } {
+    match argument(args, "workspace")? {
+        "up" => .Some(.Up)
+        "down" => .Some(.Down)
+        _ => .None
+    }
+}
+
+priv fn relative_or_named(args: Vec<str>) -> WorkspaceTarget fails { ParseError } {
+    if relative(args)? is .Some(d) { .Relative(d) } else { named(args)? }
+}
+
+priv fn named(args: Vec<str>) -> WorkspaceTarget fails { ParseError } { .Named(argument(args, "workspace")?) }
+
+priv fn positioned(args: Vec<str>) -> WorkspaceTarget fails { ParseError } {
+    .Position(place_number(argument(args, "position")?)?)
+}
+
+priv fn recent_action(args: Vec<str>) -> RecentAction fails { ParseError } {
+    let words = args.clone()
+    if argument(args, "action")? == "prev" { words[0] = "previous" }
+    let value = std.text.join(words, " ")
+    match value {
+        "next" => .Next
+        "previous" => .Previous
+        "next app" => .NextInApp
+        "previous app" => .PreviousInApp
+        "scope all" => .ShowAll
+        "scope monitor" => .ShowMonitor
+        "scope workspace" => .ShowWorkspace
+        "scope next" => .ShowNext
+        "confirm" => .Confirm
+        "cancel" => .Cancel
+        _ => fail .InvalidDirection(value)
+    }
+}
+
+/// A signed or bare number, with or without a `%`.
+priv struct Amount { sign: f64, signed: bool, percent: bool, digits: str }
+
+priv fn Amount.of(s: str) -> Amount {
+    let minus = s.starts_with("-")
+    let signed = minus || s.starts_with("+")
+    let percent = s.ends_with("%")
+    let from: u64 = if signed { 1 } else { 0 }
+    let to = if percent { s.len - 1 } else { s.len }
+    let digits = if from < to { s[from..to].clone() } else { "" }
+    Amount { sign: if minus { -1.0 } else { 1.0 }, signed, percent, digits }
+}
+
+/// `+5%`, `-10%`, `60%` or `960`: a signed value adjusts, a `%` counts the usable width.
+priv fn width_change(s: str) -> WidthChange fails { ParseError } {
+    let a = Amount.of(s)
+    for b in std.bytes.of_str(a.digits) {
+        if !((b >= '0' && b <= '9') || b == '.') { fail .InvalidWidth(s.clone()) }
+    }
+    let magnitude = number(a.digits)
+    if !std.f64.is_finite(magnitude) || !(a.signed || magnitude > 0.0) { fail .InvalidWidth(s.clone()) }
+    let value = a.sign * magnitude
+    let width: ColumnWidth = if a.percent { .Fraction(value / 100.0) } else { .Pixels(value) }
+    if a.signed { .Adjust(width) } else { .Set(width) }
+}
+
+/// `N%` sets a share of the column, `+N%` and `-N%` change it, and a bare number is points.
+priv fn height_change(s: str) -> HeightChange fails { ParseError } {
+    let a = Amount.of(s)
+    let value = number(a.digits)
+    let starts_with_digit = !a.digits.is_empty() && a.digits.byte(0) >= '0' && a.digits.byte(0) <= '9'
+    if std.f64.is_finite(value) && value >= 0.0 && starts_with_digit {
+        if a.signed && a.percent { return .Adjust(a.sign * value / 100.0) }
+        if !a.signed && a.percent && value > 0.0 && value <= 100.0 { return .Share(value / 100.0) }
+        if !a.signed && !a.percent && value > 0.0 { return .Points(value) }
+    }
+    fail .InvalidHeight(s.clone())
+}

@@ -1,0 +1,85 @@
+namespace defi
+
+priv fn tall_at(x: f64) -> Rect { Rect { x, y: 30.0, width: 700.0, height: 900.0 } }
+
+priv fn sent(id: u64, from: f64, to: f64) -> Sent {
+    Sent { id, token: id + 100, pid: id, from: tall_at(from), to: tall_at(to), moves: true, resizes: false }
+}
+
+priv fn answered(s: Sent, now: f64) -> Wrote {
+    Wrote { pid: s.pid, token: s.token, generation: s.generation, outcome: .Done, at: now, moved: s.moves, resized: s.resizes }
+}
+
+test "a newer write of a window owes the resize the older one never sent" {
+    let w = Writer {}
+    let wide = sent(1, 0.0, 10.0)
+    wide.resizes = true
+    let first = w.submit([wide])
+    let second = w.submit([sent(1, 10.0, 20.0)])
+    assert(second[0].resizes)
+    assert(second[0].generation > first[0].generation)
+    let late = answered(first[0], 1.0)
+    late.outcome = .Skipped
+    late.moved = false
+    late.resized = false
+    let _ = w.answer(late)
+    assert(w.is_pending(1))
+    assert(w.completed.is_empty())
+    let _ = w.answer(answered(second[0], 1.1))
+    assert(!w.is_busy())
+    assert w.completed.find(1) == .Some(Point { x: 20.0, y: 30.0 })
+}
+
+test "a move without an answer may still happen" {
+    let w = Writer {}
+    let s = w.submit([sent(1, 0.0, 10.0)])[0]
+    assert w.unconfirmed_at(1) == .Some(Point { x: 10.0, y: 30.0 })
+    let lost = answered(s, 1.0)
+    lost.outcome = .Failed
+    lost.moved = false
+    let _ = w.answer(lost)
+    assert w.unconfirmed_at(1) == .Some(Point { x: 10.0, y: 30.0 })
+    assert w.landed.find(1) == .Some(false)
+}
+
+test "hidden windows of an app are written after its visible ones" {
+    let w = Writer {}
+    let hidden = Sent { parked: true, pid: 7, ..sent(1, 0.0, 1511.0) }
+    let shown = Sent { pid: 7, ..sent(2, 1511.0, 0.0) }
+    let order = w.submit([hidden, shown])
+    assert order[0].id == 2
+}
+
+test "a parked window an app pulls back is sent there again" {
+    let w = Writer {}
+    w.displays = [Rect { x: 0.0, y: 0.0, width: 1512.0, height: 982.0 }]
+    let away = Sent { parked: true, ..sent(1, 0.0, 1511.0) }
+    let s = w.submit([away])[0]
+    let empty: Vec<Sent> = []
+    w.follow([away], empty, Table {}, false, 0.0)
+    let _ = w.answer(answered(s, 1.0))
+    assert(w.due(1.2).is_empty())
+    assert w.due(1.5).len() == 1
+    assert(match w.check_parked(1, .Some(tall_at(300.0)), false, 1.5) { .Unknown => true, _ => false })
+    let repair = match w.check_parked(1, .Some(tall_at(300.0)), true, 1.5) { .Repair(r) => r.to.x, _ => 0.0 }
+    assert repair == 1511.0
+    assert w.due(3.0).len() == 1
+    assert(match w.check_parked(1, .Some(tall_at(1511.0)), false, 3.0) { .Holds => true, _ => false })
+    assert(w.next_check().is_none())
+}
+
+test "a new window that drifts and stays there is put back" {
+    let w = Writer {}
+    let s = sent(1, 0.0, 10.0)
+    let deadlines: Table<f64> = Table {}
+    deadlines.put(1, 2.5)
+    let empty: Vec<Sent> = []
+    w.follow(empty, [s], deadlines, false, 0.0)
+    assert w.due(0.2).len() == 1
+    assert(match w.check_settling(1, .Some(tall_at(300.0)), true, 0.2) { .Holds => true, _ => false })
+    assert w.due(0.27).len() == 1
+    let repair = match w.check_settling(1, .Some(tall_at(300.0)), true, 0.27) { .Repair(r) => r.to.x, _ => 0.0 }
+    assert repair == 10.0
+    assert(w.due(2.6).is_empty())
+    assert(w.next_check().is_none())
+}

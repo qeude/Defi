@@ -1,0 +1,266 @@
+namespace defi
+
+// The pages, the options Settings can find, and the search of the sidebar.
+
+pub struct SettingsPage { pub id: str, pub title: str, pub symbol: str, pub color: str }
+
+priv fn page_of(id: str, title: str, symbol: str, color: str) -> SettingsPage {
+    SettingsPage { id: id.clone(), title: title.clone(), symbol: symbol.clone(), color: color.clone() }
+}
+
+/// Every page, by section of the sidebar; the first section has no title.
+pub fn settings_sidebar() -> Vec<(str, Vec<SettingsPage>)> {
+    [
+        ("", [page_of("general", "General", "gearshape", "gray"), page_of("layout", "Layout", "rectangle.split.2x1", "teal")])
+        ("Input", [page_of("keyboard", "Keyboard", "keyboard", "gray"), page_of("input", "Mouse & Trackpad", "computermouse", "blue")])
+        ("Interface", [page_of("appearance", "Appearance", "paintpalette", "purple"), page_of("menuBar", "Menu Bar", "menubar.rectangle", "cyan")])
+        ("Windows", [page_of("workspaces", "Workspaces", "rectangle.3.group", "indigo"), page_of("appRules", "App Rules", "app", "orange")])
+        ("Defi", [page_of("about", "About", "info.circle", "gray")])
+    ]
+}
+
+pub fn settings_pages() -> Vec<SettingsPage> {
+    let out: Vec<SettingsPage> = []
+    for (_, pages) in settings_sidebar() {
+        for p in pages { out.push(SettingsPage { id: p.id.clone(), title: p.title.clone(), symbol: p.symbol.clone(), color: p.color.clone() }) }
+    }
+    out
+}
+
+/// Where a click on a result leads.
+@derive(Eq)
+pub enum SettingsTarget {
+    Page(str)
+    Option(str)
+    Shortcut(str)
+    Workspace { name: str, field: str }
+}
+
+/// As the window carries it back: its kind, then what it names.
+pub fn SettingsTarget.id(t: SettingsTarget) -> str {
+    match t {
+        .Page(p) => "page|$p"
+        .Option(o) => "option|$o"
+        .Shortcut(c) => "shortcut|$c"
+        .Workspace { name, field } => "workspace|$field|$name"
+    }
+}
+
+pub fn settings_target(id: str) -> SettingsTarget {
+    let parts = std.text.splitn(id, "|", 2)
+    if parts.len() < 2 { return .Page("general") }
+    let rest = parts[1].clone()
+    match parts[0] {
+        "option" => .Option(rest)
+        "shortcut" => .Shortcut(rest)
+        "workspace" => {
+            let named = std.text.splitn(rest, "|", 2)
+            .Workspace { name: if named.len() == 2 { named[1].clone() } else { "" }, field: named[0].clone() }
+        }
+        _ => .Page(rest)
+    }
+}
+
+pub fn SettingsTarget.page(t: SettingsTarget) -> str {
+    match t {
+        .Page(p) => p.clone()
+        .Option(o) => {
+            for (id, page, _, _) in settings_options() {
+                if id == o { return page.clone() }
+            }
+            "general"
+        }
+        .Shortcut(_) => "keyboard"
+        .Workspace { .. } => "workspaces"
+    }
+}
+
+/// The row to scroll to.
+pub fn SettingsTarget.anchor(t: SettingsTarget) -> str {
+    match t {
+        .Page(_) => ""
+        .Option(o) => o.clone()
+        .Shortcut(c) => "shortcut|$c"
+        .Workspace { name, .. } => "workspace|$name"
+    }
+}
+
+/// Whether the configuration still has it.
+pub fn SettingsState.has_target(s: SettingsState, t: SettingsTarget) -> bool {
+    match t {
+        .Page(_) | .Option(_) => true
+        .Shortcut(c) => s.commands().contains(c)
+        .Workspace { name, field } => if s.workspace(name) is .Some(w) { field != "number" || w.monitor.is_some() } else { false }
+    }
+}
+
+@derive(Eq)
+pub struct SettingsEntry {
+    pub target: SettingsTarget
+    pub title: str
+    pub context: str
+    pub detail: str = ""
+    /// Everything a query can match.
+    text: str = ""
+}
+
+priv fn search_text(text: str) -> str {
+    let out = std.text.trim(text)
+    for c in ["-", "_", "+"] { out = std.text.replace(out, c, " ") }
+    out
+}
+
+pub fn search_terms(query: str) -> Vec<str> { std.text.split_whitespace(search_text(query)) }
+
+/// Whether `text` has every word of the query; a blank query matches all.
+pub fn search_matches(query: str, text: str) -> bool needs { Text } {
+    if std.text.trim(query).is_empty() { return true }
+    let terms = search_terms(query)
+    !terms.is_empty() && has_terms(terms, search_text(text))
+}
+
+priv fn has_terms(terms: Vec<str>, text: str) -> bool needs { Text } { terms.all({ t => Text.contains(text, t) == 1 }) }
+
+pub fn ShortcutFilter.includes(f: ShortcutFilter, command: str) -> bool needs { Text } {
+    match f {
+        .Query(q) => search_matches(q, command)
+        .Command(c) => c == command
+    }
+}
+
+/// The catalog outlives keystrokes: only a new configuration or keyboard layout makes it stale.
+pub fn SettingsState.found(mut s: SettingsState, query: str) -> Vec<SettingsEntry> needs { Text } {
+    let terms = search_terms(query)
+    if terms.is_empty() { return [] }
+    if s.catalog_stale {
+        s.catalog = s.search_entries()
+        s.catalog_stale = false
+    }
+    [e.clone() for e in s.catalog if has_terms(terms, e.text)]
+}
+
+priv fn SettingsState.search_entries(s: SettingsState) -> Vec<SettingsEntry> needs { Text } {
+    let out: Vec<SettingsEntry> = []
+    let titles: std.Map<str, str> = std.Map.new()
+    for p in settings_pages() {
+        titles.insert(p.id.clone(), s.t(p.title))
+        out.push(entry(.Page(p.id.clone()), s.t(p.title), s.t("Settings page"), "", ""))
+    }
+    for (id, page, title, terms) in settings_options() {
+        out.push(entry(.Option(id.clone()), s.t(title), titles.get_cloned_str(page) ?? "", "", terms))
+    }
+    let context = s.t("Workspaces · Named workspaces")
+    for w in s.config.workspaces.named {
+        for (field, title, terms) in [
+            ("name", "Workspace name", "workspaces.names rename")
+            ("icon", "Workspace icon", "workspaces.icons SF Symbol")
+            ("display", "Workspace display", "workspaces.monitor_ids workspaces.monitors monitor affinity priority fallback")
+            ("number", "Display number", "workspaces.monitors display position")
+        ] {
+            if field == "number" && w.monitor.is_none() { continue }
+            out.push(entry(.Workspace { name: w.name.clone(), field: field.clone() }, "${s.t(title)} · ${w.name}", context, "", terms))
+        }
+    }
+    let shortcuts = s.t("Keyboard · Keyboard shortcuts")
+    for command in s.commands() {
+        let labels: Vec<str> = []
+        let terms = "$command keys keybinding binding shortcut"
+        for r in s.shortcuts {
+            if r.command != command { continue }
+            // Search shows the keys themselves, and finds them by ✧ too.
+            let label = s.key_label_with(r.keys, false)
+            labels.push(if r.enabled { label.clone() } else { s.words.fill("%@ (Disabled)", [label.clone()]) })
+            let canonical = canonical_keys(r.keys, s.config.mod_keys) ?? r.keys.clone()
+            let words = std.text.replace(std.text.replace(std.text.replace(canonical, "alt", "option"), "ctrl", "control"), "cmd", "command")
+            for t in [r.keys, canonical, words, label, s.key_label_with(r.keys, true)] {
+                terms.push(" ")
+                terms.push(t)
+            }
+        }
+        out.push(entry(.Shortcut(command.clone()), s.action_title(command), shortcuts, if labels.is_empty() { s.t("Not assigned") } else { std.text.join(labels, " · ") }, terms))
+    }
+    out
+}
+
+priv fn entry(target: SettingsTarget, title: str, context: str, detail: str, terms: str) -> SettingsEntry {
+    SettingsEntry { target: target.clone(), title: title.clone(), context: context.clone(), detail: detail.clone(), text: search_text("$title $context $detail $terms") }
+}
+
+/// Every option: its id, its page, its title, and the other words that find it.
+pub fn settings_options() -> Vec<(str, str, str, str)> {
+    [
+        ("accessibility", "general", "Accessibility", "permissions accessibility settings system app protection override control all apps"),
+        ("screenRecording", "general", "Screen Recording", "permissions screen recording capture animations previews"),
+        ("launchAtLogin", "general", "Launch Defi at login", "startup launch login"),
+        ("automaticUpdates", "general", "Automatically check for updates", "updates automatic check"),
+        ("supportPrompt", "general", "Show what's new after updates", "support prompt reminder changelog"),
+        ("menuBar", "menuBar", "Show Defi in the menu bar", "menu_bar.enabled"),
+        ("workspaceDisplay", "menuBar", "Workspace labels", "menu_bar.workspace_style icon only icon and name name only number none"),
+        ("menuBarIndicator", "menuBar", "Workspace indicator", "menu_bar.indicator dots pills boxes circles rectangles spaces"),
+        ("menuBarInactiveStyle", "menuBar", "Inactive workspaces", "menu_bar.inactive_style filled outlined dimmed bordered"),
+        ("menuBarEqualWidth", "menuBar", "Equal workspace widths", "menu_bar.equal_width same width"),
+        ("menuBarDisplays", "menuBar", "Displays", "menu_bar.show all displays focused display monitors active workspace only"),
+        ("menuBarColumns", "menuBar", "Show the columns of the active workspace", "menu_bar.columns minimap overview strip windows map"),
+        ("menuBarColumnsStyle", "menuBar", "Show columns as", "menu_bar.columns_style minimap bars app icons"),
+        ("menuBarColumnsAppColors", "menuBar", "Fill columns with app colors", "menu_bar.columns_app_colors tint icons"),
+        ("menuBarColumnsWidth", "menuBar", "Columns width", "menu_bar.columns_width minimap size maximum"),
+        ("configurationFile", "general", "Open Configuration File…", "configuration file config toml path"),
+        ("configurationGuide", "general", "Configuration Guide…", "documentation configuration guide"),
+        ("logs", "general", "Open Logs Folder…", "diagnostics logs troubleshooting triage issue claude codex"),
+        ("about", "about", "About Defi", "version build github repository releases release notes updates documentation issues website twitter support sponsor donate"),
+        ("defaultColumnWidth", "layout", "Default column width", "layout.default_column_width"),
+        ("focusedColumn", "layout", "Focused column", "layout.center_focused_column reveal as needed always center on overflow"),
+        ("centerLoneColumn", "layout", "Center a lone column", "layout.always_center_single_column single only one column middle"),
+        ("newColumns", "layout", "New columns", "layout.default_column_display tabbed tabs normal stacked column display"),
+        ("widthPresets", "layout", "Width presets", "layout.preset_column_widths cycle width preset add remove"),
+        ("heightPresets", "layout", "Height presets", "layout.preset_window_heights switch stacked window height preset add remove"),
+        ("screenMargins", "layout", "Spacing", "layout.gaps default gap outer_top_gap outer_right_gap outer_bottom_gap outer_left_gap between windows screen margins edges"),
+        ("displayLayouts", "layout", "Per-display layout", "layout.monitors display monitor screen ultrawide laptop override default_column_width preset_column_widths per-display column widths gaps outer_top_gap outer_right_gap outer_bottom_gap outer_left_gap edges struts"),
+        ("animations", "appearance", "Enable animations", "animation.enabled"),
+        ("animationStiffness", "appearance", "Spring stiffness", "animation.stiffness spring speed faster slower"),
+        ("animationDamping", "appearance", "Damping ratio", "animation.damping_ratio spring overshoot bounce"),
+        ("reservedTop", "layout", "Reserved top area", "layout.reserved_top"),
+        ("reservedBottom", "layout", "Reserved bottom area", "layout.reserved_bottom"),
+        ("hideParkedEdges", "layout", "Hide parked window edges", "layout.hide_parked_edges black line sliver screen edge parked windows"),
+        ("modSymbol", "keyboard", "Show mod as ✧", "mod hyper symbol shortcut display"),
+        ("focusFollowsPointer", "input", "Focus follows pointer", "input.focus_follows_mouse mouse"),
+        ("pointerFollowsFocus", "input", "Move pointer to keyboard focus", "input.mouse_follows_focus mouse"),
+        ("modDragMovesWindows", "input", "Drag windows with the modifier", "input.mod_drag_moves_windows mouse modifier reorder option command click"),
+        ("pointerFocusScroll", "input", "Maximum pointer-focus scroll", "input.focus_follows_mouse_max_scroll_amount mouse"),
+        ("pointerFocusDelay", "input", "Pointer-focus delay", "input.focus_follows_mouse_delay_ms mouse"),
+        ("mouseButtons", "input", "Add Mouse Button Binding…", "keys mousemiddle mouseback mouseforward mouse button side back forward middle bindings shortcuts"),
+        ("scrollGestures", "input", "Move the strip with swipes", "input.scroll_gestures trackpad swipe gesture wheel"),
+        ("scrollGestureFingers", "input", "Fingers", "input.scroll_gesture_fingers trackpad three four fingers swipe gesture"),
+        ("scrollGestureModifier", "input", "Only while holding the modifier", "input.scroll_gesture_modifier trackpad swipe gesture wheel modifier"),
+        ("scrollGestureSpeed", "input", "Swipe speed", "input.scroll_gesture_speed trackpad swipe gesture faster slower"),
+        ("scrollGestureSnap", "input", "Snap to columns", "input.scroll_gesture_snap trackpad swipe free position center"),
+        ("haptics", "input", "Haptic feedback", "input.haptics trackpad tap vibration force touch swipe drag resize limit"),
+        ("overviewGesture", "input", "Overview swipe", "input.overview_gesture input.overview_gesture_fingers trackpad swipe gesture three four fingers mission control"),
+        ("overviewGestureFocusesHovered", "input", "Swipe down focuses the window under the pointer", "input.overview_gesture_focuses_hovered trackpad swipe gesture overview close hover mouse mission control"),
+        ("modKey", "keyboard", "Mod key", "mod modifier keyboard hyper prefix"),
+        ("modKeySide", "keyboard", "Side of the keyboard", "mod lalt ralt lcmd rcmd lctrl rctrl lshift rshift"),
+        ("customShortcut", "keyboard", "Add Custom Shortcut", "custom command keybinding keyboard binding"),
+        ("cheatsheet", "keyboard", "Show cheatsheet when holding the main modifier", "show_cheatsheet_on_modifier_hold shortcut guide cheatsheet"),
+        ("keyboardShortcuts", "keyboard", "Keyboard shortcuts", "keys keybinding bindings record reset actions"),
+        ("focusedBorder", "appearance", "Show focused window border", "decorations.borders.enabled"),
+        ("borderWidth", "appearance", "Border width", "decorations.borders.width"),
+        ("focusedBorderColor", "appearance", "Focused border color", "decorations.borders.color"),
+        ("floatingBorderColor", "appearance", "Floating border color", "decorations.borders.floating_color separate floating window dialog focus ring color"),
+        ("unfocusedBorders", "appearance", "Show unfocused window borders", "decorations.borders.inactive_enabled"),
+        ("unfocusedBorderColor", "appearance", "Unfocused border color", "decorations.borders.inactive_color"),
+        ("captureBorders", "appearance", "Include borders in screenshots", "decorations.borders.capture_enabled"),
+        ("borderPlacement", "appearance", "Border placement", "decorations.borders.placement inside window outside window"),
+        ("unfocusedDim", "appearance", "Dim unfocused windows", "decorations.borders.inactive_dim dim darken inactive unfocused"),
+        ("overviewScale", "appearance", "Scale", "overview.zoom scale"),
+        ("overviewCornerRadius", "appearance", "Corner radius", "overview.window_corner_radius"),
+        ("windowPreviews", "appearance", "Show optional window previews", "overview.window_previews screen recording"),
+        ("overviewSearchBar", "appearance", "Show search bar", "overview.search_bar filter type to filter"),
+        ("overviewFreeScroll", "appearance", "Scroll the Overview freely", "overview.free_scroll pan trackpad two finger scroll diagonal canvas command strip"),
+        ("overviewPinchZoom", "appearance", "Pinch to zoom the Overview", "overview.pinch_zoom trackpad pinch zoom magnify scale two finger"),
+        ("namedWorkspaces", "workspaces", "Named workspaces", "workspaces.names workspace name rename reorder add delete"),
+        ("defaultWorkspace", "workspaces", "Default workspace", "workspaces.default startup workspace"),
+        ("workspaceNameOnSwitch", "workspaces", "Show the workspace name when switching", "workspaces.show_name_on_switch hud overlay announce lost"),
+        ("addAppRule", "appRules", "Add App Rule", "rules application rule add"),
+        ("appRules", "appRules", "Application rules", "rules app rules add edit reorder remove"),
+    ]
+}

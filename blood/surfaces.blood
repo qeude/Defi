@@ -1,0 +1,362 @@
+namespace defi
+
+/// A display as macOS describes it. `physical` includes the menu bar and the Dock, `frame` leaves them out.
+@derive(Eq)
+pub struct Display {
+    pub id: u64
+    pub stable_id: Option<str> = .None
+    pub frame: Rect
+    pub physical: Rect
+    /// Height of the notch: a fullscreen video starts below it.
+    pub notch: f64 = 0.0
+    pub refresh: f64 = 60.0
+    pub name: Option<str> = .None
+}
+
+/// Whether a window has the frame of a fullscreen video. A tiled window can fill the area below the notch
+/// too, so callers need another sign, such as a fullscreen Space.
+pub fn Display.has_video_frame(d: Display, frame: Rect) -> bool {
+    let below = Rect { y: d.physical.y + d.notch, height: d.physical.height - d.notch, ..d.physical }
+    covers(frame, d.physical) || covers(frame, below)
+}
+
+pub fn displays_moved(before: Vec<Display>, after: Vec<Display>, tolerance: f64) -> bool {
+    if before.len() != after.len() { return true }
+    for d in after {
+        let i = before.find_index({ o => o.id == d.id }) ?? { return true }
+        if !near(before[i].frame, d.frame, tolerance) || !near(before[i].physical, d.physical, tolerance) { return true }
+    }
+    false
+}
+
+/// A window as WindowServer lists it, front to back.
+@derive(Eq)
+pub struct Surface {
+    pub id: u64
+    pub pid: u64
+    pub owner: str = ""
+    pub layer: i64 = 0
+    pub title: str = ""
+    pub frame: Rect
+    pub onscreen: bool = true
+    pub alpha: f64 = 1.0
+}
+
+/// What the fullscreen and matching rules read of a window Accessibility listed.
+@derive(Eq)
+pub struct Seen {
+    pub id: u64
+    pub pid: Option<u64> = .None
+    pub title: str = ""
+    pub subrole: Option<str> = .None
+    pub frame: Rect
+}
+
+fn near(a: Rect, b: Rect, tolerance: f64) -> bool {
+    std.f64.abs(a.x - b.x) <= tolerance && std.f64.abs(a.y - b.y) <= tolerance
+        && std.f64.abs(a.width - b.width) <= tolerance && std.f64.abs(a.height - b.height) <= tolerance
+}
+
+pub fn covers(frame: Rect, physical: Rect) -> bool { near(frame, physical, 2.0) }
+
+pub fn frame_distance(a: Rect, b: Rect) -> f64 {
+    std.f64.abs(a.x - b.x) + std.f64.abs(a.y - b.y) + std.f64.abs(a.width - b.width) + std.f64.abs(a.height - b.height)
+}
+
+/// Whether `s` covers the bottom of the display, all its width and most of its height.
+priv fn fills(s: Rect, physical: Rect, any_x: bool) -> bool {
+    (any_x || std.f64.abs(s.x - physical.x) <= 2.0) && std.f64.abs(s.width - physical.width) <= 2.0
+        && std.f64.abs(s.y + s.height - physical.y - physical.height) <= 2.0 && s.height >= physical.height * 0.8
+}
+
+/// The surfaces of `pid` that fill `physical` together: a fullscreen app with its menu bar shown splits in two.
+priv fn group_covers(surfaces: Vec<Surface>, pid: u64, physical: Rect) -> bool {
+    let shown = surfaces.any({ s => s.pid == pid && s.layer == 0 && s.onscreen })
+    if surfaces.any({ s => s.pid == pid && s.layer == 0 && covers(s.frame, physical) && (s.onscreen || !shown) }) { return true }
+    // Apps also own offscreen menu bar strips that would combine with an edge-to-edge tiled window.
+    let wide = [s.frame for s in surfaces if s.pid == pid && s.layer == 0 && s.onscreen
+        && std.f64.abs(s.frame.x - physical.x) <= 2.0 && std.f64.abs(s.frame.width - physical.width) <= 2.0
+        && s.frame.y >= physical.y - 2.0 && s.frame.y + s.frame.height <= physical.y + physical.height + 2.0]
+    if !wide.any({ f => f.height >= physical.height * 0.8 }) { return false }
+    wide.sort_by { a, b => if a.y < b.y { Ordering.Less } else if a.y > b.y { Ordering.Greater } else { Ordering.Equal } }
+    let through = physical.y
+    for f in wide {
+        if f.y > through + 2.0 { break }
+        through = std.f64.max(through, f.y + f.height)
+    }
+    through >= physical.y + physical.height - 2.0
+}
+
+pub fn fullscreen_processes(surfaces: Vec<Surface>, displays: Vec<Display>, onscreen_only: bool) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let tried: Vec<u64> = []
+    let read = [s.clone() for s in surfaces if s.onscreen || !onscreen_only]
+    for s in read {
+        if s.layer != 0 || tried.contains(s.pid) { continue }
+        tried.push(s.pid)
+        if displays.any({ d => group_covers(read, s.pid, d.physical) }) { out.push(s.pid) }
+    }
+    out
+}
+
+/// The windows in native fullscreen, from WindowServer surfaces alone.
+pub fn fullscreen_windows(windows: Vec<Seen>, surfaces: Vec<Surface>, displays: Vec<Display>, last_focused: Table<u64>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if displays.is_empty() { return out }
+    let exact = [s.id for s in surfaces if s.layer == 0 && displays.any({ d => covers(s.frame, d.physical) })]
+    for w in windows {
+        if !displays.any({ d => covers(w.frame, d.physical) }) { continue }
+        let focused: Option<u64> = if w.pid is .Some(p) { last_focused.value_of(p) } else { .None }
+        add_id(mut out, if exact.contains(w.id) { w.id } else { focused ?? w.id })
+    }
+    for pid in fullscreen_processes(surfaces, displays, false) {
+        let own: Vec<u64> = []
+        for w in windows {
+            if w.pid == .Some(pid) { add_id(mut own, w.id) }
+        }
+        let covering = [id for id in own if exact.contains(id)]
+        if !covering.is_empty() {
+            for id in covering { add_id(mut out, id) }
+        } else if last_focused.value_of(pid) is .Some(id) {
+            add_id(mut out, id)
+        } else if own.len() == 1 {
+            add_id(mut out, own[0])
+        }
+    }
+    out.sort()
+    out
+}
+
+/// The browser window each fullscreen video belongs to. A known pair stays, so focusing another window of
+/// the browser moves nothing.
+pub fn video_hosts(
+    videos: Vec<u64>, before: Table<u64>, surfaces: Vec<Surface>, windows: Vec<Seen>, last_focused: Table<u64>
+) -> Table<u64> {
+    let out: Table<u64> = Table {}
+    let live = [w.id for w in windows]
+    for id in videos {
+        if before.value_of(id) is .Some(host) && live.contains(host) {
+            out.put(id, host)
+            continue
+        }
+        let i = surfaces.find_index({ s => s.id == id }) ?? { continue }
+        let pid = surfaces[i].pid
+        let own = [w.id for w in windows if w.pid == .Some(pid)]
+        if last_focused.value_of(pid) is .Some(focused) && live.contains(focused) {
+            out.put(id, focused)
+        } else if own.len() == 1 {
+            out.put(id, own[0])
+        }
+    }
+    out
+}
+
+/// Untitled windows an app that already has one opens straight into native fullscreen, such as WebKit's video window.
+pub fn opened_videos(
+    windows: Vec<Seen>, before: Vec<u64>, last_focused: Table<u64>, displays: Vec<Display>, in_fullscreen_space: Vec<u64>
+) -> Vec<u64> {
+    // At startup every window is unseen: an ordinary untitled fullscreen window stays.
+    if before.is_empty() { return [] }
+    let out: Vec<u64> = []
+    for w in windows {
+        let pid = w.pid ?? { continue }
+        if before.contains(w.id) || !w.title.is_empty() { continue }
+        let sibling = windows.any({ o => o.pid == w.pid && o.id != w.id })
+            || (last_focused.value_of(pid) ?? w.id) != w.id
+        if !sibling { continue }
+        // Below a notch, a tiled window has the same frame, but WebKit's video window is a dialog.
+        let matches = in_fullscreen_space.contains(w.id) || displays.any({ d => covers(w.frame, d.physical) })
+            || (w.subrole == .Some("AXDialog") && displays.any({ d => d.has_video_frame(w.frame) }))
+        if matches { add_id(mut out, w.id) }
+    }
+    out.sort()
+    out
+}
+
+/// Untitled surfaces with the frame of a fullscreen video.
+pub fn video_candidates(surfaces: Vec<Surface>, displays: Vec<Display>) -> Vec<Surface> {
+    [s.clone() for s in surfaces if s.layer == 0 && s.title.is_empty() && displays.any({ d => d.has_video_frame(s.frame) })]
+}
+
+/// The candidates that play a video in their own Space. `in_space` is what WindowServer says of them, when it can tell.
+pub fn playing_videos(surfaces: Vec<Surface>, displays: Vec<Display>, in_space: Option<Vec<u64>>) -> Vec<Surface> {
+    let candidates = video_candidates(surfaces, displays)
+    if in_space is .Some(ids) { return [s.clone() for s in candidates if ids.contains(s.id)] }
+    // Without that, only a window off screen covering the whole display counts: a tiled one looks the same below a notch.
+    [s.clone() for s in candidates if !s.onscreen && displays.any({ d => covers(s.frame, d.physical) })
+        && surfaces.any({ o => o.pid == s.pid && o.layer == 0 && !candidates.any({ c => c.id == o.id }) })]
+}
+
+/// The video windows still drawn over a display whose desktop is back. `fullscreen_displays` show a fullscreen Space.
+pub fn returned_videos(videos: Vec<u64>, surfaces: Vec<Surface>, displays: Vec<Display>, fullscreen_displays: Option<Vec<u64>>) -> Vec<u64> {
+    let away = fullscreen_displays ?? { return [] }
+    let out: Vec<u64> = []
+    for s in surfaces {
+        if s.onscreen && videos.contains(s.id) && displays.any({ d => !away.contains(d.id) && d.has_video_frame(s.frame) }) {
+            add_id(mut out, s.id)
+        }
+    }
+    out.sort()
+    out
+}
+
+/// The fullscreen windows whose Space shows now. `processes` holds every fullscreen window with its process.
+pub fn shown_fullscreen(processes: Table<u64>, hosts: Table<u64>, surfaces: Vec<Surface>, displays: Vec<Display>) -> Vec<u64> {
+    let active = fullscreen_processes(surfaces, displays, true)
+    let playing: Vec<u64> = []
+    for s in surfaces {
+        if s.onscreen && hosts.value_of(s.id) is .Some(host) { playing.push(host) }
+    }
+    let out: Vec<u64> = []
+    for i in 0..processes.keys.len() {
+        let id = processes.keys[i]
+        let pid = processes.values[i]
+        if active.contains(pid) || playing.contains(id) {
+            out.push(id)
+            continue
+        }
+        let at = surfaces.find_index({ s => s.onscreen && s.id == id && s.pid == pid && s.layer == 0 }) ?? { continue }
+        if displays.any({ d => fills(surfaces[at].frame, d.physical, false) }) { out.push(id) }
+    }
+    out
+}
+
+/// Mission Control scales every window in place, on screen or not. Its Spaces bar, a WindowManager window
+/// across the top of the display, shows before the first window shrinks and leaves after the last one is back.
+pub fn mission_control_shows(surfaces: Vec<Surface>, displays: Vec<Display>) -> bool {
+    surfaces.any({ s => s.onscreen && s.layer > 0 && s.owner == "WindowManager" && displays.any({ d =>
+        near(Rect { height: 0.0, ..s.frame }, Rect { height: 0.0, ..d.physical }, 2.0) && s.frame.height < d.physical.height / 2.0
+    }) })
+}
+
+pub struct FullscreenEvidence {
+    pub detected: Vec<u64>
+    /// The process of every window seen.
+    pub observed: Table<u64>
+    pub processes: Vec<u64>
+    /// Surfaces that cover a display, with their process.
+    pub surfaces: Table<u64>
+    /// Windows WindowServer places in a fullscreen Space.
+    pub confirmed: Vec<u64>
+    pub removed: Vec<u64>
+}
+
+/// The fullscreen windows to keep, with their process.
+pub fn FullscreenEvidence.retained(e: FullscreenEvidence, before: Table<u64>) -> Table<u64> {
+    let found: Vec<u64> = []
+    for id in e.detected {
+        if e.observed.value_of(id) is .Some(pid) { add_id(mut found, pid) }
+    }
+    let out: Table<u64> = Table {}
+    for i in 0..before.keys.len() {
+        let id = before.keys[i]
+        let pid = before.values[i]
+        if !found.contains(pid) || e.surfaces.value_of(id) == .Some(pid) || e.confirmed.contains(id) { out.put(id, pid) }
+    }
+    for id in e.detected {
+        if e.observed.value_of(id) is .Some(pid) { out.put(id, pid) }
+    }
+    // Its own surface covering a display holds a window even while another one of its app shows on the desktop.
+    let kept: Table<u64> = Table {}
+    for i in 0..out.keys.len() {
+        let id = out.keys[i]
+        let pid = out.values[i]
+        let stands = e.processes.contains(pid) || e.surfaces.value_of(id) == .Some(pid) || e.confirmed.contains(id)
+        if stands && !e.removed.contains(id) { kept.put(id, pid) }
+    }
+    kept
+}
+
+/// Surfaces that cover a display, with their process: a fullscreen window keeps its own while its Space is hidden.
+pub fn covering_surfaces(surfaces: Vec<Surface>, displays: Vec<Display>) -> Table<u64> {
+    let out: Table<u64> = Table {}
+    for s in surfaces {
+        if s.layer == 0 && !out.holds(s.id) && displays.any({ d => covers(s.frame, d.physical) }) { out.put(s.id, s.pid) }
+    }
+    out
+}
+
+/// The windows on screen at their own size.
+pub fn restored_windows(surfaces: Vec<Surface>, displays: Vec<Display>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for s in surfaces {
+        // A Space switch slides the fullscreen surface sideways at full size.
+        if s.onscreen && s.layer == 0 && !displays.any({ d => fills(s.frame, d.physical, true) }) { add_id(mut out, s.id) }
+    }
+    out.sort()
+    out
+}
+
+pub const EXIT_GRACE: f64 = 0.75
+
+/// Keeps a fullscreen window through the reads that miss it. A deadline without end is a window still detected.
+pub fn steady_fullscreen(
+    detected: Vec<u64>, deadlines: Table<Option<f64>>, removed: Vec<u64>, restored: Vec<u64>, now: f64
+) -> Table<Option<f64>> {
+    let out: Table<Option<f64>> = Table {}
+    for i in 0..deadlines.keys.len() {
+        let id = deadlines.keys[i]
+        if (deadlines.values[i] ?? now + 1.0) <= now || removed.contains(id) || restored.contains(id) { continue }
+        // The grace starts at the first read that misses the window: an idle fullscreen Space gets none.
+        out.put(id, .Some(deadlines.values[i] ?? now + EXIT_GRACE))
+    }
+    for id in detected { out.put(id, .None) }
+    out
+}
+
+/// How well a WindowServer title agrees with an Accessibility one: 0 for the same, 2 for another.
+priv fn title_rank(a: str, b: str) -> u64 {
+    if a.is_empty() || b.is_empty() { 1 } else if a == b { 0 } else { 2 }
+}
+
+/// The surface of `pid` closest to `frame`, at most 80 points off.
+pub fn matching_surface(pid: u64, title: str, frame: Rect, surfaces: Vec<Surface>, used: Vec<u64>) -> Option<u64> {
+    let best: Option<u64> = .None
+    for i in 0..surfaces.len() {
+        let s = surfaces[i]
+        if s.pid != pid || used.contains(s.id) { continue }
+        let b = best ?? {
+            best = .Some(i)
+            continue
+        }
+        let mine = frame_distance(s.frame, frame)
+        let its = frame_distance(surfaces[b].frame, frame)
+        let better = if std.f64.abs(mine - its) > 0.5 {
+            mine < its
+        } else if s.onscreen != surfaces[b].onscreen {
+            // An ordered-out native tab shares its visible sibling's frame and often its title.
+            s.onscreen
+        } else {
+            title_rank(s.title, title) < title_rank(surfaces[b].title, title)
+        }
+        if better { best = .Some(i) }
+    }
+    let b = best ?? { return .None }
+    if frame_distance(surfaces[b].frame, frame) <= 80.0 { best } else { .None }
+}
+
+/// Whether the closest surface leaves a doubt only the window's own number settles.
+pub fn match_is_unsure(expected: Option<u64>, pid: u64, title: str, frame: Rect, surfaces: Vec<Surface>, used: Vec<u64>) -> bool {
+    let i = matching_surface(pid, title, frame, surfaces, used) ?? { return false }
+    let best = surfaces[i]
+    if (expected ?? best.id) != best.id { return true }
+    // A hidden tab shares its group's title and frame: a new tab would take its identity.
+    if expected.is_none() && !best.onscreen { return true }
+    let distance = frame_distance(best.frame, frame)
+    let rank = title_rank(best.title, title)
+    surfaces.any({ s => s.id != best.id && s.pid == pid && !used.contains(s.id)
+        && std.f64.abs(frame_distance(s.frame, frame) - distance) <= 0.5 && s.onscreen == best.onscreen
+        && title_rank(s.title, title) == rank })
+}
+
+/// The surface of a window: by its number when known, else by its place and title.
+pub fn surface_of(number: Option<u64>, pid: u64, title: str, frame: Rect, surfaces: Vec<Surface>, used: Vec<u64>) -> Option<u64> {
+    let id = number ?? { return matching_surface(pid, title, frame, surfaces, used) }
+    if used.contains(id) { return .None }
+    surfaces.find_index({ s => s.id == id && s.pid == pid })
+}
+
+/// The display holding the center of `frame`.
+pub fn display_holding(frame: Rect, displays: Vec<Display>) -> Option<u64> {
+    displays.find_index({ d => d.frame.contains_center(frame) })
+}

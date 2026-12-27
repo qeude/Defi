@@ -1,0 +1,70 @@
+namespace defi
+
+/// Text questions for `parity/`: `input` holds fields split by byte 31, the first naming the question.
+@export("defi_text")
+pub fn defi_text(input: [u8], mut out: [u8]) -> u64 needs { Text } {
+    let text = std.text.from_utf8_lossy(input)
+    let fields = std.text.split(text, "\x1f")
+    let answer = match fields[0] {
+        "verb" => {
+            let shown = match try parse_verb(fields[1]) {
+                .Ok(v) => "$v"
+                .Err(e) => "${e.code()}: ${e.message()}"
+            }
+            let key = match try parse_verb(fields[1]) {
+                .Ok(v) => v.cache_key() ?? "-"
+                .Err(_) => "-"
+            }
+            let effects = match try parse_command(fields[1]) {
+                .Ok(c) => {
+                    let e = c.effects()
+                    "${e.edits_layout} ${e.resizes} ${e.activates_workspace} ${e.changes_workspace} ${e.focuses_floating} ${e.crosses_monitors} ${e.follows} ${c.moves_floating()} ${c.resizes_floating()}"
+                }
+                .Err(e) => e.message()
+            }
+            "$shown\n$key\n${verb_allowed_over_ipc(fields[1])}\n$effects"
+        }
+        "suggest" => std.text.join(verb_suggestions(fields[1], [s.name.clone() for s in verb_specs()]), " ")
+        "specs" => {
+            let lines: Vec<str> = []
+            for s in verb_specs() {
+                let offered = std.text.join(s.argument.suggestions(["dev", "web"]), ",")
+                let named = s.argument.workspace_in("x dev") ?? "-"
+                lines.push("${s.name}|${s.arguments()}|${s.summary}|${s.configurable}|${s.client}|${s.daemon}|${s.accepts_json()}|$offered|$named")
+            }
+            std.text.join(lines, "\n")
+        }
+        "config" => match try parse_config(std.bytes.of_str(fields[1])) {
+            .Ok(c) => describe_config(c)
+            .Err(e) => "refused ${e.message()}"
+        }
+        "unknown" => std.text.join(unknown_keys(std.bytes.of_str(fields[1])), "\n")
+        "decide" => {
+            let w = Subject { app_id: fields[2].clone(), title: fields[3].clone(), role: optional_field(fields[4]), subrole: optional_field(fields[5]) }
+            match try parse_config(std.bytes.of_str(fields[1])) {
+                .Ok(c) => describe_decision(decide(c.rules, w, std.text.split(fields[6], ",")))
+                .Err(e) => e.message()
+            }
+        }
+        "runtime" => replay(fields[1], [fields[i].clone() for i in 2..fields.len()])
+        "surfaces" => describe_surfaces(fields)
+        "settings" => describe_settings(fields)
+        "borders" => describe_borders(fields)
+        "overlay" => describe_overlay(fields)
+        "inputs" => describe_inputs(fields)
+        "cursor" => describe_cursor(fields)
+        "look" => describe_look(fields)
+        "discovery" => describe_discovery(fields)
+        "intents" => describe_intents(fields[1])
+        "echoes" => describe_echoes(fields)
+        "frames" => describe_frames(fields)
+        "edit" => match try parse_config(std.bytes.of_str(fields[1])) {
+            .Ok(c) => describe_edits(fields[1], fields[2], c)
+            .Err(e) => e.message()
+        }
+        _ => ""
+    }
+    let bytes = std.bytes.of_str(answer)
+    for i in 0..bytes.len() { out[i] = bytes[i] }
+    bytes.len()
+}

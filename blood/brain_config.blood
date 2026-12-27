@@ -1,0 +1,107 @@
+namespace defi
+
+// The configuration file and the Settings window.
+
+/// The configuration at `path`, the defaults without a file, and the keys Defi does not read; else why it is refused.
+pub fn load_config(path: str) -> Result<(Config, Vec<str>), str> needs { Text, std.sys.Fs } {
+    let bytes = match try std.sys.Fs.read(path) {
+        .Ok(v) => v
+        .Err(e) => {
+            if e.kind == .NotFound { return .Ok((Config.default(), [])) }
+            return .Err("cannot read $path: ${e}")
+        }
+    }
+    match try parse_config(bytes.view_of()) {
+        .Ok(c) => .Ok((c, unknown_keys(bytes.view_of())))
+        .Err(e) => .Err(e.message())
+    }
+}
+
+/// Reads the file again. One Defi refuses leaves the last configuration in place.
+pub fn Brain.reload(mut b: Brain) needs { Machine } {
+    if b.d.stopping { return }
+    b.settings.file_changed()
+    match load_config(b.config_path) {
+        .Ok(found) => {
+            b.note_unknown(found.1)
+            let recovered = b.d.config_error.is_some()
+            b.d.config_error = .None
+            if found.0 == b.d.config && !recovered { return }
+            if found.0 != b.d.config { b.adopt(found.0) }
+            b.server.tell(notice("config-reloaded", .Some(true), .None))
+            tell("config reloaded")
+        }
+        .Err(why) => {
+            b.d.config_error = .Some(why.clone())
+            b.server.tell(notice("config-reloaded", .Some(false), .Some(why.clone())))
+            tell("config reload failed; keeping previous configuration: $why")
+        }
+    }
+}
+
+/// Tells once per change of the list: every save reloads the file.
+pub fn Brain.note_unknown(mut b: Brain, keys: Vec<str>) needs { std.sys.Stdio } {
+    if keys == b.d.unknown_keys { return }
+    b.d.unknown_keys = keys.clone()
+    tell(unknown_keys_notice(keys) ?? "every config key is known again")
+}
+
+priv fn Brain.adopt(mut b: Brain, next: Config) needs { Machine } {
+    let old = b.d.config.clone()
+    if hot_keys_change(old, next) {
+        b.d.cancel_pan()
+        b.d.cancel_held()
+    }
+    b.d.configure(next)
+    b.apply_config(.Some(old))
+}
+
+/// Gives a new configuration to everything beside the daemon.
+pub fn Brain.apply_config(mut b: Brain, old: Option<Config>) needs { Machine } {
+    let c = b.d.config.clone()
+    b.sheet_stale = true
+    b.keys.apply(c)
+    run_borders(b.rings.configure(c))
+    b.overlay.enable(b.d.animates())
+    if !c.workspaces.show_name_on_switch { Panels.close_name() }
+    if b.d.managing && (if old is .Some(o) { o.layout.hide_parked_edges != c.layout.hide_parked_edges } else { true }) {
+        Borders.edges(if c.layout.hide_parked_edges { 1 } else { 0 })
+    }
+    b.touched = true
+}
+
+// Settings.
+
+pub fn Brain.open_settings(mut b: Brain, page: Option<str>) needs { Machine } {
+    b.settings.open(page)
+    b.follow_settings()
+}
+
+/// Applies what Settings saved and does what it asked.
+pub fn Brain.follow_settings(mut b: Brain) needs { Machine } {
+    if b.settings.take_saved() is .Some(c) && b.saves.submit(c, b.d.now) is .Some(now) { b.apply_saved(now) }
+    while b.settings.take_request() is .Some(r) {
+        match r {
+            .Welcome => b.open_tour()
+            .CheckUpdates => {
+                check_updates(mut b.updater)
+                b.touched = true
+            }
+            .InstallUpdate => {
+                install_update(mut b.updater)
+                b.touched = true
+            }
+            .WindowOpened | .WindowClosed => {}
+            .Quit => return b.stop()
+        }
+    }
+    // Settings chooses how `mod` is written.
+    b.sheet_stale = true
+}
+
+/// A save applies without waiting for the watcher, which still reads the file afterwards.
+pub fn Brain.apply_saved(mut b: Brain, saved: Config) needs { Machine } {
+    let trial = b.d.state.clone()
+    if waits_for_watcher(b.d.config, saved, b.d.button_down, trial.apply_config(saved)) { return }
+    b.reload()
+}

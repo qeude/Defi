@@ -1,0 +1,111 @@
+namespace defi
+
+priv fn ask(path: str, text: str) -> std.os.Fd needs { std.sys.Unix, std.sys.Net } fails { std.sys.IoError } {
+    let fd = std.sys.Unix.connect(path)?
+    errdefer { std.sys.Net.close(move fd) ?? () }
+    std.sys.Net.set_nonblocking(fd, true)?
+    std.sys.Net.send(fd, text)?
+    fd
+}
+
+/// Lets the server act until it has nothing more to do.
+priv fn settle(mut s: Server, now: u64) -> Arrivals needs { std.sys.Net, std.sys.Unix, std.sys.Poll } fails { std.sys.IoError } {
+    let out = Arrivals {}
+    while s.wait(.Some(20000000))? {
+        let got = s.serve(now)
+        out.subscribed = out.subscribed || got.subscribed
+        for r in got.requests { out.requests.push(r.clone()) }
+    }
+    let _ = s.serve(now)
+    out
+}
+
+/// What arrived, and whether the server hung up.
+priv fn hear(fd: std.os.Fd) -> (str, bool) needs { std.sys.Net } {
+    let got = std.bytes.Bytes.new()
+    while true {
+        match try std.sys.Net.recv_upto(fd, mut got, 65536) {
+            .Ok(0) => return (std.text.from_utf8_lossy(got.view_of()), true)
+            .Ok(_) => {}
+            .Err(_) => return (std.text.from_utf8_lossy(got.view_of()), false)
+        }
+    }
+    ("", false)
+}
+
+priv fn desk_state(overview: bool) -> StreamState {
+    StreamState { workspaces: WorkspaceReport { focused_monitor: .None, overview_open: overview, monitors: [] }, windows: [] }
+}
+
+test "the server answers requests, refuses bad ones and gives up on silent clients" {
+    provide { std.os.Libc, std.sys.Unix.Live, std.sys.Net.Live, std.sys.Poll.Live, std.sys.SystemFs } {
+        let root = std.os.temp_dir("/tmp", "defi")?
+        defer { let _ = (try std.os.remove_all(root)).ok() }
+        let path = std.path.join(root, "sock")
+        let s = Server.open(path, .None)?
+        defer { s.close() }
+
+        let a = ask(path, "{\"command\":\"focus left\",\"monitorIndex\":2}\n")?
+        defer { std.sys.Net.close(move a) ?? () }
+        let b = ask(path, "nonsense\n")?
+        defer { std.sys.Net.close(move b) ?? () }
+        let c = ask(path, "{\"command\":")?
+        defer { std.sys.Net.close(move c) ?? () }
+        let got = settle(mut s, 0)?
+        assert got.requests.len() == 1
+        assert got.requests[0].command == "focus left" && got.requests[0].monitor == .Some(2)
+        s.answer(got.requests[0].peer, Response.success("ok"), 0)
+        assert hear(a) == ("{\"message\":\"ok\",\"ok\":true}\n", true)
+        assert std.text.contains(hear(b).0, "invalid request")
+        assert hear(c) == ("", false)
+        assert s.due() == .Some(2000000000)
+        let _ = s.serve(2000000000)
+        assert std.text.contains(hear(c).0, "timed out")
+        assert s.due() == .None
+    }
+}
+
+test "subscribers hear a snapshot, then changes in batches" {
+    provide { std.os.Libc, std.sys.Unix.Live, std.sys.Net.Live, std.sys.Poll.Live, std.sys.SystemFs } {
+        let root = std.os.temp_dir("/tmp", "defi")?
+        defer { let _ = (try std.os.remove_all(root)).ok() }
+        let path = std.path.join(root, "sock")
+        let s = Server.open(path, .None)?
+        defer { s.close() }
+        let a = ask(path, "{\"command\":\"subscribe\"}\n")?
+        defer { std.sys.Net.close(move a) ?? () }
+        assert settle(mut s, 0)?.subscribed
+        assert hear(a) == ("", false)
+        s.publish(desk_state(false), 0)
+        s.publish(desk_state(false), 10)
+        assert s.due() == .Some(30000000)
+        let _ = s.serve(30000000)
+        assert hear(a).0 == desk_state(false).snapshot()
+
+        s.tell_idle("idle\n")
+        assert hear(a).0 == "idle\n"
+        let b = ask(path, "{\"command\":\"subscribe\"}\n")?
+        defer { std.sys.Net.close(move b) ?? () }
+        let _ = settle(mut s, 0)?
+        assert hear(b).0 == "${desk_state(false).snapshot()}idle\n"
+
+        s.publish(desk_state(true), 0)
+        s.tell("reloaded\n")
+        assert hear(a).0 == "${desk_state(true).since(desk_state(false))}reloaded\n"
+
+        // One that never reads is dropped; the other keeps its stream.
+        let long = Vec.filled<u8>(400000, 120)
+        let line = std.text.from_utf8_lossy(long.view_of())
+        for _ in 0..4 {
+            s.tell(line)
+            let heard: u64 = 0
+            while heard < line.len() {
+                heard += hear(a).0.len()
+                if s.wait(.Some(0))? { let _ = s.serve(0) }
+            }
+        }
+        assert s.peers.len() == 1
+        s.tell("still here\n")
+        assert std.text.ends_with(hear(a).0, "still here\n")
+    }
+}

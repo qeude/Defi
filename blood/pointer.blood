@@ -1,0 +1,79 @@
+namespace defi
+
+/// Whether focusing a window natively changes what Defi has selected.
+pub fn State.changes_selection(s: State, id: u64, active_monitor: Option<u64>) -> bool {
+    let monitor = s.monitor_of(id) ?? { return false }
+    active_monitor != .Some(monitor) || s.selected_on(monitor) != .Some(id)
+}
+
+/// The monitor on which the pointer may focus a window. `most` caps how far the strip scrolls to show
+/// it, in strip widths: zero permits only windows that need no scrolling.
+pub fn State.pointer_monitor(
+    s: State, id: u64, active_monitor: Option<u64>, viewports: Vec<MonitorFrame>, most: Option<f64>, again: bool,
+) -> Option<u64> {
+    if !s.modal_allows_pointer(id) { return .None }
+    let changes = s.changes_selection(id, active_monitor)
+    if !changes && !again { return .None }
+    let at = s.spot_of(id) ?? { return .None }
+    let m = s.monitors[at.monitor]
+    let w = s.workspace_at(at).to_owned()
+    if m.active != w.id { return .None }
+    let viewport = frame_of(viewports, m.id) ?? { return .None }
+    if !changes { return .Some(m.id) }
+    let limit = most ?? { return .Some(m.id) }
+    let before = w.target_scroll
+    w.select(.Some(id))
+    let screen = s.screen(w.columns, viewport, s.settings_on(m.id))
+    if (w.affinity ?? m.id) == m.id { let _ = separate_overfull_stacks(mut w, screen, s.fullscreen.clone()) }
+    if std.f64.abs(before - scroll_target(w, screen).offset) > limit + 0.000001 { .None } else { .Some(m.id) }
+}
+
+/// Focuses the window under the pointer when `pointer_monitor` allows it.
+pub fn State.focus_from_pointer(
+    mut s: State, id: u64, active_monitor: Option<u64>, viewports: Vec<MonitorFrame>, most: Option<f64>, again: bool,
+) -> Option<u64> {
+    let monitor = s.pointer_monitor(id, active_monitor, viewports, most, again) ?? { return .None }
+    let _ = s.focus(id)
+    s.aim_strips([f for f in viewports if f.id == monitor])
+    .Some(monitor)
+}
+
+/// A popup that exposes no owner through Accessibility: an untitled standard window stands for one
+/// until macOS tells them apart.
+priv fn Managed.is_ownerless_popup(w: Managed) -> bool {
+    if !w.floating || w.origin != .Some(.Automatic) || w.subject.role != .Some("AXWindow") { return false }
+    let subrole = if w.subject.subrole is .Some(name) { name.clone() } else { return false }
+    subrole == "AXDialog" || subrole == "AXSystemDialog" || (subrole == "AXStandardWindow" && w.subject.title.is_empty())
+}
+
+/// Whether hovering a window may take the focus from a dialog that holds it.
+pub fn State.modal_allows_pointer(s: State, id: u64) -> bool {
+    let target = s.windows.get(id) ?? { return true }
+    let at = s.spot_of(id) ?? { return true }
+    let ancestry: Vec<u64> = []
+    let next: Option<u64> = .Some(id)
+    while next is .Some(x) && !ancestry.contains(x) {
+        ancestry.push(x)
+        next = if s.windows.get(x) is .Some(w) { w.owner } else { .None }
+    }
+    if s.selected_on(s.monitors[at.monitor].id) is .Some(selected) && !ancestry.contains(selected)
+        && s.windows.get(selected) is .Some(w)
+    {
+        if w.modal && w.subject.app_id != target.subject.app_id { return false }
+        if !w.modal && (w.owner.is_some() || w.is_ownerless_popup()) { return false }
+    }
+    let blocking: Vec<u64> = []
+    for w in s.windows.values {
+        if !w.modal || w.subject.app_id != target.subject.app_id { continue }
+        if target.process.is_some() && w.process != target.process { continue }
+        blocking.push(w.tile.id)
+    }
+    let ownerless = [x for x in blocking if s.owner_of(x).is_none()]
+    if !ownerless.is_empty() { return ownerless.any({ x => ancestry.contains(x) }) }
+    let here = s.workspace_at(at)
+    let near = [x for x in blocking if here.column_of(x).is_some() || here.floating.contains(x)]
+    if near.is_empty() || near.any({ x => ancestry.contains(x) }) { return true }
+    near.all({ x => if s.owner_of(x) is .Some(owner) { !ancestry.contains(owner) } else { false } })
+}
+
+priv fn State.owner_of(s: State, id: u64) -> Option<u64> { if s.windows.get(id) is .Some(w) { w.owner } else { .None } }

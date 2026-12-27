@@ -1,0 +1,415 @@
+namespace defi
+
+// Follows the frames Defi asks for, from the write to the proof that the window is there. Pure: the daemon sends
+// what it returns and tells it what came back.
+
+/// A frame to write, or one an app has not answered yet.
+@derive(Copy, Eq)
+pub struct Sent {
+    pub id: u64
+    pub token: u64
+    pub pid: u64
+    pub generation: u64 = 0
+    pub from: Rect
+    pub to: Rect
+    pub moves: bool
+    pub resizes: bool
+    pub parked: bool = false
+    /// Its place leaves a sliver on screen, so it is read back.
+    pub offscreen: bool = false
+    /// Its app animates its own windows.
+    pub enhanced: bool = false
+    pub timeout: f64 = 0.016
+}
+
+@derive(Copy, Eq, Show)
+pub enum Outcome { Done, Failed, Skipped }
+
+/// What came of one write.
+@derive(Copy, Eq)
+pub struct Wrote {
+    pub pid: u64
+    pub token: u64
+    pub generation: u64
+    pub outcome: Outcome
+    pub at: f64
+    pub moved: bool = false
+    /// Where the window was read back, and its size.
+    pub seen: Option<Point> = .None
+    pub resized: bool = false
+    pub kept: Option<Size> = .None
+    pub ms: f64 = 0.0
+}
+
+/// A write an app took, whose notifications can still arrive.
+@derive(Copy, Eq)
+pub struct Recent { pub frame: Rect, pub until: f64 }
+
+/// A parked window to look at again. An app that never answers, or keeps pulling it back, is let go.
+@derive(Copy, Eq)
+pub struct ParkCheck { pub spot: Point, pub step: u64 = 0, pub at: f64, pub asked: bool = false }
+
+/// A new window to hold in place while its app still opens it.
+@derive(Copy, Eq)
+pub struct Settling { pub write: Sent, pub generation: u64, pub deadline: f64, pub started: f64, pub step: u64 = 0, pub at: f64, pub asked: bool = false, pub drift: Option<Drift> = .None }
+
+@derive(Copy, Eq)
+pub struct Refused { pub asked: Size, pub kept: Size, pub times: u64 = 1 }
+
+@derive(Copy, Eq)
+pub enum MeasureFor { Parking, Settling }
+
+/// A window whose place must be known, first from WindowServer, else from its app.
+@derive(Copy, Eq)
+pub struct Ask { pub id: u64, pub token: u64, pub pid: u64, pub why: MeasureFor }
+
+pub enum Checked { Holds, Unknown, Repair(Sent) }
+
+/// How often an app is asked for a size it refuses. It may still be loading at first.
+priv const INSISTS: u64 = 4
+priv const PARK_STEPS: Vec<f64> = [0.4, 1.0, 0.4, 1.4, 4.0]
+priv const SETTLE_STEPS: Vec<f64> = [0.12, 0.25, 0.45, 0.75, 1.1, 1.5, 2.1]
+
+pub struct Writer {
+    generation: u64 = 0
+    waiting: Vec<Sent> = []
+    /// Where the last answered write left each window.
+    pub completed: Table<Point> = Table {}
+    pub sizes: Table<Size> = Table {}
+    /// The last place sent without an answer since: a slow app can still go there.
+    unconfirmed: Table<Point> = Table {}
+    pub refused: Table<Refused> = Table {}
+    recent: Table<Vec<Recent>> = Table {}
+    pub landed: Table<bool> = Table {}
+    pub paces: Table<Pace> = Table {}
+    pub parked: Table<Sent> = Table {}
+    checks: Table<ParkCheck> = Table {}
+    settling: Table<Settling> = Table {}
+    pub suspended: bool = false
+    pub displays: Vec<Rect> = []
+    /// For `defi status`.
+    pub moves: u64 = 0
+    pub resizes: u64 = 0
+    pub skipped: u64 = 0
+    pub parking_checks: u64 = 0
+    pub parking_repairs: u64 = 0
+    pub settle_checks: u64 = 0
+    pub settle_repairs: u64 = 0
+}
+
+pub fn Writer.pending(w: Writer) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for s in w.waiting { add_id(mut out, s.id) }
+    out
+}
+
+pub fn Writer.is_busy(w: Writer) -> bool { !w.waiting.is_empty() }
+
+pub fn Writer.is_pending(w: Writer, id: u64) -> bool { w.waiting.any({ s => s.id == id }) }
+
+/// Whether the newest write under way leads to this very frame.
+pub fn Writer.is_sending(w: Writer, id: u64, frame: Rect, intent: WriteIntent) -> bool {
+    let last: Option<Sent> = .None
+    for s in w.waiting { if s.id == id { last = .Some(s) } }
+    let s = last ?? { return false }
+    s.to == frame && (s.moves || !intent.moves) && (s.resizes || !intent.resizes)
+}
+
+/// The last place asked for that no answer confirmed.
+pub fn Writer.unconfirmed_at(w: Writer, id: u64) -> Option<Point> {
+    for s in w.waiting {
+        if s.id == id && s.moves { return .Some(s.to.origin()) }
+    }
+    w.unconfirmed.find(id)
+}
+
+/// The number the next layout gets.
+pub fn Writer.next_generation(w: Writer) -> u64 { w.generation + 1 }
+
+/// Numbers the writes of one layout. A resize that never reached its app is owed by the write that replaces it.
+pub fn Writer.submit(mut w: Writer, writes: Vec<Sent>) -> Vec<Sent> {
+    w.generation += 1
+    let out: Vec<Sent> = []
+    for s in writes {
+        let next = s
+        next.generation = w.generation
+        if !next.resizes { next.resizes = w.waiting.any({ o => o.id == s.id && o.resizes }) }
+        out.push(next)
+    }
+    // An app answers one question at a time: its hidden windows wait behind the ones on screen.
+    out.sort_by { a, b => a.pid.cmp(b.pid).then(a.parked.cmp(b.parked)).then(a.id.cmp(b.id)) }
+    for s in out { w.waiting.push(s) }
+    out
+}
+
+/// Takes the answer to a write; the write, unless it is not one of ours.
+pub fn Writer.answer(mut w: Writer, a: Wrote) -> Option<Sent> {
+    let i = w.waiting.find_index({ s => s.token == a.token && s.generation == a.generation }) ?? { return .None }
+    let s = w.waiting.try_remove(i) ?? { return .None }
+    if a.outcome == .Skipped {
+        w.skipped += 1
+        return .Some(s)
+    }
+    if a.moved {
+        w.moves += 1
+        w.completed.put(s.id, a.seen ?? s.to.origin())
+        w.unconfirmed.drop(s.id)
+    } else if s.moves {
+        w.unconfirmed.put(s.id, s.to.origin())
+    }
+    if a.resized {
+        w.resizes += 1
+        let kept = a.kept ?? s.to.size()
+        w.sizes.put(s.id, kept)
+        if kept.is_refused(s.to.size()) {
+            let again = if w.refused.find(s.id) is .Some(r) && !r.asked.differs(s.to.size()) && !r.kept.differs(kept) { r.times + 1 } else { 1 }
+            w.refused.put(s.id, Refused { asked: s.to.size(), kept, times: again })
+        } else if w.refused.find(s.id) is .Some(r) && r.kept.differs(s.to.size()) {
+            // Taking the size it kept says nothing of the one it refused.
+            w.refused.drop(s.id)
+        }
+    }
+    if a.moved || a.resized { w.remember(s.id, s.to, a.at) }
+    // A newer write of this window decides in its turn.
+    if !w.is_pending(s.id) { w.landed.put(s.id, a.outcome == .Done) }
+    if s.parked || s.offscreen { w.watch_parking(s.id, s.to.origin(), a.at) }
+    .Some(s)
+}
+
+priv fn Writer.remember(mut w: Writer, id: u64, frame: Rect, now: f64) {
+    let kept: Vec<Recent> = []
+    if w.recent.find(id) is .Some(old) {
+        for r in old {
+            if r.until >= now { kept.push(r) }
+        }
+    }
+    kept.push(Recent { frame, until: now + FIRST_SETTLEMENT })
+    w.recent.put(id, move kept)
+}
+
+pub fn Writer.measured_pace(mut w: Writer, pid: u64, ms: f64) { w.paces.put(pid, next_pace(w.paces.find(pid), ms)) }
+
+pub fn Writer.is_slow(w: Writer, pid: u64) -> bool { if w.paces.find(pid) is .Some(p) { p.slow } else { false } }
+
+priv fn is_close_to(a: Rect, b: Rect) -> bool {
+    std.f64.abs(a.x - b.x) <= 3.0 && std.f64.abs(a.y - b.y) <= 3.0 && std.f64.abs(a.width - b.width) <= 3.0 && std.f64.abs(a.height - b.height) <= 3.0
+}
+
+/// Whether Defi itself put the window there, so its notification is no news.
+pub fn Writer.explains(w: Writer, id: u64, actual: Rect, now: f64) -> bool {
+    for s in w.waiting {
+        if s.id != id { continue }
+        let at = if s.moves { s.to.origin() } else { w.completed.find(id) ?? s.from.origin() }
+        if is_close_to(actual, framed(at, s.to.size())) { return true }
+    }
+    let past = w.recent.find(id) ?? { return false }
+    past.any({ r => r.until >= now && is_close_to(actual, r.frame) })
+}
+
+/// Whether the app answered a resize to this width with this other one.
+pub fn Writer.refused_width(w: Writer, id: u64, asked: f64, actual: f64) -> bool {
+    let r = w.refused.find(id) ?? { return false }
+    std.f64.abs(r.asked.width - asked) < 1.0 && std.f64.abs(r.kept.width - actual) <= 1.0
+}
+
+/// Whether the app kept its size each time it was asked for this one: asking on would never end.
+pub fn Writer.gave_up(w: Writer, id: u64, asked: Size, actual: Size) -> bool {
+    let r = w.refused.find(id) ?? { return false }
+    r.times >= INSISTS && !r.asked.differs(asked) && !r.kept.is_refused(actual)
+}
+
+/// The frame new targets are compared to while writes are under way.
+pub fn Writer.started_from(w: Writer, id: u64, reference: Rect) -> Rect {
+    if !w.is_busy() { return reference }
+    framed(w.completed.find(id) ?? reference.origin(), w.sizes.find(id) ?? reference.size())
+}
+
+priv fn Writer.watch_parking(mut w: Writer, id: u64, spot: Point, now: f64) {
+    if w.checks.find(id) is .Some(c) && c.spot == spot && c.step < 2 { return }
+    w.checks.put(id, ParkCheck { spot, at: now + PARK_STEPS[0] })
+}
+
+/// Which windows a layout parks, and which new ones it holds in place.
+pub fn Writer.follow(mut w: Writer, parked: Vec<Sent>, fresh: Vec<Sent>, deadlines: Table<f64>, suspended: bool, now: f64) {
+    w.parked = Table {}
+    for s in parked { w.parked.put(s.id, s) }
+    let checks: Table<ParkCheck> = Table {}
+    for i in 0..w.checks.keys.len() {
+        let id = w.checks.keys[i]
+        if w.parked.find(id) is .Some(s) && s.to.origin() == w.checks.values[i].spot { checks.put(id, w.checks.values[i]) }
+    }
+    w.checks = move checks
+    let resumes = w.suspended && !suspended
+    w.suspended = suspended
+    let next: Table<Settling> = Table {}
+    for s in fresh {
+        let deadline = deadlines.find(s.id) ?? { continue }
+        let same: Option<Settling> = if w.settling.find(s.id) is .Some(o) && o.deadline == deadline && o.write.to.origin().distance(s.to.origin()) <= 0.1
+            && std.f64.abs(o.write.to.width - s.to.width) <= 0.1 && std.f64.abs(o.write.to.height - s.to.height) <= 0.1 { .Some(o) } else { .None }
+        let kept = same ?? {
+            w.generation += 1
+            Settling { write: s, generation: w.generation, deadline, started: now, at: now + SETTLE_STEPS[0] }
+        }
+        kept.write = s
+        if resumes { kept.at = now }
+        next.put(s.id, kept)
+    }
+    w.settling = move next
+}
+
+/// A notification of a window still settling: look now rather than at the next step.
+pub fn Writer.look_soon(mut w: Writer, id: u64, now: f64) {
+    if w.suspended { return }
+    if w.settling.find(id) is .Some(s) && !s.asked {
+        w.settling.put(id, Settling { at: std.f64.min(s.at, now), ..s })
+    }
+}
+
+/// When a window must be looked at again.
+pub fn Writer.next_check(w: Writer) -> Option<f64> {
+    let next: Option<f64> = .None
+    for c in w.checks.values {
+        if !c.asked { next = sooner(c.at, next) }
+    }
+    if !w.suspended {
+        for s in w.settling.values {
+            if !s.asked { next = sooner(s.at, next) }
+        }
+    }
+    next
+}
+
+pub fn Writer.due(mut w: Writer, now: f64) -> Vec<Ask> {
+    let out: Vec<Ask> = []
+    for i in 0..w.checks.keys.len() {
+        let c = w.checks.values[i]
+        if c.asked || c.at > now { continue }
+        let s = w.parked.find(w.checks.keys[i]) ?? { continue }
+        w.checks.values[i].asked = true
+        out.push(Ask { id: s.id, token: s.token, pid: s.pid, why: .Parking })
+    }
+    if w.suspended { return out }
+    let expired: Vec<u64> = []
+    for i in 0..w.settling.keys.len() {
+        let s = w.settling.values[i]
+        if now >= s.deadline {
+            expired.push(w.settling.keys[i])
+            continue
+        }
+        if s.asked || s.at > now { continue }
+        w.settling.values[i].asked = true
+        out.push(Ask { id: s.write.id, token: s.write.token, pid: s.write.pid, why: .Settling })
+    }
+    for id in expired { w.settling.drop(id) }
+    out
+}
+
+/// What a parked window seen at `actual` needs. `from_app` tells an app's own answer from WindowServer's, which can
+/// still show the place before the last write.
+pub fn Writer.check_parked(mut w: Writer, id: u64, actual: Option<Rect>, from_app: bool, now: f64) -> Checked {
+    let c = w.checks.find(id) ?? { return .Holds }
+    let s = w.parked.find(id) ?? { return .Holds }
+    let target = c.spot
+    if actual is .Some(f) {
+        target = sliver_spot(c.spot, s.to.size(), f.size(), w.displays)
+        if parked_holds(f.origin(), target) {
+            w.parking_checks += 1
+            // The second look proves it stays there.
+            if c.step == 0 { w.checks.put(id, ParkCheck { spot: c.spot, step: 1, at: now + PARK_STEPS[1] }) } else { w.checks.drop(id) }
+            return .Holds
+        }
+    }
+    if !from_app { return .Unknown }
+    if c.step + 1 >= PARK_STEPS.len() { w.checks.drop(id) } else { w.checks.put(id, ParkCheck { spot: c.spot, step: c.step + 1, at: now + PARK_STEPS[c.step + 1] }) }
+    let f = actual ?? { return .Unknown }
+    w.parking_checks += 1
+    w.parking_repairs += 1
+    .Repair(Sent { from: f, to: framed(target, s.to.size()), moves: true, resizes: false, ..s })
+}
+
+/// What a new window seen at `actual` needs.
+pub fn Writer.check_settling(mut w: Writer, id: u64, actual: Option<Rect>, from_app: bool, now: f64) -> Checked {
+    let s = w.settling.find(id) ?? { return .Holds }
+    if now >= s.deadline || w.suspended {
+        if now >= s.deadline { w.settling.drop(id) }
+        s.asked = false
+        if now < s.deadline { w.settling.put(id, s) }
+        return .Holds
+    }
+    let off = if actual is .Some(f) { needs_repair(f, s.write.to) } else { true }
+    if off && !from_app { return .Unknown }
+    s.asked = false
+    s.step += 1
+    s.at = if s.step < SETTLE_STEPS.len() { std.f64.max(s.started + SETTLE_STEPS[s.step], now) } else { s.deadline }
+    w.settle_checks += 1
+    let result: Checked = .Holds
+    if !off {
+        s.drift = .None
+    } else if actual is .Some(f) {
+        let (drift, holds) = next_drift(s.drift, s.generation, f, now)
+        s.drift = .Some(drift)
+        if holds {
+            s.drift = .None
+            w.settle_repairs += 1
+            let to = s.write.to
+            result = .Repair(Sent {
+                from: f, moves: std.f64.abs(f.x - to.x) > 1.0 || std.f64.abs(f.y - to.y) > 1.0
+                resizes: std.f64.abs(f.width - to.width) > 1.0 || std.f64.abs(f.height - to.height) > 1.0, ..s.write
+            })
+        } else if s.deadline - now > DRIFT_HOLDS {
+            s.at = std.f64.min(s.at, now + DRIFT_HOLDS)
+        }
+    }
+    w.settling.put(id, s)
+    result
+}
+
+/// Forgets every write: their windows changed under them.
+pub fn Writer.reset(mut w: Writer) {
+    w.waiting = []
+    w.completed = Table {}
+    w.sizes = Table {}
+    w.unconfirmed = Table {}
+    w.refused = Table {}
+    w.landed = Table {}
+    w.parked = Table {}
+    w.checks = Table {}
+    w.settling = Table {}
+    w.suspended = false
+}
+
+/// Keeps what concerns the live windows and apps.
+pub fn Writer.keep(mut w: Writer, windows: Vec<u64>, apps: Vec<u64>) {
+    w.completed.keep(windows)
+    w.sizes.keep(windows)
+    w.unconfirmed.keep(windows)
+    w.refused.keep(windows)
+    w.recent.keep(windows)
+    w.landed.keep(windows)
+    w.paces.keep(apps)
+}
+
+pub fn Writer.rename(mut w: Writer, from: u64, to: u64) {
+    w.completed.rename(from, to)
+    w.sizes.rename(from, to)
+    w.unconfirmed.rename(from, to)
+    w.refused.rename(from, to)
+    w.recent.rename(from, to)
+    w.landed.rename(from, to)
+}
+
+priv fn bit(b: bool) -> str { if b { "1" } else { "0" } }
+
+priv fn rect_field(r: Rect) -> str { "${r.x},${r.y},${r.width},${r.height}" }
+
+/// The message `Mac.write` takes.
+pub fn write_message(writes: Vec<Sent>, staged: bool, displays: Vec<Rect>) -> str {
+    let f = "\u{1f}"
+    let head = "${writes[0].generation}$f${bit(staged)}"
+    for d in displays { head = "$head$f${rect_field(d)}" }
+    let rows: Vec<str> = [head]
+    for s in writes {
+        rows.push("${s.pid}$f${s.token}$f${rect_field(s.from)}$f${rect_field(s.to)}$f${bit(s.moves)}$f${bit(s.resizes)}$f${bit(s.parked)}$f${bit(s.offscreen)}$f${bit(s.enhanced)}$f${s.timeout}")
+    }
+    std.text.join(rows, "\u{1e}")
+}

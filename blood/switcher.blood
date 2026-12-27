@@ -1,0 +1,112 @@
+namespace defi
+
+/// The recent windows switcher: a selection over the windows listed when it opened. It changes no focus
+/// until `close` hands the selection over.
+@derive(Eq)
+pub struct Switcher {
+    pub windows: Vec<u64> = []
+    pub selection: u64 = 0
+    pub scope: RecentScope = .All
+    /// The monitor the switcher opened on, which the narrower scopes follow.
+    pub monitor: Option<u64> = .None
+    /// The only app listed, once a step asks for the current app.
+    app: Option<str> = .None
+}
+
+pub fn Switcher.is_open(w: Switcher) -> bool { !w.windows.is_empty() }
+
+pub fn Switcher.selected(w: Switcher) -> Option<u64> {
+    if w.selection < w.windows.len() { .Some(w.windows[w.selection]) } else { .None }
+}
+
+priv fn State.app_of(s: State, id: Option<u64>) -> Option<str> {
+    let window = s.windows.get(id ?? { return .None }) ?? { return .None }
+    .Some(window.subject.app_id.clone())
+}
+
+/// Opens on every window, or moves the selection while open, wrapping. Opening forward selects the
+/// latest window besides the current one, so a brief press goes back to it; opening backward selects
+/// the oldest. `same_app` keeps the windows of the current app, or of the selected window's while open.
+pub fn Switcher.step(mut w: Switcher, forward: bool, same_app: bool, monitor: Option<u64>, s: State) {
+    if !w.is_open() {
+        // The selection leads the history while its focus is still being committed.
+        let current: Option<u64> = if monitor is .Some(m) { s.selected_on(m) } else { .None }
+        if current.is_none() {
+            let all = s.recent_windows(.All, .None, .None)
+            if !all.is_empty() { current = .Some(all[0]) }
+        }
+        w.scope = .All
+        w.monitor = monitor
+        w.app = if same_app { s.app_of(current) } else { .None }
+        w.windows = s.recent_windows(.All, monitor, w.app)
+        if w.windows.is_empty() { return }
+        w.selection = if forward { w.windows.find_index({ id => current != .Some(id) }) ?? 0 } else { w.windows.len() - 1 }
+        return
+    }
+    if same_app && w.app.is_none() && s.app_of(w.selected()) is .Some(app) {
+        let listed = s.recent_windows(w.scope, w.monitor, .Some(app.clone()))
+        // The selected window can leave the scope while the switcher is open.
+        if listed.is_empty() { return }
+        w.app = .Some(app)
+        w.relist(listed)
+    }
+    w.selection = (w.selection + (if forward { 1 } else { w.windows.len() - 1 })) % w.windows.len()
+}
+
+priv const SCOPES: [RecentScope; 3] = [.All, .Monitor, .Workspace]
+
+/// Changes what an open switcher lists; none takes the next scope. A scope without windows is passed
+/// over.
+pub fn Switcher.set_scope(mut w: Switcher, scope: Option<RecentScope>, s: State) {
+    if !w.is_open() { return }
+    if scope is .Some(wanted) {
+        let _ = w.list(wanted, s)
+        return
+    }
+    let current: u64 = match w.scope {
+        .All => 0
+        .Monitor => 1
+        .Workspace => 2
+    }
+    for i in 1..3 {
+        if w.list(SCOPES[(current + i) % 3], s) { return }
+    }
+}
+
+priv fn Switcher.list(mut w: Switcher, scope: RecentScope, s: State) -> bool {
+    let listed = s.recent_windows(scope, w.monitor, w.app)
+    if listed.is_empty() { return false }
+    w.scope = scope
+    w.relist(listed)
+    true
+}
+
+/// Like Niri, keeps the selected window, else the closest one before it.
+priv fn Switcher.relist(mut w: Switcher, listed: Vec<u64>) {
+    let i = w.selection + 1
+    w.selection = 0
+    while i > 0 {
+        i -= 1
+        if listed.find_index({ id => id == w.windows[i] }) is .Some(at) {
+            w.selection = at
+            break
+        }
+    }
+    w.windows = listed.clone()
+}
+
+/// Drops windows that left their workspace; a closed selection passes to the next window.
+pub fn Switcher.retain_managed(mut w: Switcher, s: State) {
+    let before: u64 = 0
+    for i in 0..std.num.min(w.selection, w.windows.len()) {
+        if s.spot_of(w.windows[i]).is_some() { before += 1 }
+    }
+    w.windows.retain({ id => s.spot_of(id).is_some() })
+    w.selection = std.num.min(before, w.windows.len().saturating_sub(1))
+}
+
+pub fn Switcher.close(mut w: Switcher) -> Option<u64> {
+    let chosen = w.selected()
+    w = Switcher {}
+    chosen
+}

@@ -1,0 +1,223 @@
+namespace defi
+
+// What each shortcut's key does, ready for the thread of the event taps: rows of numbers it searches without the brain.
+
+/// The keys of a row.
+pub const MOUSE_ROW: u64 = 0x10000
+/// The Overview answers it while open, a held repeat does nothing, it steps the recent windows, it closes them.
+pub const ROW_OVERVIEW: u64 = 1
+pub const ROW_ONCE: u64 = 2
+pub const ROW_STEPS: u64 = 4
+pub const ROW_CLOSES: u64 = 8
+
+/// One shortcut as the taps see it: a key code, or `MOUSE_ROW` and a button counted from 0; the bits of its modifiers in
+/// an event's flags; and the `ROW_` marks.
+@repr(C) @derive(Copy, Eq)
+pub struct KeyRow { pub code: u64 = 0, pub held: u64 = 0, pub marks: u64 = 0 }
+
+/// An accelerator of the configuration that names no key.
+@derive(Eq, Show)
+pub struct BadShortcut { pub keys: str }
+
+/// The shortcuts on the keys of one keyboard layout.
+@derive(Eq)
+pub struct KeyPlan {
+    pub rows: Vec<KeyRow> = []
+    /// What each row runs, and its accelerator as configured.
+    pub commands: Vec<str> = []
+    pub names: Vec<str> = []
+    /// Q and W as Command sees them, which close a window.
+    pub quit: u64 = 12
+    pub close: u64 = 13
+    /// Niri's keys for the scope of an open recent windows switcher: all, monitor, workspace, next.
+    pub scopes: Vec<u64> = [0, 31, 13, 1]
+    /// The `mod` keys, which show the cheatsheet and drag windows; none when `mod` is unusable.
+    pub mod_held: Option<u64> = .None
+    /// The keys held for a scroll gesture, 0 for none; none when the gestures are off or unusable.
+    pub scroll_held: Option<u64> = .None
+}
+
+/// The bits a chord of `ShortcutMap` has in an event's flags (IOLLEvent.h for the sides).
+fn flag_bits(held: u64) -> u64 {
+    let out: u64 = 0
+    let bits: [u64; 12] = [CONTROL_BIT, OPTION_BIT, SHIFT_BIT, COMMAND_BIT, 0x1, 0x20, 0x2, 0x8, 0x2000, 0x40, 0x4, 0x10]
+    for i in 0..12u64 { if held >> i & 1 != 0 { out = out | bits[i] } }
+    out
+}
+
+/// The same bits back from an event's flags, for a recorded shortcut.
+pub fn held_of(flags: u64) -> u64 {
+    let out: u64 = 0
+    for i in 0..12u64 {
+        let bit = flag_bits(1u64 << i)
+        if flags & bit != 0 { out = out | 1u64 << i }
+    }
+    out
+}
+
+priv fn modifier_flags(name: str, mod_keys: str) -> Option<u64> needs { Text } {
+    let chord = parse_chord("$name-a", mod_keys) ?? { return .None }
+    .Some(chord_flags(chord))
+}
+
+priv fn chord_flags(c: Chord) -> u64 {
+    let out: u64 = 0
+    for h in c.held {
+        let i: u64 = match h.modifier { .Ctrl => 0, .Alt => 1, .Shift => 2, .Cmd => 3 }
+        out = out | flag_bits(1u64 << i) | (match h.side { .Either => 0, .Left => flag_bits(16u64 << i), .Right => flag_bits(256u64 << i) })
+    }
+    out
+}
+
+/// The lowest key printing `character` on one layer of the layout.
+priv fn printed_key(layout: Option<KeyCaps>, layer: u64, character: str, physical: u64) -> u64 {
+    let caps = layout ?? { return physical }
+    if layer >= caps.layers.len() { return physical }
+    for code in 0..caps.layers[layer].len() {
+        if caps.layers[layer][code] == character { return code }
+    }
+    physical
+}
+
+/// `commands` that shortcuts of the layout run. Their claims on its keys are `ShortcutMap`'s.
+pub fn KeyPlan.of(c: Config, layout: Option<KeyCaps>) -> KeyPlan needs { Text } fails { BadShortcut } {
+    for b in c.keys { if parse_chord(b.keys, c.mod_keys).is_none() { fail BadShortcut { keys: b.keys.clone() } } }
+    let out = KeyPlan {
+        quit: printed_key(layout, 4, "q", 12), close: printed_key(layout, 4, "w", 13)
+        scopes: [printed_key(layout, 0, "a", 0), printed_key(layout, 0, "o", 31), printed_key(layout, 0, "w", 13), printed_key(layout, 0, "s", 1)]
+        mod_held: modifier_flags("mod", c.mod_keys)
+    }
+    let fingers = c.input.scroll_gesture_fingers
+    let modifier = c.scroll_modifier()
+    let scroll: Option<u64> = if modifier == "none" { .Some(0) } else { modifier_flags(modifier, c.mod_keys) }
+    // Two-finger swipes without a modifier would take every app's scrolling.
+    if c.input.scroll_gestures && scroll is .Some(bits) && (bits != 0 || fingers >= 3) { out.scroll_held = scroll }
+    let found: Vec<(KeyRow, Binding)> = []
+    let map = ShortcutMap.of(c, layout, [])
+    for id in map.holders.keys() {
+        let b = map.holders.get_cloned(id) ?? { continue }
+        found.push((KeyRow { code: id / 4096, held: flag_bits(id % 4096) }, b))
+    }
+    for b in c.keys {
+        let chord = parse_chord(b.keys, c.mod_keys) ?? { continue }
+        if mouse_button(chord.key) is .Some(n) { found.push((KeyRow { code: MOUSE_ROW + n - 1, held: chord_flags(chord) }, b.clone())) }
+    }
+    found.sort_by({ a, b => a.0.code.cmp(b.0.code).then(a.0.held.cmp(b.0.held)) })
+    for (row, b) in found {
+        out.rows.push(KeyRow { marks: row_marks(row, b.command, out.close), ..row })
+        out.commands.push(b.command.clone())
+        out.names.push(b.keys.clone())
+    }
+    out
+}
+
+priv fn row_marks(row: KeyRow, line: str, close: u64) -> u64 {
+    let marks: u64 = 0
+    let command: Option<Command> = match try parse_command(line) { .Ok(c) => .Some(c), .Err(_) => .None }
+    let over = if row.code >= MOUSE_ROW { overview_key(0xffff, 0, command, close) } else { overview_key(row.code, row.held, command, close) }
+    if over.is_some() { marks = marks | ROW_OVERVIEW }
+    if line == "toggle-cheatsheet" { marks = marks | ROW_ONCE }
+    if command is .Some(.RecentWindows(a)) {
+        if a.is_step() { marks = marks | ROW_STEPS }
+        if a == .Confirm || a == .Cancel { marks = marks | ROW_CLOSES }
+    }
+    marks
+}
+
+/// The accelerators of the rows another app holds, for the status line of Settings.
+pub fn KeyPlan.held_names(p: KeyPlan, lost: Vec<u64>) -> Vec<str> {
+    let out = [p.names[i].clone() for i in lost if i < p.names.len()]
+    out.sort_by({ a, b => std.text.cmp(a, b) })
+    out
+}
+
+/// What a key does in the open Overview.
+@derive(Eq, Show)
+pub enum OverviewKey {
+    Left
+    Right
+    Up
+    Down
+    FirstColumn
+    LastColumn
+    WorkspaceUp
+    WorkspaceDown
+    Workspace(WorkspaceTarget)
+    Monitor(Direction)
+    MoveToMonitor(Direction)
+    MoveUp
+    MoveDown
+    Select
+    Cancel
+    /// Clears what was typed first, then closes like `Cancel`.
+    Escape
+    Layout(Command)
+    /// What was typed to filter the windows.
+    Typed(str)
+    DeleteBackward
+    DeleteWord
+    NextMatch
+    PreviousMatch
+}
+
+/// A key's action in the Overview, from the command it is bound to and then from the key itself.
+pub fn overview_key(code: u64, held: u64, command: Option<Command>, close: u64) -> Option<OverviewKey> {
+    let navigates = held == 0
+    if command is .Some(c) {
+        match c {
+            .SwitchWorkspace(name) => { return .Some(.Workspace(.Named(name.clone()))) }
+            .FocusWorkspace(target) => {
+                return .Some(match target {
+                    .Relative(.Up) => .WorkspaceUp
+                    .Relative(.Down) => .WorkspaceDown
+                    _ => .Workspace(target.clone())
+                })
+            }
+            .MoveWindow(.Down) => { return .Some(.MoveDown) }
+            .MoveWindow(.Up) => { return .Some(.MoveUp) }
+            // Letter aliases such as mod-h navigate like the arrows.
+            .FocusColumn(.Left) | .FocusColumnOrMonitor(.Left) => { return .Some(.Left) }
+            .FocusColumn(.Right) | .FocusColumnOrMonitor(.Right) => { return .Some(.Right) }
+            .FocusColumn(.First) => { return .Some(.FirstColumn) }
+            .FocusColumn(.Last) => { return .Some(.LastColumn) }
+            .FocusWindow(.Up) | .FocusWindowOrWorkspace(.Up) => { return .Some(.Up) }
+            .FocusWindow(.Down) | .FocusWindowOrWorkspace(.Down) => { return .Some(.Down) }
+            .FocusMonitor(d) => { return .Some(.Monitor(d)) }
+            .ActivateWindow => { return .Some(.Select) }
+            .CloseWindow(id) => { if id.is_none() { return .Some(.Layout(.CloseWindow(.None))) } }
+            // The Overview moves the selected window alone, and keeps a move inside the strip or the stack.
+            .MoveColumnToMonitor(d) | .MoveWindowToMonitor(d) => { return .Some(.MoveToMonitor(d)) }
+            .MoveColumnOrToMonitor(d) => { return .Some(.Layout(.MoveColumn(d))) }
+            .MoveWindowOrToWorkspace(.Up) => { return .Some(.MoveUp) }
+            .MoveWindowOrToWorkspace(.Down) => { return .Some(.MoveDown) }
+            .FocusColumn(_) | .FocusColumnOrMonitor(_) | .FocusWindow(_) | .FocusWindowOrWorkspace(_) => { navigates = true }
+            _ => {}
+        }
+        if c.effects().edits_layout { return .Some(.Layout(c.clone())) }
+    }
+    match code {
+        123 if navigates => { return .Some(.Left) }
+        124 if navigates => { return .Some(.Right) }
+        125 if navigates => { return .Some(.Down) }
+        126 if navigates => { return .Some(.Up) }
+        36 | 76 if held == 0 => { return .Some(.Select) }
+        53 if held == 0 => { return .Some(.Escape) }
+        _ => {}
+    }
+    if command == .Some(.ToggleOverview) { return .Some(.Cancel) }
+    // Command-W closes the selected card's window, not the frontmost app's.
+    if code == close && held == COMMAND_BIT { .Some(.Layout(.CloseWindow(.None))) } else { .None }
+}
+
+/// A key typed into the Overview's filter: printable text, Delete or Tab, without Command or Control.
+pub fn overview_filter_key(code: u64, held: u64, text: str) -> Option<OverviewKey> {
+    if held & (COMMAND_BIT | CONTROL_BIT) != 0 { return .None }
+    if code == 51 { return .Some(if held & OPTION_BIT != 0 { .DeleteWord } else { .DeleteBackward }) }
+    if code == 48 { return .Some(if held & SHIFT_BIT != 0 { .PreviousMatch } else { .NextMatch }) }
+    if text == "" { return .None }
+    for c in text.chars() { if !is_typed(c.to_u64()) { return .None } }
+    .Some(.Typed(text.clone()))
+}
+
+/// Function and navigation keys print characters of a private range.
+pub fn is_typed(scalar: u64) -> bool { scalar >= 32 && scalar != 127 && !(scalar >= 0xf700 && scalar <= 0xf8ff) }

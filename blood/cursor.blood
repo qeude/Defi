@@ -1,0 +1,128 @@
+namespace defi
+
+// The cursor: which managed window lies under it, and moving it to one.
+//
+// The daemon calls `Cursor.look` when a motion over a window it does not know comes to rest, or when what lies under a still
+// pointer may have changed. The answer is an `under` message for `read_under`; `Under.window` then names the window.
+// It calls `Cursor.warp` for an `Order.Warp`; the shim drops it when anything was pressed, moved or typed since `at`.
+
+pub shareable extern service Cursor {
+    /// `tag` comes back with the answer. `at_cursor` looks where the cursor is instead of at the point. `fresh` reads the
+    /// windows again even when they were just read.
+    fn look(tag: u64, x: f64, y: f64, at_cursor: u64, fresh: u64) = "defi_cursor_look"
+    fn warp(x: f64, y: f64, width: f64, height: f64, at: f64) = "defi_cursor_warp"
+    /// The warps done, skipped and failed.
+    fn counts(mut out: [u64]) = "defi_cursor_counts"
+}
+
+/// Whose window it is, as far as letting the pointer through goes.
+@derive(Copy, Eq)
+pub enum SurfaceKind { Other, Dock, NoticeCenter, Own }
+
+@derive(Eq)
+pub struct Beneath {
+    pub id: u64
+    pub kind: SurfaceKind = .Other
+    pub layer: i64 = 0
+    pub alpha: f64 = 1.0
+    pub frame: Rect
+    pub title: str = ""
+    pub owner: str = ""
+    /// The bytes behind it, none when macOS does not say.
+    pub memory: Option<u64> = .None
+    /// One of Defi's own that takes no clicks.
+    pub ghost: bool = false
+}
+
+/// What lies under a point, from the front.
+pub struct Under {
+    pub tag: u64
+    pub at: Point
+    /// The point is on a banner or the open panel of Notification Center, not on the empty rest of its window.
+    pub on_notice: bool
+    pub list: Vec<Beneath>
+}
+
+/// macOS's level for the cursor itself.
+priv const CURSOR_LAYER: i64 = 2147483630
+
+priv fn covers_display(r: Rect, displays: Vec<Rect>) -> bool {
+    displays.any({ d => r.x <= d.x + 1.0 && r.y <= d.y + 1.0 && r.right() >= d.right() - 1.0 && r.bottom() >= d.bottom() - 1.0 })
+}
+
+/// Whether the pointer passes through a window to what lies behind it.
+pub fn Beneath.lets_through(b: Beneath, displays: Vec<Rect>, on_notice: bool) -> bool {
+    // Fully transparent windows draw nothing, and WindowServer sends them no pointer events.
+    if b.ghost || b.alpha == 0.0 { return true }
+    if b.layer > 0 && covers_display(b.frame, displays) {
+        // Without Screen Recording the Dock's overlay has no title, only next to nothing behind it.
+        let light = if b.memory is .Some(bytes) { bytes.to_f64() <= std.f64.max(4096.0, std.f64.floor(b.frame.width * b.frame.height / 16.0)) } else { false }
+        if b.kind == .Dock && (b.title == "Dock" || light) { return true }
+        // Its banners and its panel share one window over the whole display.
+        if b.kind == .NoticeCenter && !on_notice { return true }
+    }
+    b.layer == CURSOR_LAYER && b.frame.width <= 64.0 && b.frame.height <= 64.0
+        && (b.title == "Cursor" || (b.title == "" && b.owner == "Window Server"))
+}
+
+/// The managed window under the point. `managed` has every managed window, with its frame where Defi knows better than
+/// WindowServer's list; `raw` is the window the event named; `before` the tiled, shown window the pointer was in and its
+/// target, which keeps the pointer in the gaps a layout under way leaves.
+pub fn Under.window(u: Under, managed: Table<Option<Rect>>, displays: Vec<Rect>, raw: Option<u64>, before: Option<(u64, Rect)>) -> Option<u64> {
+    if raw is .Some(id) && !managed.holds(id) {
+        for b in u.list { if b.id == id && !b.lets_through(displays, u.on_notice) { return .None } }
+    }
+    for b in u.list {
+        let known = managed.find(b.id)
+        let frame = (known ?? .None) ?? b.frame
+        if !frame.has(u.at) { continue }
+        if known.is_some() { return .Some(b.id) }
+        if !b.lets_through(displays, u.on_notice) { return .None }
+    }
+    if before is .Some(kept) && kept.1.has(u.at) { .Some(kept.0) } else { .None }
+}
+
+/// Its edges included, as macOS counts them.
+fn Rect.has(r: Rect, p: Point) -> bool { p.x >= r.x && p.x <= r.right() && p.y >= r.y && p.y <= r.bottom() }
+
+/// Where a warp to a frame brings the cursor; none when it is there already, or when the frame is empty.
+pub fn warp_target(to: Rect, cursor: Point) -> Option<Point> {
+    if to.width <= 0.0 || to.height <= 0.0 || to.has(cursor) { .None } else { .Some(Point { x: to.x + to.width / 2.0, y: to.y + to.height / 2.0 }) }
+}
+
+/// The frame a warp aims at. A floating window is where macOS shows it, unless its move was just committed.
+pub fn warp_frame(floating: bool, committed: bool, target: Option<Rect>, seen: Option<Rect>) -> Option<Rect> {
+    if floating && !committed && seen.is_some() { return seen }
+    if target.is_some() { target } else { seen }
+}
+
+/// Run by the shim on the main thread, at the last moment. `moved` and `input` are the latest motion and input; `out` gets
+/// the point.
+@export("defi_cursor_target")
+pub fn cursor_target(left: f64, top: f64, width: f64, height: f64, x: f64, y: f64, moved: f64, input: f64, until: f64, pressed: u64, mut out: [f64]) -> u64 {
+    if pressed != 0 || moved > until || input > until || out.len < 2 { return 0 }
+    let p = warp_target(Rect { x: left, y: top, width, height }, Point { x, y }) ?? { return 0 }
+    out[0] = p.x
+    out[1] = p.y
+    1
+}
+
+/// Reads an `under` message: the tag, the point, whether it is on a notice, then a row for each window.
+pub fn read_under(text: str) -> Option<Under> {
+    let rows = std.text.split(text, "\x1e")
+    let head = std.text.split(rows[0], "\x1f")
+    if head[0] != "under" || head.len() != 5 { return .None }
+    let list: Vec<Beneath> = []
+    for i in 1..rows.len() {
+        let f = std.text.split(rows[i], "\x1f")
+        if f.len() != 12 { continue }
+        list.push(Beneath {
+            id: number_at(f[0]).to_u64(), layer: number_at(f[2]).to_i64(), alpha: number_at(f[3]), frame: Rect { x: number_at(f[4]), y: number_at(f[5]), width: number_at(f[6]), height: number_at(f[7]) }
+            kind: match f[1] { "dock" => .Dock, "centre" => .NoticeCenter, "own" => .Own, _ => .Other }, ghost: f[8] == "1"
+            memory: if f[9] == "" { .None } else { .Some(number_at(f[9]).to_u64()) }, owner: f[10].clone(), title: f[11].clone()
+        })
+    }
+    .Some(Under { tag: number_at(head[1]).to_u64(), at: Point { x: number_at(head[2]), y: number_at(head[3]) }, on_notice: head[4] == "1", list })
+}
+
+priv fn number_at(s: str) -> f64 { std.num.parse_f64(s) ?? 0.0 }

@@ -1,0 +1,11 @@
+/// Defi. A function that touches the Mac says so in its `needs`; the rest is pure.
+Package {
+    name: "defi"
+    version: "0.1.0"
+    caps: [.Fs, .Net, .Process, .Env, .Stdio, .Clock, .Scheduler]
+    deps: [Dep { name: "toml", source: .Blood }]
+    ffi: Ffi {
+        symbols: ["defi_*"]
+        macos: Link { c_sources: ["native/text.m", "native/host.m", "native/mac.m", "native/apps.m", "native/events.m", "native/frames.m", "native/focus.m", "native/borders.m", "native/tabs.m", "native/placeholders.m", "native/capture.m", "native/overlay.m", "native/overlay_layers.m", "native/overlay_drag.m", "native/overlay_api.m", "native/overlay_open.m", "native/keys.m", "native/swipes.m", "native/cursor.m", "native/program.m", "native/overview.m", "native/overview_layers.m", "native/displays.m", "native/chrome.m", "native/permissions.m", "native/updater.m", "native/panels.m", "native/support.m", "native/menu_bar.m", "native/onboarding.m", "native/settings.m", "native/settings_controls.m", "native/settings_previews.m"], c_flags: ["-fobjc-arc"] }
+    }
+}

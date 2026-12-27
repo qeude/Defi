@@ -1,0 +1,403 @@
+namespace defi
+
+/// Why a command did not work. `code` never changes for scripts; `remedy` is a next step for people.
+@derive(Eq)
+pub struct Failure { pub code: str, pub message: str, pub remedy: Option<str> = .None, pub suggestions: Vec<str> = [] }
+
+fn failure(code: str, message: str) -> Failure { Failure { code: code.clone(), message: message.clone() } }
+
+fn failure_with(code: str, message: str, remedy: str) -> Failure {
+    Failure { code: code.clone(), message: message.clone(), remedy: .Some(remedy.clone()) }
+}
+
+fn usage(message: str) -> Failure { failure_with("usage", message, "defi help") }
+
+/// 0 done, 1 Defi refused or failed, 2 bad usage, 3 Defi not running, 4 timed out.
+pub fn Failure.exit_code(f: Failure) -> u8 {
+    match f.code {
+        "usage" | "unknown-command" | "invalid-argument" => 2
+        "unavailable" => 3
+        "timeout" => 4
+        _ => 1
+    }
+}
+
+pub fn Failure.json(f: Failure) -> str {
+    let j = JsonWriter.new()
+    j.open("{")
+    j.text_field("code", .Some(f.code.clone()))
+    j.text_field("message", .Some(f.message.clone()))
+    j.flag_field("ok", false)
+    j.text_field("remedy", f.remedy)
+    if !f.suggestions.is_empty() {
+        j.key("suggestions")
+        j.texts(f.suggestions)
+    }
+    j.close("}")
+    j.finish()
+}
+
+pub fn Failure.text(f: Failure) -> str {
+    let out = if f.code == "usage" && f.message == HELP { f.message.clone() } else { "defi: ${f.message}" }
+    if !f.suggestions.is_empty() { out = "$out\ndid you mean: ${std.text.join(f.suggestions, ", ")}?" }
+    if f.remedy is .Some(r) { out = "$out\nremedy: $r" }
+    out
+}
+
+fn all_names() -> Vec<str> {
+    let out = [v.name.clone() for v in verb_specs()]
+    for c in client_commands() { out.push(c.clone()) }
+    out
+}
+
+fn refused_line(e: ParseError, command: str) -> Failure {
+    let f = failure_with(e.code(), e.message(), "defi help $command")
+    if e is .UnknownCommand(name) {
+        f.suggestions = verb_suggestions(name, all_names())
+        f.remedy = .Some("defi commands")
+    }
+    f
+}
+
+fn daemon_failure(r: Response) -> Failure {
+    let f = failure(r.code ?? "failed", r.message)
+    match f.code {
+        "timeout" => { f.remedy = .Some("defi status --json | grep pending, or a longer --timeout") }
+        "overview-open" => { f.remedy = .Some("defi toggle-overview") }
+        _ => {}
+    }
+    f
+}
+
+/// Commands the CLI answers itself, without the daemon.
+pub fn client_commands() -> Vec<str> {
+    ["help", "commands", "completions", "version", "doctor", "config", "subscribe", "service", "uninstall", "triage"]
+}
+
+@derive(Eq)
+pub enum Task {
+    Command(Vec<str>)
+    Service(str)
+    Purge
+    Triage(Option<str>)
+}
+
+@derive(Eq)
+pub struct Options {
+    pub socket: str
+    pub monitor: Option<i64> = .None
+    pub window: Option<u64> = .None
+    pub json: bool = false
+    /// Also wait until Defi settles.
+    pub waits: bool = false
+    pub timeout: Option<f64> = .None
+    pub shows_help: bool = false
+    pub task: Task = .Command([])
+}
+
+priv fn takes_json(name: str) -> bool { if verb_named(name) is .Some(v) { v.accepts_json() } else { false } }
+
+/// Options come before the command; `--json` and `--wait` may also follow a daemon command.
+pub fn read_options(args: Vec<str>, socket: str) -> Options fails { Failure } {
+    let o = Options { socket: socket.clone() }
+    let version = false
+    let i: u64 = 0
+    while i < args.len() {
+        let value: Option<str> = if i + 1 < args.len() { .Some(args[i + 1].clone()) } else { .None }
+        match args[i] {
+            "--socket" => { o.socket = value ?? { fail usage(HELP) } }
+            "--monitor" => {
+                let n = std.text.parse_i64(value ?? "") ?? 0
+                if n <= 0 { fail usage(HELP) }
+                o.monitor = .Some(n)
+            }
+            "--window" => { o.window = .Some(std.text.parse_u64(value ?? "") ?? { fail usage(HELP) }) }
+            "--timeout" => {
+                let n = std.num.parse_f64(value ?? "") ?? 0.0
+                if !(n > 0.0 && n <= LONGEST_WAIT_IDLE) { fail usage(HELP) }
+                o.timeout = .Some(n)
+            }
+            "--json" | "--wait" | "-h" | "--help" | "--version" => {
+                match args[i] {
+                    "--json" => { o.json = true }
+                    "--wait" => { o.waits = true }
+                    "--version" => { version = true }
+                    _ => { o.shows_help = true }
+                }
+                i += 1
+                continue
+            }
+            _ => break
+        }
+        i += 2
+    }
+    let rest: Vec<str> = [args[k].clone() for k in i..args.len()]
+    if version { rest = ["version"] }
+    // Never inside a shell command.
+    if !rest.is_empty() && verb_named(rest[0]) is .Some(_) && rest[0] != "spawn-sh" {
+        let name = rest[0].clone()
+        let tail: Vec<str> = [rest[k].clone() for k in 1..rest.len()]
+        if tail.contains("--help") || tail.contains("-h") {
+            o.shows_help = true
+            tail = []
+        }
+        if tail.contains("--wait") {
+            o.waits = true
+            tail = [t.clone() for t in tail if t != "--wait"]
+        }
+        if tail.contains("--json") {
+            o.json = true
+            if !takes_json(name) { tail = [t.clone() for t in tail if t != "--json"] }
+        }
+        rest = [name]
+        for t in tail { rest.push(t.clone()) }
+    }
+    if rest.len() > 1 && rest[0] is "commands" | "version" | "doctor" | "config" && rest[rest.len() - 1] == "--json" {
+        o.json = true
+        let _ = try rest.pop()
+    }
+    if !rest.is_empty() && rest[0] == "config" {
+        // `config set <key>` takes the rest of the line as its value, which may hold a command's own flags.
+        let end = std.num.min((rest.find_index({ t => t == "set" }) ?? rest.len()) + 2, rest.len())
+        for k in 0..end {
+            if rest[k] == "--help" || rest[k] == "-h" {
+                o.shows_help = true
+                rest = ["config"]
+                break
+            }
+        }
+    }
+    if o.shows_help {
+        let words: Vec<str> = ["help"]
+        for r in rest { words.push(r.clone()) }
+        rest = words
+    }
+    let first = if rest.is_empty() { "" } else { rest[0].clone() }
+    if rest.len() == 2 && first == "uninstall" && rest[1] == "--purge" {
+        o.task = .Purge
+    } else if first == "service" {
+        if rest.len() != 2 { fail usage(HELP) }
+        o.task = .Service(rest[1].clone())
+    } else if first == "triage" {
+        if rest.len() == 1 {
+            o.task = .Triage(.None)
+        } else if rest.len() == 3 && rest[1] == "--agent" && rest[2] != "" && !std.text.starts_with(rest[2], "-") {
+            o.task = .Triage(.Some(rest[2].clone()))
+        } else {
+            fail usage(HELP)
+        }
+    } else {
+        o.task = .Command(move rest)
+    }
+    o
+}
+
+priv fn unreachable(e: std.sys.IoError) -> Failure {
+    if e.kind is .NotFound { return failure_with("unavailable", "Defi is not running", "defi service start") }
+    if e.kind is .Other { code } && code == std.os.ECONNREFUSED { return failure_with("unavailable", "Defi is not running", "defi service start") }
+    failure("failed", "$e")
+}
+
+/// Sends one line and hands the answer over as it arrives, until `take` has enough or the daemon hangs up.
+/// Without a patience it listens for ever. Returns why it stopped early, if it did.
+priv fn listen_after(fd: std.os.Fd, line: str, patience: Option<f64>, take: |mut std.bytes.Bytes| -> bool) -> Option<Failure> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    std.sys.Net.send(fd, line)?
+    let poller = std.sys.Poll.open()?
+    defer { std.sys.Poll.close(mut poller) ?? () }
+    std.sys.Poll.register_fd(mut poller, fd.borrow(), token(0), std.sys.Interest.of(.Readable))?
+    let start = std.sys.Clock.now()
+    let events: Vec<std.sys.PollEvent> = []
+    let heard = std.bytes.Bytes.new()
+    while true {
+        let left: Option<u64> = .None
+        if patience is .Some(p) {
+            let gone = std.sys.Clock.now() - start
+            let all = (p * 1000000000.0).to_u64()
+            if gone >= all { return .Some(failure_with("timeout", "Defi did not answer in time", "defi doctor")) }
+            left = .Some(all - gone)
+        }
+        if std.sys.Poll.wait(mut poller, mut events, left)? == 0 { continue }
+        if std.sys.Net.recv_upto(fd, mut heard, 65536)? == 0 || take(mut heard) { return .None }
+        if heard.len() > RESPONSE_ROOM { return .Some(failure("failed", "invalid daemon response")) }
+    }
+    .None
+}
+
+priv fn converse(
+    socket: str, command: str, monitor: Option<i64>, patience: Option<f64>, take: |mut std.bytes.Bytes| -> bool
+) needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Failure } {
+    let j = JsonWriter.new()
+    j.open("{")
+    j.text_field("command", .Some(command.clone()))
+    j.int_field("monitorIndex", monitor)
+    j.close("}")
+    let line = "${j.finish()}\n"
+    let fd = match try std.sys.Unix.connect(socket) {
+        .Ok(fd) => fd
+        .Err(e) => { fail unreachable(e) }
+    }
+    let ended = try listen_after(fd, line, patience, take)
+    std.sys.Net.close(move fd) ?? ()
+    match ended {
+        .Ok(.None) => {}
+        .Ok(.Some(f)) => { fail f.clone() }
+        .Err(e) => { fail failure("failed", "$e") }
+    }
+}
+
+pub fn read_response(text: str) -> Response fails { JsonError } {
+    let doc = match try std.json.Doc.parse(text) {
+        .Ok(d) => d
+        .Err(_) => { fail .Wrong("JSON") }
+    }
+    let n = JsonNode { n: doc.root() }
+    Response { ok: n.need_flag("ok")?, message: n.need_text("message")?, code: n.maybe_text("code")? }
+}
+
+/// How long the daemon may take to answer; a few verbs wait on purpose.
+priv fn patience_for(command: str) -> f64 {
+    match try parse_verb(command) {
+        .Ok(.Daemon(.WaitIdle(s))) => s + 1.0
+        .Ok(.Daemon(.CheckForUpdates)) => 30.0
+        _ => 2.0
+    }
+}
+
+/// The daemon's answer to one command.
+pub fn send_command(socket: str, command: str, monitor: Option<i64>) -> Response needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Failure } {
+    let line: Option<str> = .None
+    converse(socket, command, monitor, .Some(patience_for(command))) { mut heard =>
+        let text = std.text.from_utf8_lossy(heard.view_of())
+        if (try std.text.find(text, "\n")) is .Ok(at) { line = .Some(text[0..at].clone()) }
+        line.is_some()
+    }?
+    match try read_response(line ?? "") {
+        .Ok(r) => r
+        .Err(_) => { fail failure("failed", "invalid daemon response") }
+    }
+}
+
+/// Prints one event per line until the daemon stops. With `only`, just the events so named.
+pub fn follow_events(socket: str, only: Vec<str>) needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio } fails { Failure } {
+    let first = true
+    let refusal: Option<str> = .None
+    let deaf = false
+    converse(socket, "subscribe", .None, .None) { mut heard =>
+        let text = std.text.from_utf8_lossy(heard.view_of())
+        let end = std.text.rfind(text, "\n") ?? { return false }
+        let out = std.text.Builder.new()
+        let whole = text[0..end].clone()
+        for line in std.text.split(whole, "\n") {
+            // A daemon that takes no more subscribers answers as it does commands.
+            if first && (try read_response(line)) is .Ok(r) {
+                refusal = .Some(r.message.clone())
+                return true
+            }
+            first = false
+            if only.is_empty() || only.any({ name => std.text.contains(line, "\"event\":\"$name\"") }) { out.push_line(line) }
+        }
+        heard.consume(end + 1)
+        deaf = (try std.sys.Stdio.write_out(out.finish())) is .Err(_)
+        deaf
+    }?
+    if refusal is .Some(message) { fail failure("failed", message) }
+}
+
+/// A daemon's or a command's text, as `--json` shows it: JSON as it is, anything else in an object.
+priv fn shown(message: str, json: bool) -> str {
+    let is_json = std.text.starts_with(message, "{") || std.text.starts_with(message, "[")
+    if !json || is_json && (try std.json.Doc.parse(message)) is .Ok(_) { return message.clone() }
+    Response.success(message).json()
+}
+
+/// Sends a daemon command, then waits for Defi to settle when `--wait` asks.
+priv fn run_daemon_command(o: Options, words: Vec<str>) -> str needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Failure } {
+    let line = std.text.join(words, " ")
+    let verb = match try parse_verb(line) {
+        .Ok(v) => v
+        .Err(e) => { fail refused_line(e, words[0]) }
+    }
+    if o.json && takes_json(words[0]) && !words.contains("--json") { line = "$line --json" }
+    if o.window is .Some(id) {
+        if !(verb is .Layout(_)) { fail usage("--window takes a layout command, such as set-column-width 50%") }
+        line = "on-window $id $line"
+    }
+    let idles = verb is .Daemon(.WaitIdle(_))
+    if idles && words.len() == 1 && o.timeout is .Some(t) { line = "$line $t" }
+    let r = send_command(o.socket, line, o.monitor)?
+    if !r.ok { fail daemon_failure(r) }
+    // A daemon told to stop is gone once it answers.
+    if o.waits && !idles && !(verb is .Daemon(.Stop(_))) {
+        let settled = send_command(o.socket, "wait-idle ${o.timeout ?? WAIT_IDLE_SECONDS}", o.monitor)?
+        if !settled.ok { fail daemon_failure(settled) }
+    }
+    shown(r.message, o.json)
+}
+
+priv fn wanted_events(words: Vec<str>) -> Vec<str> fails { Failure } {
+    let out: Vec<str> = []
+    let i: u64 = 1
+    while i < words.len() {
+        if words[i] == "--event" {
+            i += 1
+            if i >= words.len() { fail usage("expected --event <name>") }
+            out.push(words[i].clone())
+        } else if words[i] != "--json" {
+            fail usage("expected subscribe [--json] [--event <name>]...")
+        }
+        i += 1
+    }
+    out
+}
+
+/// Does what the options ask and returns what to print.
+pub fn run_client(o: Options) -> str needs {
+    Host, Text, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock
+} fails { Failure } {
+    let program = std.sys.Process.self_path() ?? ""
+    program = std.sys.Fs.resolve(program) ?? program.clone()
+    let app = app_around(program) ?? ""
+    let words = match o.task {
+        .Service(verb) => return run_service(verb, app)?
+        .Purge => {
+            purge(app)?
+            return "Defi was completely uninstalled"
+        }
+        .Triage(agent) => {
+            run_triage(agent, app, program, o.socket)?
+            return ""
+        }
+        .Command(words) => words.clone()
+    }
+    if words.is_empty() { fail if o.json { usage("expected a command; see defi help") } else { failure("usage", HELP) } }
+    let rest: Vec<str> = [words[i].clone() for i in 1..words.len()]
+    match words[0] {
+        "help" => help_for(rest)?
+        "commands" => {
+            if !rest.is_empty() { fail usage("expected commands [--json]") }
+            if o.json { command_catalog() } else { command_list() }
+        }
+        "completions" => {
+            if rest.len() != 1 { fail usage("expected completions zsh|bash|fish") }
+            completions(rest[0])?
+        }
+        "version" => version_report(app, o.socket, o.json)
+        "doctor" => {
+            let checks = doctor_checks(app, o.socket)
+            let text = if o.json { checks_json(checks) } else { checks_text(checks) }
+            if checks.any({ c => c.status == "fail" }) {
+                let _ = try std.sys.Stdio.write_out("$text\n")
+                // Its text says it all.
+                fail failure("failed", "")
+            }
+            text
+        }
+        "config" => shown(run_config(rest)?, o.json)
+        "uninstall" => { fail failure_with("usage", "uninstall needs --purge", "defi uninstall --purge") }
+        "subscribe" => {
+            follow_events(o.socket, wanted_events(words)?)?
+            ""
+        }
+        _ => run_daemon_command(o, words)?
+    }
+}

@@ -1,0 +1,104 @@
+namespace defi
+
+// Settings edits on a file, in one question: the file, the keyboard layout and the shortcuts another app holds,
+// then the edits by row. The answer has the message and the file after each edit, then what the pages list.
+
+const EVAL_CONFIG: str = "/config.toml"
+
+priv fn split_rows(text: str) -> Vec<Vec<str>> {
+    if text.is_empty() { return [] }
+    [std.text.split(r, "\x1d") for r in std.text.split(text, "\x1e")]
+}
+
+priv fn unless_dash(t: str) -> Option<str> { if t == "-" { .None } else { .Some(t.clone()) } }
+
+priv fn rule_edit(mut s: SettingsState, group: u64, what: str, value: str) needs { Text, std.sys.Fs } {
+    let groups = s.rule_groups()
+    let d = if groups.is_empty() { RuleDraft.of([Rule { app_id: .Some("com.example.new") }]) } else { RuleDraft.of(s.rules_of(groups[group % groups.len()])) }
+    let added: Vec<str> = []
+    match what {
+        "width" => d.parts[0].rule.initial_width = .Some(decimal(value))
+        "app" => d.matcher.app_id = unless_dash(value)
+        "drop" => if d.parts.len() > 1 { d.remove_part(d.parts[1].id) }
+        "clear" => for p in mut d.parts { p.rule = Rule { monitor: p.rule.monitor.clone() } }
+        "display" => if d.part_for(value).is_none() {
+            d.parts.push(RulePart { id: 90, rule: Rule { monitor: .Some(value.clone()), pin: .Some(.Left), open_focused: .Some(false) } })
+        }
+        "follow" => d.parts[0].rule.follow_focus = !d.parts[0].rule.follow_focus
+        "first" => {
+            d = RuleDraft.of([Rule { app_id: d.matcher.app_id.clone() }])
+            d.parts[0].rule.window = .Some(.ForceFloating)
+        }
+        _ => {
+            added.push(value.clone())
+            d.parts[0].rule.workspace = .Some(value.clone())
+        }
+    }
+    s.save_rules(d.edits(), added)
+}
+
+priv fn SettingsState.eval_edit(mut s: SettingsState, r: Vec<str>) needs { Text, std.sys.Fs } {
+    let a = r[1].clone()
+    let b = r[2].clone()
+    let edges: Vec<ScreenEdge> = match a { "ends" => [.Top, .Bottom], "sides" => [.Right, .Left], _ => [.Left] }
+    match r[0] {
+        "set" => s.set(a, b, unless_dash(r[3]))
+        "gap" => s.set_window_gap(decimal(a))
+        "margin" => s.set_screen_margin(maybe_decimal(b), edges)
+        "display" => s.set_display_layout(a, b, unless_dash(r[3]))
+        "scroll" => s.enable_scroll_gestures(yes(a))
+        "fingers" => s.set_scroll_fingers(count(a).to_i64())
+        "overview" => s.set_overview_fingers(if a == "-" { .None } else { .Some(count(a).to_i64()) })
+        "add" => s.add_workspace(a)
+        "rename" => s.rename_workspace(a, b)
+        "remove" => s.remove_workspace(a)
+        "move" => s.move_workspace(a, unless_dash(b))
+        "icon" => s.set_workspace_icon(a, unless_dash(b))
+        "monitors" => s.edit_workspace_displays(a, r[3], b)
+        "shortcut" => {
+            let row: Option<ShortcutRow> = if s.shortcuts.is_empty() || a == "-" { .None } else { .Some(s.shortcuts[count(a) % s.shortcuts.len()].clone()) }
+            s.save_shortcut(row.clone(), if b == "-" { if row is .Some(o) { o.keys.clone() } else { "" } } else { b.clone() }, if r[3] == "-" { if row is .Some(o) { o.command.clone() } else { "" } } else { r[3].clone() })
+        }
+        "unbind" => if !s.shortcuts.is_empty() { s.remove_shortcut(s.shortcuts[count(a) % s.shortcuts.len()].clone()) }
+        "restore" => {
+            let rows = [w.clone() for w in s.shortcuts if w.can_restore]
+            if !rows.is_empty() { s.restore_shortcut(rows[count(a) % rows.len()].clone()) }
+        }
+        "mouse" => s.save_mouse_binding(unless_dash(a), b, r[3])
+        "rule" => rule_edit(mut s, count(a), b, r[3])
+        "unrule" => s.remove_rules([i for i in [count(a)] if i < s.config.rules.len()])
+        _ => {
+            let groups = s.rule_groups()
+            if !groups.is_empty() { s.shift_rule_group(groups[count(a) % groups.len()].id, yes(b)) }
+        }
+    }
+}
+
+fn describe_settings(f: Vec<str>) -> str needs { Text } {
+    provide { std.sys.MemFs } {
+        let s = SettingsState.new(EVAL_CONFIG, "/")
+        let _ = try std.sys.Fs.write(EVAL_CONFIG, bytes_of(f[1]))
+        if !f[2].is_empty() { s.layout = .Some(KeyCaps { layers: split_rows(f[2]) }) }
+        if !f[3].is_empty() { s.held = std.text.split(f[3], "\x1e") }
+        s.load(.None)
+        let out: Vec<str> = []
+        for r in split_rows(f[4]) {
+            s.message = .None
+            s.eval_edit(r)
+            out.push("# ${r[0]}: ${s.message ?? "-"}")
+            out.push(match try std.sys.Fs.read(EVAL_CONFIG) { .Ok(b) => std.text.from_utf8_lossy(b.view_of()), .Err(_) => "gone" })
+        }
+        for w in s.shortcuts {
+            let pause: str = match s.keys.password_pause(w.keys) { .None => "-", .Some(.NamesSide) => "side", .Some(.TypesText) => "types" }
+            let picked = picked_action(w.command, s.config.workspaces.names()) ?? ("-", "-")
+            out.push("key ${w.keys} ${w.command} ${w.built_in ?? "-"} ${w.can_restore} ${w.enabled} | ${s.key_label_with(w.keys, false)} | ${s.key_label_with(w.keys, true)} | $pause | ${picked.0} ${picked.1} | ${ShortcutFilter.Query(f[5].clone()).includes(w.command)}")
+        }
+        for w in s.config.workspaces.named { out.push("workspace ${w.name} ${s.display_summary(w)}") }
+        for g in s.rule_groups() {
+            let d = RuleDraft.of(s.rules_of(g))
+            out.push("rules ${g.rules.len()} ${d.uses_advanced()} ${d.active_part(["lg", "None"]) > 0} ${std.text.join([s.rule_actions(p.rule) for p in d.parts], "; ")}")
+        }
+        out.push(std.text.join([s.key_label_with(k, false) for k in std.text.split(f[6], "\x1e")], "\n"))
+        std.text.join(out, "\n")
+    }
+}

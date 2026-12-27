@@ -48,6 +48,19 @@ BUILD_CONFIGURATION="release"
 if [[ "$MODE" == "--debug" || "$MODE" == "debug" ]]; then
   BUILD_CONFIGURATION="debug"
 fi
+# Before the build: a missing identity fails in a second instead of after minutes of compiling.
+SIGNING_IDENTITY="$("$ROOT_DIR/script/resolve_signing_identity.sh")"
+if [[ "${DEFI_IMPLEMENTATION:-blood}" == blood ]]; then
+  BLOOD_OPTIONS=(--release)
+  [[ "$BUILD_CONFIGURATION" == release ]] || BLOOD_OPTIONS=(--dev)
+  BIN_DIR="$STAGING_ROOT/blood"
+  mkdir -p "$BIN_DIR"
+  for program in "daemon:$PROCESS_NAME" cli:defi; do
+    "$ROOT_DIR/script/build_slot.sh" "$ROOT_DIR/script/blood.sh" build "defi.${program%%:*}.main" "${BLOOD_OPTIONS[@]}" -o "$(cd "$BIN_DIR" && pwd)/${program#*:}"
+  done
+  BLOOD_HOME="$("$ROOT_DIR/script/blood.sh" --home)"
+  THIRD_PARTY=("Blood" "$BLOOD_HOME/LICENSE")
+else
 # Tests build in .build: a release build in the same directory throws their products away, and they throw away its own.
 SCRATCH="$ROOT_DIR/.build"
 [[ "$BUILD_CONFIGURATION" == debug ]] || SCRATCH="$ROOT_DIR/.build/app"
@@ -55,10 +68,10 @@ BUILD_ARGUMENTS=(-c "$BUILD_CONFIGURATION" --scratch-path "$SCRATCH")
 if [[ -n "${DEFI_BUILD_ARCH:-}" ]]; then
   BUILD_ARGUMENTS+=(--arch "$DEFI_BUILD_ARCH")
 fi
-# Before the build: a missing identity fails in a second instead of after minutes of compiling.
-SIGNING_IDENTITY="$("$ROOT_DIR/script/resolve_signing_identity.sh")"
 "$ROOT_DIR/script/build_slot.sh" swift build "${BUILD_ARGUMENTS[@]}"
 BIN_DIR="$(swift build "${BUILD_ARGUMENTS[@]}" --show-bin-path)"
+THIRD_PARTY=("TOMLDecoder" "$SCRATCH/checkouts/TOMLDecoder/LICENSE.md")
+fi
 
 rm -rf "$STAGING_BUNDLE"
 mkdir -p "$APP_MACOS" "$APP_RESOURCES"
@@ -72,7 +85,7 @@ if GIT_COMMIT="$(git -C "$ROOT_DIR" rev-parse --short HEAD 2>/dev/null)"; then
 fi
 cp "$ROOT_DIR/.github/triage/PLAYBOOK.md" "$APP_RESOURCES/triage-playbook.md"
 # Both MIT licenses require their notice in every copy.
-cat "$ROOT_DIR/LICENSE" <(printf '\n---\n\nTOMLDecoder\n\n') "$SCRATCH/checkouts/TOMLDecoder/LICENSE.md" \
+cat "$ROOT_DIR/LICENSE" <(printf '\n---\n\n%s\n\n' "${THIRD_PARTY[0]}") "${THIRD_PARTY[1]}" \
   > "$APP_RESOURCES/LICENSES.txt"
 chmod +x "$APP_BINARY" "$CLI_BINARY"
 # The English keys are the source text, so only translations compile to files; en.lproj keeps

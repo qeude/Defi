@@ -1,0 +1,261 @@
+namespace defi
+
+priv fn beside() -> Vec<Display> { [sim_display(1, 0.0, 1440.0, 900.0), sim_display(2, 1440.0, 1920.0, 1080.0)] }
+
+priv fn stacked() -> Vec<Display> {
+    let above = Rect { x: 200.0, y: 0.0 - 1080.0, width: 1920.0, height: 1080.0 }
+    [sim_display(1, 0.0, 1440.0, 900.0), Display { id: 2, stable_id: .Some("display-2"), frame: Rect { y: above.y + 25.0, height: 1055.0, ..above }, physical: above, name: .Some("Display 2") }]
+}
+
+test "hidden windows never show on another display, whatever the desk" {
+    provide { Text } {
+        for desk in [two_displays(), beside(), stacked()] {
+            let s = Sim.desk("[layout]\ndefault_column_width = 0.6\n", desk)
+            for n in 0..2 {
+                let _ = n
+                s.tell("focus-monitor next")
+                let strip = [s.add(), s.add(), s.add(), s.add()]
+                assert s.leaks().is_empty()
+                assert s.parked(strip[0])
+                s.tell("focus-column first")
+                assert s.leaks().is_empty()
+                s.tell("focus-workspace down")
+                assert s.leaks().is_empty()
+                for id in strip { assert s.parked(id) }
+            }
+            assert s.settled() == []
+        }
+    }
+}
+
+test "display directions follow the desk, and next and previous cycle" {
+    provide { Text } {
+        for (desk, there, back) in [(two_displays(), "right", "left"), (beside(), "right", "left"), (stacked(), "up", "down")] {
+            let s = Sim.desk("", desk)
+            let w = s.add()
+            s.tell("move-window-to-monitor $there")
+            assert s.host(w) == .Some(2) && s.d.active == .Some(2)
+            s.tell("move-column-to-monitor $back")
+            assert s.host(w) == .Some(1)
+            s.tell("focus-monitor $there")
+            assert s.d.active == .Some(2)
+            s.tell("focus-monitor $back")
+            assert s.d.active == .Some(1)
+            s.tell("move-window-to-monitor next")
+            assert s.host(w) == .Some(2)
+            s.tell("move-column-to-monitor next")
+            assert s.host(w) == .Some(1)
+            s.tell("focus-monitor previous")
+            assert s.d.active == .Some(2)
+        }
+    }
+}
+
+test "a display that goes and comes back gets its workspaces again, whatever the desk" {
+    provide { Text } {
+        for desk in [two_displays(), beside(), stacked()] {
+            let s = Sim.desk("", desk)
+            let one = s.add()
+            s.tell("focus-monitor next")
+            let two = s.add()
+            assert s.host(two) == .Some(2)
+            s.connect([desk[0].clone()])
+            assert s.host(one) == .Some(1) && s.host(two) == .Some(1)
+            s.connect(desk)
+            assert s.host(one) == .Some(1) && s.host(two) == .Some(2)
+            let (f, d) = (s.frame(two), desk[1].frame)
+            assert f.x >= d.x && f.right() <= d.right() && f.y >= d.y && f.bottom() <= d.bottom()
+            assert s.leaks().is_empty()
+            assert s.settled() == []
+        }
+    }
+}
+
+test "a display's own gaps leave the other alone, live too" {
+    provide { Text } {
+        let base = "[layout]\ndefault_column_width = 0.8\ngaps = 8\nouter_bottom_gap = 16\n"
+        let rest = "[workspaces]\nnames = [\"a\"]\n[decorations.borders]\nenabled = false\n"
+        let desk: Vec<Display> = [sim_display(1, 0.0, 1440.0, 900.0), Display { name: .Some("Right"), ..sim_display(2, 1440.0, 1920.0, 900.0) }]
+        let s = Sim.desk("$base[layout.monitors.Right]\nouter_left_gap = 64\nouter_right_gap = 64\nouter_top_gap = 12\n$rest", desk)
+        let left = s.add()
+        s.tell("focus-monitor right")
+        let right = s.add()
+        let kept = s.frame(left)
+        assert kept == Rect { x: 8.0, y: 33.0, width: kept.width, height: 851.0 }
+        assert std.f64.abs(kept.width - 1137.6) < 1.0
+        let f = s.frame(right)
+        assert std.f64.abs(f.x - 1504.0) < 1.0 && std.f64.abs(f.width - 1432.0) < 1.0
+        assert std.f64.abs(f.y - 37.0) < 1.0 && std.f64.abs(f.height - 847.0) < 1.0
+        s.reload("$base[layout.monitors.Right]\nouter_left_gap = 20\nouter_right_gap = 20\nouter_top_gap = 12\n$rest")
+        assert s.frame(left) == kept
+        let n = s.frame(right)
+        assert std.f64.abs(n.x - 1460.0) < 1.0 && std.f64.abs(n.width - 1502.4) < 1.0
+        s.reload("$base$rest")
+        assert s.frame(left) == kept
+        let r = s.frame(right)
+        assert std.f64.abs(r.x - 1448.0) < 1.0 && std.f64.abs(r.width - 1521.6) < 1.0
+        assert std.f64.abs(r.y - 33.0) < 1.0 && std.f64.abs(r.height - 851.0) < 1.0
+    }
+}
+
+test "a display shortcut brings the pointer along, a command of defi does not" {
+    provide { Text } {
+        let desk: Vec<Display> = [sim_display(1, 0.0, 1440.0, 900.0), sim_display(2, 1440.0, 1440.0, 900.0), sim_display(3, 2880.0, 1440.0, 900.0)]
+        let s = Sim.desk("[input]\nmouse_follows_focus = true\n", desk)
+        let left = s.add()
+        s.tell("focus-monitor right")
+        let right = s.add()
+        s.tell("focus-monitor left")
+        for (line, target) in [("focus-monitor right", Option.Some(right)), ("focus-monitor right", .None), ("focus-monitor left", .Some(right)), ("focus-column-or-monitor left", .Some(left))] {
+            s.warps = []
+            s.press(line)
+            assert s.warps == [if target is .Some(id) { s.frame(id) } else { frame_of(s.d.viewports(), 3) ?? s.frame(left) }]
+        }
+        s.warps = []
+        s.tell("focus-monitor right")
+        s.tell("focus-monitor right")
+        assert s.warps.is_empty() && s.d.active == .Some(3)
+    }
+}
+
+test "a shortcut to an empty workspace of another display brings the pointer there once" {
+    provide { Text } {
+        let s = Sim.desk("[input]\nmouse_follows_focus = true\n[workspaces]\nnames = [\"mail\"]\n[workspaces.monitors]\nmail = 2\n", two_displays())
+        let _ = s.add()
+        s.warps = []
+        s.press("workspace mail")
+        assert s.d.active == .Some(2)
+        assert s.warps == [frame_of(s.d.viewports(), 2) ?? s.frame(0)]
+        s.warps = []
+        s.press("focus-workspace down")
+        assert s.d.active == .Some(2) && s.warps.is_empty()
+    }
+}
+
+test "a swipe leaves the pointer alone when the mouse follows focus" {
+    provide { Text } {
+        let s = Sim.desk("[input]\nmouse_follows_focus = true\n[workspaces]\nnames = [\"a\", \"b\"]\n")
+        s.tell("workspace b")
+        let b = s.add()
+        s.tell("workspace a")
+        let _ = s.add()
+        s.warps = []
+        s.swipe(true, 0.0 - 800.0, 0.0 - 1500.0, 0.1)
+        s.rest()
+        assert s.d.selected() == .Some(b)
+        assert s.warps.is_empty()
+    }
+}
+
+test "focusing another display mid-swipe ends the swipe and outlives the lift" {
+    provide { Text } {
+        for vertical in [true, false] {
+            let s = Sim.desk("", two_displays())
+            let _ = s.add()
+            let _ = s.add()
+            s.tell("focus-monitor right")
+            let right = s.add()
+            s.tell("focus-monitor left")
+            s.cursor = Point { x: 700.0, y: 400.0 }
+            s.d.begin_pan(77, vertical, s.cursor)
+            s.carry()
+            assert s.d.pan.is_some()
+            s.key_press("focus-monitor right")
+            assert s.d.pan.is_none()
+            s.d.end_pan(77, 5.0, 0.0, s.now + 0.1)
+            s.rest()
+            assert s.d.active == .Some(2) && s.key() == .Some(right)
+            assert s.settled() == []
+        }
+    }
+}
+
+test "status says how many windows there are, and why Defi leaves them alone" {
+    provide { Text } {
+        let s = Sim.desk("")
+        let _ = s.add()
+        let status = s.tell("status --json")
+        assert std.text.contains(status, "\"windows\":1") && std.text.contains(status, "\"pending\":[")
+        assert std.text.contains(s.tell("version"), "\"protocolVersion\":")
+        let waiting = Sim.new("")
+        let held = waiting.ask("status --json").message
+        assert std.text.contains(held, "\"windowManagement\":false") && std.text.contains(held, "\"windowManagementBlockedBy\":")
+    }
+}
+
+priv fn last_shown(s: Sim) -> u64 {
+    let c = s.workspace("a").columns
+    let last = c[c.len() - 1].clone()
+    last.rows[last.focused].id
+}
+
+test "on-window keeps the scroll, the shown tab, and a floating selection's column" {
+    provide { Text } {
+        let s = Sim.desk("[layout]\ndefault_column_width = 0.3\n[workspaces]\nnames = [\"a\"]\n[[rules]]\napp_id = \"float\"\nwindow = \"force-floating\"\n")
+        s.tell("workspace a")
+        let c = [s.add(), s.add(), s.add(), s.add(), s.add()]
+        let tab = s.add()
+        s.tell("join-window left")
+        s.tell("toggle-column-tabbed-display")
+        s.tell("focus-window-id ${c[2]}")
+        s.tell("on-window ${c[4]} set-column-width 40%")
+        assert s.workspace("a").columns[4].width == .Fraction(0.4)
+        assert last_shown(s) == tab
+        assert s.d.selected() == .Some(c[2])
+        s.tell("on-window ${c[3]} join-window right")
+        assert s.columns_of("a")[3] == [c[4], tab, c[3]]
+        assert last_shown(s) == tab
+        s.tell("on-window ${c[3]} swap-window left")
+        assert s.columns_of("a")[3] == [c[4], tab, c[2]]
+        assert s.d.selected() == .Some(c[2])
+        s.tell("on-window ${c[3]} swap-window right")
+        assert s.d.selected() == .Some(c[2])
+        let w = SimWindow { bundle: "float", frame: Rect { x: 100.0, y: 200.0, width: 400.0, height: 300.0 }, ..s.next_window() }
+        let floating = s.put(move w)
+        s.tell("focus-window-id $floating")
+        let focused = s.workspace("a").focused
+        s.tell("on-window ${c[0]} set-column-width 40%")
+        assert s.d.selected() == .Some(floating)
+        assert s.workspace("a").focused == focused
+        s.tell("focus-window-id ${c[0]}")
+        s.tell("pin-column left")
+        let offset = s.workspace("a").target_scroll
+        s.tell("on-window $tab set-column-width 30%")
+        assert s.workspace("a").target_scroll == offset
+    }
+}
+
+test "on-window on a hidden workspace leaves the pinned column and the scratchpad alone" {
+    provide { Text } {
+        let s = Sim.desk("[layout]\ndefault_column_width = 0.3\n[workspaces]\nnames = [\"a\", \"b\"]\n")
+        s.tell("workspace b")
+        let other = s.add()
+        s.tell("workspace a")
+        let pinned = s.add()
+        s.tell("pin-column left")
+        let _ = s.add()
+        s.tell("on-window $other set-column-width 50%")
+        assert s.columns_of("a").any({ c => c.contains(pinned) }) && !s.columns_of("b").any({ c => c.contains(pinned) })
+        assert s.shown() == "a"
+        assert s.fails("on-window $other toggle-scratchpad-window") == "unsupported"
+        let parked = s.add()
+        s.tell("toggle-scratchpad-window")
+        s.tell("toggle-scratchpad")
+        assert s.fails("on-window $parked toggle-floating") == "unsupported"
+    }
+}
+
+test "a slow app with a surface nobody knows does not keep the daemon awake" {
+    provide { Text } {
+        let s = Sim.desk("")
+        let a = s.add()
+        s.rest()
+        let pid = s.windows[s.at(a) ?? 0].pid
+        s.slow.put(pid, 0.5)
+        s.ghosts.push((Surface { id: 9000, pid, layer: 0, title: "", frame: s.frame(a), onscreen: true }, s.now + 60.0))
+        s.d.needs_look = true
+        let before = s.steps
+        s.run(2.0)
+        assert s.steps - before < 100
+    }
+}

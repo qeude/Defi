@@ -1,0 +1,567 @@
+namespace defi
+
+// Which windows have a ring or a dim, and what stands over them. The shim keeps each ring on its window alone.
+//
+// The daemon keeps one `Rings`, and runs the steps each call returns with `run_borders`:
+//   at the start          `rings.own = Borders.start()`, then `configure`, again whenever the config changes
+//   after each layout     `show`, then `Borders.suspend(ids)` with the windows of displays showing a fullscreen Space
+//   when only the selection changed, before its layout    `select`
+//   an answer to a write, or a commit settled             `written`
+//   macOS confirmed the keyboard focus                    `focused`
+//   a window was raised, an app came forward, the front changed    `restack`
+//   a window was raised by Defi                           `Borders.raised(ids)`
+//   a resize was refused                                  `refuse`
+//   the Overview opens or closes                          `suppress`
+//   at `next_at`                                          `tick`
+//   each text `read_event` does not know                  `borders_event`, then `heard`
+// Parking edge lines follow `Borders.edges(config.layout.hide_parked_edges)`.
+
+pub shareable extern service Borders {
+    fn start() -> u64 = "defi_borders_start"
+    fn show(active: u64, options: u64, width: f64, ids: [u64], numbers: [f64]) = "defi_borders_show"
+    fn ready() = "defi_borders_ready"
+    fn clear() = "defi_borders_clear"
+    fn suppress(on: u64) = "defi_borders_suppress"
+    fn suspend(ids: [u64]) = "defi_borders_suspend"
+    fn ask(request: u64, target: u64, all: u64) = "defi_borders_ask"
+    fn stack(request: u64, target: u64, level: u64, upper: u64, raised: [u64]) = "defi_borders_stack"
+    fn reveal(window: u64) = "defi_borders_reveal"
+    fn pulse(window: u64) = "defi_borders_pulse"
+    fn raised(ids: [u64]) = "defi_borders_raised"
+    fn edges(on: u64) = "defi_borders_edges"
+    fn status(mut out: [f64]) = "defi_borders_status"
+    fn audit() -> u64 = "defi_borders_audit"
+}
+
+@derive(Copy, Eq)
+pub struct BorderStyle {
+    pub enabled: bool
+    pub width: f64
+    pub active: u32
+    /// The focused floating window's ring.
+    pub floating: u32
+    pub inactive_enabled: bool
+    pub inactive: u32
+    /// Opacity of the black over unfocused tiled windows.
+    pub dim: f64
+    pub captured: bool
+    pub outside: bool
+}
+
+priv fn alpha_of(color: u32) -> u32 { color >> 24 }
+
+priv fn contrasted(color: u32, contrast: bool) -> u32 { if contrast && alpha_of(color) > 0 { color | 0xff000000 } else { color } }
+
+/// Increase Contrast makes a visible focus ring opaque and deepens a dim; the width stays, since an outside ring
+/// reserves room in the layout.
+pub fn border_style(c: BordersConfig, contrast: bool) -> BorderStyle {
+    let active = parse_color(c.color) ?? 0xff7fc8ff
+    let floating = if c.floating_color is .Some(f) { parse_color(f) ?? active } else { active }
+    BorderStyle {
+        enabled: c.enabled, width: c.width, active: contrasted(active, contrast), floating: contrasted(floating, contrast), inactive_enabled: c.inactive_enabled
+        inactive: parse_color(c.inactive_color) ?? 0x667fc8ff, dim: if contrast && c.inactive_dim > 0.0 { std.f64.max(c.inactive_dim, 0.3) } else { c.inactive_dim }
+        captured: c.capture_enabled, outside: c.placement == "outside"
+    }
+}
+
+pub fn BorderStyle.draws_rings(s: BorderStyle) -> bool { s.enabled && s.width > 0.0 }
+
+pub fn BorderStyle.draws(s: BorderStyle) -> bool { s.draws_rings() || s.dim > 0.0 }
+
+pub fn BorderStyle.focused(s: BorderStyle, floating: bool) -> u32 { if floating { s.floating } else { s.active } }
+
+/// With a ring on the focused window even where it draws none: inside the window, where no layout reserved room, and
+/// all but transparent. It only carries a flash.
+pub fn BorderStyle.ringing(s: BorderStyle, floating: bool) -> BorderStyle {
+    if s.draws_rings() && alpha_of(s.focused(floating)) > 0 { return s }
+    BorderStyle {
+        enabled: true, width: if s.width > 0.0 { s.width } else { 4.0 }, active: 0x01ffffff, floating: 0x01ffffff
+        inactive_enabled: s.inactive_enabled && s.draws_rings(), outside: s.outside && s.draws_rings()
+        ..s
+    }
+}
+
+/// What a layout says about the windows.
+pub struct BorderScene {
+    /// `Plan.borders` of every display.
+    pub frames: Vec<Placement> = []
+    pub selected: Option<u64> = .None
+    pub hidden: Vec<u64> = []
+    /// Minimized, in native fullscreen, or of a hidden app.
+    pub gone: Vec<u64> = []
+    pub floating: Vec<u64> = []
+    pub pinned: Vec<u64> = []
+    /// What each other display has selected: it stays lit, as the window the user reads there.
+    pub others: Vec<u64> = []
+    /// Every window Defi manages.
+    pub known: Vec<u64> = []
+    pub displays: Vec<Rect> = []
+}
+
+/// A window with its ring colour, 0 for none, and its dim.
+@derive(Copy, Eq, Show)
+pub struct BorderRow { pub id: u64, pub frame: Rect, pub ring: u32 = 0, pub dim: f64 = 0.0 }
+
+priv fn crosses(a: Rect, b: Rect) -> bool { a.right() > b.x && a.x < b.right() && a.bottom() > b.y && a.y < b.bottom() }
+
+/// The windows on screen, in order. A floating one, such as a dialog, only ever gets the focus ring: it may lie under
+/// other apps.
+pub fn plan_borders(s: BorderScene, style: BorderStyle) -> Vec<BorderRow> {
+    if !style.draws() { return [] }
+    let out: Vec<BorderRow> = []
+    for f in s.frames {
+        if s.hidden.contains(f.id) || s.gone.contains(f.id) || !s.displays.any({ d => crosses(f.frame, d) }) { continue }
+        let floating = s.floating.contains(f.id)
+        let chosen = s.selected == .Some(f.id)
+        let row = BorderRow { id: f.id, frame: f.frame }
+        let focused = style.focused(floating)
+        if style.draws_rings() && chosen && alpha_of(focused) > 0 {
+            row.ring = focused
+        } else if style.draws_rings() && style.inactive_enabled && !floating && alpha_of(style.inactive) > 0 {
+            row.ring = style.inactive
+        }
+        if !chosen && !floating && !s.others.contains(f.id) { row.dim = style.dim }
+        out.push(row)
+    }
+    out.sort_by { a, b => a.id.cmp(b.id) }
+    out
+}
+
+/// The ring of an Overview card, if it has one, and its width.
+pub fn overview_ring(s: BorderStyle, selected: bool, floating: bool, scale: f64) -> Option<(u32, f64)> {
+    let width = s.width * scale
+    if !s.enabled || width <= 0.0 { return .None }
+    if selected {
+        let color = s.focused(floating)
+        if alpha_of(color) > 0 { return .Some((color, width)) }
+        if floating { return .None }
+    }
+    if s.inactive_enabled && alpha_of(s.inactive) > 0 { .Some((s.inactive, width)) } else { .None }
+}
+
+/// The middle of that ring's stroke, and its corner radius.
+pub fn overview_ring_frame(card: Rect, radius: f64, width: f64, outside: bool) -> (Rect, f64) {
+    let inset = if outside { -width / 2.0 } else { width / 2.0 }
+    (Rect { x: card.x + inset, y: card.y + inset, width: card.width - inset * 2.0, height: card.height - inset * 2.0 }, std.f64.max(radius - inset, 0.0))
+}
+
+/// A window on screen, as WindowServer stacks it.
+@derive(Copy, Eq)
+pub struct StackEntry { pub id: u64, pub pid: u64, pub layer: i64, pub frame: Rect }
+
+priv const SMALLEST_COVER: f64 = 2048.0
+priv const FLOATING_LAYER: i64 = 3
+priv const RAISED_DIM_LAYER: i64 = 1
+
+priv fn StackEntry.covers(e: StackEntry, target: Rect) -> bool { e.frame.width * e.frame.height >= SMALLEST_COVER && crosses(e.frame, target) }
+
+/// The floating window the focused one's ring goes under, with its layer, when nothing covers the focused window; None
+/// when something does.
+pub fn border_stack(target: u64, own: u64, entries: Vec<StackEntry>, s: BorderScene) -> Option<(u64, i64)> {
+    let at = entries.find_index({ e => e.id == target }) ?? { return .None }
+    let t = entries[at]
+    if t.layer != 0 || t.frame.width * t.frame.height < SMALLEST_COVER || s.hidden.contains(target) { return .None }
+    let displays = [d for d in s.displays if crosses(d, t.frame)]
+    let upper = (0u64, 0i64)
+    for i in 0..at {
+        let e = entries[i]
+        // Defi's own surfaces never cover a window.
+        if e.pid == own || (!displays.is_empty() && !displays.any({ d => crosses(d, e.frame) })) { continue }
+        // A helper of the same app can show up during a press: only a window Defi knows covers another of its app.
+        if e.layer == 0 && !s.hidden.contains(e.id) && e.covers(t.frame) && (e.pid != t.pid || s.known.contains(e.id)) { return .None }
+        if e.layer > 0 && e.layer <= FLOATING_LAYER { upper = (e.id, e.layer) }
+    }
+    .Some(upper)
+}
+
+/// The dimmed windows no other one overlaps, whose dim can lie above every normal window. A pinned one stays above the
+/// strip passing under it, so only what covers it counts.
+pub fn dims_to_raise(dimmed: Vec<u64>, own: u64, entries: Vec<StackEntry>, s: BorderScene) -> Vec<u64> {
+    let windows = [e for e in entries if e.layer >= 0 && e.layer <= RAISED_DIM_LAYER && (e.pid != own || s.known.contains(e.id))
+        && (dimmed.contains(e.id) || !s.hidden.contains(e.id))]
+    let out: Vec<u64> = []
+    for i in 0..windows.len() {
+        let t = windows[i]
+        if t.layer != 0 || !dimmed.contains(t.id) { continue }
+        let end = if s.pinned.contains(t.id) { i } else { windows.len() }
+        let covered = false
+        for j in 0..end { covered = covered || (windows[j].id != t.id && windows[j].covers(t.frame)) }
+        if !covered { add_id(mut out, t.id) }
+    }
+    out
+}
+
+/// What the rings show. `options` are the bits `borders.m` names.
+@derive(Eq)
+pub struct BorderPlan { pub active: u64 = 0, pub options: u64 = 0, pub width: f64 = 0.0, pub rows: Vec<BorderRow> = [] }
+
+/// One call to the shim.
+@derive(Eq)
+pub enum BorderStep {
+    /// With whether the layout's writes are done.
+    Show { plan: BorderPlan, ready: bool }
+    Ready
+    Clear
+    Suppress(bool)
+    Ask { request: u64, target: u64, all: bool }
+    Stack { request: u64, target: u64, level: u64, upper: u64, raised: Vec<u64> }
+    Reveal(u64)
+    Pulse(u64)
+}
+
+priv const WRITES_DONE: u64 = 32
+/// The ring goes in front at once, before macOS raises its window.
+priv const RAISES: u64 = 128
+
+pub fn run_borders(steps: Vec<BorderStep>) needs { Borders } {
+    for step in steps {
+        match step {
+            .Show { plan, ready } => {
+                let numbers: Vec<f64> = []
+                for r in plan.rows { for n in [r.frame.x, r.frame.y, r.frame.width, r.frame.height, r.ring.to_f64(), r.dim] { numbers.push(n) } }
+                Borders.show(plan.active, plan.options + (if ready { WRITES_DONE } else { 0 }), plan.width, [r.id for r in plan.rows], numbers)
+            }
+            .Ready => Borders.ready()
+            .Clear => Borders.clear()
+            .Suppress(on) => Borders.suppress(if on { 1 } else { 0 })
+            .Ask { request, target, all } => Borders.ask(request, target, if all { 1 } else { 0 })
+            .Stack { request, target, level, upper, raised } => Borders.stack(request, target, level, upper, raised)
+            .Reveal(id) => Borders.reveal(id)
+            .Pulse(id) => Borders.pulse(id)
+        }
+    }
+}
+
+pub enum BorderEvent {
+    /// The Mac asks for more contrast, or stops.
+    Contrast(bool)
+    /// Accessibility was granted or revoked.
+    Trust(bool)
+    Stacked { request: u64, entries: Vec<StackEntry> }
+}
+
+pub fn borders_event(text: str) -> Option<BorderEvent> {
+    if !text.starts_with("borders-") { return .None }
+    let rows = rows_in(text)
+    let head = rows[0].clone()
+    match head[0] {
+        "borders-contrast" => .Some(.Contrast(head[1] == "1"))
+        "borders-trust" => .Some(.Trust(head[1] == "1"))
+        "borders-stack" => {
+            let entries: Vec<StackEntry> = []
+            for i in 1..rows.len() {
+                let r = rows[i].clone()
+                if some_rect(r[3]) is .Some(frame) { entries.push(StackEntry { id: digits(r[0]), pid: digits(r[1]), layer: std.text.parse_i64(r[2]) ?? 0, frame }) }
+            }
+            .Some(.Stacked { request: digits(head[1]), entries: move entries })
+        }
+        _ => .None
+    }
+}
+
+/// Whether the writes of the layout are still under way.
+@derive(Copy, Eq)
+pub struct BorderWrites {
+    /// Some write has no answer yet: `Writer.is_busy`.
+    pub busy: bool = false
+    /// The one of the selected window has none.
+    pub selected: bool = false
+    /// `borders_wait`.
+    pub settling: bool = false
+}
+
+/// WindowServer restacks over a few frames after a window comes forward.
+priv const RESTACK_LOOKS: Vec<f64> = [0.016, 0.04, 0.08]
+priv const REFUSAL_LASTS: f64 = 0.8
+/// How long macOS may take to raise a floating window whose ring already shows in front.
+priv const RAISE_GRACE: f64 = 0.15
+
+pub struct Rings {
+    /// Defi's own process.
+    pub own: u64 = 0
+    config: BordersConfig = BordersConfig {}
+    fades: bool = true
+    contrast: bool = false
+    trusted: bool = true
+    suppressed: bool = false
+    scene: BorderScene = BorderScene {}
+    writes: BorderWrites = BorderWrites {}
+    focus: Option<u64> = .None
+    /// The last plan sent.
+    sent: Option<BorderPlan> = .None
+    ready: bool = false
+    /// The window whose stack the shim has been told.
+    stacked: Option<u64> = .None
+    /// The window whose ring shows.
+    lit: Option<u64> = .None
+    /// The floating window whose ring already shows in front, until macOS raises it or the wait ends.
+    raising: Option<(u64, f64)> = .None
+    pub clock: f64 = 0.0
+    request: u64 = 0
+    /// A look at the stack waits for the selected window's write.
+    owed: bool = false
+    looks: Vec<f64> = []
+    refused: Option<(u64, f64)> = .None
+    plans: u64 = 0
+    skips: u64 = 0
+}
+
+/// The configured style: also what the overlay and the Overview draw.
+pub fn Rings.style(r: Rings) -> BorderStyle { border_style(r.config, r.contrast) }
+
+/// The style drawn, ringing the focused window while it shows a refused resize.
+priv fn Rings.drawn(r: Rings) -> BorderStyle {
+    let style = r.style()
+    if r.refused is .Some((id, _)) && r.scene.selected == .Some(id) { style.ringing(r.scene.floating.contains(id)) } else { style }
+}
+
+pub fn Rings.configure(mut r: Rings, c: Config) -> Vec<BorderStep> {
+    r.config = c.borders.clone()
+    r.fades = c.animation.enabled
+    r.redraw()
+}
+
+/// Sends the plan when it changed.
+priv fn Rings.redraw(mut r: Rings) -> Vec<BorderStep> {
+    let out: Vec<BorderStep> = []
+    if r.suppressed || !r.trusted { return out }
+    let style = r.drawn()
+    let rows = plan_borders(r.scene, style)
+    let ready = !r.writes.busy && !r.writes.settling
+    let options = 0u64
+    for (bit, on) in [
+        (1u64, style.captured), (2, style.outside), (4, r.fades), (8, style.dim > 0.0), (16, !style.inactive_enabled && style.dim == 0.0), (64, r.style().draws())
+    ] {
+        if on { options += bit }
+    }
+    let active = if r.scene.selected is .Some(id) && rows.any({ w => w.id == id }) { id } else { 0u64 }
+    let plan = BorderPlan { active, options, width: style.width, rows: move rows }
+    let same = if r.sent is .Some(last) { last == plan } else { false }
+    if !same {
+        r.sent = .Some(plan.clone())
+        r.plans += 1
+        if r.raises_ring(plan) {
+            plan.options += RAISES
+            r.lit = .Some(active)
+            r.stacked = .Some(active)
+            r.raising = .Some((active, r.clock + RAISE_GRACE))
+        } else if r.lit != .Some(active) {
+            r.lit = .None
+            r.raising = .None
+        }
+        out.push(.Show { plan: move plan, ready })
+        r.ready = ready
+        r.reveal(mut out)
+    } else if ready && !r.ready {
+        r.ready = true
+        out.push(.Ready)
+        r.reveal(mut out)
+    } else {
+        r.skips += 1
+    }
+    out
+}
+
+/// Between two floating windows, the old one covers the new one until macOS raises it: a ring stacked by what is on screen
+/// would blink off meanwhile.
+priv fn Rings.raises_ring(r: Rings, p: BorderPlan) -> bool {
+    let was = r.lit ?? { return false }
+    was != p.active && [was, p.active].all({ id => r.scene.floating.contains(id) && p.rows.any({ w => w.id == id && (w.ring != 0 || id == was) }) })
+}
+
+/// A ring appears once its window has the keyboard, is selected, and its stack is known.
+priv fn Rings.reveal(mut r: Rings, mut out: Vec<BorderStep>) {
+    let id = r.scene.selected ?? { return }
+    if !r.suppressed && r.trusted && r.focus == .Some(id) && r.stacked == .Some(id) {
+        r.lit = .Some(id)
+        out.push(.Reveal(id))
+    }
+}
+
+/// A new layout. `seen` is WindowServer's list when it was read for this layout, at most 50 ms ago; else empty.
+pub fn Rings.show(mut r: Rings, move s: BorderScene, w: BorderWrites, seen: Vec<Surface>) -> Vec<BorderStep> {
+    r.scene = s
+    r.writes = w
+    let out = r.redraw()
+    r.look(seen, mut out)
+    out
+}
+
+pub fn Rings.select(mut r: Rings, selected: Option<u64>, others: Vec<u64>) -> Vec<BorderStep> {
+    r.scene.selected = selected
+    r.scene.others = others.clone()
+    let out = r.redraw()
+    r.look([], mut out)
+    out
+}
+
+pub fn Rings.written(mut r: Rings, w: BorderWrites) -> Vec<BorderStep> {
+    r.writes = w
+    let out = r.redraw()
+    if r.owed && !w.selected { r.look([], mut out) }
+    out
+}
+
+pub fn Rings.focused(mut r: Rings, id: Option<u64>) -> Vec<BorderStep> {
+    let out: Vec<BorderStep> = []
+    if r.focus == id { return out }
+    r.focus = id
+    r.reveal(mut out)
+    out
+}
+
+/// Windows may have been restacked: looks again as WindowServer settles. A newer call replaces the looks left.
+pub fn Rings.restack(mut r: Rings, now: f64) { r.looks = [now + d for d in RESTACK_LOOKS] }
+
+/// When `tick` has something to do.
+pub fn Rings.next_at(r: Rings) -> Option<f64> {
+    let refusal: Option<f64> = if r.refused is .Some((_, until)) { .Some(until) } else { .None }
+    if r.looks.is_empty() { return refusal }
+    .Some(std.f64.min(r.looks[0], refusal ?? r.looks[0]))
+}
+
+pub fn Rings.tick(mut r: Rings, now: f64) -> Vec<BorderStep> {
+    r.clock = now
+    let out: Vec<BorderStep> = []
+    if r.refused is .Some((_, until)) && now >= until {
+        r.refused = .None
+        out = r.redraw()
+    }
+    let due = !r.looks.is_empty() && now >= r.looks[0]
+    r.looks = [t for t in r.looks if t > now]
+    if due { r.look([], mut out) }
+    out
+}
+
+/// A resize hit a limit of the window: its ring flashes, drawn for the occasion when there is none.
+pub fn Rings.refuse(mut r: Rings, id: u64, now: f64) -> Vec<BorderStep> {
+    if r.scene.selected != .Some(id) { return [] }
+    let before = r.drawn()
+    r.refused = .Some((id, now + REFUSAL_LASTS))
+    let out = if r.drawn() == before { [] } else { r.redraw() }
+    if r.drawn() == r.style() { r.refused = .None } else { r.look([], mut out) }
+    out.push(.Pulse(id))
+    out
+}
+
+pub fn Rings.suppress(mut r: Rings, on: bool) -> Vec<BorderStep> {
+    if r.suppressed == on { return [] }
+    r.suppressed = on
+    r.forget()
+    let out: Vec<BorderStep> = [.Suppress(on)]
+    out.append_move(r.redraw())
+    r.look([], mut out)
+    out
+}
+
+/// Everything the shim showed is gone.
+priv fn Rings.forget(mut r: Rings) {
+    r.sent = .None
+    r.stacked = .None
+    r.lit = .None
+    r.raising = .None
+    r.looks = []
+    r.owed = false
+}
+
+pub fn Rings.heard(mut r: Rings, e: BorderEvent) -> Vec<BorderStep> {
+    match e {
+        .Contrast(on) => {
+            r.contrast = on
+            r.redraw()
+        }
+        .Trust(on) => {
+            r.trusted = on
+            r.forget()
+            if !on { return [.Clear] }
+            let out = r.redraw()
+            r.look([], mut out)
+            out
+        }
+        .Stacked { request, entries } => {
+            let out: Vec<BorderStep> = []
+            if request == r.request { r.settle(entries, mut out) }
+            out
+        }
+    }
+}
+
+priv fn Rings.dims(r: Rings) -> Vec<u64> {
+    if r.drawn().dim == 0.0 { return [] }
+    if r.sent is .Some(p) { [w.id for w in p.rows] } else { [] }
+}
+
+/// Asks what stands over the focused window, unless `seen` answers. Only rings and dims use it.
+priv fn Rings.look(mut r: Rings, seen: Vec<Surface>, mut out: Vec<BorderStep>) {
+    r.request += 1
+    r.owed = false
+    let id = r.scene.selected ?? { return }
+    if r.suppressed || !r.trusted || !r.drawn().draws() { return }
+    if r.writes.selected {
+        r.owed = true
+        return
+    }
+    if !r.writes.busy && r.agrees(seen, id) {
+        r.settle([StackEntry { id: s.id, pid: s.pid, layer: s.layer, frame: s.frame } for s in seen if s.onscreen], mut out)
+        return
+    }
+    out.push(.Ask { request: r.request, target: id, all: r.drawn().dim > 0.0 })
+}
+
+/// Whether this list shows the window where the layout put it.
+priv fn Rings.agrees(r: Rings, seen: Vec<Surface>, id: u64) -> bool {
+    let i = seen.find_index({ s => s.id == id }) ?? { return false }
+    seen[i].onscreen && seen[i].layer == 0 && r.scene.frames.any({ f => f.id == id && f.frame == seen[i].frame })
+}
+
+priv fn Rings.settle(mut r: Rings, entries: Vec<StackEntry>, mut out: Vec<BorderStep>) {
+    let id = r.scene.selected ?? { return }
+    let over = border_stack(id, r.own, entries, r.scene)
+    if over.is_none() && r.raising is .Some((window, until)) && window == id && r.clock < until {
+        r.restack(r.clock)
+        return
+    }
+    r.raising = .None
+    let level = if over is .Some((upper, layer)) { if upper == 0 { FLOATING_LAYER } else { layer } } else { 0i64 }
+    let upper = if over is .Some((u, _)) { u } else { 0u64 }
+    out.push(.Stack { request: r.request, target: id, level: level.to_u64(), upper, raised: dims_to_raise(r.dims(), r.own, entries, r.scene) })
+    r.stacked = .Some(id)
+    r.reveal(mut out)
+}
+
+/// The borders' part of `defi status`: visible rings and rings made, the focused ring's opacity, the
+/// memory of their surfaces, and moves followed.
+pub fn Rings.status(r: Rings) -> str needs { Borders } {
+    let s: Vec<f64> = [0.0, 0.0, 0.0, 0.0, 0.0]
+    Borders.status(mut s)
+    "borders=${fixed(s[0], 0)} borderNodes=${fixed(s[1], 0)} borderDormant=${fixed(s[1] - s[0], 0)} borderOpacity=${fixed(s[2], 2)} borderSurfaceMiB=${fixed(s[3] * 4.0 / 1048576.0, 2)} borderCapture=${r.config.capture_enabled} borderPlans=${r.plans} borderSkips=${r.skips} borderGeometry=${fixed(s[4], 0)}"
+}
+
+/// Compares where each ring's edges are with where they should be around the window, as WindowServer has them.
+pub fn borders_audit() -> str needs { Borders, Mac } { audit_report(taken(Borders.audit())) }
+
+fn audit_report(text: str) -> str {
+    let worst: Table<f64> = Table {}
+    for r in rows_in(text) {
+        let want = some_rect(r[1]) ?? { continue }
+        let got = some_rect(r[2]) ?? { continue }
+        let apart = std.f64.max(
+            std.f64.max(std.f64.abs(want.x - got.x), std.f64.abs(want.y - got.y)), std.f64.max(std.f64.abs(want.width - got.width), std.f64.abs(want.height - got.height)))
+        let id = digits(r[0])
+        worst.put(id, std.f64.max(apart, worst.find(id) ?? 0.0))
+    }
+    if worst.is_empty() { return "backend=appkit no-comparable-borders" }
+    let most = 0.0
+    let where_: Option<u64> = .None
+    let wrong = 0u64
+    for id in sorted_ids(worst.keys) {
+        let apart = worst.find(id) ?? 0.0
+        if apart > 2.0 { wrong += 1 }
+        if apart > most {
+            most = apart
+            where_ = .Some(id)
+        }
+    }
+    let wid = if where_ is .Some(id) { " wid=$id" } else { "" }
+    "backend=appkit compared=${worst.keys.len()} mismatches>2pt=$wrong worst=${fixed(most, 2)}pt$wid"
+}

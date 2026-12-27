@@ -1,0 +1,186 @@
+namespace defi
+
+// Questions about what macOS reports: lists use ";" between rows and "," between values, "-" for none.
+
+fn rows_of(text: str) -> Vec<Vec<str>> {
+    if text.is_empty() { return [] }
+    [std.text.split(r, ",") for r in std.text.split(text, ";")]
+}
+
+fn ids_of(text: str) -> Vec<u64> {
+    if text.is_empty() { return [] }
+    [count(v) for v in std.text.split(text, ",")]
+}
+
+priv fn pairs_of(text: str) -> Table<u64> {
+    let out: Table<u64> = Table {}
+    for r in rows_of(text) { out.put(count(r[0]), count(r[1])) }
+    out
+}
+
+fn rect_at(r: Vec<str>, at: u64) -> Rect {
+    Rect { x: decimal(r[at]), y: decimal(r[at + 1]), width: decimal(r[at + 2]), height: decimal(r[at + 3]) }
+}
+
+fn surfaces_of(text: str) -> Vec<Surface> {
+    [Surface {
+        id: count(r[0]), pid: count(r[1]), owner: r[2].clone(), layer: count(r[3]).to_i64(), title: r[4].clone()
+        onscreen: r[5] == "true", frame: rect_at(r, 6)
+    } for r in rows_of(text)]
+}
+
+fn displays_of(text: str) -> Vec<Display> {
+    [Display { id: count(r[0]), notch: decimal(r[1]), frame: rect_at(r, 2), physical: rect_at(r, 6) } for r in rows_of(text)]
+}
+
+fn seen_of(text: str) -> Vec<Seen> {
+    [Seen { id: count(r[0]), pid: maybe_id(r[1]), title: r[2].clone(), subrole: optional_field(r[3]), frame: rect_at(r, 4) } for r in rows_of(text)]
+}
+
+fn list_text(ids: Vec<u64>) -> str { std.text.join(["$i" for i in ids], ",") }
+
+fn pairs_text(t: Table<u64>) -> str { std.text.join(["${t.keys[i]}:${t.values[i]}" for i in 0..t.keys.len()], ",") }
+
+fn unique_ids(ids: Vec<u64>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in ids { add_id(mut out, i) }
+    out.sort()
+    out
+}
+
+fn surface_text(i: Option<u64>, surfaces: Vec<Surface>) -> str { if i is .Some(at) { "${surfaces[at].id}" } else { "-" } }
+
+/// Every rule that reads WindowServer surfaces, asked about one desktop.
+fn describe_surfaces(f: Vec<str>) -> str {
+    let surfaces = surfaces_of(f[1])
+    let displays = displays_of(f[2])
+    let windows = seen_of(f[3])
+    let last = pairs_of(f[4])
+    let some = ids_of(f[5])
+    let held = pairs_of(f[6])
+    let space = ids_of(f[7])
+    let removed = ids_of(f[8])
+    let knows = f[9] == "true"
+    let now = decimal(f[10])
+    let deadlines: Table<Option<f64>> = Table {}
+    for r in rows_of(f[11]) { deadlines.put(count(r[0]), maybe_decimal(r[1])) }
+    let out: Vec<str> = []
+    let full = fullscreen_windows(windows, surfaces, displays, last)
+    out.push("full ${list_text(full)}")
+    let processes = fullscreen_processes(surfaces, displays, false)
+    out.push("processes ${list_text(unique_ids(processes))}")
+    out.push("hosts ${pairs_text(video_hosts(some, held, surfaces, windows, last))}")
+    out.push("opened ${list_text(opened_videos(windows, some, last, displays, space))}")
+    let playing = playing_videos(surfaces, displays, if knows { .Some(space.clone()) } else { .None })
+    out.push("playing ${list_text(unique_ids([s.id for s in playing]))}")
+    out.push("returned ${list_text(returned_videos(some, surfaces, displays, if knows { .Some([1]) } else { .None }))}")
+    out.push("shown ${list_text(shown_fullscreen(held, last, surfaces, displays))}")
+    out.push("mission ${mission_control_shows(surfaces, displays)}")
+    let observed: Table<u64> = Table {}
+    for w in windows {
+        if w.pid is .Some(p) { observed.put(w.id, p) }
+    }
+    let evidence = FullscreenEvidence {
+        detected: full.clone(), observed, processes: processes.clone(), surfaces: covering_surfaces(surfaces, displays)
+        confirmed: space.clone(), removed: removed.clone()
+    }
+    out.push("covering ${pairs_text(evidence.surfaces)}")
+    out.push("retained ${pairs_text(evidence.retained(held))}")
+    let restored = restored_windows(surfaces, displays)
+    out.push("restored ${list_text(restored)}")
+    let steady = steady_fullscreen(full, deadlines, removed, restored, now)
+    let shown = ["${steady.keys[i]}:${number_text(steady.values[i])}" for i in 0..steady.keys.len()]
+    out.push("steady ${std.text.join(shown, ",")}")
+    for w in windows {
+        let pid = w.pid ?? { continue }
+        let best = surface_text(matching_surface(pid, w.title, w.frame, surfaces, removed), surfaces)
+        let unsure = match_is_unsure(.None, pid, w.title, w.frame, surfaces, removed)
+        let checked = match_is_unsure(.Some(w.id), pid, w.title, w.frame, surfaces, removed)
+        let exact = surface_text(surface_of(.Some(w.id), pid, w.title, w.frame, surfaces, removed), surfaces)
+        let on = if display_holding(w.frame, displays) is .Some(i) { "${displays[i].id}" } else { "-" }
+        out.push("match ${w.id} $best $unsure $checked $exact $on")
+    }
+    std.text.join(out, "\n")
+}
+
+fn placed_of(text: str) -> Table<Rect> {
+    let t: Table<Rect> = Table {}
+    for r in rows_of(text) { t.put(count(r[0]), rect_at(r, 1)) }
+    t
+}
+
+fn yes(s: str) -> bool { s == "true" }
+
+fn maybe_flag(s: str) -> Option<bool> { if s == "-" { .None } else { .Some(yes(s)) } }
+
+/// The rules that decide what a window is and when it is read again.
+fn describe_discovery(f: Vec<str>) -> str {
+    let out: Vec<str> = []
+    for r in rows_of(f[1]) {
+        let w = WindowTraits {
+            app_id: r[0].clone(), role: optional_field(r[1]), subrole: optional_field(r[2]), titled: yes(r[3])
+            close: maybe_flag(r[4]), zoom: maybe_flag(r[5]), fullscreen: maybe_flag(r[6]), resizable: yes(r[7])
+            fixed_height: yes(r[8]), modal: yes(r[9])
+        }
+        let rule: Option<RuleWindow> = if r[10] == "tiled" { .Some(.ForceTiled) } else if r[10] == "floating" { .Some(.ForceFloating) } else { .None }
+        out.push(w.trace(7, rule.is_some(), w.classify(rule)))
+        out.push("layer ${layer_is_eligible(count(r[11]).to_i64() - 1, w.role, w.subrole, w.modal)}")
+    }
+    let l = std.text.split(f[2], ",")
+    out.push("limits ${limits_prevent_tiling(maybe_decimal(l[0]), maybe_decimal(l[1]), maybe_decimal(l[2]), maybe_decimal(l[3]))}")
+    let bars = rows_of(f[3])
+    out.push("title bar ${is_in_title_bar(rect_at(bars[0], 0), rect_at(bars[1], 0))}")
+    let surfaces: Table<Surface> = Table {}
+    for s in surfaces_of(f[7]) { surfaces.put(s.id, s.clone()) }
+    let groups = TabGroups {}
+    for r in rows_of(f[8]) {
+        let members = groups.hidden.take(count(r[0])) ?? []
+        add_id(mut members, count(r[1]))
+        members.sort()
+        groups.hidden.put(count(r[0]), move members)
+    }
+    let reading = TabReading { before: placed_of(f[4]), listed: placed_of(f[5]), tabbed: ids_of(f[6]), surfaces: move surfaces, retained: ids_of(f[9]) }
+    let renamed = reading.follow(mut groups)
+    let settling = reading.is_settling(groups)
+    let members = ["${groups.hidden.keys[i]}:${std.text.join(["$m" for m in groups.hidden.values[i]], "+")}" for i in 0..groups.hidden.keys.len()]
+    out.push("tabs ${pairs_text(renamed)} ${std.text.join(members, ",")} $settling")
+    let t = std.text.split(f[10], ",")
+    out.push("deadline ${number_text(tab_deadline(maybe_decimal(t[0]), yes(t[1]), yes(t[2]), settling, 10.0))}")
+    out.push("ready ${watchdog_ready_at(decimal(t[3]), decimal(t[4]), decimal(t[5]))}")
+    let rest = WatchdogRest {}
+    for r in rows_of(f[11]) {
+        let now = decimal(r[0])
+        rest.record(now, yes(r[1]), count(r[2]), decimal(r[3]))
+        out.push("holds ${rest.holds(now + decimal(r[4]), count(r[2]), decimal(r[3]))}")
+    }
+    let retries = Retries {}
+    for r in rows_of(f[12]) {
+        let now = decimal(r[0])
+        let open: Vec<Unresolved> = []
+        for k in 2..r.len() {
+            let v = std.text.split(r[k], ":")
+            open.push(Unresolved { id: count(v[0]), pid: count(v[1]), outcome: v[2].clone() })
+        }
+        retries.observe(open, now)
+        let due = retries.due(now)
+        let shown: Vec<str> = ["due ${list_text(unique_ids(due))} next ${number_text(retries.next())} pending ${list_text(unique_ids(retries.pending()))}"]
+        retries.complete(due, now, if yes(r[1]) { .Some(open) } else { .None })
+        retries.entries.sort_by { a, b => a.id.cmp(b.id) }
+        for e in retries.entries { shown.push("${e.id}/${e.pid}:${e.attempts}:${number_text(e.next)}:${e.outcome}") }
+        out.push(std.text.join(shown, " "))
+    }
+    let list: Vec<Diagnosis> = []
+    for r in rows_of(f[13]) {
+        let s = Surface { id: count(r[0]), pid: 5, owner: "", layer: 0, title: "", frame: Rect { x: 0.0, y: 0.0, width: 1.0, height: 1.0 }, onscreen: true }
+        let known: Option<ManagedAs> = if r[1] == "-" { .None } else { .Some(ManagedAs { pid: count(r[1]), floating: yes(r[2]), transient: yes(r[3]) }) }
+        let (kind, reason) = s.sorted(SurfaceFacts {
+            known, fullscreen: yes(r[4]), minimized: yes(r[5]), ignored: optional_field(r[6]), ignored_process: optional_field(r[7]), app: r[8].clone()
+        })
+        let retry: Option<Retry> = if kind == .Unresolved { .Some(Retry { id: s.id, pid: 5, since: decimal(r[9]), attempts: 2, outcome: "x" }) } else { .None }
+        list.push(Diagnosis { id: s.id, pid: 5, app: r[8].clone(), sorted: kind, reason, retry })
+    }
+    out.push(discovery_status(list, 10.0))
+    let o = std.text.split(f[14], ",")
+    out.push("owner ${number_text(owner_retry_at(count(o[0]), 10.0))} ${owner_search_is_due(yes(o[1]), count(o[0]), maybe_decimal(o[2]), 10.0)}")
+    std.text.join(out, "\n")
+}

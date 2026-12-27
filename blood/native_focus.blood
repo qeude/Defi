@@ -1,0 +1,106 @@
+namespace defi
+
+/// A click whose focus waits for the mouse button's release.
+@derive(Copy, Eq)
+pub struct ClickIntent {
+    pub at: f64
+    pub window: Option<u64>
+    pub observed: bool = false
+    pub released: bool = false
+}
+
+/// What a desktop read says of the mouse and the native focus.
+pub struct FocusReading {
+    pub click: Option<(f64, Option<u64>)> = .None
+    pub focused: Option<u64> = .None
+    pub focus_changed: bool = false
+    pub released: bool = false
+    /// The focused window has just appeared, or its focus event came after the release: either can stand
+    /// for the clicked one.
+    pub rebindable: bool = false
+}
+
+/// Follows a click until its focus is known. Clicks up to `consumed` are already handled.
+pub fn next_click_intent(current: Option<ClickIntent>, consumed: f64, r: FocusReading) -> Option<ClickIntent> {
+    let intent = current
+    if intent is .Some(i) && i.at <= consumed { intent = .None }
+    if r.click is .Some(c) && c.0 > consumed && (if intent is .Some(i) { c.0 > i.at } else { true }) {
+        intent = .Some(ClickIntent { at: c.0, window: c.1 })
+    }
+    let next = intent ?? { return .None }
+    next.released = next.released || r.released
+    if r.focus_changed && r.focused.is_some()
+        && (next.window.is_none() || next.window == r.focused || (next.released && r.rebindable))
+    {
+        next.window = r.focused
+        next.observed = true
+    }
+    .Some(next)
+}
+
+/// Whether a click newer than the latest command wants the focused window.
+pub fn click_wants(focused: u64, window: Option<u64>, at: Option<f64>, latest_command: f64, focus_changed: bool) -> bool {
+    let clicked = at ?? { return false }
+    clicked > latest_command && (window == .Some(focused) || (window.is_none() && focus_changed))
+}
+
+/// How long after a key, modifier or button press a native focus change within an app counts as the
+/// user's.
+pub const SAME_APP_FOCUS_WINDOW: f64 = 2.0
+
+pub fn press_explains_focus(pressed_at: f64, latest_command: f64, now: f64) -> bool {
+    pressed_at > latest_command && now >= pressed_at && now - pressed_at <= SAME_APP_FOCUS_WINDOW
+}
+
+/// Why a native focus change may reach the state now.
+@derive(Copy)
+pub struct FocusClaim {
+    pub changed: bool
+    pub button_down: bool = false
+    /// A click still waits for its focus, and whether that is settled.
+    pub click_pending: bool = false
+    pub click_ready: bool = false
+    pub click_current: bool = false
+    pub keyboard_current: bool = false
+    pub same_app_current: bool = false
+    /// Defi's own focus work is under way.
+    pub suppressed: bool = false
+    pub activated_at: Option<f64> = .None
+    pub latest_command: f64 = 0.0
+}
+
+pub fn FocusClaim.is_ready(c: FocusClaim) -> bool {
+    if c.changed && c.activated_at is .Some(at) && at > c.latest_command && !c.button_down { return true }
+    if c.suppressed && !c.click_current && !c.keyboard_current { return false }
+    if c.button_down { return c.changed && c.keyboard_current }
+    if c.changed && (c.keyboard_current || c.same_app_current) { return true }
+    c.click_pending && c.click_ready && c.click_current
+}
+
+/// The workspace whose selected window closed: until newer input, the focus macOS gives to another one is
+/// not the user's.
+@derive(Eq)
+pub struct RemovalGuard { pub monitor: u64, pub workspace: str, pub input_at: f64 }
+
+/// Whether to take the focus macOS chose after a close, or keep a window of the same workspace.
+@derive(Copy, Eq)
+pub enum RemovalFocus { Accept, Wait(Option<u64>), Preserve(Option<u64>) }
+
+pub fn RemovalGuard.decide(g: RemovalGuard, focused: Option<u64>, changed: bool, latest_input: f64, s: State) -> RemovalFocus {
+    if latest_input > g.input_at { return .Accept }
+    let mi = s.monitor_index(g.monitor) ?? { return .Accept }
+    if s.monitors[mi].active != g.workspace { return .Accept }
+    let fallback = s.selected_on(g.monitor)
+    if !changed { return .Wait(fallback) }
+    let id = focused ?? { return .Wait(fallback) }
+    if s.spot_of(id) is .Some(at) && at.monitor == mi && s.workspace_at(at).id == g.workspace { .Accept } else { .Preserve(fallback) }
+}
+
+/// The window to focus instead; a wait gives one only as the guard starts.
+pub fn RemovalFocus.fallback(d: RemovalFocus, new_guard: bool) -> Option<u64> {
+    match d {
+        .Accept => .None
+        .Wait(id) => if new_guard { id } else { .None }
+        .Preserve(id) => id
+    }
+}

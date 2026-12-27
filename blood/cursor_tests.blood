@@ -1,0 +1,97 @@
+namespace defi
+
+priv const SPOT: Point = Point { x: 300.0, y: 500.0 }
+priv const PANE: Rect = Rect { x: 100.0, y: 200.0, width: 400.0, height: 600.0 }
+priv const WHOLE: Rect = Rect { x: 0.0, y: 0.0, width: 1512.0, height: 982.0 }
+
+fn usable_area() -> Vec<Rect> { [Rect { x: 0.0, y: 37.0, width: 1512.0, height: 901.0 }] }
+
+fn managed_ones(ids: Vec<u64>) -> Table<Option<Rect>> {
+    let out: Table<Option<Rect>> = Table {}
+    for id in ids { out.put(id, .None) }
+    out
+}
+
+/// What is under the spot when `front` lies over the managed window 1.
+fn under_front(front: Beneath, managed: Vec<u64>, on_notice: bool) -> Option<u64> {
+    let list: Vec<Beneath> = [front.clone(), Beneath { id: 1, frame: WHOLE, title: "Window 1" }]
+    Under { tag: 1, at: SPOT, on_notice, list }.window(managed_ones(managed), usable_area(), .None, .None)
+}
+
+test "the window in front decides what the pointer is over" {
+    let palette = Beneath { id: 9, layer: 8, title: "Palette", frame: PANE }
+    assert under_front(Beneath { id: 2, frame: PANE }, [1, 2], false) == .Some(2)
+    assert under_front(Beneath { id: 2, layer: 8, frame: PANE }, [1, 2], false) == .Some(2)
+    assert under_front(palette, [1], false) == .None
+    assert under_front(Beneath { ghost: true, ..palette.clone() }, [1], false) == .Some(1)
+    // Fully transparent, as Hex keeps over the display.
+    for (alpha, passes) in [(0.0f64, true), (0.5, false), (1.0, false)] {
+        assert under_front(Beneath { alpha, ..palette.clone() }, [1], false).is_some() == passes
+    }
+}
+
+test "only the Dock's overlay of a whole display lets the pointer through" {
+    let dock = Beneath { id: 9, kind: .Dock, layer: 20, title: "Dock", frame: WHOLE }
+    let strip = Rect { x: 0.0, y: 450.0, width: 1512.0, height: 100.0 }
+    assert under_front(dock.clone(), [1], false) == .Some(1)
+    assert under_front(Beneath { frame: strip, ..dock.clone() }, [1], false) == .None
+    // Without Screen Recording it has no title, and Mission Control's surface neither.
+    assert under_front(Beneath { title: "", memory: .Some(2368), ..dock.clone() }, [1], false) == .Some(1)
+    assert under_front(Beneath { title: "", ..dock.clone() }, [1], false) == .None
+    assert under_front(Beneath { kind: .Other, ..dock.clone() }, [1], false) == .None
+}
+
+test "Notification Center lets the pointer through but on a banner" {
+    let centre = Beneath { id: 9, kind: .NoticeCenter, layer: 21, frame: WHOLE }
+    assert under_front(centre.clone(), [1], false) == .Some(1)
+    assert under_front(centre.clone(), [1], true) == .None
+    assert under_front(Beneath { frame: PANE, ..centre.clone() }, [1], false) == .None
+    assert under_front(Beneath { layer: 0, ..centre.clone() }, [1], false) == .None
+}
+
+test "only the cursor's own surface lets the pointer through at its level" {
+    let small = Rect { x: 300.0, y: 500.0, width: 28.0, height: 40.0 }
+    let cursor = Beneath { id: 9, layer: 2147483630, title: "Cursor", frame: small }
+    assert under_front(cursor.clone(), [1], false) == .Some(1)
+    assert under_front(Beneath { title: "", owner: "Window Server", ..cursor.clone() }, [1], false) == .Some(1)
+    assert under_front(Beneath { title: "", ..cursor.clone() }, [1], false) == .None
+    assert under_front(Beneath { layer: 8, ..cursor.clone() }, [1], false) == .None
+}
+
+test "Defi's own knowledge of a frame wins, and the last window holds its gaps" {
+    let away = Rect { x: 0.0, y: 940.0, width: 500.0, height: 500.0 }
+    let u = Under { tag: 1, at: SPOT, on_notice: false, list: [Beneath { id: 1, frame: away }] }
+    let known: Table<Option<Rect>> = Table {}
+    known.put(1, .Some(PANE))
+    assert u.window(known, usable_area(), .None, .None) == .Some(1)
+    assert u.window(managed_ones([1]), usable_area(), .None, .None) == .None
+    assert u.window(managed_ones([1]), usable_area(), .None, .Some((5, PANE))) == .Some(5)
+    // The event named a window of another app that Defi does not manage.
+    let other = Under { list: [Beneath { id: 1, frame: PANE }, Beneath { id: 7, frame: away }], ..u }
+    assert other.window(managed_ones([1]), usable_area(), .Some(7), .None) == .None
+    assert other.window(managed_ones([1]), usable_area(), .Some(8), .None) == .Some(1)
+}
+
+test "the cursor warps to the middle of a frame it is out of, unless something newer happened" {
+    assert warp_target(PANE, Point { x: 0.0, y: 0.0 }) == .Some(Point { x: 300.0, y: 500.0 })
+    assert warp_target(PANE, SPOT).is_none() && warp_target(Rect { width: 0.0, ..PANE }, Point { x: 0.0, y: 0.0 }).is_none()
+    for (moved, input, pressed, goes) in [(12.0f64, 10.0f64, 0u64, 0u64), (11.0, 10.0, 0, 1), (10.0, 12.0, 0, 0), (10.0, 10.0, 1, 0)] {
+        let out: [f64; 2] = [0.0; 2]
+        assert cursor_target(100.0, 200.0, 400.0, 600.0, 0.0, 0.0, moved, input, 11.0, pressed, mut out) == goes
+    }
+}
+
+test "a floating window is where macOS shows it until its move is committed" {
+    let target: Option<Rect> = .Some(WHOLE)
+    let seen: Option<Rect> = .Some(PANE)
+    assert warp_frame(true, false, target, seen) == seen && warp_frame(true, true, target, seen) == target
+    assert warp_frame(false, false, target, seen) == target && warp_frame(false, false, .None, seen) == seen
+}
+
+test "the answer about what lies under a point is read row by row" {
+    let u = read_under("under\x1f4\x1f300\x1f500.5\x1f1\x1e9\x1fdock\x1f20\x1f0.5\x1f0\x1f0\x1f1512\x1f982\x1f0\x1f2368\x1fDock\x1f\x1e1\x1fown\x1f3\x1f1\x1f1\x1f2\x1f3\x1f4\x1f1\x1f\x1fDefi\x1fBorder") ?? { assert false; return }
+    assert u.tag == 4 && u.at == Point { x: 300.0, y: 500.5 } && u.on_notice && u.list.len() == 2
+    assert u.list[0].kind == .Dock && u.list[0].memory == .Some(2368) && u.list[0].alpha == 0.5
+    assert u.list[1].ghost && u.list[1].memory.is_none() && u.list[1].title == "Border" && u.list[1].frame == Rect { x: 1.0, y: 2.0, width: 3.0, height: 4.0 }
+    assert read_under("mouse\x1f1").is_none()
+}

@@ -15,6 +15,7 @@ Internal notes keep architectural decisions, constraints, and implementation
 traps that the source alone does not explain. Follow the
 [documentation rules](../AGENTS.md#documentation) before adding one.
 
+- [Blood implementation](./internals/blood.md)
 - [macOS authority](./internals/macos-authority.md)
 - [Runtime isolation](./internals/runtime-isolation.md)
 - [Workspaces](./internals/workspaces.md)

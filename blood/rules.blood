@@ -1,0 +1,133 @@
+namespace defi
+
+/// The identity of an ordinary workspace starts with this, so no name may.
+pub const DYNAMIC_PREFIX: str = "__defi_dynamic_"
+
+@derive(Copy, Eq, Show)
+pub enum RuleWindow {
+    ForceFloating
+    /// Tiles even windows that automatic classification would float or ignore.
+    ForceTiled
+}
+
+@derive(Eq)
+pub struct Rule {
+    pub app_id: Option<str> = .None
+    pub title: Option<str> = .None
+    pub title_regex: Option<str> = .None
+    pub role: Option<str> = .None
+    pub subrole: Option<str> = .None
+    pub workspace: Option<str> = .None
+    /// The rule applies only while this display is connected, and opens windows there unless `workspace` is set.
+    pub monitor: Option<str> = .None
+    pub follow_focus: bool = false
+    pub open_focused: Option<bool> = .None
+    pub window: Option<RuleWindow> = .None
+    pub intrinsic_size: bool = false
+    pub initial_width: Option<f64> = .None
+    pub cycle_initial_width: bool = false
+    pub pin: Option<Edge> = .None
+}
+
+/// What an app rule can match on.
+@derive(Eq)
+pub struct Subject {
+    pub app_id: str
+    pub title: str
+    pub role: Option<str> = .None
+    pub subrole: Option<str> = .None
+}
+
+/// What the matching rules decide together for a window.
+@derive(Eq)
+pub struct Decision {
+    pub workspace: Option<str> = .None
+    pub monitor: Option<str> = .None
+    /// The connected display whose rules are in effect.
+    pub display: Option<str> = .None
+    pub follow_focus: bool = false
+    /// Unset keeps the default; false opens without focus, true forces focus.
+    pub open_focused: Option<bool> = .None
+    pub floating: bool = false
+    pub force_tiling: bool = false
+    pub intrinsic_size: bool = false
+    pub initial_width: Option<f64> = .None
+    pub cycle_initial_width: bool = false
+    /// The edge a new tiled window's column pins to, when that edge is free.
+    pub pin: Option<Edge> = .None
+}
+
+/// A subrole alone selects nothing: every app shares them.
+pub fn Rule.selects(r: Rule) -> bool {
+    r.app_id.is_some() || r.title.is_some() || r.title_regex.is_some() || r.role.is_some()
+}
+
+pub fn Rule.has_actions(r: Rule) -> bool {
+    r.workspace.is_some() || r.monitor.is_some() || r.follow_focus || r.open_focused.is_some() || r.window.is_some()
+        || r.intrinsic_size || r.initial_width.is_some() || r.cycle_initial_width || r.pin.is_some()
+}
+
+priv fn differs(wanted: Option<str>, actual: Option<str>) -> bool {
+    if wanted is .Some(w) { if actual is .Some(a) { w != a } else { true } } else { false }
+}
+
+pub fn Rule.matches(r: Rule, w: Subject) -> bool needs { Text } {
+    if r.app_id is .Some(app_id) {
+        let wanted = std.text.lower(app_id)
+        let actual = std.text.lower(w.app_id)
+        if !actual.ends_with(wanted) && !wanted.ends_with(actual) { return false }
+    }
+    if differs(r.role, w.role) || differs(r.subrole, w.subrole) { return false }
+    if r.title is .Some(part) && Text.contains(w.title, part) == 0 { return false }
+    if r.title_regex is .Some(pattern) && Text.matches(pattern, w.title) == 0 { return false }
+    r.selects()
+}
+
+/// Rules naming a display apply only while it is among the connected `displays`, after the others
+/// whatever their place in the list. The first one connected is the only one in effect.
+pub fn decide(rules: Vec<Rule>, w: Subject, displays: Vec<str>) -> Decision needs { Text } {
+    let d = Decision {}
+    let display: Option<str> = .None
+    let matching: Vec<u64> = []
+    for i in 0..rules.len() {
+        if !rules[i].matches(w) { continue }
+        matching.push(i)
+        if rules[i].monitor is .Some(name) {
+            if display.is_none() && listed(displays, name) { display = .Some(name.clone()) }
+        } else {
+            d.apply(rules[i])
+        }
+    }
+    let shown = display ?? { return d }
+    d.workspace = .None
+    d.monitor = .Some(shown.clone())
+    for i in matching {
+        if rules[i].monitor is .Some(name) && same_name(name, shown) { d.apply(rules[i]) }
+    }
+    d.display = .Some(shown)
+    d
+}
+
+priv fn listed(displays: Vec<str>, name: str) -> bool needs { Text } {
+    for d in displays {
+        if same_name(d, name) { return true }
+    }
+    false
+}
+
+priv fn Decision.apply(mut d: Decision, r: Rule) {
+    if r.workspace is .Some(name) {
+        d.workspace = .Some(name.clone())
+        d.monitor = .None
+    }
+    if r.open_focused.is_some() { d.open_focused = r.open_focused }
+    if r.initial_width.is_some() { d.initial_width = r.initial_width }
+    if r.pin.is_some() { d.pin = r.pin }
+    if r.window is .Some(window) {
+        d.floating = window == .ForceFloating
+        d.force_tiling = window == .ForceTiled
+    }
+    d.follow_focus = d.follow_focus || r.follow_focus
+    d.intrinsic_size = d.intrinsic_size || r.intrinsic_size
+    d.cycle_initial_width = d.cycle_initial_width || r.cycle_initial_width
+}

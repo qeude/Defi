@@ -1,0 +1,281 @@
+namespace defi
+
+/// How a display lays its columns out, with the sizes the commands cycle through.
+@derive(Eq)
+pub struct Layout {
+    pub settings: Settings = Settings {}
+    pub column_presets: Vec<f64> = []
+    pub height_presets: Vec<f64> = []
+}
+
+/// An outside border belongs to its window, so gaps separate the outer border edges.
+priv fn border_in_gaps(c: Config) -> f64 {
+    if c.borders.enabled && c.borders.placement == "outside" { c.borders.width } else { 0.0 }
+}
+
+pub fn Layout.of(c: Config) -> Layout {
+    let border = border_in_gaps(c)
+    let l = c.layout
+    Layout {
+        settings: Settings {
+            gaps: Gaps {
+                inner_horizontal: l.gaps / 2.0 + border
+                inner_vertical: l.gaps / 2.0 + border
+                top: (l.outer.top ?? l.gaps) + border
+                right: (l.outer.right ?? l.gaps) + border
+                bottom: (l.outer.bottom ?? l.gaps) + border
+                left: (l.outer.left ?? l.gaps) + border
+            }
+            default_width: l.default_column_width
+            centering: l.centering
+            always_center_single: l.always_center_single_column
+            tabbed: l.tabbed
+        }
+        column_presets: l.preset_column_widths.clone()
+        height_presets: l.preset_window_heights.clone()
+    }
+}
+
+/// `base` with a display's overrides.
+priv fn DisplayLayout.over(d: DisplayLayout, base: Layout, border: f64) -> Layout {
+    let out = base.clone()
+    if d.default_column_width is .Some(v) { out.settings.default_width = v }
+    if d.preset_column_widths is .Some(v) { out.column_presets = v.clone() }
+    if d.outer.top is .Some(v) { out.settings.gaps.top = v + border }
+    if d.outer.right is .Some(v) { out.settings.gaps.right = v + border }
+    if d.outer.bottom is .Some(v) { out.settings.gaps.bottom = v + border }
+    if d.outer.left is .Some(v) { out.settings.gaps.left = v + border }
+    out
+}
+
+/// Whether the visible columns move at once when these settings replace `old`. A new default width
+/// waits for the next column.
+priv fn Settings.reflows(s: Settings, old: Settings) -> bool {
+    s.centering != old.centering || s.always_center_single != old.always_center_single || s.gaps != old.gaps
+}
+
+/// Screen space macOS keeps for itself beside what `NSScreen` reports.
+@derive(Copy, Eq)
+pub struct ReservedEdges { pub top: f64 = 0.0, pub bottom: f64 = 0.0 }
+
+/// Everything Defi knows of the windows it lays out. Only the functions of this package change it.
+@derive(Eq)
+pub struct State {
+    pub monitors: Vec<Monitor> = []
+    pub windows: Table<Managed> = Table {}
+    /// The layout of a display without an override.
+    pub layout: Layout = Layout {}
+    /// The layouts of the displays that override something.
+    layouts: Table<Layout> = Table {}
+    overrides: Vec<DisplayLayout> = []
+    border: f64 = 0.0
+    /// Display names, as the last display snapshot reported them.
+    pub names: Table<str> = Table {}
+    pub rules: Vec<Rule> = []
+    pub workspaces: WorkspacesConfig = WorkspacesConfig {}
+    /// The displays' own identities, which survive a reconnection.
+    pub stable_ids: Table<str> = Table {}
+    pub next_workspace: u64 = 1
+    /// The workspace each missing display showed.
+    pub disconnected: Table<str> = Table {}
+    pub fullscreen: Vec<u64> = []
+    pub fullscreen_floating: Vec<u64> = []
+    pub fullscreen_places: Table<SavedPlace> = Table {}
+    /// Windows whose learned width bounds may date from before a native fullscreen exit.
+    pub stale_widths: Vec<u64> = []
+    pub suspended: Table<SavedPlace> = Table {}
+    /// Where each window last sat while floating, restored when it leaves the strip again.
+    pub last_floating: Table<Rect> = Table {}
+    pub reserved: Table<ReservedEdges> = Table {}
+    /// Managed windows by latest committed focus, the current one first.
+    pub recent: Vec<u64> = []
+    /// Windows opened moments ago whose rules may still match a title the app sets late.
+    pub late_titles: Table<LateTitle> = Table {}
+    /// The highest window number of this login session. WindowServer counts up, so a window returning
+    /// from minimize, hide or a restart is never above it.
+    pub latest_window: Option<u64> = .None
+    /// The scratchpad's windows, floating while shown and in `Workspace.scratchpad` while parked.
+    pub scratchpad: Vec<u64> = []
+    /// Those that joined it from the strip, where they return when taken out, in order.
+    pub from_strip: Vec<u64> = []
+    /// Minimized windows and those of hidden apps, oldest first.
+    pub hidden: Vec<HiddenWindow> = []
+    pub rule_memories: Table<RuleMemory> = Table {}
+    /// Windows whose display rules changed and are not applied yet.
+    pub pending_rules: Vec<u64> = []
+}
+
+pub fn State.new(c: Config) -> State {
+    State {
+        layout: Layout.of(c)
+        overrides: c.layout.monitors.clone()
+        border: border_in_gaps(c)
+        rules: c.rules.clone()
+        workspaces: c.workspaces.clone()
+    }
+}
+
+/// The layout for a monitor, with its display's overrides.
+pub fn State.layout_on(s: State, monitor: u64) -> view Layout { s.layouts.get(monitor) ?? s.layout }
+
+pub fn State.settings_on(s: State, monitor: u64) -> Settings { s.layout_on(monitor).settings }
+
+/// Resolves the overrides again after display names or the configuration changed.
+pub fn State.relayout(mut s: State) needs { Text } {
+    let layouts: Table<Layout> = Table {}
+    for i in 0..s.names.keys.len() {
+        for d in s.overrides {
+            if same_name(d.name, s.names.values[i]) {
+                layouts.put(s.names.keys[i], d.over(s.layout, s.border))
+                break
+            }
+        }
+    }
+    s.layouts = layouts
+}
+
+/// Takes a new configuration. Returns whether the visible columns have to move now.
+pub fn State.apply_config(mut s: State, c: Config) -> bool needs { Text } {
+    let before = [s.settings_on(m.id) for m in s.monitors]
+    let general = s.layout.settings
+    let changed = !s.workspaces.same_places(c.workspaces)
+    s.forget_changed_hosts(s.workspaces.clone(), c.workspaces)
+    s.layout = Layout.of(c)
+    s.overrides = c.layout.monitors.clone()
+    s.border = border_in_gaps(c)
+    s.rules = c.rules.clone()
+    s.workspaces = c.workspaces.clone()
+    s.relayout()
+    if changed { s.reconcile_named() }
+    let reflows = s.layout.settings.reflows(general)
+    for i in 0..before.len() {
+        if s.settings_on(s.monitors[i].id).reflows(before[i]) { reflows = true }
+    }
+    changed || reflows
+}
+
+/// Named workspaces whose configured display changed go where the configuration now says.
+pub fn State.forget_changed_hosts(mut s: State, old: WorkspacesConfig, next: WorkspacesConfig) {
+    for mi in 0..s.monitors.len() {
+        for wi in 0..s.monitors[mi].workspaces.len() {
+            if !old.same_host(next, s.monitors[mi].workspaces[wi].id) { s.monitors[mi].workspaces[wi].affinity = .None }
+        }
+    }
+}
+
+/// Whether both name the same workspaces, in the same order and on the same displays.
+priv fn WorkspacesConfig.same_places(c: WorkspacesConfig, other: WorkspacesConfig) -> bool {
+    if c.names() != other.names() { return false }
+    for w in c.named {
+        if !c.same_host(other, w.name) { return false }
+    }
+    true
+}
+
+priv fn WorkspacesConfig.same_host(c: WorkspacesConfig, other: WorkspacesConfig, name: str) -> bool {
+    c.host_ids(name) == other.host_ids(name) && c.host_place(name) == other.host_place(name)
+}
+
+/// The display UUIDs a workspace lists, in order.
+pub fn WorkspacesConfig.host_ids(c: WorkspacesConfig, name: str) -> Vec<str> {
+    if c.index_of(name) is .Some(i) { c.named[i].monitor_ids.clone() } else { [] }
+}
+
+/// The place of the display a workspace names, counted from 1.
+pub fn WorkspacesConfig.host_place(c: WorkspacesConfig, name: str) -> Option<i64> {
+    if c.index_of(name) is .Some(i) { c.named[i].monitor } else { .None }
+}
+
+pub fn State.monitor_index(s: State, id: u64) -> Option<u64> { s.monitors.find_index({ m => m.id == id }) }
+
+pub fn Monitor.index_of(m: Monitor, workspace: str) -> Option<u64> {
+    m.workspaces.find_index({ w => w.id == workspace })
+}
+
+pub fn Monitor.active_index(m: Monitor) -> Option<u64> { m.index_of(m.active) }
+
+/// Shows a workspace and remembers the one shown before.
+pub fn Monitor.show(mut m: Monitor, workspace: str) {
+    if m.active == workspace { return }
+    m.previous = .Some(m.active.clone())
+    m.active = workspace.clone()
+}
+
+/// The place of a workspace: its monitor's index and its own.
+@derive(Copy, Eq)
+pub struct Spot { pub monitor: u64, pub workspace: u64 }
+
+pub fn State.workspace_named(s: State, id: str) -> Option<Spot> {
+    for monitor in 0..s.monitors.len() {
+        if s.monitors[monitor].index_of(id) is .Some(workspace) { return .Some(Spot { monitor, workspace }) }
+    }
+    .None
+}
+
+/// The workspace holding a window.
+pub fn State.spot_of(s: State, id: u64) -> Option<Spot> {
+    for monitor in 0..s.monitors.len() {
+        for workspace in 0..s.monitors[monitor].workspaces.len() {
+            if s.monitors[monitor].workspaces[workspace].holds(id) { return .Some(Spot { monitor, workspace }) }
+        }
+    }
+    .None
+}
+
+pub fn State.workspace_at(s: State, at: Spot) -> view Workspace { s.monitors[at.monitor].workspaces[at.workspace] }
+
+pub fn State.monitor_of(s: State, id: u64) -> Option<u64> {
+    if s.spot_of(id) is .Some(at) { .Some(s.monitors[at.monitor].id) } else { .None }
+}
+
+pub fn State.active_workspace(s: State, monitor: u64) -> Option<view Workspace> {
+    let mi = s.monitor_index(monitor) ?? { return .None }
+    let wi = s.monitors[mi].active_index() ?? { return .None }
+    s.monitors[mi].workspaces.get_view(wi)
+}
+
+/// The window holding the selection of the workspace a monitor shows.
+pub fn State.selected_on(s: State, monitor: u64) -> Option<u64> {
+    let w = s.active_workspace(monitor) ?? { return .None }
+    if w.layer == .Floating || w.focused >= w.columns.len() { return w.focused_floating_window() }
+    w.focused_tiled_window()
+}
+
+/// What the windows of `columns` are laid out against.
+pub fn State.screen(s: State, columns: Vec<Column>, viewport: Rect, settings: Settings) -> Screen {
+    let windows: Vec<Window> = []
+    for c in columns {
+        for r in c.rows {
+            if s.windows.get(r.id) is .Some(w) { windows.push(w.tile) }
+        }
+    }
+    Screen { viewport, windows, settings }
+}
+
+/// The viewport that stands for one nobody knows: only widths in fractions make sense on it.
+pub const ANY_VIEWPORT: Rect = Rect { x: 0.0, y: 0.0, width: 1000.0, height: 1.0 }
+
+/// Forgets a window wherever it is laid out. Displays without a known viewport measure in fractions.
+pub fn State.unplace(mut s: State, id: u64, viewports: Vec<MonitorFrame>) {
+    for mi in 0..s.monitors.len() {
+        let monitor = s.monitors[mi].id
+        let settings = s.settings_on(monitor)
+        let viewport = frame_of(viewports, monitor)
+        for wi in 0..s.monitors[mi].workspaces.len() {
+            if !s.monitors[mi].workspaces[wi].holds(id) { continue }
+            let screen = if viewport is .Some(v) {
+                s.screen(s.monitors[mi].workspaces[wi].columns, v, settings)
+            } else {
+                Screen.abstract(settings)
+            }
+            let _ = s.monitors[mi].workspaces[wi].remove_window(id, screen)
+        }
+    }
+}
+
+/// The width scale between two displays, given the viewports that are known.
+pub fn State.width_scale(s: State, from: u64, to: u64, source: Option<Rect>, target: Option<Rect>) -> WidthScale {
+    let viewport: Option<f64> = .None
+    if source is .Some(a) && target is .Some(b) { viewport = .Some(b.width / std.f64.max(a.width, 1.0)) }
+    WidthScale { viewport, default_width: s.settings_on(to).default_width / s.settings_on(from).default_width }
+}

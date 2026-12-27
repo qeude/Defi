@@ -1,0 +1,244 @@
+namespace defi
+
+const CONFIG_USAGE: str = "expected config [--file <path>] path|check|get <key>|set <key> <value>|unset <key>|edit|workspace add|rename|remove"
+const WORKSPACE_USAGE: str = "expected config workspace add <name>|rename <old> <new>|remove <name> [--clear-rules]"
+
+/// Where a value of the configuration is. `entry` counts the rules from 0, and is 0 for other tables.
+@derive(Eq)
+pub struct KeyPath { pub table: str, pub key: str, pub entry: u64 = 0 }
+
+/// `layout.gaps` names key `gaps` in table `layout`; a key without a dot is top-level.
+/// A quoted part keeps its dots, and `rules.2.app_id` names a key of the second rule.
+pub fn key_path(path: str) -> KeyPath fails { Failure } {
+    let parts: Vec<str> = []
+    let from: u64 = 0
+    let quote: u8 = 0
+    for i in 0..path.len() {
+        let c = path.byte(i)
+        if quote != 0 {
+            if c == quote { quote = 0 }
+        } else if c == 46 {
+            parts.push(path[from..i].clone())
+            from = i + 1
+        } else if c == 34 || c == 39 {
+            quote = c
+        }
+    }
+    parts.push(path[from..path.len()].clone())
+    if quote != 0 || parts.contains("") { fail failure("invalid-argument", "'$path' is not a key such as layout.gaps") }
+    if parts[0] == "rules" {
+        let n = if parts.len() is 2 | 3 { std.text.parse_u64(parts[1]) ?? 0 } else { 0u64 }
+        if n == 0 { fail failure("invalid-argument", "rules keys look like rules.<n>.<key>, n from 1") }
+        return KeyPath { table: "rules", key: if parts.len() == 3 { bare(parts[2]) } else { "" }, entry: n - 1 }
+    }
+    let last = parts.len() - 1
+    KeyPath { table: std.text.join([parts[i].clone() for i in 0..last], "."), key: bare(parts[last]) }
+}
+
+priv fn bare(part: str) -> str {
+    let n = part.len()
+    if n >= 2 && part.byte(0) == part.byte(n - 1) && (part.byte(0) == 34 || part.byte(0) == 39) { part[1..n - 1].clone() } else { part.clone() }
+}
+
+/// Keeps TOML values as written and quotes a bare word, so `set mod ctrl+alt` works.
+pub fn toml_value(input: str) -> str {
+    let v = std.text.trim(input).clone()
+    let plain = v == "true" || v == "false" || (try std.num.parse_f64(v)) is .Ok(_)
+        || std.text.starts_with(v, "\"") || std.text.starts_with(v, "'") || std.text.starts_with(v, "[") || std.text.starts_with(v, "{")
+    if plain { v } else { toml_string(v) }
+}
+
+/// The file's bytes, or none when it does not exist; any other read error stops the command.
+priv fn config_bytes(path: str) -> Option<Vec<u8>> needs { std.sys.Fs } fails { Failure } {
+    match try std.sys.Fs.read(path) {
+        .Ok(bytes) => .Some(bytes)
+        .Err(e) => {
+            if !(e.kind is .NotFound) { fail failure("failed", "cannot read $path: $e; it was left unchanged") }
+            .None
+        }
+    }
+}
+
+priv fn config_text(path: str, bytes: Option<Vec<u8>>) -> str fails { Failure } {
+    let b = bytes ?? { return "" }
+    std.text.from_utf8_slice(b.view_of()) ?? { fail failure("invalid-config", "$path is not UTF-8; it was left unchanged") }
+}
+
+priv fn need_file(path: str) needs { std.sys.Fs } fails { Failure } {
+    if !(std.sys.Fs.exists(path) ?? false) { fail failure("not-found", "$path does not exist") }
+}
+
+/// The configuration a file holds; the defaults when there is none.
+pub fn config_at_path(path: str) -> Config needs { Text, std.sys.Fs } fails { Failure } {
+    let bytes = config_bytes(path)? ?? { return Config.default() }
+    match try parse_config(bytes.view_of()) {
+        .Ok(c) => c
+        .Err(e) => { fail failure("invalid-config", "$path: ${e.message()}") }
+    }
+}
+
+/// The default file may be absent; one the user named must exist.
+priv fn check_config(path: str, named: bool) -> str needs { Text, std.sys.Fs } fails { Failure } {
+    if named { need_file(path)? }
+    let _ = config_at_path(path)?
+    let bytes = config_bytes(path)? ?? { return "no config file at $path; defaults apply" }
+    if unknown_keys_notice(unknown_keys(bytes.view_of())) is .Some(notice) { "$path is valid, but $notice" } else { "$path is valid" }
+}
+
+/// Applies `edit` to the file and writes the result only if Defi accepts it.
+priv fn change_config(path: str, subject: str, edit: |mut Document, Option<Config>| -> Result<str, Failure>) -> str needs { Text, std.sys.Fs } fails { Failure } {
+    let original = config_bytes(path)?
+    let source = config_text(path, original)?
+    let config = (try parse_config(source)).ok()
+    let d = Document.of(source)
+    let answer = match edit(mut d, config) {
+        .Ok(text) => text.clone()
+        .Err(f) => { fail f.clone() }
+    }
+    let updated = d.render()
+    if (try parse_config(updated)) is .Err(e) { fail failure("invalid-config", "$subject: ${e.message()}; $path was left unchanged") }
+    if updated != source { save_text(path, updated)? }
+    answer
+}
+
+/// Replaces a file at once, so no reader sees half of it.
+fn save_text(path: str, text: str) needs { std.sys.Fs } fails { Failure } {
+    // Written over a link, it would replace the link with a plain file.
+    let real = std.sys.Fs.resolve(path) ?? path.clone()
+    let next = "$real.defi-new"
+    let done: Option<std.sys.IoError> = try {
+        if (try std.path.parent(real)) is .Ok(folder) { std.sys.Fs.make_dir_all(folder)? }
+        let mode = if (try std.sys.Fs.stat(real)) is .Ok(s) && s.mode != 0 { s.mode.to_u32() & 4095 } else { 420u32 }
+        let _ = try std.sys.Fs.remove(next)
+        let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(next), .CreateNew, mode)?
+        let wrote = try std.sys.Fs.write_all(fd, text)
+        std.sys.Fs.close(move fd)?
+        if wrote is .Err(e) { fail e }
+        std.sys.Fs.rename(next, real)?
+        .None
+    } catch {
+        e => .Some(e)
+    }
+    if done is .Some(e) {
+        let _ = try std.sys.Fs.remove(next)
+        fail failure("failed", "cannot write $path: $e")
+    }
+}
+
+priv fn no_such_rule(p: KeyPath, count: u64) -> Failure {
+    failure("not-found", "there is no rule ${p.entry + 1}; the file has $count, and rules.${count + 1} adds one")
+}
+
+priv fn set_key(mut d: Document, p: KeyPath, value: Option<str>) -> str fails { Failure } {
+    let rules = d.entry_count("rules")
+    if p.table != "rules" {
+        d.set_entry(p.table, p.key, value, 0)
+    } else if p.key == "" {
+        if value.is_some() { fail failure("invalid-argument", "set a key of the rule, such as rules.${p.entry + 1}.app_id") }
+        if p.entry >= rules { fail no_such_rule(p, rules) }
+        d.remove_entry("rules", p.entry)
+    } else if p.entry == rules && value is .Some(v) {
+        d.append_entry("rules", [(p.key.clone(), v.clone())])
+    } else if p.entry >= rules {
+        fail no_such_rule(p, rules)
+    } else {
+        d.set_entry("rules", p.key, value, p.entry)
+    }
+    ""
+}
+
+fn write_key(path: str, key: str, value: Option<str>) needs { Text, std.sys.Fs } fails { Failure } {
+    let p = key_path(key)?
+    let _ = change_config(path, key, { mut d, _ => try set_key(mut d, p, value) })?
+}
+
+priv fn workspace_failure(e: WorkspaceEditError, path: str) -> Failure {
+    match e {
+        .Unknown(name) => failure_with("not-found", "$path names no workspace '$name'", "defi config get workspaces.names")
+        .Exists(name) => failure("refused", "a workspace named '$name' already exists")
+        .Invalid(name) => failure("invalid-argument", "'$name' cannot name a workspace: use one word without spaces or Defi's reserved prefix")
+        .InRules(rules) => failure_with("refused", "rules ${std.text.join(["${r + 1}" for r in rules], ", ")} assign this workspace", "add --clear-rules to remove those assignments")
+        .InShortcuts(keys) => failure_with("refused", "shortcuts ${std.text.join(keys, ", ")} refer to this workspace", "change them with defi config set keys.<accelerator> <command>")
+    }
+}
+
+/// Adds, renames, or removes a named workspace with everything that refers to it, as Settings does.
+priv fn edit_workspace(path: str, words: Vec<str>, mut d: Document, config: Option<Config>) -> str fails { Failure } {
+    // The change follows references in the current config, so it cannot start from a file Defi rejects.
+    let c = config ?? { fail failure_with("invalid-config", "$path is invalid; fix it first", "defi config check") }
+    let verb = if words.is_empty() { "" } else { words[0].clone() }
+    let n = words.len()
+    let done: Result<str, WorkspaceEditError> = if verb == "add" && n == 2 {
+        try { "added workspace ${d.add_workspace(words[1], c)?}" }
+    } else if verb == "rename" && n == 3 {
+        try { "renamed workspace ${words[1]} to ${d.rename_workspace(words[1], words[2], c)?}" }
+    } else if verb == "remove" && (n == 2 || (n == 3 && words[2] == "--clear-rules")) {
+        match try d.remove_workspace(words[1], c, n == 3) {
+            .Ok(_) => .Ok("removed workspace ${words[1]}")
+            .Err(e) => .Err(e.clone())
+        }
+    } else {
+        fail usage(WORKSPACE_USAGE)
+    }
+    match done {
+        .Ok(text) => text.clone()
+        .Err(e) => { fail workspace_failure(e, path) }
+    }
+}
+
+pub fn run_config(arguments: Vec<str>) -> str needs { Text, Host, std.sys.Fs, std.sys.Env } fails { Failure } {
+    let words = arguments.clone()
+    let path = default_config_path()
+    let named = false
+    if words.len() > 0 && words[0] == "--file" {
+        if words.len() < 2 { fail usage(CONFIG_USAGE) }
+        path = absolute_path(words[1])
+        named = true
+        words = [words[i].clone() for i in 2..words.len()]
+    }
+    let n = words.len()
+    let verb = if n == 0 { "" } else { words[0].clone() }
+    match verb {
+        "path" if n == 1 => path
+        "check" if n <= 2 => {
+            if n == 2 {
+                path = absolute_path(words[1])
+                named = true
+            }
+            check_config(path, named)?
+        }
+        "get" if n == 2 => {
+            let p = key_path(words[1])?
+            if named { need_file(path)? }
+            let d = Document.of(config_text(path, config_bytes(path)?)?)
+            d.value(p.table, p.key, p.entry) ?? { fail failure("not-found", "${words[1]} is not set in $path; the default applies") }
+        }
+        "set" if n >= 3 => {
+            write_key(path, words[1], .Some(toml_value(std.text.join([words[i].clone() for i in 2..n], " "))))?
+            "set ${words[1]}"
+        }
+        "unset" if n == 2 => {
+            if named { need_file(path)? }
+            let p = key_path(words[1])?
+            let d = Document.of(config_text(path, config_bytes(path)?)?)
+            let is_set = p.key == "" || d.value(p.table, p.key, p.entry).is_some()
+            if !is_set && d.defines(p.table, p.key) {
+                fail failure("failed", "${words[1]} is set as a dotted key or in an inline table; remove it from $path by hand")
+            }
+            write_key(path, words[1], .None)?
+            if is_set { "unset ${words[1]}" } else { "${words[1]} was not set" }
+        }
+        "workspace" => {
+            let rest: Vec<str> = [words[i].clone() for i in 1..n]
+            change_config(path, "workspaces", { mut d, c => try edit_workspace(path, rest, mut d, c) })?
+        }
+        "edit" if n == 1 => {
+            let editor = std.sys.Env.var("VISUAL") ?? std.sys.Env.var("EDITOR") ?? "vi"
+            if (try std.path.parent(path)) is .Ok(folder) { let _ = try std.sys.Fs.make_dir_all(folder) }
+            let status = run_program(["/bin/sh", "-c", "$editor \"$$1\"", "defi-config-edit", path.clone()], false)
+            if status != 0 { fail failure("failed", "$editor exited with status $status") }
+            check_config(path, named)?
+        }
+        _ => { fail usage(CONFIG_USAGE) }
+    }
+}

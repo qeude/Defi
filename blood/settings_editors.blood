@@ -1,0 +1,402 @@
+namespace defi
+
+// The subpages that keep a draft: an app's rules, a new shortcut, a mouse button. A display's layout saves as it
+// changes, like the pages.
+
+pub enum SettingsEditor {
+    Nothing
+    Display(str)
+    Rule(RuleDraft)
+    Shortcut(ShortcutDraft)
+}
+
+@derive(Eq)
+pub struct ShortcutDraft {
+    pub mouse: bool = false
+    /// The mouse binding being changed.
+    pub original: Option<str> = .None
+    pub keys: str = ""
+    pub action: str = "focus-column"
+    pub argument: str = "left"
+    pub custom: str = "focus-column left"
+    pub uses_custom: bool = false
+}
+
+pub fn SettingsState.shortcut_draft(s: SettingsState, mouse: bool, original: Option<str>) -> ShortcutDraft needs { Text } {
+    let d = ShortcutDraft { mouse }
+    let keys = original ?? { return d }
+    for b in s.config.keys {
+        if b.keys != keys { continue }
+        d.original = .Some(keys.clone())
+        d.keys = keys.clone()
+        d.custom = b.command.clone()
+        if picked_action(b.command, s.config.workspaces.names()) is .Some((action, argument)) {
+            d.action = action.clone()
+            d.argument = argument.clone()
+        } else {
+            d.uses_custom = true
+        }
+    }
+    d
+}
+
+pub fn ShortcutDraft.command(d: ShortcutDraft) -> str {
+    if d.uses_custom { return d.custom.clone() }
+    let takes = if verb_named(d.action) is .Some(v) { v.argument != .Nothing } else { false }
+    if takes { "${d.action} ${d.argument}" } else { d.action.clone() }
+}
+
+pub fn ShortcutDraft.is_valid(d: ShortcutDraft, workspaces: Vec<str>) -> bool needs { Text } {
+    if d.keys.is_empty() { return false }
+    if d.uses_custom { return !d.custom.is_empty() }
+    let verb = verb_named(d.action) ?? { return false }
+    argument_fits(verb, d.argument, workspaces)
+}
+
+priv fn SettingsState.editor_actions(s: SettingsState, valid: bool) -> Vec<Control> {
+    [Control { style: "cancel", ..s.button("Cancel", "close-editor", "") }, Control { style: "default", enabled: valid, ..s.button("Save", "save-editor", "") }]
+}
+
+/// The open subpage's title, cards and buttons.
+pub fn SettingsState.editor_form(s: SettingsState) -> Option<(str, Vec<FormCard>, Vec<Control>)> needs { Text } {
+    match s.editor {
+        .Nothing => .None
+        .Display(name) => .Some((name.clone(), s.display_cards(name), [Control { style: "default", ..s.button("Done", "close-editor", "") }]))
+        .Rule(d) => .Some((s.editor_title.clone(), s.rule_editor_cards(d), s.editor_actions(d.is_valid())))
+        .Shortcut(d) => .Some((s.t(if d.mouse { "Mouse Button Binding" } else { "New Shortcut" }), s.shortcut_editor_cards(d), s.editor_actions(d.is_valid(s.config.workspaces.names()))))
+    }
+}
+
+// Shortcuts
+
+priv fn spoken_verb(name: str) -> str { std.text.join([capitalized(w) for w in std.text.split(name, "-")], " ") }
+
+priv fn field(id: str, title: str, value: str, prompt: str) -> FormRow {
+    FormRow { id: id.clone(), title: title.clone(), controls: [Control { kind: "field", edit: "draft", subject: id.clone(), value: value.clone(), title: prompt.clone() }] }
+}
+
+priv fn draft_popup(id: str, title: str, value: str, choices: Vec<Choice>) -> FormRow {
+    FormRow { id: id.clone(), title: title.clone(), controls: [Control { kind: "popup", edit: "draft", subject: id.clone(), value: value.clone(), choices: choices.clone() }] }
+}
+
+priv fn draft_switch(id: str, title: str, on: bool) -> FormRow {
+    FormRow { id: id.clone(), title: title.clone(), controls: [Control { kind: "switch", edit: "draft", subject: id.clone(), value: flag_text(on) }] }
+}
+
+/// A line between two choices.
+priv fn divider() -> Choice { Choice { value: "-", title: "-" } }
+
+priv fn named_choices(names: Vec<str>) -> Vec<Choice> { [Choice { value: n.clone(), title: n.clone() } for n in names] }
+
+priv fn SettingsState.shortcut_editor_cards(s: SettingsState, d: ShortcutDraft) -> Vec<FormCard> needs { Text } {
+    let keys: Vec<FormRow> = []
+    if d.mouse {
+        let label = if d.keys.is_empty() { s.t("Record Mouse Button…") } else { s.plain_label(d.keys) }
+        keys.push(FormRow { id: "keys", style: "mouse", title: label, label: s.t("Record Mouse Button…") })
+        keys.push(s.note("keys note", "Click Record, then press a middle or additional mouse button. Modifiers are optional. Escape cancels."))
+    } else {
+        let j = JsonWriter.new()
+        j.open("[")
+        j.open("{")
+        if !d.keys.is_empty() {
+            j.text_field("keys", .Some(d.keys.clone()))
+            s.pill(mut j, d.keys)
+        }
+        j.close("}")
+        j.close("]")
+        keys.push(FormRow { id: "keys", style: "shortcut", label: s.words.fill("Record shortcut for %@", [s.t("New shortcut")]), data: j.finish() })
+        keys.push(s.note("keys note", "Use Control, Option, or Command with a supported key."))
+        if !d.keys.is_empty() && s.keys.password_pause(d.keys) is .Some(p) { keys.push(FormRow { id: "pause", style: "note", title: s.pause_text(p) }) }
+    }
+    let action: Vec<FormRow> = [draft_switch("custom", s.t("Custom command…"), d.uses_custom)]
+    if d.uses_custom {
+        let row = field("command", s.t("Command"), d.custom, "")
+        row.controls[0].style = "code"
+        action.push(row)
+        action.push(s.note("command note", "Use any command documented in the configuration guide."))
+    } else {
+        action.push(draft_popup("action", s.t("Action"), d.action, [Choice { value: v.name.clone(), title: spoken_verb(v.name) } for v in verb_specs() if v.configurable]))
+        let names = s.config.workspaces.names()
+        if verb_named(d.action) is .Some(v) {
+            match v.argument {
+                .Nothing => {}
+                .WorkspaceOrRelative => {
+                    let choices: Vec<Choice> = [Choice { value: "up", title: s.t("Up") }, Choice { value: "down", title: s.t("Down") }]
+                    choices.append_cloned(named_choices(names))
+                    action.push(draft_popup("argument", s.t("Workspace target"), d.argument, choices))
+                }
+                .WorkspaceName => action.push(draft_popup("argument", s.t("Workspace"), d.argument, named_choices(names)))
+                .Keywords(words) => {
+                    let choices: Vec<Choice> = if words.contains(d.argument) { [] } else { named_choices([d.argument.clone()]) }
+                    for w in words { choices.push(Choice { value: w.clone(), title: spoken_verb(w) }) }
+                    action.push(draft_popup("argument", s.t("Argument"), d.argument, choices))
+                }
+                .WorkspacePosition => action.push(FormRow { help: s.t("Enter a 1-based workspace position."), ..field("argument", s.t("Position"), d.argument, "") })
+                .Text(_) => action.push(FormRow { help: s.t("Enter the argument accepted by this action."), ..field("argument", s.t("Argument"), d.argument, "") })
+            }
+        }
+    }
+    [FormCard { id: "shortcut", title: s.t("Shortcut"), rows: keys }, FormCard { id: "action", title: s.t("Action"), rows: action }]
+}
+
+pub fn ShortcutDraft.edit(mut d: ShortcutDraft, what: str, value: str, workspaces: Vec<str>) {
+    match what {
+        "custom" => { d.uses_custom = value == "1" }
+        "command" => { d.custom = value.clone() }
+        "argument" => { d.argument = value.clone() }
+        "action" => {
+            d.action = value.clone()
+            if verb_named(value) is .Some(v) { d.argument = argument_after(v, d.argument, workspaces) }
+        }
+        _ => {}
+    }
+}
+
+// Rules
+
+priv const OPEN_IN: str = "Current workspace opens the window where you are. A named workspace always receives it."
+priv const PIN_INFO: str = "Keeps the window’s column at this edge of the screen, on every workspace, while the other columns scroll beside it."
+
+/// Connected displays, then the others the configuration names, without those this app has settings for.
+priv fn SettingsState.addable_displays(s: SettingsState, d: RuleDraft) -> Vec<str> needs { Text } {
+    let known = s.display_names.clone()
+    let named = [m.name.clone() for m in s.config.layout.monitors]
+    named.sort_by({ a, b => std.text.cmp(a, b) })
+    known.append_cloned(named)
+    for r in s.config.rules { if r.monitor is .Some(m) { known.push(m.clone()) } }
+    let out: Vec<str> = []
+    for name in known {
+        if !out.any({ o => same_name(o, name) }) && d.part_for(name).is_none() { out.push(name.clone()) }
+    }
+    out
+}
+
+priv fn SettingsState.told(s: SettingsState, row: FormRow, info: str, note: str) -> FormRow {
+    FormRow { info: s.t(info), note: if note.is_empty() { "" } else { s.t(note) }, ..row.clone() }
+}
+
+priv fn SettingsState.workspace_row(s: SettingsState, d: RuleDraft, part: RulePart) -> FormRow {
+    let on_display = part.rule.monitor.is_some()
+    let choices: Vec<Choice> = [Choice { value: "", title: s.t(if on_display { "This display" } else { "Current workspace" }) }, divider()]
+    let names = s.config.workspaces.names()
+    names.append_cloned(d.workspaces)
+    choices.append_cloned([Choice { value: "=$n", title: n.clone() } for n in names])
+    choices.push(divider())
+    choices.push(Choice { value: "new", title: s.t("New Workspace…") })
+    let value = if part.rule.workspace is .Some(w) { "=$w" } else { "" }
+    s.told(draft_popup("${part.id}|workspace", s.t("Open in"), value, choices), if on_display { "This display opens the window on the workspace you see there." } else { OPEN_IN }, "")
+}
+
+priv fn SettingsState.width_rows(s: SettingsState, part: RulePart, unset: str) -> Vec<FormRow> {
+    let presets = s.config.layout.preset_column_widths
+    let width = part.rule.initial_width
+    let custom = if width is .Some(w) { part.types_width || !presets.contains(w) } else { false }
+    let choices: Vec<Choice> = [Choice { value: "", title: s.t(unset) }, divider()]
+    for p in presets { choices.push(Choice { value: "$p", title: s.percent(p) }) }
+    choices.push(divider())
+    choices.push(Choice { value: "custom", title: s.t("Custom…") })
+    let value = if custom { "custom" } else if width is .Some(w) { "$w" } else { "" }
+    let out: Vec<FormRow> = [s.told(draft_popup("${part.id}|width", s.t("Column width"), value, choices), "The width the window’s column opens at. You can still resize it.", "")]
+    if custom && width is .Some(w) {
+        out.push(FormRow { id: "${part.id}|typed", title: s.t("Custom width"), controls: [stepper("draft", "${part.id}|typed", w * 100.0, 5.0, 100.0, 5.0, "%")] })
+    }
+    out
+}
+
+priv fn SettingsState.pin_row(s: SettingsState, part: RulePart, title: str, unset: str, kind: str) -> FormRow {
+    let value = match part.rule.pin {
+        .Some(.Left) => "left"
+        .Some(.Right) => "right"
+        .None => ""
+    }
+    let row = draft_popup("${part.id}|pin", s.t(title), value, s.choices([("", unset.clone()), ("left", "Left edge"), ("right", "Right edge")]))
+    row.controls[0].kind = kind.clone()
+    s.told(row, PIN_INFO, "Applies only while this edge has no pinned column.")
+}
+
+pub fn SettingsState.rule_editor_cards(s: SettingsState, d: RuleDraft) -> Vec<FormCard> needs { Text } {
+    let out: Vec<FormCard> = []
+    let m = d.matcher
+    if d.custom_app || m.app_id.is_none() {
+        out.push(FormCard { id: "application", title: s.t("Application"), rows: [s.told(field("match|app_id", s.t("Bundle identifier or suffix"), m.app_id.clone() ?? "", "com.example.app"),
+            "Matches the app’s bundle identifier, or its end, in any case. For example, “com.apple.Notes” or “Notes”.", "")] })
+    }
+    let active = if d.parts.len() == 1 { 0u64 } else { d.active_part(s.display_names) + 1 }
+    for i in 0..d.parts.len() {
+        let part = d.parts[i]
+        let r = part.rule
+        let badge = if active == i + 1 { s.t("Active now") } else { "" }
+        let rows: Vec<FormRow> = [s.workspace_row(d, part)]
+        if i == 0 {
+            if r.workspace.is_some() { rows.push(s.told(draft_switch("0|follow", s.t("Switch to this workspace"), r.follow_focus), "Switches to that workspace when the new window takes focus.", "")) }
+            rows.append_cloned(s.width_rows(part, "Default"))
+            let focus = if r.open_focused is .Some(f) { flag_text(f) } else { "" }
+            rows.push(s.told(draft_popup("0|focus", s.t("Focus"), focus, s.choices([("", "Automatic"), ("1", "Focus the window"), ("0", "Keep current focus")])),
+                "Automatic focuses a window opened from the app you are using. Keep current focus opens it in the background without scrolling.", ""))
+            out.push(FormCard { id: "part 0", title: s.t("Normally"), badge, rows })
+            continue
+        }
+        if r.workspace.is_none() || r.pin.is_some() {
+            let row = s.pin_row(part, "Pin column", if d.parts[0].rule.pin.is_none() { "Off" } else { "Same as normally" }, "segmented")
+            if r.pin.is_some() { row.lines = [s.t("Visible on every workspace of this display")] }
+            rows.push(row)
+        }
+        rows.append_cloned(s.width_rows(part, "Same as normally"))
+        out.push(FormCard {
+            id: "part ${part.id}", title: s.words.fill("When %@ is connected", [r.monitor.clone() ?? ""]), badge, rows
+            controls: [Control { style: "plain", ..s.button("Remove", "remove-part", "${part.id}") }]
+        })
+    }
+    let addable = s.addable_displays(d)
+    if !addable.is_empty() || d.parts.len() > 1 {
+        let rows: Vec<FormRow> = []
+        if !addable.is_empty() {
+            rows.push(FormRow { id: "add display", style: "add", title: s.t("Add settings for a display…"), controls: [Control {
+                kind: "menu", edit: "add-part"
+                choices: [Choice { value: n.clone(), title: if s.display_names.any({ c => same_name(c, n) }) { n.clone() } else { s.words.fill("%@ (not connected)", [n.clone()]) } } for n in addable]
+            }] })
+        }
+        let notes: Vec<str> = []
+        if d.parts.len() > 1 { notes.push(s.t("Connecting a display also moves windows already open. Disconnecting it puts them back.")) }
+        if d.parts.len() > 2 { notes.push(s.t("If several of these displays are connected, the first one wins.")) }
+        out.push(FormCard { id: "displays", rows, footer: std.text.join(notes, "\n") })
+    }
+    let rows: Vec<FormRow> = [FormRow { subject: "rule", ..s.advanced("rule advanced", d.advanced) }]
+    if d.advanced { rows.append_cloned(s.advanced_rule_rows(d)) }
+    out.push(FormCard { id: "advanced", rows })
+    out
+}
+
+priv fn SettingsState.advanced_rule_rows(s: SettingsState, d: RuleDraft) -> Vec<FormRow> {
+    let r = d.parts[0].rule
+    let m = d.matcher
+    let window = match r.window {
+        .Some(.ForceFloating) => "floating"
+        .Some(.ForceTiled) => "tiled"
+        .None => ""
+    }
+    let out: Vec<FormRow> = [
+        s.pin_row(d.parts[0], "Pin column normally", "Off", "popup")
+        s.told(draft_popup("0|window", s.t("Tiling"), window, s.choices([("", "Automatic"), ("floating", "Force floating"), ("tiled", "Force tiled")])),
+            "Automatic suits most apps: app windows tile, while dialogs, progress, and fixed-size windows float."
+            "Force only for a window Defi gets wrong. Force tiled also tiles the app’s dialogs; add a title to target one window.")
+        s.told(draft_switch("0|intrinsic", s.t("Keep the window’s own size"), r.intrinsic_size), "Keeps the window’s own size inside its column instead of filling it.", "")
+    ]
+    if r.initial_width.is_some() || r.cycle_initial_width {
+        out.push(s.told(draft_switch("0|cycle", s.t("Include width in Cycle Width"), r.cycle_initial_width), "Adds this width to the sizes Cycle Width steps through.", ""))
+    }
+    out.push(FormRow { id: "conditions", style: "disclosure", title: s.t("Match only some windows"), edit: "draft", subject: "conditions", data: if d.conditions { "true" } else { "false" } })
+    if d.conditions {
+        for (key, title, value, info, note) in [
+            ("title", "Title contains", m.title, "Matches windows whose title contains this text, in any case. For example, “picture-in-picture” for a browser’s floating video.", "Match the app alone when you can: titles change with the system language and some appear late.")
+            ("title_regex", "Title matches pattern", m.title_regex, "Matches windows whose title matches this regular expression, in any case. For example, “^note-[0-9]+$$”.", "")
+            ("role", "Accessibility role", m.role, "Matches the window’s accessibility role exactly, such as “AXWindow”. Rarely needed.", "")
+            ("subrole", "Accessibility subrole", m.subrole, "Matches the window’s accessibility subrole exactly, such as “AXStandardWindow”. Unset matches any subrole, so a role-only rule still matches standard windows and dialogs.", "")
+        ] { out.push(s.told(FormRow { drag: "", ..field("match|$key", s.t(title), value ?? "", "") }, info, note)) }
+    }
+    out
+}
+
+/// `what` is a part and its field, or `match` and a condition. True when it asks for a new workspace's name.
+pub fn RuleDraft.edit(mut d: RuleDraft, what: str, value: str, layout: LayoutConfig) -> bool {
+    let set: Option<str> = if value.is_empty() { .None } else { .Some(value.clone()) }
+    let (part, key) = halves(what) ?? {
+        if what == "conditions" { d.conditions = !d.conditions }
+        if what == "advanced" { d.advanced = !d.advanced }
+        return false
+    }
+    if part == "match" {
+        match key {
+            "app_id" => { d.matcher.app_id = set }
+            "title" => { d.matcher.title = set }
+            "title_regex" => { d.matcher.title_regex = set }
+            "role" => { d.matcher.role = set }
+            _ => { d.matcher.subrole = set }
+        }
+        return false
+    }
+    let id = std.text.parse_u64(part) ?? { return false }
+    let i = d.parts.find_index({ p => p.id == id }) ?? { return false }
+    match key {
+        "workspace" => {
+            if value == "new" { return true }
+            if value.is_empty() {
+                d.parts[i].rule.workspace = .None
+                d.parts[i].rule.follow_focus = false
+            } else {
+                d.choose_workspace(id, value[1..value.len()].clone())
+            }
+        }
+        "follow" => { d.parts[i].rule.follow_focus = value == "1" }
+        "focus" => { d.parts[i].rule.open_focused = if value.is_empty() { .None } else { .Some(value == "1") } }
+        "pin" => { d.parts[i].rule.pin = if value == "left" { .Some(.Left) } else if value == "right" { .Some(.Right) } else { .None } }
+        "window" => { d.parts[i].rule.window = if value == "floating" { .Some(.ForceFloating) } else if value == "tiled" { .Some(.ForceTiled) } else { .None } }
+        "intrinsic" => { d.parts[i].rule.intrinsic_size = value == "1" }
+        "cycle" => { d.parts[i].rule.cycle_initial_width = value == "1" }
+        "typed" => {
+            // A field also commits as it goes away, after the popup cleared the width.
+            if d.parts[i].rule.initial_width.is_some() { d.parts[i].rule.initial_width = .Some((std.num.parse_f64(value) ?? { return false }) / 100.0) }
+        }
+        _ => {
+            d.parts[i].types_width = value == "custom"
+            d.parts[i].rule.initial_width = if value.is_empty() {
+                .None
+            } else if value == "custom" {
+                .Some(d.parts[i].rule.initial_width ?? layout.default_column_width)
+            } else {
+                .Some(std.num.parse_f64(value) ?? { return false })
+            }
+        }
+    }
+    false
+}
+
+/// A pinned column belongs to its display, not to a workspace.
+pub fn RuleDraft.choose_workspace(mut d: RuleDraft, id: u64, name: str) {
+    let i = d.parts.find_index({ p => p.id == id }) ?? { return }
+    d.parts[i].rule.workspace = .Some(name.clone())
+    if d.parts[i].rule.monitor.is_some() { d.parts[i].rule.pin = .None }
+}
+
+pub fn RuleDraft.add_display(mut d: RuleDraft, name: str) {
+    let id: u64 = 0
+    for p in d.parts { id = std.num.max(id, p.id + 1) }
+    d.parts.push(RulePart { id, rule: Rule { monitor: .Some(name.clone()) } })
+}
+
+/// The rules changed in the file under an open editor: it takes the app's current ones, or stops when none is left.
+pub fn SettingsState.follow_rules(mut s: SettingsState) needs { Text } {
+    let open = if s.editor is .Rule(d) { d.clone() } else { return }
+    let originals = open.originals()
+    if originals.is_empty() || originals.all({ o => s.config.rules.contains(o) }) { return }
+    for g in s.rule_groups() {
+        let rules = s.rules_of(g)
+        if !rules[0].names_same_windows(originals[0]) { continue }
+        s.editor = .Rule(RuleDraft { custom_app: open.custom_app, advanced: open.advanced, conditions: open.conditions, workspaces: open.workspaces.clone(), ..RuleDraft.of(rules) })
+        return
+    }
+    if open.gone { return }
+    open.gone = true
+    s.editor = .Rule(open)
+    s.refuse_rule("This rule changed or was removed by an external configuration edit. Close it and reopen the latest rule.")
+}
+
+pub fn SettingsState.refuse_rule(mut s: SettingsState, message: str) { s.rule_error = s.t(message) }
+
+/// The rules an app already has, unless they only match some of its windows.
+pub fn SettingsState.edit_app(mut s: SettingsState, id: str) needs { Text } {
+    s.editor_title = if id.is_empty() { s.t("New Rule") } else if s.app(.Some(id.clone())) is .Some(a) { a.name.clone() } else { id.clone() }
+    let rules: Vec<Rule> = [Rule { app_id: .Some(id.clone()) }]
+    for g in s.rule_groups() {
+        let own = s.rules_of(g)
+        if !id.is_empty() && same_name(own[0].app_id ?? "", id) && !RuleDraft.of(own).matches_some_windows() { rules = own; break }
+    }
+    s.edit_rules(rules)
+}
+
+pub fn SettingsState.edit_rules(mut s: SettingsState, rules: Vec<Rule>) needs { Text } {
+    let d = RuleDraft.of(rules)
+    d.custom_app = d.matcher.app_id.is_some() && s.app(d.matcher.app_id).is_none()
+    s.editor = .Rule(d)
+    s.editor_id += 1
+}

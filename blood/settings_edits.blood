@@ -1,0 +1,344 @@
+namespace defi
+
+// What the pages change, beyond one key at a time.
+
+// Mouse & Trackpad
+
+pub fn SettingsState.enable_scroll_gestures(mut s: SettingsState, on: bool) needs { Text, std.sys.Fs } {
+    let c = s.config.input
+    if on && c.overview_gesture && c.scroll_gesture_fingers == c.overview_gesture_fingers { return }
+    s.set("input", "scroll_gestures", .Some("$on"))
+}
+
+pub fn SettingsState.set_scroll_fingers(mut s: SettingsState, fingers: i64) needs { Text, std.sys.Fs } {
+    if s.config.input.overview_gesture && fingers == s.config.input.overview_gesture_fingers { return }
+    let resets = fingers == 2 && s.config.scroll_modifier() == "none"
+    s.save({ mut d => {
+        d.set("input", "scroll_gesture_fingers", .Some("$fingers"))
+        if resets { d.set("input", "scroll_gesture_modifier", .None) }
+    } })
+}
+
+/// None turns the swipe off and keeps its fingers.
+pub fn SettingsState.set_overview_fingers(mut s: SettingsState, fingers: Option<i64>) needs { Text, std.sys.Fs } {
+    if s.config.input.scroll_gestures && fingers == .Some(s.config.input.scroll_gesture_fingers) { return }
+    s.save({ mut d => {
+        d.set("input", "overview_gesture", .Some("${fingers.is_some()}"))
+        if fingers is .Some(n) { d.set("input", "overview_gesture_fingers", .Some("$n")) }
+    } })
+}
+
+// Layout
+
+@derive(Copy, Eq)
+pub enum ScreenEdge { Top, Right, Bottom, Left }
+
+pub fn screen_edges() -> Vec<ScreenEdge> { [.Top, .Right, .Bottom, .Left] }
+
+pub fn ScreenEdge.key(e: ScreenEdge) -> str {
+    match e {
+        .Top => "outer_top_gap"
+        .Right => "outer_right_gap"
+        .Bottom => "outer_bottom_gap"
+        .Left => "outer_left_gap"
+    }
+}
+
+pub fn ScreenEdge.name(e: ScreenEdge) -> str {
+    match e {
+        .Top => "Top"
+        .Right => "Right"
+        .Bottom => "Bottom"
+        .Left => "Left"
+    }
+}
+
+pub fn OuterGaps.at(g: OuterGaps, e: ScreenEdge) -> Option<f64> {
+    match e {
+        .Top => g.top
+        .Right => g.right
+        .Bottom => g.bottom
+        .Left => g.left
+    }
+}
+
+pub fn LayoutConfig.edge_gap(l: LayoutConfig, e: ScreenEdge) -> f64 { l.outer.at(e) ?? l.gaps }
+
+/// Edges that still inherit `gaps` are pinned first, so this changes only the space between windows.
+pub fn SettingsState.set_window_gap(mut s: SettingsState, value: f64) needs { Text, std.sys.Fs } {
+    let layout = s.config.layout.clone()
+    if value == layout.gaps { return }
+    s.save({ mut d => {
+        for e in screen_edges() {
+            if layout.outer.at(e).is_none() { d.set("layout", e.key(), .Some("${layout.gaps}")) }
+        }
+        d.set("layout", "gaps", .Some("$value"))
+    } })
+}
+
+pub fn SettingsState.set_screen_margin(mut s: SettingsState, value: Option<f64>, edges: Vec<ScreenEdge>) needs { Text, std.sys.Fs } {
+    s.save({ mut d => {
+        for e in edges { d.set("layout", e.key(), if value is .Some(v) { .Some("$v") } else { .None }) }
+    } })
+}
+
+/// The edge and the one linked to it.
+pub fn SettingsState.linked_edges(s: SettingsState, e: ScreenEdge) -> Vec<ScreenEdge> {
+    let sides = e is .Left | .Right
+    let pair: Vec<ScreenEdge> = if sides { [.Left, .Right] } else { [.Top, .Bottom] }
+    let choice = if sides { s.links_sides } else { s.links_ends }
+    let linked = choice ?? s.config.layout.edge_gap(pair[0]) == s.config.layout.edge_gap(pair[1])
+    if linked { pair } else { [e] }
+}
+
+pub fn SettingsState.toggle_link(mut s: SettingsState, e: ScreenEdge) needs { Text, std.sys.Fs } {
+    let links = s.linked_edges(e).len() == 1
+    let pair: Vec<ScreenEdge> = if e is .Left | .Right { [.Left, .Right] } else { [.Top, .Bottom] }
+    if e is .Left | .Right { s.links_sides = .Some(links) } else { s.links_ends = .Some(links) }
+    let value = s.config.layout.edge_gap(pair[0])
+    if links && value != s.config.layout.edge_gap(pair[1]) { s.set_screen_margin(.Some(value), pair) }
+}
+
+/// Connected displays, then overridden ones that are not connected.
+pub fn SettingsState.layout_displays(s: SettingsState) -> Vec<str> needs { Text } {
+    let names = s.display_names.clone()
+    for m in s.config.layout.monitors {
+        if !s.display_names.any({ n => same_name(n, m.name) }) { names.push(m.name.clone()) }
+    }
+    names
+}
+
+pub fn SettingsState.display_layout(s: SettingsState, name: str) -> Option<DisplayLayout> needs { Text } {
+    for m in s.config.layout.monitors {
+        if same_name(m.name, name) { return .Some(m.clone()) }
+    }
+    .None
+}
+
+/// Sets one key of a display, spelled as the file already does; clearing the last one removes its table.
+pub fn SettingsState.set_display_layout(mut s: SettingsState, name: str, key: str, value: Option<str>) needs { Text, std.sys.Fs } {
+    let was = s.display_layout(name) ?? DisplayLayout { name: name.clone() }
+    let table = "layout.monitors.${quoted_key(was.name)}"
+    let kept: u64 = 0
+    if was.default_column_width.is_some() && key != "default_column_width" { kept += 1 }
+    if was.preset_column_widths.is_some() && key != "preset_column_widths" { kept += 1 }
+    for e in screen_edges() {
+        if was.outer.at(e).is_some() && key != e.key() { kept += 1 }
+    }
+    s.save({ mut d => if value.is_none() && kept == 0 { d.remove_table(table) } else { d.set(table, key, value) } })
+}
+
+pub fn toml_numbers(values: Vec<f64>) -> str { "[${std.text.join(["$v" for v in values], ", ")}]" }
+
+/// A repeated preset would stop the preset cycle on its first copy.
+pub fn preset_taken(values: Vec<f64>, percent: f64, except: Option<u64>) -> bool {
+    for i in 0..values.len() {
+        if Option.Some(i) != except && std.f64.abs(values[i] * 100.0 - percent) < 0.5 { return true }
+    }
+    false
+}
+
+/// `op` is "add" with a percentage, "drop" with an index, or an index with its new percentage.
+pub fn edited_presets(values: Vec<f64>, op: str, value: f64) -> Option<Vec<f64>> {
+    let out = values.clone()
+    if op == "add" {
+        if preset_taken(values, value, .None) { return .None }
+        out.push(value / 100.0)
+        return .Some(out)
+    }
+    let index = if op == "drop" { value.to_u64() } else { std.text.parse_u64(op) ?? { return .None } }
+    if index >= values.len() { return .None }
+    if op == "drop" {
+        if values.len() == 1 { return .None }
+        let _ = out.try_remove(index)
+    } else {
+        if preset_taken(values, value, .Some(index)) { return .None }
+        out[index] = value / 100.0
+    }
+    .Some(out)
+}
+
+// Appearance
+
+pub fn SettingsState.border_color(s: SettingsState, key: str) -> str {
+    for (k, v) in s.colors {
+        if k == key { return v.clone() }
+    }
+    let b = s.config.borders
+    match key {
+        "color" => b.color.clone()
+        "floating_color" => b.floating_color.clone() ?? s.border_color("color")
+        _ => b.inactive_color.clone()
+    }
+}
+
+pub fn SettingsState.set_border_color(mut s: SettingsState, key: str, hex: str) needs { SettingsWindow } {
+    s.colors.retain({ c => c.0 != key })
+    s.colors.push((key.clone(), hex.clone()))
+    if !s.color_wake { SettingsWindow.wake_in(200) }
+    s.color_wake = true
+}
+
+pub fn SettingsState.reset_border_color(mut s: SettingsState, key: str) needs { Text, std.sys.Fs } {
+    s.colors.retain({ c => c.0 != key })
+    s.set("decorations.borders", key, .None)
+}
+
+pub fn SettingsState.save_colors(mut s: SettingsState) needs { Text, std.sys.Fs } {
+    s.color_wake = false
+    if s.colors.is_empty() { return }
+    let colors = s.colors.clone()
+    s.colors = []
+    s.save({ mut d => { for (key, hex) in colors { d.set("decorations.borders", key, .Some(toml_string(hex))) } } })
+}
+
+// Workspaces
+
+/// The trimmed name when it can name a new workspace; else `message` says why.
+pub fn SettingsState.new_workspace(mut s: SettingsState, raw: str, old: Option<str>) -> Option<str> {
+    let trimmed = std.text.trim(raw)
+    if trimmed.is_empty() || old == .Some(trimmed.clone()) { return .None }
+    match try s.config.new_workspace_name(trimmed, old) {
+        .Ok(name) => { return .Some(name.clone()) }
+        .Err(.Exists(name)) => s.say("A workspace named ‘%@’ already exists.", [name.clone()])
+        .Err(_) => s.say("Workspace names cannot contain spaces or use Defi’s reserved prefix.", [])
+    }
+    .None
+}
+
+pub fn SettingsState.add_workspace(mut s: SettingsState, raw: str) needs { Text, std.sys.Fs } {
+    let name = s.new_workspace(raw, .None) ?? { return }
+    let names = s.config.workspaces.names()
+    names.push(name)
+    s.write_names(names)
+}
+
+priv fn SettingsState.write_names(mut s: SettingsState, names: Vec<str>) needs { Text, std.sys.Fs } {
+    if names != s.config.workspaces.names() { s.set("workspaces", "names", .Some(toml_strings(names))) }
+}
+
+pub fn SettingsState.rename_workspace(mut s: SettingsState, old: str, raw: str) needs { Text, std.sys.Fs } {
+    if s.config.workspaces.index_of(old).is_none() { return }
+    let name = s.new_workspace(raw, .Some(old.clone())) ?? { return }
+    let config = s.config.clone()
+    // The name was just checked.
+    s.save({ mut d => { let _ = try d.rename_workspace(old, name, config) } })
+}
+
+/// Rules lose their assignment to it; shortcuts that name it stop the removal.
+pub fn SettingsState.remove_workspace(mut s: SettingsState, name: str) needs { Text, std.sys.Fs } {
+    let shortcuts = s.config.shortcuts_naming(name)
+    if !shortcuts.is_empty() {
+        s.say("These shortcuts still refer to ‘%@’: %@. Change them before deleting the workspace.", [name.clone(), std.text.join(shortcuts, ", ")])
+        return
+    }
+    let config = s.config.clone()
+    s.save({ mut d => { let _ = try d.remove_workspace(name, config, true) } })
+}
+
+/// Moves `item` before another, or last.
+pub fn settings_reordered(items: Vec<str>, item: str, before: Option<str>) -> Vec<str> {
+    if !items.contains(item) || before == .Some(item.clone()) { return items.clone() }
+    if before is .Some(b) && !items.contains(b) { return items.clone() }
+    let out: Vec<str> = []
+    for i in items {
+        if before == .Some(i.clone()) { out.push(item.clone()) }
+        if i != item { out.push(i.clone()) }
+    }
+    if before.is_none() { out.push(item.clone()) }
+    out
+}
+
+pub fn SettingsState.move_workspace(mut s: SettingsState, name: str, before: Option<str>) needs { Text, std.sys.Fs } {
+    s.write_names(settings_reordered(s.config.workspaces.names(), name, before))
+}
+
+/// One place earlier or later, for the keyboard and VoiceOver.
+pub fn SettingsState.shift_workspace(mut s: SettingsState, name: str, later: bool) needs { Text, std.sys.Fs } {
+    let names = s.config.workspaces.names()
+    s.write_names(settings_shifted(names, name, later))
+}
+
+pub fn settings_shifted(items: Vec<str>, item: str, later: bool) -> Vec<str> {
+    let i = items.find_index({ x => x == item }) ?? { return items.clone() }
+    if if later { i + 1 >= items.len() } else { i == 0 } { return items.clone() }
+    let out = items.clone()
+    let other = if later { i + 1 } else { i - 1 }
+    out[i] = items[other].clone()
+    out[other] = item.clone()
+    out
+}
+
+pub fn SettingsState.set_workspace_icon(mut s: SettingsState, name: str, symbol: Option<str>) needs { Text, std.sys.Fs } {
+    let named = s.config.workspaces.named.clone()
+    for w in mut named { if w.name == name { w.icon = symbol.clone() } }
+    s.save({ mut d => d.write_icons(named) })
+}
+
+pub fn SettingsState.workspace(s: SettingsState, name: str) -> Option<NamedWorkspace> {
+    let i = s.config.workspaces.index_of(name) ?? { return .None }
+    .Some(s.config.workspaces.named[i].clone())
+}
+
+/// A workspace follows listed displays or one position, never both.
+priv fn SettingsState.set_workspace_displays(mut s: SettingsState, name: str, ids: Vec<str>, position: Option<i64>, ids_only: bool) needs { Text, std.sys.Fs } {
+    let named = s.config.workspaces.named.clone()
+    let same = true
+    for w in mut named {
+        if w.name != name { continue }
+        same = w.monitor_ids == ids && w.monitor == position
+        w.monitor_ids = ids.clone()
+        w.monitor = position
+    }
+    if !same { s.save({ mut d => if ids_only { d.write_display_ids(named) } else { d.write_displays(named) } }) }
+}
+
+/// `op` adds, removes, lifts or lowers a display, or gives the whole order split by commas.
+pub fn SettingsState.edit_workspace_displays(mut s: SettingsState, name: str, op: str, value: str) needs { Text, std.sys.Fs } {
+    let w = s.workspace(name) ?? { return }
+    let ids = w.monitor_ids.clone()
+    match op {
+        "add" => {
+            if value.is_empty() || ids.contains(value) { return }
+            ids.push(value.clone())
+            s.set_workspace_displays(name, ids, .None, false)
+        }
+        "remove" => {
+            ids.retain({ i => i != value })
+            s.set_workspace_displays(name, ids, w.monitor, true)
+        }
+        "earlier" | "later" => s.set_workspace_displays(name, settings_shifted(ids, value, op == "later"), w.monitor, true)
+        "order" => {
+            let order = std.text.split(value, ",")
+            order.retain({ i => ids.contains(i) })
+            if order.len() == ids.len() { s.set_workspace_displays(name, order, w.monitor, true) }
+        }
+        _ => {
+            if value.is_empty() { s.set_workspace_displays(name, ids, .None, false); return }
+            let position = std.text.parse_i64(std.text.trim(value)) ?? 0
+            if position <= 0 { s.say("Display position must be a positive whole number.", []); return }
+            s.set_workspace_displays(name, [], .Some(position), false)
+        }
+    }
+}
+
+pub fn SettingsState.display_label(s: SettingsState, id: str) -> str {
+    for d in s.displays {
+        if d.id == id { return s.words.fill("Display %lld · %@", ["${d.position}", d.name.clone()]) }
+    }
+    s.t("Disconnected display")
+}
+
+/// The first connected listed display; a manual move may place the workspace elsewhere for the session.
+pub fn SettingsState.active_display(s: SettingsState, w: NamedWorkspace) -> Option<str> {
+    for id in w.monitor_ids {
+        if s.displays.any({ d => d.id == id }) { return .Some(id.clone()) }
+    }
+    .None
+}
+
+pub fn SettingsState.display_summary(s: SettingsState, w: NamedWorkspace) -> str {
+    if w.monitor is .Some(n) { return s.words.fill("Display position %lld", ["$n"]) }
+    if w.monitor_ids.is_empty() { return s.t("Automatic") }
+    if s.active_display(w) is .Some(id) { s.display_label(id) } else { s.t("Not connected") }
+}

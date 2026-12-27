@@ -1,0 +1,244 @@
+namespace defi
+
+/// Writes one JSON document from start to end. Commas take care of themselves.
+pub struct JsonWriter { out: std.bytes.Bytes, fresh: bool = true }
+
+pub fn JsonWriter.new() -> JsonWriter { JsonWriter { out: std.bytes.Bytes.new() } }
+
+pub fn JsonWriter.finish(move j: JsonWriter) -> str { j.out.into_str_lossy() }
+
+priv fn JsonWriter.separate(mut j: JsonWriter) {
+    if !j.fresh { j.out.push_str(",") }
+    j.fresh = false
+}
+
+pub fn JsonWriter.open(mut j: JsonWriter, bracket: str) {
+    j.separate()
+    j.out.push_str(bracket)
+    j.fresh = true
+}
+
+pub fn JsonWriter.close(mut j: JsonWriter, bracket: str) {
+    j.out.push_str(bracket)
+    j.fresh = false
+}
+
+pub fn JsonWriter.key(mut j: JsonWriter, name: str) {
+    j.separate()
+    std.json.push_str(mut j.out, name)
+    j.out.push_str(":")
+    j.fresh = true
+}
+
+pub fn JsonWriter.text(mut j: JsonWriter, v: str) {
+    j.separate()
+    std.json.push_str(mut j.out, v)
+}
+
+pub fn JsonWriter.id(mut j: JsonWriter, v: u64) {
+    j.separate()
+    j.out.push_u64(v)
+}
+
+pub fn JsonWriter.int(mut j: JsonWriter, v: i64) {
+    j.separate()
+    j.out.push_i64(v)
+}
+
+pub fn JsonWriter.flag(mut j: JsonWriter, v: bool) {
+    j.separate()
+    j.out.push_str(if v { "true" } else { "false" })
+}
+
+/// A whole number is written without its `.0`; one JSON cannot hold becomes `null`.
+pub fn JsonWriter.real(mut j: JsonWriter, v: f64) {
+    j.separate()
+    let text = "$v"
+    if !std.f64.is_finite(v) { text = "null" }
+    j.out.push_str(if std.text.ends_with(text, ".0") { text[0..text.len() - 2] } else { text[0..text.len()] })
+}
+
+/// A finished document, as a value of this one.
+pub fn JsonWriter.raw(mut j: JsonWriter, json: str) {
+    j.separate()
+    j.out.push_str(json)
+}
+
+// Absent values are left out, key included.
+
+pub fn JsonWriter.text_field(mut j: JsonWriter, name: str, v: Option<str>) {
+    if v is .Some(x) {
+        j.key(name)
+        j.text(x)
+    }
+}
+
+pub fn JsonWriter.id_field(mut j: JsonWriter, name: str, v: Option<u64>) {
+    if v is .Some(x) {
+        j.key(name)
+        j.id(x)
+    }
+}
+
+pub fn JsonWriter.int_field(mut j: JsonWriter, name: str, v: Option<i64>) {
+    if v is .Some(x) {
+        j.key(name)
+        j.int(x)
+    }
+}
+
+pub fn JsonWriter.real_field(mut j: JsonWriter, name: str, v: Option<f64>) {
+    if v is .Some(x) {
+        j.key(name)
+        j.real(x)
+    }
+}
+
+pub fn JsonWriter.flag_field(mut j: JsonWriter, name: str, v: bool) {
+    j.key(name)
+    j.flag(v)
+}
+
+pub fn JsonWriter.ids_field(mut j: JsonWriter, name: str, v: Vec<u64>) {
+    j.key(name)
+    j.ids(v)
+}
+
+pub fn JsonWriter.ids(mut j: JsonWriter, v: Vec<u64>) {
+    j.open("[")
+    for x in v { j.id(x) }
+    j.close("]")
+}
+
+pub fn JsonWriter.texts(mut j: JsonWriter, v: Vec<str>) {
+    j.open("[")
+    for x in v { j.text(x) }
+    j.close("]")
+}
+
+pub fn JsonWriter.rect(mut j: JsonWriter, r: Rect) {
+    j.open("{")
+    j.real_field("height", .Some(r.height))
+    j.real_field("width", .Some(r.width))
+    j.real_field("x", .Some(r.x))
+    j.real_field("y", .Some(r.y))
+    j.close("}")
+}
+
+pub fn JsonWriter.rect_field(mut j: JsonWriter, name: str, v: Option<Rect>) {
+    if v is .Some(r) {
+        j.key(name)
+        j.rect(r)
+    }
+}
+
+// Reading. A field that is absent or null is none; one of another type is refused.
+
+/// The JSON does not hold what it should, at the field named.
+@derive(Eq)
+pub enum JsonError { Wrong(str) }
+
+/// A value of a parsed document.
+@derive(Copy)
+pub struct JsonNode { n: std.json.DocNode }
+
+pub fn JsonNode.field(n: JsonNode, name: str) -> Option<JsonNode> from { n } {
+    let v = n.n.get(name) ?? { return .None }
+    if v.is_null() { .None } else { .Some(JsonNode { n: v }) }
+}
+
+pub fn JsonNode.at(n: JsonNode, i: u64) -> Option<JsonNode> from { n } {
+    let v = n.n.at(i) ?? { return .None }
+    .Some(JsonNode { n: v })
+}
+
+pub fn JsonNode.len(n: JsonNode) -> u64 { n.n.len() }
+pub fn JsonNode.is_array(n: JsonNode) -> bool { n.n.is_array() }
+pub fn JsonNode.as_str(n: JsonNode) -> Option<str> { n.n.as_str() }
+pub fn JsonNode.as_u64(n: JsonNode) -> Option<u64> { n.n.as_u64() }
+pub fn JsonNode.as_i64(n: JsonNode) -> Option<i64> { n.n.as_i64() }
+pub fn JsonNode.as_f64(n: JsonNode) -> Option<f64> { n.n.as_f64() }
+pub fn JsonNode.as_bool(n: JsonNode) -> Option<bool> { n.n.as_bool() }
+
+/// The keys of an object.
+pub fn JsonNode.keys(n: JsonNode) -> Vec<str> {
+    let out: Vec<str> = []
+    let it = n.n.fields()
+    while it.next(n.n) is .Some(f) { out.push(f.key_str()) }
+    out
+}
+
+pub fn JsonNode.need(n: JsonNode, name: str) -> JsonNode from { n } fails { JsonError } {
+    n.field(name) ?? { fail .Wrong(name.clone()) }
+}
+
+pub fn JsonNode.need_text(n: JsonNode, name: str) -> str fails { JsonError } {
+    n.need(name)?.as_str() ?? { fail .Wrong(name.clone()) }
+}
+
+pub fn JsonNode.need_id(n: JsonNode, name: str) -> u64 fails { JsonError } {
+    n.need(name)?.as_u64() ?? { fail .Wrong(name.clone()) }
+}
+
+pub fn JsonNode.need_int(n: JsonNode, name: str) -> i64 fails { JsonError } {
+    n.need(name)?.as_i64() ?? { fail .Wrong(name.clone()) }
+}
+
+pub fn JsonNode.need_real(n: JsonNode, name: str) -> f64 fails { JsonError } {
+    n.need(name)?.as_f64() ?? { fail .Wrong(name.clone()) }
+}
+
+pub fn JsonNode.need_flag(n: JsonNode, name: str) -> bool fails { JsonError } {
+    n.need(name)?.as_bool() ?? { fail .Wrong(name.clone()) }
+}
+
+pub fn JsonNode.maybe_text(n: JsonNode, name: str) -> Option<str> fails { JsonError } {
+    if n.field(name).is_some() { .Some(n.need_text(name)?) } else { .None }
+}
+
+pub fn JsonNode.maybe_id(n: JsonNode, name: str) -> Option<u64> fails { JsonError } {
+    if n.field(name).is_some() { .Some(n.need_id(name)?) } else { .None }
+}
+
+pub fn JsonNode.maybe_int(n: JsonNode, name: str) -> Option<i64> fails { JsonError } {
+    if n.field(name).is_some() { .Some(n.need_int(name)?) } else { .None }
+}
+
+pub fn JsonNode.maybe_real(n: JsonNode, name: str) -> Option<f64> fails { JsonError } {
+    if n.field(name).is_some() { .Some(n.need_real(name)?) } else { .None }
+}
+
+pub fn JsonNode.maybe_flag(n: JsonNode, name: str) -> Option<bool> fails { JsonError } {
+    if n.field(name).is_some() { .Some(n.need_flag(name)?) } else { .None }
+}
+
+/// The ids of an array, or none of them when the field is absent.
+pub fn JsonNode.ids(n: JsonNode, name: str) -> Vec<u64> fails { JsonError } {
+    let out: Vec<u64> = []
+    let list = n.field(name) ?? { return out }
+    if !list.is_array() { fail .Wrong(name.clone()) }
+    for i in 0..list.len() {
+        let e = list.at(i) ?? { continue }
+        out.push(e.as_u64() ?? { fail .Wrong(name.clone()) })
+    }
+    out
+}
+
+pub fn JsonNode.texts(n: JsonNode, name: str) -> Vec<str> fails { JsonError } {
+    let out: Vec<str> = []
+    let list = n.field(name) ?? { return out }
+    if !list.is_array() { fail .Wrong(name.clone()) }
+    for i in 0..list.len() {
+        let e = list.at(i) ?? { continue }
+        out.push(e.as_str() ?? { fail .Wrong(name.clone()) })
+    }
+    out
+}
+
+pub fn JsonNode.to_rect(n: JsonNode) -> Rect fails { JsonError } {
+    Rect { x: n.need_real("x")?, y: n.need_real("y")?, width: n.need_real("width")?, height: n.need_real("height")? }
+}
+
+pub fn JsonNode.maybe_rect(n: JsonNode, name: str) -> Option<Rect> fails { JsonError } {
+    if n.field(name) is .Some(r) { .Some(r.to_rect()?) } else { .None }
+}

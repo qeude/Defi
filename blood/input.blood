@@ -1,0 +1,382 @@
+namespace defi
+
+// The keyboard, the mouse and the trackpad. The taps of `native/keys.m` step `Taps` on a thread of their own, so a key
+// is taken from its app, or left to it, while the brain is busy; what it means arrives as `input` messages.
+//
+// The daemon keeps one `Keys`. It calls
+//   `Input.start` once Accessibility is granted, again when `.Unavailable` says so, and when the session comes back if `!keys.works`;
+//   `Keys.apply` with every configuration, and `Input.movable` when the windows a held modifier may move change;
+//   `Input.mode` when the Overview, the sheet or the switcher opens or closes, when a recorder or a text field of Defi takes the
+//     keyboard, and to suspend the shortcuts during the welcome window;
+//   `Input.forget` when the session comes back, `Input.rearm_pointer` when what lies under a still pointer changed;
+//   `Keys.hear` with each `.Unknown` message, whose answers it carries out.
+
+pub shareable extern service Input {
+    /// Installs the taps; answered by `.Ready` or `.Unavailable`.
+    fn start() = "defi_input_start"
+    fn adopt(plan: [u64]) = "defi_input_adopt"
+    /// One of the bits of `Taps.modes`, `RECORDS_KEYS` to `OVERVIEW_TEXT` included.
+    fn mode(which: u64, on: u64) = "defi_input_mode"
+    fn movable(ids: [u64]) = "defi_input_movable"
+    fn forget() = "defi_input_forget"
+    fn rearm_pointer() = "defi_input_rearm_pointer"
+    /// Whether every tap runs, then the keys captured, the taps macOS turned off and back on, and the motions told.
+    fn counts(mut out: [u64]) = "defi_input_counts"
+    /// Whether an input method, such as Japanese, is enabled: switching from one shows its marker even when not selected.
+    fn has_method() -> u64 = "defi_input_has_method"
+}
+
+/// Why the shortcuts do not all work, for the status line of Settings.
+@derive(Eq, Show)
+pub enum KeysTrouble {
+    None
+    Suspended
+    /// macOS refused the taps.
+    NoTap
+    BadShortcut(str)
+    /// None could be registered: the first refused key, and macOS's error.
+    Refused { code: u64, status: i64 }
+    /// Another app holds these.
+    Held(Vec<str>)
+}
+
+/// What the input asks of the daemon.
+pub enum Told {
+    Nothing
+    /// The taps run: display changes waited for them.
+    Ready
+    /// Calls `Input.start` this much later, or no more.
+    Unavailable { retry: Option<f64> }
+    /// `Keys.trouble()` changed.
+    Trouble
+    Run { line: str, at: f64, source: Option<u64> }
+    /// A key of the open Overview, which also closes the sheet.
+    Overview { key: OverviewKey, at: f64 }
+    Sheet(CheatsheetInput)
+    /// Command-W or Command-Q reached this app, or the frontmost one.
+    Closes { pid: Option<u64>, at: f64 }
+    Drag { what: ModDrag, trackpad: bool }
+    Pointed(Pointed)
+    Lost { at: f64 }
+    /// For the recorder: the key or button, and its chord as `ShortcutMap` has it.
+    Recorded { code: u64, held: u64, repeats: bool }
+    RecordedButton { button: u64, held: u64 }
+    Swipe(Swiped)
+}
+
+/// How long after each failure the taps are tried again.
+priv const RETRIES: [f64; 3] = [1.0, 3.0, 10.0]
+
+pub struct Keys {
+    config: Config = Config {}
+    layout: Option<KeyCaps> = .None
+    /// The layout was read, or cannot be: until then no shortcut has its key.
+    knows_layout: bool = false
+    pub plan: KeyPlan = KeyPlan {}
+    /// The plan before, for a key pressed as the new one was on its way.
+    before: KeyPlan = KeyPlan {}
+    /// What the taps were last sent, and how many times.
+    words: Vec<u64> = []
+    pub sent: u64 = 0
+    bad: Option<str> = .None
+    registered: KeysTrouble = .None
+    pub works: bool = false
+    failures: u64 = 0
+}
+
+priv fn one_if(b: bool) -> u64 { if b { 1 } else { 0 } }
+
+/// The keyboard layout, once it is known.
+pub fn Keys.caps(k: Keys) -> Option<KeyCaps> { k.layout.clone() }
+
+pub fn Keys.trouble(k: Keys) -> KeysTrouble {
+    if k.failures > 0 { return .NoTap }
+    if k.bad is .Some(keys) { .BadShortcut(keys.clone()) } else { k.registered.clone() }
+}
+
+/// Moves the shortcuts to a configuration. Nothing is sent when it changes nothing for the taps.
+pub fn Keys.apply(mut k: Keys, c: Config) needs { Input, Text } {
+    k.config = c.clone()
+    k.plan_again(false)
+}
+
+fn Keys.plan_again(mut k: Keys, again: bool) needs { Input, Text } {
+    if !k.knows_layout { return }
+    k.bad = .None
+    // Without shortcuts, the pointer and the clicks are still watched.
+    let plan = match try KeyPlan.of(k.config, k.layout) {
+        .Ok(p) => p
+        .Err(e) => {
+            k.bad = .Some(e.keys.clone())
+            KeyPlan {}
+        }
+    }
+    let words = plan.pack(k.config)
+    if !again && words == k.words && plan.commands == k.plan.commands { return }
+    k.words = words.clone()
+    k.sent += 1
+    words[0] = k.sent
+    k.before = k.plan.clone()
+    k.plan = plan
+    Input.adopt(words)
+}
+
+/// The numbers `Taps.adopt` reads, the rows last. The first is the count of the plan, the last two of the head are the
+/// shim's: whether a pinch zooms the open Overview, and whether motions are watched at all.
+pub fn KeyPlan.pack(p: KeyPlan, c: Config) -> Vec<u64> {
+    let i = c.input
+    let out: Vec<u64> = [0, p.quit, p.close]
+    out.append_copy(p.scopes)
+    let strip = p.scroll_held.is_some()
+    let mod_held = p.mod_held ?? 0
+    out.append_copy([
+        mod_held, one_if(i.mod_drag_moves_windows && mod_held != 0), one_if(i.focus_follows_mouse)
+        if strip { i.scroll_gesture_fingers.to_u64() } else { 0 }, p.scroll_held ?? 0, i.scroll_gesture_speed.to_bits()
+        if i.overview_gesture_active() { i.overview_gesture_fingers.to_u64() } else { 0 }
+        one_if(c.overview.pinch_zoom), one_if(i.focus_follows_mouse || i.mouse_follows_focus)
+    ])
+    for r in p.rows { out.append_copy([r.code, r.held, r.marks]) }
+    out
+}
+
+/// The command of a row the taps named, unless two plans came since.
+fn Keys.line(k: Keys, plan: u64, row: u64) -> Option<str> {
+    let lines = if plan == k.sent { k.plan.commands.clone() } else if plan + 1 == k.sent { k.before.commands.clone() } else { [] }
+    if row < lines.len() { .Some(lines[row].clone()) } else { .None }
+}
+
+/// Reads a message of the input's own; none for another module's. What the user did is recorded in `t` first.
+pub fn Keys.hear(mut k: Keys, text: str, mut t: Intents) -> Option<Told> needs { Input, Text } {
+    let f = std.text.split(text, "\x1f")
+    let was = k.trouble()
+    if f[0] == "input" {
+        let row: Vec<f64> = []
+        for i in 1..f.len() { row.push(std.num.parse_f64(f[i]) ?? 0.0) }
+        let one = heard(row) ?? { return .Some(.Nothing) }
+        return .Some(k.told(one, mut t))
+    }
+    if f[0] == "input-ready" {
+        k.works = true
+        k.failures = 0
+        return .Some(.Ready)
+    }
+    if f[0] == "input-unavailable" {
+        k.works = false
+        k.failures += 1
+        return .Some(.Unavailable { retry: if k.failures <= 3 { .Some(RETRIES[k.failures - 1]) } else { .None } })
+    }
+    if f[0] == "layout" {
+        k.knows_layout = true
+        if read_caps(f) is .Some(caps) { k.layout = .Some(caps.clone()) }
+        // A shortcut another app held, or macOS refused, may be free on its new key.
+        k.plan_again(k.registered is .Held(_) || k.registered is .Refused { .. })
+        return .Some(if k.trouble() == was { .Nothing } else { .Trouble })
+    }
+    if f[0] != "keys" { return .None }
+    if f.len() < 6 || count_of(f[1]) != k.sent { return .Some(.Nothing) }
+    let lost = [count_of(x) for x in std.text.split(f[5], ",") if x != ""]
+    k.registered = match f[2] {
+        "suspended" => .Suspended
+        "refused" => .Refused { code: count_of(f[3]), status: (std.num.parse_f64(f[4]) ?? 0.0).to_i64() }
+        _ => if lost.is_empty() { .None } else { .Held(k.plan.held_names(lost)) }
+    }
+    .Some(if k.trouble() == was { .Nothing } else { .Trouble })
+}
+
+priv fn count_of(s: str) -> u64 { std.text.parse_u64(s) ?? 0 }
+
+/// What the keys print, eight layers of 95 keys.
+priv fn read_caps(f: Vec<str>) -> Option<KeyCaps> {
+    if f.len() != 1 + 8 * 95 { return .None }
+    let layers: Vec<Vec<str>> = []
+    for layer in 0..8u64 { layers.push([f[1 + layer * 95 + code].clone() for code in 0u64..95]) }
+    .Some(KeyCaps { layers })
+}
+
+fn Keys.told(k: Keys, one: Heard, mut t: Intents) -> Told {
+    match one {
+        .Input { at, focus, window, closes, typing, press } => {
+            t.record(InputEvent {
+                at, focus: match focus { 1 => .Some(.Keyboard), 2 => .Some(.Mouse(if window == 0 { .None } else { .Some(window) })), _ => .None }, closes, typing, press
+            })
+            .Nothing
+        }
+        .Command { plan, row, at, source, button } => {
+            t.record_command(at)
+            if button { t.record(InputEvent { at, press: true }) }
+            let line = k.line(plan, row) ?? { return .Nothing }
+            .Run { line, at, source: if source == 0 { .None } else { .Some(source) } }
+        }
+        .Recent { what, at } => {
+            let words: [str; 8] = ["confirm", "cancel", "previous", "next", "scope all", "scope monitor", "scope workspace", "scope next"]
+            if what > 7 { return .Nothing }
+            .Run { line: "recent-windows ${words[what]}", at, source: .None }
+        }
+        .Overview { plan, row, code, held, text, at } => {
+            let line: Option<str> = if row == 0 { .None } else { k.line(plan, row - 1) }
+            let command: Option<Command> = if line is .Some(l) { match try parse_command(l) { .Ok(c) => .Some(c), .Err(_) => .None } } else { .None }
+            // Command-Tab leaves the Overview as it switches apps, and is no command of Defi's.
+            if row == 0 && code == 48 && held == COMMAND_BIT { return .Overview { key: .Cancel, at } }
+            t.record_command(at)
+            let typed = unpacked(text)
+            let key = overview_key(code, held, command, k.plan.close)
+            if key.is_none() && line.is_none() { key = overview_filter_key(code, held, typed) }
+            if key is .Some(found) { .Overview { key: found.clone(), at } } else { .Nothing }
+        }
+        .SheetModifiers { matches, released } => .Sheet(.ModifiersChanged { matches, released })
+        .SheetKey { held } => .Sheet(.KeyDown { modifiers_held: held })
+        .SheetDismiss => .Sheet(.Dismiss)
+        .Closes { pid, at } => .Closes { pid: if pid == 0 { .None } else { .Some(pid) }, at }
+        .DragPressed { window, x, y, at, trackpad } => .Drag { what: .Pressed { window, at: Point { x, y }, input_at: at }, trackpad }
+        .DragBegan => .Drag { what: .Began, trackpad: false }
+        .DragEnded { x, y } => .Drag { what: .Ended(Point { x, y }), trackpad: false }
+        .DragCancelled => .Drag { what: .Cancelled, trackpad: false }
+        .Pointed { at, x, y, window } => .Pointed(Pointed { at, x, y, window: if window == 0 { .None } else { .Some(window) } })
+        .Lost { at } => {
+            t.invalidate(at)
+            .Lost { at }
+        }
+        .Recorded { code, flags, repeats } => .Recorded { code, held: held_of(flags), repeats }
+        .RecordedButton { button, flags } => .RecordedButton { button, held: held_of(flags) }
+        .Swipe(s) => .Swipe(s)
+        _ => .Nothing
+    }
+}
+
+// The exports below run on the thread of the taps, but for `carbon`, under the lock of `native/keys.m`. Each fills `out`
+// with the rows of what it heard, ten numbers each, and returns how many, plus `TAKEN` when the app must not get the event.
+
+pub const TAKEN: u64 = 0x10000
+
+priv fn told_shim(h: Hearing, kept: bool, mut out: [f64]) -> u64 {
+    let n = std.num.min(h.count, out.len / 10)
+    for i in 0..n {
+        let row = h.at[i].row()
+        for j in 0..10u64 { out[i * 10 + j] = row[j] }
+    }
+    if kept { n | TAKEN } else { n }
+}
+
+@export("defi_taps_size")
+pub fn taps_size() -> u64 { std.mem.size_of<Taps>() }
+
+@export("defi_taps_open")
+pub fn taps_open(mut t: Taps, own: u64) { t = Taps { own } }
+
+@export("defi_taps_intercept")
+pub fn taps_intercept(mut t: Taps, e: Tapped, mut out: [f64]) -> u64 {
+    let h = Hearing {}
+    let kept = t.intercept(e, mut h)
+    told_shim(h, kept, mut out)
+}
+
+@export("defi_taps_observe")
+pub fn taps_observe(mut t: Taps, e: Tapped, mut out: [f64]) -> u64 {
+    let h = Hearing {}
+    t.observe(e, mut h)
+    told_shim(h, false, mut out)
+}
+
+@export("defi_taps_press")
+pub fn taps_press(mut t: Taps, e: Tapped, mut out: [f64]) -> u64 {
+    let h = Hearing {}
+    let kept = t.press(e, mut h)
+    told_shim(h, kept, mut out)
+}
+
+@export("defi_taps_pointer")
+pub fn taps_pointer(mut t: Taps, e: Tapped, mut out: [f64]) -> u64 {
+    let h = Hearing {}
+    t.pointer(e, mut h)
+    told_shim(h, false, mut out)
+}
+
+@export("defi_taps_rested")
+pub fn taps_rested(mut t: Taps, turn: u64, mut out: [f64]) -> u64 {
+    let h = Hearing {}
+    t.rested(turn, mut h)
+    told_shim(h, false, mut out)
+}
+
+@export("defi_taps_rearm")
+pub fn taps_rearm(mut t: Taps) { t.rearm_pointer() }
+
+@export("defi_taps_carbon")
+pub fn taps_carbon(mut t: Taps, row: u64, now: f64, secure: u64, captured: u64, mut out: [f64]) -> u64 {
+    let h = Hearing {}
+    t.carbon(row, now, secure != 0, captured != 0, mut h)
+    told_shim(h, false, mut out)
+}
+
+@export("defi_taps_lost")
+pub fn taps_lost(mut t: Taps, at: f64, mut out: [f64]) -> u64 {
+    let h = Hearing {}
+    t.lost(at, mut h)
+    told_shim(h, false, mut out)
+}
+
+@export("defi_taps_adopt")
+pub fn taps_adopt(mut t: Taps, plan: [u64], mut out: [f64]) -> u64 {
+    let h = Hearing {}
+    t.adopt(plan, mut h)
+    told_shim(h, false, mut out)
+}
+
+@export("defi_taps_drop_row")
+pub fn taps_drop_row(mut t: Taps, row: u64) { t.drop_row(row) }
+
+@export("defi_taps_set")
+pub fn taps_set(mut t: Taps, mode: u64, on: u64, mut out: [f64]) -> u64 {
+    let h = Hearing {}
+    t.set(mode, on != 0, mut h)
+    told_shim(h, false, mut out)
+}
+
+@export("defi_taps_forget")
+pub fn taps_forget(mut t: Taps, mut out: [f64]) -> u64 {
+    let h = Hearing {}
+    t.forget(mut h)
+    told_shim(h, false, mut out)
+}
+
+@export("defi_taps_is")
+pub fn taps_is(t: Taps, mode: u64) -> u64 { one_if(t.is(mode)) }
+
+@export("defi_taps_counts")
+pub fn taps_counts(t: Taps, mut out: [u64]) {
+    if out.len < 3 { return }
+    out[0] = t.captured
+    out[1] = t.reenabled
+    out[2] = t.pointers
+}
+
+@export("defi_taps_touched")
+pub fn taps_touched(mut t: Taps, now: Contacts, e: Tapped, aspect: f64, announced: u64, mut out: [f64]) -> u64 {
+    let h = Hearing {}
+    t.touched(now, e, aspect, announced, mut h)
+    told_shim(h, false, mut out)
+}
+
+@export("defi_taps_waited")
+pub fn taps_waited(mut t: Taps, what: u64, step: u64, now: f64, mut out: [f64]) -> u64 {
+    let h = Hearing {}
+    t.waited(match what { 0 => .Lift { step }, 1 => .Silence, _ => .ScrollEnd }, now, mut h)
+    told_shim(h, false, mut out)
+}
+
+/// What macOS keeps of the trackpad: the axes its swipes leave free, for the strip's fingers and for the Overview's.
+@export("defi_taps_trackpad")
+pub fn taps_trackpad(mut t: Taps, natural: u64, across: u64, down: u64, overview: u64) {
+    t.hand.adopt(natural != 0, across != 0, down != 0, overview != 0)
+}
+
+@export("defi_taps_announced")
+pub fn taps_announced(t: Taps) -> u64 { t.announced }
+
+/// The latest input and the latest motion, for a warp of the cursor.
+@export("defi_taps_latest")
+pub fn taps_latest(t: Taps, mut out: [f64]) {
+    if out.len < 2 { return }
+    out[0] = t.latest
+    out[1] = t.pointed.at
+}

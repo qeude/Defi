@@ -1,0 +1,367 @@
+namespace defi
+
+// The local socket: `defi` commands and `defi subscribe` streams, all on the daemon's own thread.
+// No descriptor blocks, so a client that stops reading or writing only loses its connection.
+
+const REQUEST_ROOM: u64 = 65536
+/// Large enough for `list-windows --json` with hundreds of long titles.
+pub const RESPONSE_ROOM: u64 = 4194304
+/// What a subscriber may leave unread before it is disconnected.
+const STREAM_ROOM: u64 = 1048576
+const MOST_SUBSCRIBERS: u64 = 32
+/// How long a client may take to send its request, or to read the answer.
+const PATIENCE_NS: u64 = 2000000000
+/// Changes this close together reach subscribers as one batch.
+const GATHER_NS: u64 = 30000000
+const LISTENER: u64 = 0
+const MAC_EVENTS: u64 = 1
+
+@derive(Copy, Eq)
+enum Role {
+    /// Its request is still arriving.
+    Asking
+    /// The daemon has its request and owes it an answer.
+    Waiting
+    /// Closes once it has read its answer.
+    Leaving
+    /// Reads the event stream.
+    Subscribed
+    /// A subscriber that joined before there was a state to send.
+    Fresh
+}
+
+struct Peer {
+    id: u64, fd: i32, role: Role = .Asking, inbox: std.bytes.Bytes, outbox: std.bytes.Bytes, deadline: Option<u64>
+    /// It closed its side: nothing more to read.
+    ended: bool = false, writes: bool = false, watched: bool = true }
+
+pub struct Request { pub peer: u64, pub command: str, pub monitor: Option<i64> }
+
+/// What a wait brought.
+pub struct Arrivals {
+    pub requests: Vec<Request> = []
+    /// Someone subscribed: the daemon publishes the state.
+    pub subscribed: bool = false
+    /// The Mac has events to read.
+    pub nudged: bool = false
+}
+
+pub struct Server {
+    path: str
+    listener: i32
+    poller: std.sys.Poller
+    events: Vec<std.sys.PollEvent> = []
+    peers: Vec<Peer> = []
+    next: u64 = 2
+    latest: Option<StreamState> = .None
+    /// What subscribers last received.
+    sent: Option<StreamState> = .None
+    /// The line saying whether Defi is idle, for those who join later.
+    idle: str = ""
+    flush_at: Option<u64> = .None
+}
+
+priv fn token(raw: u64) -> std.sys.Token { std.sys.Token { raw } }
+
+priv fn close_raw(fd: i32) needs { std.sys.Net } { let _ = try std.sys.Net.close(std.os.from_raw(fd)) }
+
+/// Listens at `path`, open to this user only. `nudge` is a descriptor that turns readable when the Mac has events.
+pub fn Server.open(path: str, nudge: Option<i32>) -> Server needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { std.sys.IoError } {
+    // The instance lock is held, so whatever is at `path` is what a daemon that crashed left.
+    let _ = try std.sys.Fs.remove(path)
+    let fd = std.sys.Unix.listen_with_mode(path, 16, 384)?
+    let quiet = try std.sys.Net.set_nonblocking(fd, true)
+    let listener = std.os.into_raw(move fd)
+    if quiet is .Err(e) {
+        close_raw(listener)
+        fail e
+    }
+    let poller = std.sys.Poll.open()?
+    std.sys.Poll.register(mut poller, listener, token(LISTENER), std.sys.Interest.of(.Readable))?
+    if nudge is .Some(n) { std.sys.Poll.register(mut poller, n, token(MAC_EVENTS), std.sys.Interest.of(.Readable))? }
+    Server { path: path.clone(), listener, poller }
+}
+
+pub fn Server.close(mut s: Server) needs { std.sys.Net, std.sys.Poll, std.sys.Fs } {
+    for p in s.peers { close_raw(p.fd) }
+    s.peers = []
+    close_raw(s.listener)
+    let _ = try std.sys.Fs.remove(s.path)
+    let _ = try std.sys.Poll.close(mut s.poller)
+}
+
+pub fn Server.has_subscribers(s: Server) -> bool { s.peers.any({ p => p.role is .Subscribed | .Fresh }) }
+
+/// When the server next has something to do on its own.
+pub fn Server.due(s: Server) -> Option<u64> {
+    let due = s.flush_at
+    for p in s.peers {
+        if p.deadline is .Some(d) && d < (due ?? std.u64.MAX) { due = .Some(d) }
+    }
+    due
+}
+
+priv fn Server.seat(s: Server, id: u64) -> Option<u64> { s.peers.find_index({ p => p.id == id }) }
+
+priv fn Server.drop_peer(mut s: Server, id: u64) needs { std.sys.Net, std.sys.Poll } {
+    let i = s.seat(id) ?? { return }
+    let fd = s.peers[i].fd
+    let _ = try std.sys.Poll.deregister(mut s.poller, fd)
+    close_raw(fd)
+    let _ = try s.peers.remove(i)
+}
+
+/// Asks the kernel for what the peer still needs, so nothing it will not do keeps waking the daemon.
+priv fn Server.watch(mut s: Server, id: u64) needs { std.sys.Net, std.sys.Poll } {
+    let i = s.seat(id) ?? { return }
+    let fd = s.peers[i].fd
+    let wanted = std.sys.Interest.empty()
+    if !s.peers[i].ended { wanted = wanted.with(.Readable) }
+    if s.peers[i].writes { wanted = wanted.with(.Writable) }
+    let was = s.peers[i].watched
+    s.peers[i].watched = !wanted.is_empty()
+    let done = if wanted.is_empty() {
+        try std.sys.Poll.deregister(mut s.poller, fd)
+    } else if was {
+        try std.sys.Poll.modify(mut s.poller, fd, token(id), wanted)
+    } else {
+        try std.sys.Poll.register(mut s.poller, fd, token(id), wanted)
+    }
+    if done is .Err(_) { s.drop_peer(id) }
+}
+
+/// Writes what the peer takes now, and waits for room only while something is left.
+priv fn Server.drain(mut s: Server, id: u64) needs { std.sys.Net, std.sys.Poll } {
+    let i = s.seat(id) ?? { return }
+    let fd = std.os.from_raw(s.peers[i].fd)
+    let alive = true
+    let blocked = false
+    while alive && !blocked && s.peers[i].outbox.len() > 0 {
+        match try std.sys.Net.send_from(fd, s.peers[i].outbox, 0) {
+            .Ok(n) => { s.peers[i].outbox.consume(n) }
+            .Err(e) => { if e.kind is .WouldBlock { blocked = true } else { alive = false } }
+        }
+    }
+    let _ = std.os.into_raw(move fd)
+    if !alive || (!blocked && s.peers[i].role == .Leaving) { return s.drop_peer(id) }
+    if blocked != s.peers[i].writes {
+        s.peers[i].writes = blocked
+        s.watch(id)
+    }
+}
+
+priv fn Server.send(mut s: Server, id: u64, lines: str) needs { std.sys.Net, std.sys.Poll } {
+    let i = s.seat(id) ?? { return }
+    s.peers[i].outbox.push_str(lines)
+    if s.peers[i].role == .Subscribed && s.peers[i].outbox.len() > STREAM_ROOM { return s.drop_peer(id) }
+    s.drain(id)
+}
+
+@derive(Eq)
+pub struct Response { pub ok: bool, pub message: str, pub code: Option<str> = .None }
+
+pub fn Response.success(message: str) -> Response { Response { ok: true, message: message.clone() } }
+
+/// `code` says to scripts what kind of failure it is.
+pub fn Response.failure(message: str, code: str = "failed") -> Response { Response { ok: false, message: message.clone(), code: .Some(code.clone()) } }
+
+pub fn Response.json(r: Response) -> str {
+    let j = JsonWriter.new()
+    j.open("{")
+    j.text_field("code", r.code)
+    j.text_field("message", .Some(r.message.clone()))
+    j.flag_field("ok", r.ok)
+    j.close("}")
+    j.finish()
+}
+
+/// Answers a request. A client that gave up is no error.
+pub fn Server.answer(mut s: Server, peer: u64, r: Response, now: u64) needs { std.sys.Net, std.sys.Poll } {
+    let i = s.seat(peer) ?? { return }
+    let line = r.json()
+    if line.len() > RESPONSE_ROOM { line = Response.failure("IPC response too large").json() }
+    s.peers[i].role = .Leaving
+    s.peers[i].deadline = .Some(now + PATIENCE_NS)
+    s.send(peer, "$line\n")
+}
+
+/// The request in a line of JSON.
+pub fn read_request(line: str) -> (str, Option<i64>) fails { JsonError } {
+    let doc = match try std.json.Doc.parse(line) {
+        .Ok(d) => d
+        .Err(_) => { fail .Wrong("JSON") }
+    }
+    let j = JsonNode { n: doc.root() }
+    (j.need_text("command")?, j.maybe_int("monitorIndex")?)
+}
+
+priv fn Server.take_line(mut s: Server, i: u64, line: str, now: u64, mut out: Arrivals) needs { std.sys.Net, std.sys.Poll } {
+    let id = s.peers[i].id
+    s.peers[i].deadline = .None
+    let request = try read_request(line)
+    match request {
+        .Err(.Wrong(what)) => s.answer(id, Response.failure("invalid request: $what"), now)
+        .Ok((command, monitor)) => {
+            if command != "subscribe" {
+                s.peers[i].role = .Waiting
+                out.requests.push(Request { peer: id, command: command.clone(), monitor })
+                return
+            }
+            if [p.id for p in s.peers if p.role is .Subscribed | .Fresh].len() >= MOST_SUBSCRIBERS {
+                return s.answer(id, Response.failure("too many subscribers"), now)
+            }
+            // The others get their pending changes first, so this one's snapshot is where its changes start.
+            s.flush()
+            out.subscribed = true
+            let i = s.seat(id) ?? { return }
+            if s.sent is .Some(state) {
+                s.peers[i].role = .Subscribed
+                let first = "${state.snapshot()}${s.idle}"
+                s.send(id, first)
+            } else {
+                s.peers[i].role = .Fresh
+            }
+        }
+    }
+}
+
+priv fn Server.read(mut s: Server, id: u64, now: u64, mut out: Arrivals) needs { std.sys.Net, std.sys.Poll } {
+    let i = s.seat(id) ?? { return }
+    let fd = std.os.from_raw(s.peers[i].fd)
+    let ended = false
+    let failed = false
+    while true {
+        match try std.sys.Net.recv_upto(fd, mut s.peers[i].inbox, 65536) {
+            .Ok(0) => {
+                ended = true
+                break
+            }
+            .Ok(_) => {
+                // Nothing a client sends after its request matters.
+                if s.peers[i].role != .Asking { s.peers[i].inbox.clear() }
+                if s.peers[i].inbox.len() > REQUEST_ROOM { break }
+            }
+            .Err(e) => {
+                failed = !(e.kind is .WouldBlock)
+                break
+            }
+        }
+    }
+    let _ = std.os.into_raw(move fd)
+    if failed { return s.drop_peer(id) }
+    let role = s.peers[i].role
+    if ended {
+        // A client may close its side and still read its answer; a subscriber that did is gone.
+        if role is .Subscribed | .Fresh { return s.drop_peer(id) }
+        s.peers[i].ended = true
+        s.watch(id)
+    }
+    if role != .Asking { return }
+    let i = s.seat(id) ?? { return }
+    let text = std.text.from_utf8_lossy(s.peers[i].inbox.view_of())
+    let line: Option<str> = if (try std.text.find(text, "\n")) is .Ok(at) { .Some(text[0..at].clone()) } else if ended { .Some(text.clone()) } else { .None }
+    if text.len() > REQUEST_ROOM && line.is_none() { return s.answer(id, Response.failure("IPC request too large"), now) }
+    let whole = line ?? { return }
+    if ended && whole == "" { return s.drop_peer(id) }
+    s.peers[i].inbox.clear()
+    s.take_line(i, whole, now, mut out)
+}
+
+priv fn Server.accept(mut s: Server, now: u64) needs { std.sys.Net, std.sys.Unix, std.sys.Poll } {
+    let listener = std.os.from_raw(s.listener)
+    while true {
+        let got = try std.sys.Unix.accept(listener)
+        match move got {
+            .Err(_) => break
+            .Ok(fd) => {
+                let quiet = try std.sys.Net.set_nonblocking(fd, true)
+                let raw = std.os.into_raw(move fd)
+                let id = s.next
+                if quiet is .Err(_) || (try std.sys.Poll.register(mut s.poller, raw, token(id), std.sys.Interest.of(.Readable))) is .Err(_) {
+                    close_raw(raw)
+                    continue
+                }
+                s.next += 1
+                s.peers.push(Peer { id, fd: raw, inbox: std.bytes.Bytes.new(), outbox: std.bytes.Bytes.new(), deadline: .Some(now + PATIENCE_NS) })
+            }
+        }
+    }
+    let _ = std.os.into_raw(move listener)
+}
+
+/// Waits for clients or a nudge, at most `patience` nanoseconds.
+pub fn Server.wait(mut s: Server, patience: Option<u64>) -> bool needs { std.sys.Poll } fails { std.sys.IoError } {
+    std.sys.Poll.wait(mut s.poller, mut s.events, patience)? > 0
+}
+
+/// Reads what the last wait announced and does what is due.
+pub fn Server.serve(mut s: Server, now: u64) -> Arrivals needs { std.sys.Net, std.sys.Unix, std.sys.Poll } {
+    let out = Arrivals {}
+    let events = s.events.clone()
+    s.events.clear()
+    for e in events {
+        match e.token.raw {
+            LISTENER => s.accept(now)
+            MAC_EVENTS => { out.nudged = true }
+            id => {
+                if e.writable { s.drain(id) }
+                if e.readable || e.hangup || e.error { s.read(id, now, mut out) }
+            }
+        }
+    }
+    let late: Vec<u64> = [p.id for p in s.peers if p.deadline is .Some(d) && d <= now]
+    for id in late {
+        let i = s.seat(id) ?? { continue }
+        if s.peers[i].role == .Asking { s.answer(id, Response.failure("IPC request read timed out"), now) } else { s.drop_peer(id) }
+    }
+    if s.flush_at is .Some(at) && at <= now { s.flush() }
+    out
+}
+
+/// The state as it is now; subscribers hear of the changes shortly.
+pub fn Server.publish(mut s: Server, state: StreamState, now: u64) {
+    s.latest = .Some(state.clone())
+    if s.flush_at.is_none() { s.flush_at = .Some(now + GATHER_NS) }
+}
+
+priv fn Server.flush(mut s: Server) needs { std.sys.Net, std.sys.Poll } {
+    s.flush_at = .None
+    let latest = s.latest ?? { return }
+    let changes = if s.sent is .Some(old) { latest.since(old) } else { "" }
+    let ids: Vec<u64> = [p.id for p in s.peers if p.role == .Subscribed]
+    let fresh: Vec<u64> = [p.id for p in s.peers if p.role == .Fresh]
+    if changes != "" { for id in ids { s.send(id, changes) } }
+    if !fresh.is_empty() {
+        let first = "${latest.snapshot()}${s.idle}"
+        for id in fresh {
+            if s.seat(id) is .Some(i) { s.peers[i].role = .Subscribed }
+            s.send(id, first)
+        }
+    }
+    s.sent = .Some(latest.clone())
+    s.latest = .None
+}
+
+/// Sends an event that is no change of the desk, after the changes already published.
+pub fn Server.tell(mut s: Server, line: str) needs { std.sys.Net, std.sys.Poll } {
+    let ids: Vec<u64> = [p.id for p in s.peers if p.role == .Subscribed]
+    s.flush()
+    for id in ids { s.send(id, line) }
+}
+
+/// Tells whether Defi is idle, now and to whoever subscribes later.
+pub fn Server.tell_idle(mut s: Server, line: str) needs { std.sys.Net, std.sys.Poll } {
+    let ids: Vec<u64> = [p.id for p in s.peers if p.role == .Subscribed]
+    s.idle = line.clone()
+    s.flush()
+    for id in ids { s.send(id, line) }
+}
+
+/// Nobody listens and the daemon stopped publishing: the next subscriber waits for a new state.
+pub fn Server.forget(mut s: Server) {
+    if s.has_subscribers() { return }
+    s.latest = .None
+    s.sent = .None
+    s.idle = ""
+    s.flush_at = .None
+}

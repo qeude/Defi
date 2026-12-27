@@ -1,0 +1,1224 @@
+namespace defi
+
+priv fn three_columns() -> Sim needs { Text, std.test.Asserts } {
+    let s = Sim.new("[animation]\nenabled = false\n")
+    s.open(sim_window(1, 11))
+    s.open(sim_window(2, 12))
+    s.open(sim_window(3, 13))
+    s.start()
+    s
+}
+
+test "open windows become columns and commands move the keyboard" {
+    provide { Text } {
+        let s = three_columns()
+        assert s.columns(1).len() == 3
+        assert s.leaks().is_empty()
+        s.key_press("focus-column first")
+        s.rest()
+        let first = s.columns(1)[0][0]
+        assert s.d.selected() == .Some(first)
+        assert s.key() == .Some(first)
+        s.key_press("focus-column right")
+        s.key_press("focus-column right")
+        s.rest()
+        assert s.key() == .Some(s.columns(1)[2][0])
+    }
+}
+
+test "a workspace switch parks its windows and brings them back" {
+    provide { Text } {
+        let s = three_columns()
+        let selected = s.d.selected() ?? 0
+        s.key_press("focus-workspace down")
+        s.rest()
+        assert s.d.selected().is_none()
+        for w in s.windows { assert s.d.stage.hidden.contains(w.id) }
+        assert s.leaks().is_empty()
+        s.key_press("focus-workspace up")
+        s.rest()
+        assert s.key() == .Some(selected)
+        assert !s.d.stage.hidden.contains(selected)
+    }
+}
+
+priv const TWO: str = "[workspaces]\nnames = [\"a\", \"b\"]\n"
+priv const NARROW: str = "[layout]\ndefault_column_width = 0.3\n[workspaces]\nnames = [\"a\", \"b\"]\n"
+
+test "close-window waits for the app, keeps a refused window, and works in the Overview" {
+    provide { Text } {
+        let s = Sim.desk(NARROW)
+        s.tell("workspace a")
+        let a = s.add()
+        let stubborn = SimWindow { refuses_close: true, ..s.next_window() }
+        let keeper = s.put(move stubborn)
+        let stacked = s.add()
+        s.tell("join-window left")
+        assert s.columns_of("a") == [[a], [keeper, stacked]]
+        assert s.tell("close-window") == "closing $stacked"
+        assert s.at(stacked).is_none()
+        assert s.columns_of("a") == [[a], [keeper]]
+        s.tell("focus-column last")
+        assert s.d.selected() == .Some(keeper)
+        s.tell("close-window")
+        assert s.columns_of("a") == [[a], [keeper]]
+        assert s.d.selected() == .Some(keeper)
+        let floating = s.add()
+        s.tell("toggle-floating")
+        s.tell("close-window")
+        assert s.at(floating).is_none()
+        s.tell("focus-column first")
+        s.tell("toggle-overview")
+        assert s.d.overview
+        s.tell("close-window")
+        assert s.at(a).is_none()
+        s.tell("toggle-overview")
+        assert s.fails("close-window 1") != ""
+    }
+}
+
+test "a column move carries the focused floating window across workspaces, the Overview, and displays" {
+    provide { Text } {
+        let s = Sim.desk(TWO, two_displays())
+        s.tell("workspace a")
+        let tiled = s.add()
+        let floating = s.add()
+        s.tell("toggle-floating")
+        assert s.d.selected() == .Some(floating)
+        s.tell("move-column-to-workspace b")
+        assert s.workspace("b").ids() == [floating]
+        assert s.columns_of("a") == [[tiled]]
+        assert s.d.selected() == .Some(floating)
+        s.tell("toggle-overview")
+        s.tell("move-column-to-workspace a")
+        assert s.workspace("a").ids().contains(floating)
+        s.tell("toggle-overview")
+        assert s.d.selected() == .Some(floating)
+        s.tell("move-column-to-monitor right")
+        assert s.host(floating) == .Some(2)
+        assert s.host(tiled) == .Some(1)
+        assert s.d.selected() == .Some(floating)
+    }
+}
+
+test "focus, move, and center commands act on the focused floating window" {
+    provide { Text } {
+        let s = Sim.desk("[layout]\ndefault_column_width = 0.5\n")
+        let tiles = [s.add(), s.add(), s.add()]
+        let left = s.add()
+        s.tell("toggle-floating")
+        s.drag_to(left, Rect { x: 100.0, y: 200.0, width: 400.0, height: 300.0 })
+        let right = s.add()
+        s.tell("toggle-floating")
+        s.drag_to(right, Rect { x: 800.0, y: 200.0, width: 400.0, height: 300.0 })
+        s.tell("focus-window-id $left")
+        let before = [s.frame(id) for id in tiles]
+        s.tell("focus-column right")
+        assert s.d.selected() == .Some(right)
+        assert s.key() == .Some(right)
+        s.tell("focus-column right")
+        assert s.d.selected() == .Some(right)
+        s.tell("move-column left")
+        assert s.frame(right) == Rect { x: 750.0, y: 200.0, width: 400.0, height: 300.0 }
+        s.tell("move-window down")
+        assert s.frame(right) == Rect { x: 750.0, y: 250.0, width: 400.0, height: 300.0 }
+        // A held key builds on the frame asked for, though the app has not moved yet.
+        s.key_press("move-column left")
+        s.key_press("move-column left")
+        s.key_press("move-column left")
+        s.rest()
+        assert s.frame(right).x == 600.0
+        s.tell("center-column")
+        assert s.frame(right).x == 520.0
+        assert [s.frame(id) for id in tiles] == before
+        s.tell("on-window $left move-window up")
+        assert s.frame(left).y == 150.0
+        assert s.d.selected() == .Some(right)
+        s.tell("toggle-overview")
+        s.tell("move-column right")
+        assert s.d.floating.find(right) == .Some(Rect { x: 570.0, y: 313.0, width: 400.0, height: 300.0 })
+        s.tell("toggle-overview")
+        assert s.frame(right).x == 570.0
+    }
+}
+
+test "a floating window stops at the next display and crosses only with a display command" {
+    provide { Text } {
+        let s = Sim.desk("", two_displays())
+        let _ = s.add()
+        let floating = s.add()
+        s.tell("toggle-floating")
+        for _ in 0..40 { s.press("move-column-or-to-monitor right") }
+        let f = s.frame(floating)
+        assert 1440.0 - f.x - f.width < 1.0
+        assert 1440.0 - f.x - f.width >= 0.0
+        assert s.host(floating) == .Some(1)
+        s.tell("focus-column-or-monitor right")
+        assert s.d.active == .Some(2)
+        s.tell("focus-column-or-monitor left")
+        assert s.d.active == .Some(1)
+        assert s.d.selected() == .Some(floating)
+        s.tell("move-column-to-monitor right")
+        assert s.host(floating) == .Some(2)
+        for _ in 0..40 { s.press("move-column left") }
+        assert s.frame(floating).x == 1440.0
+    }
+}
+
+test "toggling floating centers a tiled window and gives back its floating frame" {
+    provide { Text } {
+        let s = Sim.desk(TWO)
+        s.tell("workspace a")
+        let _ = s.add()
+        let id = s.add()
+        let tiled = s.frame(id)
+        s.tell("toggle-floating")
+        let f = s.frame(id)
+        assert std.f64.abs(f.x - (1440.0 - tiled.width) / 2.0) <= 1.0
+        assert f.width == tiled.width
+        let moved = Rect { x: 120.0, y: 115.0, width: 520.0, height: 360.0 }
+        s.drag_to(id, moved)
+        assert s.frame(id) == moved
+        s.tell("workspace b")
+        assert s.parked(id)
+        s.tell("workspace a")
+        assert s.frame(id) == moved
+        s.tell("toggle-floating")
+        assert !s.floats(id)
+        assert s.frame(id) != moved
+        s.tell("toggle-floating")
+        assert s.frame(id) == moved
+    }
+}
+
+test "width commands resize a floating window on its own display" {
+    provide { Text } {
+        let s = Sim.desk("[layout]\ndefault_column_width = 0.8\n[[rules]]\napp_id = \"float\"\nwindow = \"force-floating\"\n", two_displays())
+        let tiled = s.add()
+        let w = SimWindow { bundle: "float", frame: Rect { x: 700.0, y: 200.0, width: 400.0, height: 300.0 }, ..s.next_window() }
+        let floating = s.put(move w)
+        let was = s.frame(tiled)
+        s.tell("set-column-width 30%")
+        assert s.frame(floating) == Rect { x: 684.0, y: 200.0, width: 432.0, height: 300.0 }
+        s.tell("cycle-width next")
+        assert s.frame(floating) == Rect { x: 663.0, y: 200.0, width: 475.0, height: 300.0 }
+        s.key_press("set-column-width +10")
+        s.press("set-column-width +10")
+        assert s.frame(floating) == Rect { x: 653.0, y: 200.0, width: 495.0, height: 300.0 }
+        s.tell("set-column-width 80%")
+        assert s.frame(floating) == Rect { x: 288.0, y: 200.0, width: 1152.0, height: 300.0 }
+        s.tell("maximize-column")
+        assert s.frame(floating) == Rect { x: 288.0, y: 200.0, width: 1152.0, height: 300.0 }
+        assert s.frame(tiled) == was
+        assert s.host(floating) == .Some(1)
+        s.key_press("toggle-floating")
+        s.press("set-column-width 50%")
+        assert !s.floats(floating)
+        assert s.frame(floating).height != 300.0
+    }
+}
+
+test "width commands reach a floating window by id, on a hidden workspace, and in the Overview" {
+    provide { Text } {
+        let s = Sim.desk("${TWO}[[rules]]\napp_id = \"float\"\nwindow = \"force-floating\"\n")
+        s.tell("workspace a")
+        let tiled = s.add()
+        let w = SimWindow { bundle: "float", frame: Rect { x: 100.0, y: 200.0, width: 400.0, height: 300.0 }, ..s.next_window() }
+        let floating = s.put(move w)
+        s.tell("focus-window-id $tiled")
+        s.tell("on-window $floating set-column-width 50%")
+        assert s.frame(floating) == Rect { x: 0.0, y: 200.0, width: 720.0, height: 300.0 }
+        assert s.d.selected() == .Some(tiled)
+        assert s.fails("on-window $floating maximize-column") == "refused"
+        s.tell("workspace b")
+        s.tell("on-window $floating set-column-width -20")
+        assert s.parked(floating)
+        s.tell("workspace a")
+        assert s.frame(floating) == Rect { x: 10.0, y: 200.0, width: 700.0, height: 300.0 }
+    }
+}
+
+test "columns pinned at both edges stay while the strip moves between them" {
+    provide { Text } {
+        let s = Sim.desk(NARROW)
+        s.tell("workspace a")
+        let left = s.add()
+        let strip: Vec<u64> = [s.add(), s.add(), s.add(), s.add()]
+        let right = s.add()
+        s.tell("pin-column right")
+        s.tell("focus-window-id $left")
+        s.tell("pin-column left")
+        let (l, r) = (s.frame(left), s.frame(right))
+        assert l.x + l.width < r.x
+        for i in 0..10 {
+            s.press(if i < 5 { "focus-column right" } else { "focus-column left" })
+            assert s.frame(left) == l
+            assert s.frame(right) == r
+            let selected = s.d.selected() ?? 0
+            assert !s.parked(selected)
+            if strip.contains(selected) {
+                let f = s.frame(selected)
+                assert f.x >= l.x + l.width - 1.0
+                assert f.x + f.width <= r.x + 1.0
+            }
+        }
+        s.tell("workspace b")
+        assert s.frame(left) == l
+        assert s.frame(right) == r
+        let members = s.workspace("b").ids()
+        assert members.len() == 2
+        s.tell("workspace a")
+        assert s.workspace("a").ids().len() == 6
+        assert s.leaks().is_empty()
+    }
+}
+
+test "a display's rules pin an open window when it connects and give it back when it leaves" {
+    provide { Text } {
+        let both = two_displays()
+        let config = "[workspaces]\nnames = [\"a\", \"others\"]\n[[rules]]\napp_id = \"music\"\nworkspace = \"others\"\n[[rules]]\napp_id = \"music\"\nmonitor = \"Display 2\"\npin = \"left\"\ninitial_column_width = 0.25\n"
+        let s = Sim.desk(config, [both[0].clone()])
+        s.tell("workspace a")
+        let editor = s.add()
+        let w = SimWindow { bundle: "music", ..s.next_window() }
+        let music = s.put(move w)
+        s.tell("focus-window-id $editor")
+        assert s.workspace("others").ids() == [music]
+        assert s.parked(music)
+        for _ in 0..2 {
+            s.connect(both)
+            let f = s.frame(music)
+            assert !s.parked(music)
+            assert f.x >= 1440.0
+            assert f.x + f.width < 2160.0
+            assert s.d.selected() == .Some(editor)
+            s.connect([both[0].clone()])
+            assert s.workspace("others").ids() == [music]
+            assert s.parked(music)
+            assert s.d.selected() == .Some(editor)
+            assert !s.parked(editor)
+            assert s.leaks().is_empty()
+        }
+    }
+}
+
+test "a lost display's workspaces move over and come back with it" {
+    provide { Text } {
+        let both = two_displays()
+        let s = Sim.desk("", both)
+        let one = s.add()
+        s.press("focus-monitor right")
+        let two = s.add()
+        assert s.host(one) == .Some(1)
+        assert s.host(two) == .Some(2)
+        s.connect([both[0].clone()])
+        assert s.host(two) == .Some(1)
+        s.connect(both)
+        assert s.host(one) == .Some(1)
+        assert s.host(two) == .Some(2)
+        let f = s.frame(two)
+        assert f.x >= 1440.0
+        assert f.x + f.width <= 2880.0
+        assert s.leaks().is_empty()
+    }
+}
+
+test "the scratchpad shows, parks, follows workspaces, and resists stale focus" {
+    provide { Text } {
+        let s = Sim.desk(TWO)
+        s.tell("workspace a")
+        let tiled = s.add()
+        let scratch = s.add()
+        s.tell("toggle-scratchpad-window")
+        assert s.parked(scratch)
+        assert s.d.selected() == .Some(tiled)
+        s.tell("toggle-scratchpad")
+        assert !s.parked(scratch)
+        assert s.d.selected() == .Some(scratch)
+        let shown = s.frame(scratch)
+        s.tell("workspace b")
+        assert s.frame(scratch) == shown
+        s.tell("toggle-scratchpad")
+        assert s.parked(scratch)
+        s.stale_focus(scratch)
+        assert s.parked(scratch)
+        s.tell("workspace a")
+        assert s.shown() == "a"
+        s.tell("toggle-scratchpad")
+        assert s.frame(scratch) == shown
+    }
+}
+
+test "activate-floating moves the keyboard both ways" {
+    provide { Text } {
+        let s = Sim.desk("[layout]\ndefault_column_width = 0.5\n")
+        let first = s.add()
+        s.tell("activate-floating")
+        assert s.key() == .Some(first)
+        s.tell("toggle-floating")
+        s.tell("activate-floating")
+        assert s.key() == .Some(first)
+        let tiles = [s.add(), s.add(), s.add()]
+        s.tell("focus-window-id ${tiles[1]}")
+        let before = [s.frame(id) for id in tiles]
+        s.tell("activate-floating")
+        assert s.key() == .Some(first)
+        s.tell("activate-floating")
+        assert s.key() == .Some(tiles[1])
+        assert [s.frame(id) for id in tiles] == before
+    }
+}
+
+test "a column resized out of sight has its width before its workspace shows" {
+    provide { Text } {
+        let s = Sim.desk("[layout]\ndefault_column_width = 0.4\n${TWO}")
+        s.tell("workspace a")
+        let id = s.add()
+        let before = s.frame(id)
+        s.tell("workspace b")
+        s.tell("on-window $id set-column-width 80%")
+        let parked = s.frame(id)
+        assert s.parked(id)
+        assert parked.width > before.width * 1.9
+        s.tell("workspace a")
+        assert s.frame(id).width == parked.width
+    }
+}
+
+test "listings report geometry, tabs, pins, and the scratchpad" {
+    provide { Text } {
+        let s = Sim.desk("[layout]\ndefault_column_width = 0.4\n${TWO}")
+        s.tell("workspace a")
+        let pinned = s.add()
+        s.tell("pin-column left")
+        let hidden = s.add()
+        let shown = s.add()
+        s.tell("join-window left")
+        s.tell("toggle-column-tabbed-display")
+        let list = s.tell("list-windows --json")
+        assert std.text.contains(list, "\"tab\":\"hidden\"")
+        assert std.text.contains(list, "\"tab\":\"shown\"")
+        assert std.text.contains(list, "\"pinned\":true")
+        assert s.columns_of("a") == [[pinned], [hidden, shown]]
+        assert std.text.contains(s.tell("list-workspaces --json"), "\"overviewOpen\":false")
+        s.tell("toggle-overview")
+        assert std.text.contains(s.tell("list-workspaces --json"), "\"overviewOpen\":true")
+        s.tell("toggle-overview")
+        s.tell("toggle-scratchpad-window")
+        s.tell("toggle-scratchpad")
+        assert std.text.contains(s.tell("list-windows --json"), "\"scratchpad\":true")
+        assert std.text.contains(s.tell("list-workspaces --json"), "\"scratchpadShown\":true")
+    }
+}
+
+test "on-window edits another window and keeps the selection" {
+    provide { Text } {
+        let s = Sim.desk(NARROW)
+        s.tell("workspace a")
+        let first = s.add()
+        let second = s.add()
+        let third = s.add()
+        s.tell("focus-window-id $first")
+        s.tell("on-window $third set-column-width 50%")
+        assert s.d.selected() == .Some(first)
+        assert s.workspace("a").columns[2].width == .Fraction(0.5)
+        assert s.frame(third).width > s.frame(second).width
+        s.tell("on-window $second join-window left")
+        assert s.columns_of("a") == [[first, second], [third]]
+        assert s.d.selected() == .Some(first)
+        assert s.fails("on-window $third focus-column left") == "unsupported"
+        assert s.fails("on-window 999999 set-column-width 50%") == "not-found"
+        s.tell("toggle-overview")
+        assert s.fails("on-window $third set-column-width 30%") == "overview-open"
+        let _ = s.tell("toggle-overview")
+    }
+}
+
+test "place-window puts a window at an exact column, row, or new workspace" {
+    provide { Text } {
+        let s = Sim.desk(NARROW)
+        s.tell("workspace a")
+        let first = s.add()
+        let second = s.add()
+        let third = s.add()
+        s.tell("place-window $first column a 2")
+        assert s.columns_of("a") == [[second], [first], [third]]
+        s.tell("place-window $second column a 3")
+        assert s.columns_of("a") == [[first], [third], [second]]
+        s.tell("place-window $third column a 1")
+        assert s.columns_of("a") == [[third], [first], [second]]
+        assert s.d.selected() == .Some(third)
+        s.tell("place-window $second stack a 1 2")
+        assert s.columns_of("a") == [[third, second], [first]]
+        s.tell("place-window $third stack a 1 2")
+        assert s.columns_of("a") == [[second, third], [first]]
+        s.tell("place-window $third stack a 1 1")
+        assert s.columns_of("a") == [[third, second], [first]]
+        s.tell("focus-window-id $third")
+        s.tell("toggle-column-tabbed-display")
+        assert s.fails("place-window $third stack a 1 2") == "unsupported"
+        s.tell("toggle-column-tabbed-display")
+        s.tell("place-window focused column b 1")
+        assert s.columns_of("b") == [[third]]
+        assert s.shown() == "b"
+        s.tell("place-window $first new-workspace 1 1")
+        assert s.d.state.monitors[0].workspaces[0].ids() == [first]
+        assert s.fails("place-window $third column nowhere 1") == "not-found"
+        assert s.fails("place-window $third stack a 9 1") == "refused"
+        assert s.fails("place-window $third floating a 10 10 400 300") == "refused"
+    }
+}
+
+test "a restart keeps workspaces, stacks, the pinned column, the scratchpad, and the focus" {
+    provide { Text } {
+        let s = Sim.desk("[layout]\ndefault_column_width = 0.4\ngaps = 8\n[workspaces]\nnames = [\"code\", \"chat\"]\n")
+        s.tell("workspace code")
+        let pinned = s.add()
+        let a = s.add()
+        let b = s.add()
+        s.tell("join-window left")
+        s.tell("focus-window-id $pinned")
+        s.tell("pin-column left")
+        s.tell("workspace chat")
+        let chat = s.add()
+        let scratch = s.add()
+        s.tell("toggle-scratchpad-window")
+        s.tell("workspace code")
+        s.tell("focus-window-id $b")
+        assert s.columns_of("code") == [[pinned], [a, b]]
+        s.restart()
+        assert s.shown() == "code"
+        assert s.columns_of("code") == [[pinned], [a, b]]
+        assert s.d.selected() == .Some(b)
+        assert s.parked(scratch)
+        assert s.parked(chat)
+        assert !s.parked(pinned)
+        s.tell("workspace chat")
+        assert s.columns_of("chat") == [[pinned], [chat]]
+    }
+}
+
+test "a minimized window returns to its workspace, column, and width" {
+    provide { Text } {
+        let s = Sim.desk(TWO)
+        s.tell("workspace a")
+        let first = s.add()
+        let minimized = s.add()
+        let last = s.add()
+        s.tell("focus-window-id $minimized")
+        s.tell("set-column-width 70%")
+        let width = s.frame(minimized).width
+        s.minimize([minimized])
+        s.rest()
+        assert s.columns_of("a") == [[first], [last]]
+        s.tell("workspace b")
+        s.minimize([minimized], false)
+        s.switch_app(minimized + 500)
+        s.rest()
+        assert s.shown() == "a"
+        assert s.d.selected() == .Some(minimized)
+        assert s.columns_of("a") == [[first], [minimized], [last]]
+        assert s.frame(minimized).width == width
+        assert !s.parked(minimized)
+    }
+}
+
+test "the neighbours of a closed window take its place at once" {
+    provide { Text } {
+        for shown in [true, false] {
+            let s = Sim.desk("[layout]\ndefault_column_width = 0.5\ngaps = 8\n")
+            let a = s.add()
+            let b = s.add()
+            let c = s.add()
+            s.tell("focus-window-id $a")
+            s.run(1.0)
+            // WindowServer keeps the surface of a closed window, on screen for a moment or hidden for good.
+            for g in s.surfaces() { if g.id == b { s.ghosts.push((Surface { onscreen: shown, ..g.clone() }, s.now + 1.3)) } }
+            s.close(b)
+            s.run(0.12)
+            assert !s.d.state.windows.holds(b)
+            assert !s.parked(c)
+        }
+    }
+}
+
+test "an empty trailing workspace resists stale focus, and vacated ones go" {
+    provide { Text } {
+        let s = Sim.desk("")
+        let w1 = s.add()
+        let first = s.shown()
+        s.tell("focus-workspace down")
+        let trailing = s.shown()
+        assert trailing != first
+        assert s.d.selected().is_none()
+        assert s.parked(w1)
+        s.stale_focus(w1)
+        assert s.shown() == trailing
+        assert s.parked(w1)
+        let w2 = s.add()
+        assert s.d.state.monitors[0].workspaces.len() == 3
+        s.close(w2)
+        s.rest()
+        s.tell("workspace $first")
+        assert s.d.state.monitors[0].workspaces.len() == 2
+    }
+}
+
+test "a click on the selected window moves nothing" {
+    provide { Text } {
+        let s = Sim.desk("[layout]\ndefault_column_width = 0.5\ngaps = 8\n")
+        let a = s.add()
+        let _ = s.add()
+        s.tell("focus-window-id $a")
+        let moves = s.moves.len()
+        s.click(a)
+        s.rest()
+        assert s.moves.len() == moves
+        assert s.d.selected() == .Some(a)
+    }
+}
+
+test "rules route windows, force them to float, and open them in the background" {
+    provide { Text } {
+        let s = Sim.desk("[workspaces]\nnames = [\"main\", \"bg\"]\n[[rules]]\napp_id = \"bg\"\nworkspace = \"bg\"\nopen_focused = false\n[[rules]]\napp_id = \"float\"\nwindow = \"force-floating\"\n")
+        s.tell("workspace main")
+        let primary = s.add()
+        let b = SimWindow { bundle: "bg", ..s.next_window() }
+        let bg = s.put(move b)
+        assert s.shown() == "main"
+        assert s.workspace("bg").ids() == [bg]
+        assert s.parked(bg)
+        let f = SimWindow { bundle: "float", ..s.next_window() }
+        let floater = s.put(move f)
+        assert s.columns_of("main") == [[primary]]
+        assert s.floats(floater)
+    }
+}
+
+priv enum Order3 { ActivationFirst, Together, RemovalFirst }
+priv enum LastPress { CommandQ, Menu, Nothing, TypingAfter }
+
+/// Quits an app the way macOS does: it goes, and macOS activates another app whose window is elsewhere.
+priv fn Sim.quit_as(mut s: Sim, pid: u64, next: u64, order: Order3, press: LastPress) needs { Text, std.test.Asserts } {
+    s.now += 0.5
+    match press {
+        .CommandQ | .TypingAfter => s.d.intents.record(InputEvent { at: s.now, closes: true, press: true })
+        .Menu => s.d.intents.record(InputEvent { at: s.now, focus: .Some(.Mouse(.Some(9999))), press: true })
+        .Nothing => {}
+    }
+    s.now += 0.01
+    add_id(mut s.quitting, pid)
+    s.front = .None
+    let typed = press is .TypingAfter
+    match order {
+        .ActivationFirst => {
+            s.activate(next)
+            if typed { s.d.intents.record(InputEvent { at: s.now, typing: true, press: true }) }
+            s.run(0.03)
+            s.quit(pid)
+        }
+        .Together => {
+            s.activate(next)
+            s.quit(pid)
+            if typed { s.d.intents.record(InputEvent { at: s.now, typing: true, press: true }) }
+        }
+        .RemovalFirst => {
+            s.quit(pid)
+            // macOS picks the next app before the neighbour could take the keyboard.
+            s.run(0.001)
+            s.activate(next)
+            if typed { s.d.intents.record(InputEvent { at: s.now, typing: true, press: true }) }
+        }
+    }
+    s.rest()
+}
+
+test "quitting an app stays on the workspace and focuses the neighbour" {
+    provide { Text } {
+        for order in [Order3.ActivationFirst, Order3.Together, Order3.RemovalFirst] {
+            for press in [LastPress.CommandQ, LastPress.Menu, LastPress.Nothing, LastPress.TypingAfter] {
+                for floating in [false, true] {
+                    for neighbours in [true, false] {
+                        let s = Sim.desk("[workspaces]\nnames = [\"a\", \"b\", \"c\"]\n")
+                        s.tell("workspace b")
+                        let other = s.add()
+                        s.tell("workspace a")
+                        let neighbour: Option<u64> = if neighbours { .Some(s.add()) } else { .None }
+                        let leaving = s.add()
+                        if floating { let _ = s.tell("toggle-floating") }
+                        s.quit_as(leaving + 500, other + 500, order, press)
+                        assert s.shown() == "a"
+                        assert s.d.selected() == neighbour
+                        if neighbours { assert s.key() == neighbour }
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "switching apps on purpose around a quit switches at once" {
+    provide { Text } {
+        for after in [false, true] {
+            let s = Sim.desk("[workspaces]\nnames = [\"a\", \"b\"]\n")
+            s.tell("workspace b")
+            let other = s.add()
+            s.tell("workspace a")
+            let _ = s.add()
+            let leaving = s.add()
+            s.now += 0.5
+            if !after {
+                s.d.intents.record(InputEvent { at: s.now, closes: true, press: true })
+                s.now += 0.05
+            }
+            s.d.intents.record(InputEvent { at: s.now, focus: .Some(.Keyboard), press: true })
+            s.now += 0.01
+            if !after { add_id(mut s.quitting, leaving + 500) }
+            s.activate(other + 500)
+            if after { s.run(0.05) }
+            add_id(mut s.quitting, leaving + 500)
+            s.quit(leaving + 500)
+            s.rest()
+            assert s.shown() == "b"
+            assert s.key() == .Some(other)
+        }
+    }
+}
+
+test "a window moved and dropped by its title bar joins the column under the pointer" {
+    provide { Text } {
+        let s = Sim.desk("[layout]\ndefault_column_width = 0.3\ngaps = 8\n${TWO}")
+        s.tell("workspace a")
+        let a = s.add()
+        let b = s.add()
+        let c = s.add()
+        s.tell("focus-column first")
+        assert s.columns_of("a") == [[a], [b], [c]]
+        let f = s.frame(a)
+        let target = s.frame(c)
+        s.hold(a, Point { x: f.x + f.width / 2.0, y: f.y + 12.0 }, Point { x: target.x + target.width * 0.9, y: f.y + 12.0 })
+        assert s.columns_of("a") == [[a], [b], [c]]
+        s.release(a)
+        assert s.columns_of("a") == [[b], [c], [a]]
+        assert s.leaks().is_empty()
+        assert s.settled() == []
+    }
+}
+
+test "dragging with the modifier drops the window and writes each one once" {
+    provide { Text } {
+        let s = Sim.desk("[layout]\ndefault_column_width = 0.3\ngaps = 8\n${TWO}")
+        s.tell("workspace a")
+        let a = s.add()
+        let b = s.add()
+        let c = s.add()
+        let f = s.frame(a)
+        let start = Point { x: f.x + 100.0, y: 300.0 }
+        // A click without a drag only focuses.
+        let moves = s.moves.len()
+        s.mods(.Pressed { window: a, at: start, input_at: s.now })
+        s.run(0.05)
+        s.mods(.Ended(start))
+        s.rest()
+        assert s.key() == .Some(a)
+        assert s.moves.len() == moves
+        let t = s.frame(c)
+        let to = Point { x: t.x + t.width / 2.0, y: t.y + t.height - 40.0 }
+        s.mods(.Pressed { window: a, at: start, input_at: s.now })
+        s.mods(.Began)
+        s.point(to)
+        s.run(0.3)
+        assert s.moves.len() == moves
+        assert s.columns_of("a") == [[a], [b], [c]]
+        s.mods(.Ended(to))
+        s.rest()
+        assert s.columns_of("a") != [[a], [b], [c]]
+        for id in [a, b, c] { assert s.moves_of(id, moves) <= 1 }
+        assert s.d.selected() == .Some(a)
+        assert s.d.drag.held.is_none()
+        assert s.settled() == []
+    }
+}
+
+test "escape and a command end a modifier drag without dropping" {
+    provide { Text } {
+        for how in [0u64, 1, 2] {
+            let s = Sim.desk(NARROW)
+            s.tell("workspace a")
+            let a = s.add()
+            let b = s.add()
+            let c = s.add()
+            let f = s.frame(a)
+            let away = Point { x: 1300.0, y: 300.0 }
+            s.mods(.Pressed { window: a, at: Point { x: f.x + 50.0, y: 300.0 }, input_at: s.now })
+            s.mods(.Began)
+            s.point(away)
+            s.run(0.1)
+            if how == 0 { s.mods(.Cancelled) }
+            if how == 1 { s.press("focus-column right") }
+            if how == 2 { let _ = s.tell("toggle-overview") }
+            assert s.d.drag.held.is_none()
+            s.mods(.Ended(away))
+            s.rest()
+            assert s.columns_of("a") == [[a], [b], [c]]
+        }
+    }
+}
+
+test "without an overlay the window follows the modifier drag, then drops or goes back" {
+    provide { Text } {
+        let s = Sim.desk("[animation]\nenabled = false\n[layout]\ndefault_column_width = 0.3\n[workspaces]\nnames = [\"a\", \"b\"]\n", two_displays())
+        s.overlay = false
+        s.tell("workspace a")
+        let a = s.add()
+        let b = s.add()
+        let floating = s.add()
+        s.tell("toggle-floating")
+        let columns = s.columns_of("a")
+        let display = s.d.active
+        for (id, dx) in [(a, 200.0f64), (a, 1500.0), (floating, 1500.0)] {
+            let from = s.frame(id)
+            let start = Point { x: from.x + from.width / 2.0, y: from.y + from.height / 2.0 }
+            s.mods(.Pressed { window: id, at: start, input_at: s.now })
+            s.rest()
+            s.mods(.Began)
+            for step in [0.5f64, 1.0] {
+                let before = s.moves.len()
+                s.point(Point { x: start.x + dx * step, y: start.y + 40.0 * step })
+                // Long enough for a look at the desktop: it neither puts it back nor moves another window.
+                s.d.needs_look = true
+                s.run(0.6)
+                let at = s.frame(id)
+                assert at == Rect { x: std.f64.round(from.x + dx * step), y: std.f64.round(from.y + 40.0 * step), ..from }
+                for m in before..s.moves.len() { assert s.moves[m].0 == id }
+            }
+            s.mods(.Cancelled)
+            s.rest()
+            assert s.frame(id) == from
+            assert s.d.state.monitor_of(id) == display
+            assert s.d.active == display
+            assert s.columns_of("a") == columns
+        }
+        // A drop past the other column takes its place there.
+        let (first, second) = (s.frame(a), s.frame(b))
+        let start = Point { x: first.x + first.width / 2.0, y: 300.0 }
+        let end = Point { x: second.right() - 10.0, y: 300.0 }
+        s.mods(.Pressed { window: a, at: start, input_at: s.now })
+        s.mods(.Began)
+        s.point(end)
+        s.run(0.2)
+        s.mods(.Ended(end))
+        s.rest()
+        assert s.columns_of("a") == [[b], [a]]
+        assert s.frame(b).x == first.x
+        assert s.frame(a).y == first.y && s.frame(a).x > first.x
+        assert s.settled() == []
+    }
+}
+
+test "a title bar double-click that zooms the window toggles the maximized column" {
+    provide { Text } {
+        let s = Sim.desk("[layout]\ndefault_column_width = 0.4\ngaps = 8\n")
+        let id = s.add()
+        let other = s.add()
+        s.tell("focus-column first")
+        let (start, neighbour) = (s.frame(id), s.frame(other))
+        s.tell("maximize-column")
+        let maximized = s.frame(id)
+        s.tell("maximize-column")
+        assert s.frame(id) == start && maximized.width > start.width
+        let zoomed = rect(0.0, 25.0, 1440.0, 875.0)
+        let halfway = rect(4.0, 28.0, 1000.0, 868.0)
+        s.double_click(id, Point { x: start.x + start.width / 2.0, y: start.y + 10.0 })
+        // The app animates its zoom, over what Defi writes meanwhile.
+        s.resize(id, halfway)
+        s.run(0.02)
+        assert s.scenes.any({ v => v.zoomed == .Some(id) && v.dropped == .Some(id) })
+        s.resize(id, zoomed)
+        s.run(0.05)
+        s.rest()
+        assert s.frame(id) == maximized
+        assert s.d.zoom.is_none()
+        // A second one gives the width back.
+        s.now += 1.0
+        s.double_click(id, Point { x: maximized.x + 300.0, y: maximized.y + 10.0 })
+        s.resize(id, zoomed)
+        s.rest()
+        assert s.frame(id) == start && s.frame(other) == neighbour
+        // A command during the zoom takes over, and the size the app still applies is corrected after it.
+        s.now += 1.0
+        s.double_click(id, Point { x: start.x + 100.0, y: start.y + 10.0 })
+        s.resize(id, halfway)
+        s.run(0.02)
+        s.press("maximize-column")
+        s.resize(id, halfway)
+        s.rest()
+        assert s.frame(id) == start
+        // Selecting a word resizes nothing, and an edge only extends itself.
+        for y in [300.0f64, 1.0] {
+            s.now += 1.0
+            s.double_click(id, Point { x: start.x + 100.0, y: start.y + y })
+            assert s.d.zoom.is_some() == (y > 1.0)
+            s.run(1.2)
+            assert s.d.zoom.is_none()
+            assert s.frame(id) == start
+        }
+        assert s.settled() == []
+    }
+}
+
+test "a focused tile is not covered by its app's scratchpad" {
+    provide { Text } {
+        let s = Sim.desk("")
+        let tile = s.add()
+        let w = SimWindow { pid: tile + 500, ..s.next_window() }
+        let same = s.put(move w)
+        s.tell("toggle-scratchpad-window")
+        let other = s.add()
+        s.tell("toggle-scratchpad-window")
+        let palette = SimWindow { pid: tile + 500, ..s.next_window() }
+        let dialog = s.put(move palette)
+        s.tell("toggle-floating")
+        s.tell("toggle-scratchpad")
+        let above = s.d.windows_above(tile)
+        assert above.contains(other) && above.contains(dialog) && !above.contains(same)
+    }
+}
+
+test "a window that refuses a width is asked once and nothing else moves" {
+    provide { Text } {
+        for accepts in [false, true] {
+            let s = Sim.desk("")
+            let w = SimWindow { declares: false, least: 700.0, ..s.next_window() }
+            let id = s.put(move w)
+            let neighbour = s.add()
+            s.tell("focus-column left")
+            s.tell("set-column-width 30%")
+            s.run(3.0)
+            s.rest()
+            assert s.frame(id).width == 700.0
+            assert s.frame(neighbour).x >= s.frame(id).x + 700.0
+            // The column rests at the refused width once the command is given again.
+            s.tell("set-column-width 30%")
+            s.run(1.0)
+            s.rest()
+            if accepts { if s.at(id) is .Some(i) { s.windows[i].least = 0.0 } }
+            let moved = s.moves.len()
+            let reply = s.tell("set-column-width 30%")
+            s.rest()
+            if accepts {
+                assert s.frame(id).width < 440.0
+                assert s.frame(neighbour).x < 700.0
+            } else {
+                assert reply != "ok"
+                assert s.frame(id).width == 700.0
+                assert s.moves_of(neighbour, moved) == 0
+            }
+            assert s.settled() == []
+        }
+    }
+}
+
+test "the pointer follows a shortcut to another display, not a command of defi" {
+    provide { Text } {
+        let s = Sim.desk("[input]\nmouse_follows_focus = true\n", two_displays())
+        let left = s.add()
+        s.press("focus-monitor right")
+        let right = s.add()
+        s.warps = []
+        s.press("focus-monitor left")
+        assert s.warps == [s.frame(left)]
+        s.warps = []
+        s.press("focus-column-or-monitor right")
+        assert s.warps == [s.frame(right)]
+        s.warps = []
+        s.tell("focus-monitor left")
+        assert s.warps.is_empty()
+    }
+}
+
+test "a reload changes gaps and names without losing the layout" {
+    provide { Text } {
+        let s = Sim.desk("[layout]\ndefault_column_width = 0.5\ngaps = 0\n[workspaces]\nnames = [\"code\"]\n")
+        s.tell("workspace code")
+        let a = s.add()
+        let b = s.add()
+        let before = s.frame(a).width
+        s.reload("[layout]\ndefault_column_width = 0.5\ngaps = 20\n[workspaces]\nnames = [\"code\", \"notes\"]\n")
+        assert s.frame(a).width < before
+        assert s.columns_of("code") == [[a], [b]]
+        s.tell("workspace notes")
+        assert s.shown() == "notes"
+        let moves = s.moves.len()
+        s.reload("[layout]\ndefault_column_width = 0.5\ngaps = 20\n[workspaces]\nnames = [\"code\", \"notes\"]\n")
+        assert s.moves.len() == moves
+    }
+}
+
+test "a hidden app's windows leave at once and go home, across a restart too" {
+    provide { Text } {
+        let s = Sim.desk("[workspaces]\nnames = [\"a\", \"b\", \"c\"]\n")
+        s.tell("workspace a")
+        let editor = s.add()
+        let one = SimWindow { pid: 77, ..s.next_window() }
+        let on_a = s.put(move one)
+        s.tell("workspace b")
+        let two = SimWindow { pid: 77, ..s.next_window() }
+        let on_b = s.put(move two)
+        s.tell("move-column-to-workspace b")
+        let other = s.add()
+        assert s.columns_of("b") == [[on_b], [other]]
+        s.hide_app(77, true)
+        s.rest()
+        assert s.columns_of("a") == [[editor]]
+        assert s.columns_of("b") == [[other]]
+        s.tell("workspace c")
+        s.restart()
+        assert s.shown() == "c"
+        s.hide_app(77, false)
+        s.switch_app(77)
+        s.rest()
+        assert s.shown() == "b"
+        assert s.d.selected() == .Some(on_b)
+        assert s.columns_of("a") == [[editor], [on_a]]
+        assert s.columns_of("b") == [[on_b], [other]]
+    }
+}
+
+test "a neighbour that never answers does not hold the keyboard" {
+    provide { Text } {
+        let s = Sim.desk("[input]\nmouse_follows_focus = false\n[layout]\ndefault_column_width = 0.8\n")
+        let ids: Vec<u64> = [s.add(), s.add(), s.add(), s.add()]
+        s.tell("focus-column first")
+        s.mute = [ids[2] + 500]
+        s.key_press("focus-column right")
+        s.key_press("focus-column right")
+        s.key_press("focus-column left")
+        s.run(1.0)
+        assert s.d.selected() == .Some(ids[1])
+        assert s.key() == .Some(ids[1])
+    }
+}
+
+/// Drives the desk at random: whatever happens, it comes to rest with every window where the layout wants it.
+test "a desk driven at random always settles" (seed: u64) {
+    provide { Text } {
+        let r = Dice { state: seed * 7919 + 17 }
+        let config = "[layout]\ndefault_column_width = 0.4\ngaps = 8\n[input]\nfocus_follows_mouse = ${if seed % 2 == 0 { "true" } else { "false" }}\n[workspaces]\nnames = [\"a\", \"b\"]\n[[rules]]\napp_id = \"float\"\nwindow = \"force-floating\"\n"
+        let s = Sim.desk(config, two_displays())
+        for step in 0..60 {
+            s.now += r.below(300).to_f64() / 1000.0
+            s.log.push("--- $step")
+            r.play(mut s)
+            if r.below(3) == 0 {
+                s.rest()
+                s.log.push("rest: ${s.map()} key ${s.key() ?? 0} selected ${s.d.selected() ?? 0}")
+                s.sound()
+            }
+        }
+        s.rest()
+        s.sound()
+    }
+}
+
+test "a restart keeps the display that has the keyboard" {
+    provide { Text } {
+        let s = Sim.desk("", two_displays())
+        let _ = s.add()
+        s.press("focus-monitor right")
+        let right = s.add()
+        s.restart()
+        assert s.d.active == .Some(2)
+        assert s.d.selected() == .Some(right)
+    }
+}
+
+test "after a close, the window macOS chose on the same workspace is the selected one" {
+    provide { Text } {
+        let s = Sim.desk("[layout]\ndefault_column_width = 0.4\n")
+        let one = SimWindow { pid: 77, ..s.next_window() }
+        let first = s.put(move one)
+        let _ = s.add()
+        let two = SimWindow { pid: 77, ..s.next_window() }
+        let closing = s.put(move two)
+        let _ = s.add()
+        s.press("focus-window-id $closing")
+        s.press("close-window")
+        assert s.key() == .Some(first)
+        assert s.d.selected() == .Some(first)
+    }
+}
+
+test "the windows behind a fullscreen Space are written once" {
+    provide { Text } {
+        let s = Sim.desk("[layout]\ndefault_column_width = 0.4\n")
+        for _ in 0..5 { let _ = s.add() }
+        s.press("focus-window-id 2")
+        s.windows[s.at(2) ?? 0].fullscreen = true
+        s.windows[s.at(2) ?? 0].frame = s.displays[0].physical
+        s.spaces_shown = [2]
+        s.d.needs_look = true
+        for w in s.windows { s.send(.Notice { pid: w.pid, token: .None, what: .Created, at: s.now }) }
+        s.run(3.0)
+        let since = s.moves.len()
+        // The desktop shows again before its apps list their windows.
+        s.spaces_shown = []
+        s.d.needs_look = true
+        s.run(1.0)
+        for w in s.windows { assert s.moves_of(w.id, since) <= 2 }
+        assert s.d.pending_work().is_empty()
+    }
+}
+
+test "after a restart behind a fullscreen Space, the desk returns with every window in its place" {
+    provide { Text } {
+        let s = Sim.desk("[layout]\ndefault_column_width = 0.4\n")
+        for _ in 0..3 { let _ = s.add() }
+        s.press("move-window-to-workspace 2")
+        let full = s.add()
+        let columns = s.columns(1)
+        s.windows[s.at(full) ?? 0].fullscreen = true
+        s.windows[s.at(full) ?? 0].frame = s.displays[0].physical
+        s.spaces_shown = [full]
+        s.send(.Space)
+        s.rest()
+        s.restart()
+        s.run(2.0)
+        assert s.d.state.windows.keys.len() == 4
+        s.quit(s.windows[s.at(full) ?? 0].pid)
+        s.spaces_shown = []
+        s.send(.Space)
+        // An app can take a while to answer.
+        for w in s.windows { s.slow.put(w.pid, 0.15) }
+        s.run(3.0)
+        columns.retain({ c => !c.contains(full) })
+        assert s.d.state.windows.keys.len() == 3
+        assert s.columns(1) == columns
+        assert s.d.desktop.windows.values.all({ w => w.listed })
+    }
+}
+
+test "a window that fades out as it closes leaves with its surface" {
+    provide { Text } {
+        let s = Sim.desk("")
+        let kept = s.put(SimWindow { pid: 77, ..s.next_window() })
+        let closing = s.put(SimWindow { pid: 77, ..s.next_window() })
+        for g in s.surfaces() { if g.id == closing { s.ghosts.push((g.clone(), s.now + 1.3)) } }
+        s.windows.retain({ w => w.id != closing })
+        s.keyed.put(77, kept)
+        // Its app tells of much else meanwhile, and each time leaves it out of its list.
+        for _ in 0..8 {
+            s.send(.Notice { pid: 77, token: .None, what: .Created, at: s.now })
+            s.run(0.02)
+        }
+        assert s.columns(1).len() == 2
+        s.run(2.1)
+        assert s.columns(1) == [[kept]]
+        assert s.d.selected() == .Some(kept)
+    }
+}
+
+test "a swipe scrolls the strip and hands the keyboard to the column it lands on" {
+    provide { Text } {
+        let s = Sim.desk("[layout]\ndefault_column_width = 0.8\n")
+        let ids = [s.add(), s.add(), s.add()]
+        s.press("focus-column first")
+        s.rest()
+        s.swipe(false, -1300.0, 0.0, 0.1)
+        s.rest()
+        assert s.pans.len() == 2 && s.pans[0] == "begin ${ids[0]},${ids[1]},${ids[2]}"
+        assert s.d.selected() == .Some(ids[1]) && s.key() == .Some(ids[1])
+        // Back where it was: nothing changes hands.
+        s.swipe(false, -20.0, 0.0, 0.1)
+        s.rest()
+        assert s.d.selected() == .Some(ids[1]) && s.key() == .Some(ids[1])
+        // A shortcut's focus on its way survives a swipe that turns out to be another gesture.
+        s.key_press("focus-column right")
+        s.d.begin_pan(900, false, s.cursor)
+        s.carry()
+        s.d.pan_returned(900)
+        s.carry()
+        s.rest()
+        assert s.key() == .Some(ids[2])
+        assert s.d.pan.is_none()
+    }
+}
+
+test "a swipe up and down steps one workspace, and a command takes over from it" {
+    provide { Text } {
+        let s = Sim.desk(TWO)
+        s.tell("workspace a")
+        let a = s.add()
+        s.tell("workspace b")
+        let b = s.add()
+        s.rest()
+        let shown = s.d.state.monitors[0].active_index() ?? 9
+        s.swipe(true, 400.0, 0.0, 0.1)
+        s.rest()
+        assert s.d.state.monitors[0].active_index() == .Some(shown - 1)
+        assert s.key() == .Some(a)
+        s.d.begin_pan(77, true, s.cursor)
+        s.carry()
+        s.press("workspace b")
+        assert s.d.pan.is_none() && s.key() == .Some(b)
+        // Lifting the fingers of a swipe that ended does nothing.
+        s.d.end_pan(77, 400.0, 0.0, s.now)
+        s.rest()
+        assert s.key() == .Some(b)
+    }
+}
+
+test "the window under a resting pointer takes the keyboard, not one under a panel" {
+    provide { Text } {
+        let s = Sim.desk("[layout]\ndefault_column_width = 0.4\n[input]\nfocus_follows_mouse = true\n")
+        let (a, b) = (s.add(), s.add())
+        s.rest()
+        assert s.key() == .Some(b)
+        let f = s.frame(a)
+        s.hover(f.x + 40.0, f.y + 40.0)
+        s.rest()
+        assert s.d.selected() == .Some(a) && s.key() == .Some(a)
+        // A panel of another app covers part of the other window.
+        let g = s.frame(b)
+        let panel = SimWindow { layer: 3, frame: Rect { x: g.x + 100.0, y: g.y + 100.0, width: 200.0, height: 200.0 }, ..sim_window(500, 77) }
+        s.on_top(move panel)
+        s.hover(g.x + 150.0, g.y + 150.0)
+        s.rest()
+        assert s.key() == .Some(a)
+        s.hover(g.x + 20.0, g.y + 20.0)
+        s.rest()
+        assert s.key() == .Some(b)
+    }
+}
+
+test "closing the focused window closes its gap at once, whatever macOS focuses" {
+    provide { Text } {
+        for late in [0.0f64, 0.02, 0.04] {
+            for shown in [true, false] {
+                let s = Sim.desk("[layout]\ndefault_column_width = 0.5\ngaps = 8\n")
+                let a = s.add()
+                let b = s.add()
+                let c = s.add()
+                let last = s.add()
+                s.tell("focus-window-id $b")
+                s.run(1.0)
+                let pid = s.windows[s.at(b) ?? 0].pid
+                assert s.key() == .Some(b)
+                for g in s.surfaces() { if g.id == b { s.ghosts.push((Surface { onscreen: shown, ..g.clone() }, s.now + 0.3)) } }
+                // The app moves its focus first, and says that a window closed after.
+                s.windows.retain({ w => w.id != b })
+                s.keyed.put(pid, a)
+                s.send(.Notice { pid, token: .Some(a + 1000), what: .Focused, at: s.now })
+                s.run(late)
+                s.send(.Notice { pid, token: .Some(b + 1000), what: .Destroyed, at: s.now })
+                s.run(0.1)
+                assert !s.d.state.windows.holds(b)
+                s.log = []
+                let x = s.frame(c).x
+                s.run(1.5)
+                assert std.f64.abs(s.frame(c).x - x) < 1.0
+                let _ = last
+            }
+        }
+    }
+}

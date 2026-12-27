@@ -1,0 +1,504 @@
+namespace defi
+
+/// Why a command did nothing.
+@derive(Eq)
+pub enum CommandError {
+    NoMonitor
+    UnknownMonitor(u64)
+    UnknownWorkspace(str)
+    NoFocusedWindow
+    UnknownWindow(u64)
+    Layout(Refusal)
+    PinnedColumnStays
+    ScratchpadWindowStays
+}
+
+pub fn CommandError.message(e: CommandError) -> str {
+    match e {
+        .NoMonitor => "no monitor"
+        .UnknownMonitor(id) => "unknown monitor: $id"
+        .UnknownWorkspace(id) => "unknown workspace: $id"
+        .NoFocusedWindow => "no focused window"
+        .UnknownWindow(id) => "unknown window: $id"
+        .Layout(.EmptyWorkspace) => "layout error: emptyWorkspace"
+        .Layout(.UnsupportedDirection) => "layout error: unsupportedDirection"
+        .Layout(.FocusOutOfBounds) => "layout error: focusOutOfBounds"
+        .Layout(.Overfull(o)) => {
+            let needed = whole_number(std.f64.ceil(o.required))
+            let available = whole_number(std.f64.floor(o.available))
+            "cannot join: stack needs ${needed}pt but only ${available}pt is available"
+        }
+        .PinnedColumnStays => "the pinned column shows on every workspace; unpin it to move it"
+        .ScratchpadWindowStays =>
+            "scratchpad windows follow you to every workspace; take the window out of the scratchpad to move it"
+    }
+}
+
+/// A minimum height read from an app may exceed any integer.
+priv fn whole_number(x: f64) -> str { if std.f64.abs(x) < 1e15 { "${x.to_i64()}" } else { "$x" } }
+
+/// Where the displays are. `frames` is the desk the user arranged, which monitor commands follow;
+/// `displays` is where macOS has them now, which a floating window must not spill onto.
+pub struct Desk {
+    pub frames: Vec<MonitorFrame> = []
+    pub viewports: Vec<MonitorFrame> = []
+    pub displays: Vec<MonitorFrame> = []
+}
+
+pub fn State.monitor_or_first(s: State, id: Option<u64>) -> u64 {
+    if id is .Some(wanted) { s.monitor_index(wanted) ?? 0 } else { 0 }
+}
+
+/// Binds a command whose meaning depends on the selection to the concrete one it is now.
+pub fn State.resolve(s: State, c: Command, monitor: Option<u64>, frames: Vec<MonitorFrame>) -> Command {
+    if s.monitors.is_empty() { return c.clone() }
+    let m = s.monitors[s.monitor_or_first(monitor)]
+    let at = m.active_index()
+    if at is .Some(wi) && m.workspaces[wi].effective_floating() is .Some(id) {
+        return s.resolve_floating(c, id, m.workspaces[wi])
+    }
+    match c {
+        .FocusColumnOrMonitor(d) =>
+            if m.crosses(d, frames) { .FocusMonitor(d) } else { .FocusColumn(d) }
+        .MoveColumnOrToMonitor(d) =>
+            if m.crosses(d, frames) { .MoveColumnToMonitor(d) } else { .MoveColumn(d) }
+        .FocusWindowOrWorkspace(d) =>
+            if m.at_stack_end(d) { .FocusWorkspace(.Relative(d)) } else { .FocusWindow(d) }
+        .MoveWindowOrToWorkspace(d) =>
+            if m.at_stack_end(d) { .MoveWindowToTarget { target: .Relative(d), follow: true } } else { .MoveWindow(d) }
+        _ => c.clone()
+    }
+}
+
+/// Crosses to the neighbouring monitor only from the strip's edge on that side, or from an empty
+/// workspace.
+priv fn Monitor.crosses(m: Monitor, d: Direction, frames: Vec<MonitorFrame>) -> bool {
+    if spatial_monitor(m.id, d, frames).is_none() { return false }
+    let w = m.workspaces[m.active_index() ?? { return false }]
+    if w.focused >= w.columns.len() { return true }
+    if d == .Left { w.focused == 0 } else { w.focused == w.columns.len() - 1 }
+}
+
+priv fn Monitor.at_stack_end(m: Monitor, d: Direction) -> bool {
+    let w = m.workspaces[m.active_index() ?? { return true }]
+    if w.focused >= w.columns.len() { return true }
+    let c = w.columns[w.focused]
+    if d == .Up { c.focused == 0 } else { c.focused + 1 >= c.rows.len() }
+}
+
+/// Runs a layout command. On a failure the state may hold part of the change, so keep the one before.
+pub fn State.run(mut s: State, asked: Command, monitor: Option<u64>, desk: Desk) needs { Text } fails { CommandError } {
+    if s.monitors.is_empty() { fail .NoMonitor }
+    let mi = s.monitor_or_first(monitor)
+    let id = s.monitors[mi].id
+    let c = s.resolve(asked, .Some(id), desk.frames)
+    let selected = s.selected_on(id)
+    if selected is .Some(window) && s.fullscreen.contains(window) && c.changes_selection() { return }
+    // macOS orders the focused window of another app above a shown scratchpad, so a focused one keeps
+    // the focus as it rides a workspace switch.
+    let rider: Option<u64> = if selected is .Some(window) && s.scratchpad.contains(window) { selected } else { .None }
+    if s.monitors[mi].active_index() is .Some(wi) && s.monitors[mi].workspaces[wi].effective_floating() is .Some(window) {
+        if s.run_floating(window, c, Spot { monitor: mi, workspace: wi }, desk) { return }
+        if c is .CycleWidth(_) | .MaximizeColumn | .SetColumnWidth(_) | .ExpandColumn {
+            if c.resizes_floating() && frame_of(desk.viewports, id) is .Some(viewport) {
+                let presets = s.layout_on(id).column_presets.clone()
+                s.resize_floating(window, c, viewport, presets)
+            }
+            return
+        }
+    }
+    s.perform(c, mi, desk)?
+    s.tidy()
+    // Only when it rode along: a switch to another monitor's workspace leaves it behind.
+    if (c is .SwitchWorkspace(_) | .FocusWorkspace(_)) && rider is .Some(window) && s.monitors[mi].active_index() is .Some(wi)
+        && s.monitors[mi].workspaces[wi].floating.contains(window)
+    { let _ = s.focus(window) }
+    s.isolate_fullscreen()
+}
+
+/// The layout commands a native fullscreen window ignores while selected.
+priv fn Command.changes_selection(c: Command) -> bool {
+    match c {
+        .MoveColumn(_) | .MoveWindow(_) | .MoveColumnToMonitor(_) | .MoveColumnOrToMonitor(_) | .MoveWindowToMonitor(_)
+        | .MoveWindowToWorkspace(_) | .SendWindowToWorkspace(_) | .CycleWidth(_) | .MoveColumnToWorkspace { .. }
+        | .MoveWindowToTarget { .. } | .MoveWindowOrToWorkspace(_) | .ReorderWorkspace(_) | .MoveWorkspaceToMonitor(_)
+        | .MaximizeColumn | .SetColumnWidth(_) | .ExpandColumn | .CenterColumn | .CenterVisibleColumns | .PinColumn(_)
+        | .ToggleTabbed | .ToggleFloating | .ToggleScratchpadWindow | .JoinWindow(_) | .UnjoinWindows
+        | .ConsumeOrExpel(_) | .SwapWindow(_) | .SetWindowHeight(_) | .ResetWindowHeight | .SwitchPresetHeight => true
+        _ => false
+    }
+}
+
+priv fn State.perform(mut s: State, c: Command, mi: u64, desk: Desk) needs { Text } fails { CommandError } {
+    let id = s.monitors[mi].id
+    match c {
+        .SwitchWorkspace(name) => {
+            let at = s.workspace_named(name) ?? { fail .UnknownWorkspace(name.clone()) }
+            s.monitors[at.monitor].show(name)
+        }
+        .FocusWorkspace(target) => {
+            let at = s.resolve_target(target, mi) ?? { fail .UnknownWorkspace(target.label()) }
+            let name = s.workspace_at(at).id.clone()
+            s.monitors[at.monitor].show(name)
+        }
+        .MoveColumnToMonitor(d) => s.move_to_monitor(d, true, mi, desk)
+        .MoveWindowToMonitor(d) => s.move_to_monitor(d, false, mi, desk)
+        .MoveWindowToWorkspace(name) => s.move_to_workspace(.Named(name.clone()), false, true, mi, desk)?
+        .SendWindowToWorkspace(name) => s.move_to_workspace(.Named(name.clone()), false, false, mi, desk)?
+        .MoveColumnToWorkspace { target, follow } => s.move_to_workspace(target, true, follow, mi, desk)?
+        .MoveWindowToTarget { target, follow } => s.move_to_workspace(target, false, follow, mi, desk)?
+        .ReorderWorkspace(d) => s.reorder_workspace(d, mi)?
+        .MoveWorkspaceToMonitor(d) => s.move_workspace_to_monitor(d, mi, desk)
+        .FocusWindowPrevious => { if s.previous_focus() is .Some(window) { let _ = s.focus(window) } }
+        .FocusWindowId(window) => {
+            if s.spot_of(window).is_none() { fail .UnknownWindow(window) }
+            let _ = s.focus(window)
+        }
+        .ToggleFloating => s.toggle_floating(mi, frame_of(desk.viewports, id))?
+        .ToggleScratchpadWindow => s.toggle_scratchpad_window(mi)?
+        .ToggleScratchpad => s.toggle_scratchpad(mi)?
+        .FocusMonitor(_) | .FocusWindowOrWorkspace(_) | .MoveWindowOrToWorkspace(_) | .FocusColumnOrMonitor(_)
+        | .MoveColumnOrToMonitor(_) | .ActivateWindow | .ToggleOverview | .ToggleCheatsheet | .OpenSettings
+        | .RecentWindows(_) | .Spawn(_) | .CloseWindow(_) => {}
+        _ => {
+            let wi = s.monitors[mi].active_index() ?? { fail .UnknownWorkspace(s.monitors[mi].active.clone()) }
+            s.edit_strip(c, Spot { monitor: mi, workspace: wi }, frame_of(desk.viewports, id))?
+        }
+    }
+}
+
+pub fn WorkspaceTarget.label(t: WorkspaceTarget) -> str {
+    match t {
+        .Named(name) => name.clone()
+        .Position(place) => "position-$place"
+        .Relative(d) => direction_name(d)
+        .LastActive => "previous"
+    }
+}
+
+pub fn direction_name(d: Direction) -> str {
+    match d {
+        .Left => "left"
+        .Right => "right"
+        .Up => "up"
+        .Down => "down"
+        .Next => "next"
+        .Previous => "previous"
+        .First => "first"
+        .Last => "last"
+    }
+}
+
+/// A change of the columns one workspace shows.
+priv fn State.edit_strip(mut s: State, c: Command, at: Spot, viewport: Option<Rect>) needs { Text } fails { CommandError } {
+    let monitor = s.monitors[at.monitor].id
+    let settings = s.settings_on(monitor)
+    let w = s.workspace_at(at).to_owned()
+    let screen = s.screen(w.columns, viewport ?? ANY_VIEWPORT, settings)
+    let selects = w.focused < w.columns.len()
+    match c {
+        .FocusFloating(d) => w.focus_floating(d)
+        .ActivateFloating => {
+            if w.layer == .Floating && w.focused_tiled_window().is_some() {
+                w.layer = .Tiled
+            } else if !w.floating.is_empty() {
+                w.layer = .Floating
+            }
+        }
+        .SetWindowHeight(_) | .ResetWindowHeight | .SwitchPresetHeight =>
+            w.set_height(c, viewport, screen, s.layout_on(monitor).height_presets.clone(), s.fullscreen)
+        _ => {
+            if w.columns.is_empty() { return }
+            match c {
+                .FocusColumn(d) => { w.layer = .Tiled; refusing(try w.focus_column(d, screen))? }
+                .MoveColumn(d) | .MoveWindow(d) => { w.layer = .Tiled; refusing(try w.move_focused(d, settings))? }
+                .FocusWindow(d) => { w.layer = .Tiled; refusing(try w.focus_window(d))? }
+                .UnjoinWindows => { w.layer = .Tiled; refusing(try w.unjoin_window(.Right, settings))? }
+                .JoinWindow(d) | .ConsumeOrExpel(d) | .SwapWindow(d) => {
+                    // Only an expel leaves the neighbouring column untouched.
+                    let expels = c is .ConsumeOrExpel(_) && selects && w.columns[w.focused].rows.len() > 1
+                    if !expels && w.meets_fullscreen(d, s.fullscreen) { return }
+                    let fit: Option<Screen> = if viewport.is_some() { .Some(screen.clone()) } else { .None }
+                    match c {
+                        .ConsumeOrExpel(_) => refusing(try w.consume_or_expel(d, fit, settings))?
+                        .SwapWindow(_) => refusing(try w.swap_window(d, fit, settings))?
+                        _ => refusing(try w.join_window(d, fit, settings))?
+                    }
+                    w.layer = .Tiled
+                }
+                _ => {
+                    if !selects { return }
+                    s.edit_column(c, mut w, monitor, viewport, screen)?
+                }
+            }
+        }
+    }
+    s.monitors[at.monitor].workspaces[at.workspace] = w
+}
+
+priv fn refusing(r: Result<(), Refusal>) fails { CommandError } {
+    if r is .Err(e) { fail .Layout(e) }
+}
+
+/// A change of the focused column.
+priv fn State.edit_column(
+    mut s: State, c: Command, mut w: Workspace, monitor: u64, viewport: Option<Rect>, screen: Screen,
+) needs { Text } fails { CommandError } {
+    let settings = screen.settings
+    let ci = w.focused
+    let before = w.clone()
+    let gaps = w.columns[ci].gaps(settings.gaps)
+    let strip: Option<f64> = if viewport is .Some(v) { .Some(strip_viewport(v, settings.gaps).width) } else { .None }
+    match c {
+        .PinColumn(edge) => {
+            w.layer = .Tiled
+            refusing(try w.toggle_pin(edge, screen))?
+        }
+        // Stack heights stay stored, so the stack comes back as it was.
+        .ToggleTabbed => {
+            w.layer = .Tiled
+            w.columns[ci].tabbed = !w.columns[ci].tabbed
+        }
+        .CycleWidth(d) => {
+            w.layer = .Tiled
+            s.forget_stale_widths(w.columns[ci].ids())
+            let bounds = s.width_bounds(w.columns[ci], w.columns, strip, gaps)
+            let presets = s.presets_for(w.columns[ci].focused_window(), monitor)
+            w.columns[ci].cycle_width(d, presets, bounds, strip)
+            w.follow_resize(before, viewport, s.screen(w.columns, viewport ?? ANY_VIEWPORT, settings))
+        }
+        .MaximizeColumn => {
+            // A pinned column never fills the screen: the strip keeps its side.
+            if w.columns[ci].pin.is_some() { return }
+            w.layer = .Tiled
+            w.columns[ci].toggle_maximized(settings.default_width)
+            w.follow_resize(before, viewport, screen)
+        }
+        .SetColumnWidth(change) => {
+            let width = strip ?? { return }
+            w.layer = .Tiled
+            s.forget_stale_widths(w.columns[ci].ids())
+            let fresh = s.screen(w.columns, viewport ?? ANY_VIEWPORT, settings)
+            let bounds = s.width_bounds(w.columns[ci], w.columns, strip, gaps)
+            // Adjust from the width drawn beside pinned columns, not the wider one the column keeps.
+            if change is .Adjust(_) && column_width_limit(ci, w.columns, Measures.of(w.columns, fresh), fresh) is .Some(limit)
+                && width_in_points(w.columns[ci].width, width) > limit
+            { w.columns[ci].width = .Pixels(limit) }
+            let _ = w.columns[ci].set_width(change, width, gaps, bounds)
+            w.follow_resize(before, viewport, fresh)
+        }
+        .ExpandColumn => {
+            let width = strip ?? { return }
+            s.forget_stale_widths(w.columns[ci].ids())
+            let fresh = s.screen(w.columns, viewport ?? ANY_VIEWPORT, settings)
+            let bounds = s.width_bounds(w.columns[ci], w.columns, strip, gaps)
+            // The available width counts in the room pinned columns leave; fractions in the whole strip.
+            let room = Measures.of(w.columns, fresh).strip.width / width
+            let window = w.columns[ci].focused_window() ?? { return }
+            let most: Option<f64> = if bounds.maximum is .Some(m) { .Some(m / room) } else { .None }
+            let grown = available_width(w, fresh, most) ?? { return }
+            w.layer = .Tiled
+            w.columns[ci].width = .Fraction(grown.width * room)
+            w.columns[ci].restore_width = .None
+            // The visible columns stay in view: a free scroll focus keeps the strip there while the
+            // column remains in view, whatever the centering policy.
+            w.scroll = grown.offset
+            w.target_scroll = grown.offset
+            w.scroll_focus = .Some(ScrollFocus { window, free: true })
+        }
+        .CenterColumn => {
+            // A pinned column always shows: the strip has no place to center it in.
+            if w.columns[ci].pin.is_some() { return }
+            let window = w.columns[ci].focused_window() ?? { return }
+            w.scroll_focus = .Some(ScrollFocus { window, overflowed: w.overflowed(window), centered: true })
+        }
+        .CenterVisibleColumns => {
+            let window = w.columns[ci].focused_window() ?? { return }
+            let offset = visible_centered_offset(w, screen) ?? { return }
+            w.target_scroll = offset
+            w.scroll_focus = .Some(ScrollFocus { window, overflowed: w.overflowed(window), held: .Some(offset) })
+        }
+        _ => {}
+    }
+}
+
+/// Whether the window already overflowed the screen with the selection before it.
+priv fn Workspace.overflowed(w: Workspace, window: u64) -> bool {
+    if w.scroll_focus is .Some(f) { f.window == window && f.overflowed } else { false }
+}
+
+/// The width presets of a display, with the one a rule gives the window.
+priv fn State.presets_for(s: State, window: Option<u64>, monitor: u64) -> Vec<f64> needs { Text } {
+    let presets = s.layout_on(monitor).column_presets.clone()
+    if !s.rules.any({ r => r.cycle_initial_width }) { return presets }
+    let w = s.windows.find(window ?? { return presets }) ?? { return presets }
+    let d = decide(s.rules, w.subject, s.display_names())
+    if d.cycle_initial_width && d.initial_width is .Some(width) && !presets.contains(width) {
+        insert_at(mut presets, presets.find_index({ p => p > width }) ?? presets.len(), width)
+    }
+    presets
+}
+
+/// A refused width change leaves the strip where it is, so the command reads as a no-op.
+pub fn Workspace.follow_resize(mut w: Workspace, before: Workspace, viewport: Option<Rect>, s: Screen) {
+    if w.columns[w.focused] == before.columns[w.focused] { return }
+    if w.columns[w.focused].pin.is_some() && viewport.is_some() {
+        let previous = before.clone()
+        previous.layer = w.layer
+        w.follow_pin_resize(previous, s)
+    }
+    w.target_scroll = focused_left_offset(w, s)
+}
+
+/// Bounds a native fullscreen exit left pending no longer hold: an explicit resize tries again.
+pub fn State.forget_stale_widths(mut s: State, ids: Vec<u64>) {
+    for id in ids {
+        if take_id(mut s.stale_widths, id) && s.windows.at(id) is .Some(i) {
+            s.windows.values[i].tile.min_width = .None
+            s.windows.values[i].tile.max_width = .None
+        }
+    }
+}
+
+/// The verified width bounds of one of `columns` in strip widths, gaps included.
+pub fn State.width_bounds(s: State, c: Column, columns: Vec<Column>, strip: Option<f64>, gaps: f64) -> WidthBounds {
+    let width = strip ?? { return WidthBounds {} }
+    let minimum: Option<f64> = .None
+    let maximum: Option<f64> = .None
+    let bounded = true
+    for r in c.rows {
+        let w = s.windows.get(r.id) ?? { bounded = false; continue }
+        if s.stale_widths.contains(r.id) { bounded = false; continue }
+        if w.tile.min_width is .Some(v) { minimum = .Some(std.f64.max(v, minimum ?? v)) }
+        if w.tile.max_width is .Some(v) { maximum = .Some(std.f64.max(v, maximum ?? v)) } else { bounded = false }
+    }
+    // One unbounded window leaves the column unbounded.
+    if !bounded { maximum = .None }
+    let least: Option<f64> = if minimum is .Some(v) { .Some((v + gaps) / width) } else { .None }
+    let most: Option<f64> = if maximum is .Some(v) { .Some((v + gaps) / width) } else { .None }
+    if c.pin.is_some() { most = .Some(std.f64.min(most ?? 1.0, Pins.of(columns).largest_share())) }
+    WidthBounds { minimum: least, maximum: most }
+}
+
+/// Height commands act on the focused tiled window of a stack; a single window keeps filling its
+/// column, and each tab does too.
+priv fn Workspace.set_height(
+    mut w: Workspace, c: Command, viewport: Option<Rect>, s: Screen, presets: Vec<f64>, fullscreen: Vec<u64>,
+) {
+    if w.layer != .Tiled || w.focused >= w.columns.len() || w.columns[w.focused].tabbed { return }
+    let ci = w.focused
+    let focused = w.columns[ci].focused_window() ?? { return }
+    // Native fullscreen windows leave the stack while fullscreen.
+    let rows = [r for r in w.columns[ci].rows if !fullscreen.contains(r.id)]
+    let index = rows.find_index({ r => r.id == focused }) ?? { return }
+    let count = rows.len()
+    if count <= 1 { return }
+    let height: Option<f64> = if viewport is .Some(v) { .Some(v.height) } else { .None }
+    let current = stack_shares(rows, height, s)
+    let share = match c {
+        .ResetWindowHeight => {
+            for i in 0..w.columns[ci].rows.len() { w.columns[ci].rows[i].height = .None }
+            return
+        }
+        .SetWindowHeight(.Share(v)) => v
+        .SetWindowHeight(.Adjust(v)) => current[index] + v
+        .SetWindowHeight(.Points(points)) => {
+            let tall = height ?? { return }
+            if !(tall > 0.0) { return }
+            share_of_height(points, index, count, tall, s.settings.gaps)
+        }
+        .SwitchPresetHeight => {
+            if presets.is_empty() { return }
+            // Match what was asked for, not what constraints allowed, and each preset as the stack can
+            // hold it, so cycling never sticks.
+            next_height(stack_shares(rows, .None, s)[index], [held_share(p, count) for p in presets])
+        }
+        _ => return
+    }
+    let shares = with_share(current, index, share, .None)
+    for i in 0..w.columns[ci].rows.len() {
+        let id = w.columns[ci].rows[i].id
+        w.columns[ci].rows[i].height = if rows.find_index({ r => r.id == id }) is .Some(at) { .Some(shares[at]) } else { .None }
+    }
+}
+
+priv fn next_height(now: f64, reachable: Vec<f64>) -> f64 {
+    preset_after(now, reachable) ?? {
+        let least: Option<f64> = .None
+        for r in reachable {
+            if r > now + HEIGHT_TOLERANCE && (least.is_none() || r < (least ?? r)) { least = .Some(r) }
+        }
+        least ?? reachable[0]
+    }
+}
+
+const HEIGHT_TOLERANCE: f64 = 0.005
+
+priv fn preset_after(now: f64, reachable: Vec<f64>) -> Option<f64> {
+    if reachable.find_index({ r => std.f64.abs(r - now) < HEIGHT_TOLERANCE }) is .Some(i) {
+        .Some(reachable[(i + 1) % reachable.len()])
+    } else {
+        .None
+    }
+}
+
+priv fn Workspace.meets_fullscreen(w: Workspace, d: Direction, fullscreen: Vec<u64>) -> bool {
+    let target = match d {
+        .Left | .Previous => if w.focused > 0 { w.focused - 1 } else { return false }
+        .Right | .Next => w.focused + 1
+        _ => return false
+    }
+    target < w.columns.len() && w.columns[target].rows.any({ r => fullscreen.contains(r.id) })
+}
+
+priv fn Workspace.focus_floating(mut w: Workspace, d: Direction) {
+    let count = w.floating.len()
+    if count == 0 { return }
+    w.layer = .Floating
+    w.focused_floating = match d {
+        .Left | .Up | .Previous => (w.focused_floating + count - 1) % count
+        .Right | .Down | .Next => (w.focused_floating + 1) % count
+        .First => 0
+        .Last => count - 1
+    }
+}
+
+/// Puts a floating window in a column of its own beside the focused one, and selects it.
+pub fn State.tile_floating(mut s: State, id: u64, mut w: Workspace, settings: Settings) {
+    if s.windows.get(id) is .Some(window) {
+        let frame = window.tile.frame
+        s.last_floating.put(id, frame)
+    }
+    s.suspended.drop(id)
+    let _ = w.remove_window(id, Screen.abstract(settings))
+    w.insert_window(id, .Fraction(settings.default_width), true, settings)
+    s.set_floating(id, false, .User)
+    w.layer = .Tiled
+}
+
+priv fn State.toggle_floating(mut s: State, mi: u64, viewport: Option<Rect>) fails { CommandError } {
+    let wi = s.monitors[mi].active_index() ?? { fail .NoMonitor }
+    let w = s.monitors[mi].workspaces[wi].clone()
+    let settings = s.settings_on(s.monitors[mi].id)
+    if w.effective_floating() is .Some(id) {
+        s.tile_floating(id, mut w, settings)
+    } else {
+        let id = w.focused_tiled_window() ?? { fail .NoFocusedWindow }
+        let tiled: Option<Rect> = .None
+        if viewport is .Some(v) {
+            for p in compute_layout(w.columns, w.scroll, s.screen(w.columns, v, settings)) {
+                if p.id == id { tiled = .Some(p.frame) }
+            }
+        }
+        s.suspended.drop(id)
+        let _ = w.remove_window(id, Screen.abstract(settings))
+        w.floating.push(id)
+        s.set_floating(id, true, .User)
+        if viewport is .Some(v) && s.windows.at(id) is .Some(i) {
+            s.windows.values[i].tile.frame =
+                toggled_floating_frame(s.windows.values[i].tile.frame, tiled, s.last_floating.find(id), v)
+        }
+        w.select(.Some(id))
+    }
+    s.monitors[mi].workspaces[wi] = w
+}

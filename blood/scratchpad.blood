@@ -1,0 +1,92 @@
+namespace defi
+
+/// Where a window joining the scratchpad from the strip floats: a column frame would read as part of
+/// the strip. Each later window cascades so none hides another whole.
+pub fn scratchpad_frame(viewport: Rect, cascade: u64) -> Rect {
+    let width = viewport.width * 0.6
+    let height = viewport.height * 0.6
+    let step = 32.0 * (cascade % 5).to_f64() - 64.0
+    Rect {
+        x: viewport.x + (viewport.width - width) / 2.0 + step
+        y: viewport.y + (viewport.height - height) / 2.0 + step
+        width
+        height
+    }
+}
+
+/// Adds the selected window to the scratchpad, floating it, or takes it out: back to the strip if it came
+/// from there, else it floats on. A window joins a scratchpad shown here and is parked with it otherwise.
+pub fn State.toggle_scratchpad_window(mut s: State, mi: u64) fails { CommandError } {
+    let wi = s.monitors[mi].active_index() ?? { fail .NoMonitor }
+    let w = s.monitors[mi].workspaces[wi].clone()
+    let id = s.selected_on(s.monitors[mi].id) ?? { fail .NoFocusedWindow }
+    let settings = s.settings_on(s.monitors[mi].id)
+    if take_id(mut s.scratchpad, id) {
+        if take_id(mut s.from_strip, id) {
+            s.tile_floating(id, mut w, settings)
+            s.monitors[mi].workspaces[wi] = w
+        }
+        return
+    }
+    let shown = w.floating.any({ x => s.scratchpad.contains(x) })
+    if !w.floating.contains(id) {
+        s.suspended.drop(id)
+        let _ = w.remove_window(id, Screen.abstract(settings))
+        w.floating.push(id)
+        s.set_floating(id, true, .User)
+        add_id(mut s.from_strip, id)
+    }
+    s.scratchpad.push(id)
+    if shown { w.select(.Some(id)) } else { w.park([id], settings) }
+    s.monitors[mi].workspaces[wi] = w
+}
+
+pub fn State.set_floating(mut s: State, id: u64, floating: bool, origin: FloatingOrigin) {
+    if s.windows.at(id) is .Some(i) {
+        s.windows.values[i].floating = floating
+        s.windows.values[i].origin = .Some(origin)
+    }
+}
+
+/// Parks the scratchpad when all of it shows on this monitor's workspace and has the focus; otherwise
+/// shows all of it there, from wherever it is, and focuses it.
+pub fn State.toggle_scratchpad(mut s: State, mi: u64) fails { CommandError } {
+    if s.scratchpad.is_empty() { return }
+    let wi = s.monitors[mi].active_index() ?? { fail .NoMonitor }
+    let members = s.scratchpad.clone()
+    let w = s.monitors[mi].workspaces[wi]
+    let focused = if s.selected_on(s.monitors[mi].id) is .Some(id) { members.contains(id) } else { false }
+    if focused && members.all({ id => w.floating.contains(id) }) {
+        let settings = s.settings_on(s.monitors[mi].id)
+        s.monitors[mi].workspaces[wi].park(members, settings)
+    } else {
+        s.show_scratchpad(mi, .None)
+    }
+}
+
+/// Shows every scratchpad window on the monitor's workspace and selects one of them, the last focused
+/// by default.
+pub fn State.show_scratchpad(mut s: State, mi: u64, focus: Option<u64>) {
+    let wi = s.monitors[mi].active_index() ?? { return }
+    let members = s.scratchpad.clone()
+    if members.is_empty() { return }
+    let monitor = s.monitors[mi].id
+    for id in members {
+        s.unplace(id, [])
+        s.set_monitor(id, monitor)
+    }
+    let target = focus
+    for id in s.recent {
+        if target.is_none() && members.contains(id) { target = .Some(id) }
+    }
+    s.monitors[mi].workspaces[wi].floating.append_copy(members)
+    s.monitors[mi].workspaces[wi].select(.Some(target ?? members[members.len() - 1]))
+}
+
+priv fn Workspace.park(mut w: Workspace, ids: Vec<u64>, settings: Settings) {
+    let hides = if w.selected_window() is .Some(id) { ids.contains(id) } else { false }
+    let screen = Screen.abstract(settings)
+    for id in ids { let _ = w.remove_window(id, screen) }
+    w.scratchpad.append_copy(ids)
+    if hides && !w.columns.is_empty() { w.layer = .Tiled }
+}

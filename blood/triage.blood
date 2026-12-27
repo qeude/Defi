@@ -1,0 +1,174 @@
+namespace defi
+
+const PLAYBOOK_URL: str = "https://raw.githubusercontent.com/qeude/Defi/main/.github/triage/PLAYBOOK.md"
+
+/// Agents that take the opening message as their first argument. Any other command starts bare
+/// and finds its instructions in the session's AGENTS.md.
+priv fn known_agents() -> Vec<str> { ["claude", "codex"] }
+
+@derive(Eq)
+pub enum AgentChoice {
+    Use(str)
+    Ask(Vec<str>)
+    NoneInstalled
+    Missing(str)
+    NeedsTerminal
+}
+
+pub fn choose_agent(requested: Option<str>, installed: Vec<str>, interactive: bool) -> AgentChoice {
+    if requested is .Some(r) { return if installed.contains(r) { .Use(r.clone()) } else { .Missing(r.clone()) } }
+    // On a terminal, always ask so another agent can be named.
+    if interactive { return .Ask(installed.clone()) }
+    match installed.len() {
+        0 => .NoneInstalled
+        1 => .Use(installed[0].clone())
+        _ => .NeedsTerminal
+    }
+}
+
+/// Whether `name` runs, found on the PATH unless it holds a slash.
+priv fn can_start(name: str) -> bool needs { Host, std.sys.Env } {
+    if std.text.contains(name, "/") { return Host.can_run(name) == 1 }
+    for folder in std.text.split(std.sys.Env.var("PATH") ?? "", ":") {
+        if folder != "" && Host.can_run("$folder/$name") == 1 { return true }
+    }
+    false
+}
+
+priv fn ask_user(question: str, mut input: std.io.StdinLineReader) -> str needs { std.sys.Stdio } fails { Failure } {
+    let _ = try std.sys.Stdio.write_out(question)
+    let line = (input.next_line() ?? .None) ?? { fail failure("failed", "no agent chosen") }
+    std.text.trim(line).clone()
+}
+
+/// The agent to start, or none to print the prompt.
+priv fn ask_agent(choices: Vec<str>) -> Option<str> needs { Host, std.sys.Env, std.sys.Stdio } fails { Failure } {
+    let input = std.io.StdinLineReader.new(std.io.Options.default())
+    let last = choices.len() + 1
+    while true {
+        let answer = ""
+        if choices.is_empty() {
+            answer = ask_user("No claude or codex on PATH. Agent command (empty to print the prompt): ", mut input)?
+            if answer == "" { return .None }
+        } else {
+            say("Choose a coding agent:")
+            for i in 0..choices.len() { say("  ${i + 1}) ${choices[i]}") }
+            say("  $last) another agent")
+            answer = ask_user("Agent [1-$last] or a command: ", mut input)?
+            let number: Option<u64> = try std.text.parse_u64(answer)
+            if number is .Some(n) {
+                if n >= 1 && n < last { return .Some(choices[n - 1].clone()) }
+                if n != last { continue }
+                answer = ask_user("Agent command: ", mut input)?
+            }
+            if answer == "" { continue }
+        }
+        if can_start(answer) { return .Some(answer) }
+        say("$answer was not found on PATH.")
+    }
+    .None
+}
+
+fn say(line: str) needs { std.sys.Stdio } { let _ = try std.sys.Stdio.write_out("$line\n") }
+
+/// Writes what an agent needs to investigate, then becomes that agent.
+pub fn run_triage(requested: Option<str>, app: str, program: str, socket: str) needs {
+    Host, Text, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock
+} fails { Failure } {
+    let installed = [a.clone() for a in known_agents() if can_start(a)]
+    if requested is .Some(r) && !installed.contains(r) && can_start(r) { installed.push(r.clone()) }
+    let agent: Option<str> = match choose_agent(requested, installed, std.sys.Stdio.is_tty(0) && std.sys.Stdio.is_tty(1)) {
+        .Use(a) => .Some(a.clone())
+        .Ask(choices) => ask_agent(choices)?
+        .NoneInstalled => .None
+        .Missing(a) => { fail failure("failed", "$a was not found on PATH") }
+        .NeedsTerminal => { fail failure("failed", "claude and codex are both installed; pass --agent claude or --agent codex") }
+    }
+    let home = home_dir()
+    let date = text_from(64) { mut out => Host.date(mut out) }
+    let session = std.path.join(home, "Library/Application Support/Defi/triage/${std.text.replace(date, ":", "-")}")
+    let context = std.path.join(session, "context.md")
+    let prompt = std.path.join(session, "prompt.md")
+    let daemon = match try send_command(socket, "status", .None) {
+        .Ok(r) if r.ok => "Running. `defi status` printed:\n\n```\n${r.message}\n```"
+        .Ok(r) => "Not running or not reachable: status failed: ${r.message}"
+        .Err(f) => "Not running or not reachable: ${f.message}"
+    }
+    let playbook = std.sys.Fs.read_text(std.path.join(app, "Contents/Resources/triage-playbook.md")) ?? """
+        The playbook is not bundled with this build. Fetch
+        $PLAYBOOK_URL
+        and follow it exactly. If you cannot fetch it, say so and ask the user to
+        paste it.
+        """
+    save_text(context, """
+        # Defi triage context
+
+        Generated $date by `defi triage`.
+
+        ## Machine
+
+        - CLI version: ${version_of(app).text()}
+        - CLI path: `$program`
+        - macOS: ${text_from(256) { mut out => Host.system(mut out) }}
+        - Architecture: arm64
+
+        The CLI version is only the version of the `defi` that ran `defi triage`. The
+        daemon may run another build. A daemon that reports `version=` in its status
+        shows it there; older daemons do not report it.
+
+        ## Daemon
+
+        $daemon
+
+        ## Checks
+
+        `defi doctor` printed:
+
+        ```
+        ${checks_text(doctor_checks(app, socket))}
+        ```
+
+        ## Paths
+
+        - Config: `${std.path.join(home, ".config/defi/config.toml")}`
+        - Diagnostics: `${std.path.join(home, "Library/Logs/Defi/Diagnostics")}`
+        - Source cache: `${std.path.join(home, "Library/Caches/Defi/triage-source")}`
+        - Crash reports: `${std.path.join(home, "Library/Logs/DiagnosticReports")}`
+
+        """)?
+    save_text(prompt, """
+        # Defi triage
+
+        Machine facts are in `$context`. Read that file first.
+
+        ---
+
+        $playbook
+
+        """)?
+    save_text(std.path.join(session, "AGENTS.md"), """
+        # Defi triage session
+
+        This directory is a Defi triage session. Before you answer the user, read
+        `$prompt` and follow its instructions exactly: it is your triage playbook.
+
+        """)?
+    let name = agent ?? {
+        say("No coding agent (claude or codex) found on PATH.")
+        say("Context: $context")
+        say("Prompt: $prompt")
+        say("Run defi triage --agent <command> to start another agent, or paste the prompt into one.")
+        return
+    }
+    say("Starting $name in $session")
+    let args: Vec<str> = [if std.text.contains(name, "/") { std.sys.Fs.resolve(name) ?? name.clone() } else { name.clone() }]
+    if known_agents().contains(std.path.file_name(name) ?? name.clone()) {
+        args.push("Read the file \"$prompt\" and follow its instructions exactly: it is your Defi triage playbook, and it starts with asking the user what went wrong.")
+    } else {
+        say("Describe the problem to $name; its instructions are in AGENTS.md.")
+        say("If it does not follow them, ask it to read $prompt.")
+    }
+    // The playbook runs `defi`, which a manual install does not link onto PATH.
+    let code = Host.become(std.text.join(args, "\0"), session, std.path.parent(program) ?? "")
+    fail failure("failed", "could not start $name (errno $code); the prompt is at $prompt")
+}

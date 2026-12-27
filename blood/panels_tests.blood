@@ -1,0 +1,194 @@
+namespace defi
+
+priv fn sheet_keys(c: Config) -> Vec<SheetKey> needs { Text } {
+    let out: Vec<SheetKey> = []
+    for b in c.keys {
+        if parse_chord(b.keys, c.mod_keys) is .Some(chord) { out.push(SheetKey { held: chord.held.clone(), key: chord.key.clone(), command: b.command.clone() }) }
+    }
+    out
+}
+
+/// The built-in shortcuts with `keys` laid over them.
+priv fn sheet_of(mod_keys: str, keys: Vec<(str, str)>, drags: bool, mod_symbol: bool) -> Vec<SheetGroup> needs { Text } {
+    let own = [Binding { keys: k.0.clone(), command: k.1.clone() } for k in keys]
+    let c = Config { mod_keys: mod_keys.clone(), key_overrides: own.clone() }
+    c.keys = merge_bindings([default_bindings([], mod_keys), own], mod_keys)
+    sheet_groups(sheet_keys(c), mod_keys, drags, mod_symbol)
+}
+
+priv fn label_text(l: SheetLabel) -> str { if l.argument == "" { l.text.clone() } else { "${l.text} ${l.argument}" } }
+
+priv fn sheet_lines(groups: Vec<SheetGroup>) -> Vec<str> {
+    let out: Vec<str> = []
+    for g in groups {
+        for r in g.rows {
+            let more = if r.added is .Some(a) { " + ${a.0} ${label_text(a.1)}" } else { "" }
+            out.push("${r.modifiers} ${r.key} ${label_text(r.action)}$more")
+        }
+    }
+    out
+}
+
+test "help groups shortcuts by action and shows each added modifier in full" {
+    let groups = provide { Text } { sheet_of("ctrl+alt", [], true, false) }
+    assert [g.title.clone() for g in groups] == ["Columns", "Windows in a column", "Workspaces", "Displays", "Size", "Floating", "Other"]
+    let rows = sheet_lines(groups)
+    assert rows.contains("⌃⌥ ← Column left + ⌃⌥⌘ Move column left")
+    assert rows.contains("⌃⌥ Drag Move window")
+    let seen: Vec<str> = []
+    for g in groups {
+        for r in g.rows {
+            assert !seen.contains("${r.modifiers}|${r.key}")
+            seen.push("${r.modifiers}|${r.key}")
+        }
+    }
+    assert !sheet_lines(provide { Text } { sheet_of("ctrl+alt", [], false, false) }).contains("⌃⌥ Drag Move window")
+}
+
+test "help shows mouse buttons beside keys" {
+    let own = [
+        ("mouseback", "focus-column left"), ("mouseforward", "focus-column right"), ("mod-mousemiddle", "toggle-overview"),
+        ("mod-mouse6", "toggle-overview"), ("mouse32", "center-column"),
+    ]
+    for symbol in [false, true] {
+        let rows = sheet_lines(provide { Text } { sheet_of("ctrl+alt", [(k.0.clone(), k.1.clone()) for k in own], true, symbol) })
+        let held = if symbol { "✧" } else { "⌃⌥" }
+        assert rows.contains(" Mouse Back Column left")
+        assert rows.contains(" Mouse Forward Column right")
+        for key in ["O", "Mouse Middle", "Button 6"] { assert rows.contains("$held $key Overview") }
+        assert rows.contains(" Button 32 Center column")
+    }
+}
+
+test "a chord with its own companion keeps its row" {
+    let rows = sheet_lines(provide { Text } { sheet_of("ctrl+alt", [("ctrl-g", "focus-column left"), ("ctrl-cmd-g", "move-column left"), ("ctrl-cmd-shift-g", "center-column")], true, false) })
+    assert rows.contains("⌃ G Column left")
+    assert rows.contains("⌃⌘ G Move column left + ⌃⇧⌘ Center column")
+}
+
+test "help follows the configuration and can write mod as one symbol" {
+    let groups = provide { Text } { sheet_of("alt+cmd+ctrl", [("mod-left", "focus-column first"), ("mod-slash", "toggle-cheatsheet")], true, true) }
+    let rows = sheet_lines(groups)
+    // `mod` holds Command already, so the layer that moves takes Shift.
+    assert rows.contains("✧ ← First column + ✧⇧ Move column left")
+    assert groups[groups.len() - 1].title == "Other"
+    assert sheet_lines([groups[groups.len() - 1].clone()]) == ["✧ / Shortcuts + ✧⇧ Shortcuts", "✧ Drag Move window"]
+    assert !rows.contains("✧ ← Column left")
+    assert rows.any({ r => r.starts_with("✧ H Column left") })
+}
+
+test "help keeps named workspaces apart from the merged ones" {
+    let rows = sheet_lines(provide { Text } { sheet_of("ctrl+alt", [
+        ("ctrl-alt-1", "workspace mail"), ("ctrl-alt-2", "focus-workspace-position 2"), ("ctrl-alt-shift-g", "toggle-overview")
+        ("ctrl-g", "maximize-column"), ("ctrl-alt-c", "center-column"), ("ctrl-alt-j", "focus-window-or-workspace down")
+        ("ctrl-alt-p", "focus-workspace-previous")
+    ], true, false) })
+    for row in [
+        "⌃⌥ C Center column", "⌃⌥ J Window or workspace down", "⌃⌥ P Previous workspace"
+        "⌃⌥ 1 Workspace mail + ⌃⌥⌘ Move column to workspace 1"
+        "⌃⌥ 2–9 Workspace 2–9 + ⌃⌥⌘ Move column to workspace 2–9"
+        "⌃⌥⇧ G Overview", "⌃ G Maximize column"
+    ] { assert rows.contains(row) }
+}
+
+test "every command that can be bound has a label" {
+    let labels = sheet_labels()
+    for v in verb_specs() {
+        if !v.configurable || v.name == "diagnostic-mark" { continue }
+        let named: Vec<str> = if v.argument is .Keywords(words) { ["${v.name} $w" for w in words] } else { [v.name.clone()] }
+        for n in named { assert labels.any({ l => l.0 == n }) }
+    }
+}
+
+// Natural sizes with one to four columns, measured from the built-in shortcuts.
+priv const SIZES: [f64; 8] = [760.0, 1300.0, 1427.0, 745.0, 1692.0, 462.0, 2100.0, 400.0]
+
+test "the sheet takes the shape of the screen, then shrinks to a floor" {
+    assert sheet_columns(SIZES, 2512.0, 1367.0) == 2
+    assert sheet_columns(SIZES, 1392.0, 2470.0) == 1
+    assert sheet_columns(SIZES, 5072.0, 1367.0) == 3
+    assert sheet_columns(SIZES, 1232.0, 715.0) == 2
+    let small = sheet_scale(SIZES, 2, 1232.0, 715.0)
+    assert small < 1.0 && small >= 0.85
+    assert sheet_scale(SIZES, sheet_columns(SIZES, 600.0, 400.0), 600.0, 400.0) == 0.85
+}
+
+test "sections split where the tallest column is the shortest" {
+    assert sheet_cuts([5, 5, 5, 5], 2) == [0, 2]
+    assert sheet_cuts([3, 3, 3], 2) == [0, 2]
+    assert sheet_cuts([10, 1, 1], 4) == [0, 1, 2]
+    assert sheet_cuts([], 3) == []
+}
+
+priv fn sheet_scene(now: f64, last_input: f64) -> SheetScene { SheetScene { hold_enabled: true, now, last_input } }
+
+test "the sheet shows once the modifiers were held, unless newer input waits" {
+    let h = SheetHost {}
+    assert h.take(.ModifiersChanged { matches: true, released: false }, sheet_scene(1.0, 1.0)) == .None
+    assert h.due_at() == .Some(1.6)
+    assert h.elapsed(sheet_scene(1.5, 1.0)) == .None
+    assert h.elapsed(sheet_scene(1.6, 1.0)) == .Some(true)
+    assert h.due_at() == .None
+    assert h.take(.ModifiersChanged { matches: false, released: true }, sheet_scene(2.0, 2.0)) == .Some(false)
+
+    let _ = h.take(.ModifiersChanged { matches: true, released: false }, sheet_scene(3.0, 3.0))
+    assert h.elapsed(sheet_scene(3.7, 3.65)) == .None
+    assert !h.is_visible() && h.due_at() == .None
+
+    // Another session in front closes it, whatever the input.
+    assert h.take(.Toggle, sheet_scene(5.0, 5.0)) == .Some(true)
+    assert h.take(.Toggle, SheetScene { session_active: false, ..sheet_scene(6.0, 6.0) }) == .Some(false)
+}
+
+priv fn three_windows() -> State needs { Text } {
+    let s = State {}
+    let w = Workspace { id: "1", columns: [Column.of(id, .Fraction(0.5), false) for id in 1u64..4] }
+    s.monitors = [Monitor { id: 1, workspaces: [w], active: "1" }]
+    for id in 1u64..4 {
+        s.windows.put(id, Managed { tile: Window { id, frame: Rect { x: 0.0, y: 0.0, width: 10.0, height: 10.0 } }, subject: Subject { app_id: "app$id", title: "Window $id" } })
+    }
+    s
+}
+
+test "a brief press switches without the recent windows ever showing" {
+    let s = provide { Text } { three_windows() }
+    let h = RecentHost {}
+    let at = RecentScene { monitor: .Some(1), now: 1.0 }
+    assert h.take(.Next, s, RecentScene { overview_open: true, ..at }) is .Refused(_)
+    assert !h.is_open()
+    assert h.take(.Next, s, at) == .Done
+    assert h.is_open() && !h.shown && h.due_at() == .Some(1.15)
+    assert h.take(.Confirm, s, at) is .Focus(_)
+    assert !h.is_open() && h.due_at() == .None
+    assert h.take(.Confirm, s, at) == .Done
+    assert h.take(.Next, State {}, at) is .Refused(_)
+}
+
+test "recent windows leave the open switcher as they close" {
+    let s = provide { Text } { three_windows() }
+    let h = RecentHost {}
+    let _ = h.take(.Next, s, RecentScene { monitor: .Some(1), now: 1.0 })
+    h.shown = true
+    s.monitors[0].workspaces[0].columns = [Column.of(2, .Fraction(0.5), false)]
+    h.settle(s, false)
+    assert h.list.windows == [2] && h.shown
+    h.settle(s, true)
+    assert !h.is_open() && !h.shown
+}
+
+priv fn displays_on(a: str, b: str) -> State {
+    let s = State {}
+    for (id, active) in [(1u64, a.clone()), (2u64, b.clone())] {
+        if active != "" { s.monitors.push(Monitor { id, workspaces: [], active: active.clone() }) }
+    }
+    s
+}
+
+test "only a display seen before switches" {
+    let h = NameHost {}
+    assert h.switched(displays_on("one", ""), .Some(1)) == .None
+    assert h.switched(displays_on("one", "two"), .Some(2)) == .None
+    assert h.switched(displays_on("two", "two"), .Some(1)) == .Some(1)
+    assert h.switched(displays_on("one", "one"), .Some(2)) == .Some(2)
+    assert h.switched(displays_on("two", "two"), .None) == .Some(1)
+}

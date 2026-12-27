@@ -1,0 +1,80 @@
+namespace defi
+
+// The cards that stand in the strip for native fullscreen windows. The shim draws them, gives the selected one the
+// keyboard and changes Spaces; the daemon says where they are.
+//
+//   after each layout                               `show_cards`
+//   the selection goes to a fullscreen window       `FullscreenCards.focus(id, 0)`
+//   back to the strip from the window's own Space   `FullscreenCards.focus(id, 1)`
+//   after a workspace switch on a display           `FullscreenCards.leave(display, 1)` when its workspace has no window to
+//                                                   focus, else `leave(display, 0)`
+//   each text `read_event` does not know            `card_event`
+//   when it stops managing windows                  `FullscreenCards.hide()`
+
+pub shareable extern service FullscreenCards {
+    fn show(text: [u8]) = "defi_cards_show"
+    fn focus(window: u64, leaving: u64) = "defi_cards_focus"
+    fn leave(display: u64, leaves: u64) = "defi_cards_leave"
+    fn hide() = "defi_cards_hide"
+}
+
+pub struct CardScene {
+    /// `Plan.cards` of every display.
+    pub cards: Vec<Placement> = []
+    /// `Plan.places` of every display, and the windows it hides.
+    pub places: Vec<Placement> = []
+    pub hidden: Vec<u64> = []
+    pub selected: Option<u64> = .None
+    /// The fullscreen windows whose Space shows now.
+    pub covering: Vec<u64> = []
+    /// The focus ring's colour: `Rings.style().active`.
+    pub accent: u32
+}
+
+/// The cards lie under every window: under the first of the layout that shows, or its first.
+priv fn CardScene.top(c: CardScene) -> u64 {
+    for p in c.places {
+        if !c.hidden.contains(p.id) { return p.id }
+    }
+    if c.places.is_empty() { 0 } else { c.places[0].id }
+}
+
+fn State.cards_text(s: State, c: CardScene) -> str {
+    let displays: Vec<u64> = []
+    for id in c.covering {
+        if s.monitor_of(id) is .Some(m) { add_id(mut displays, m) }
+    }
+    let pid_of = [(id, if s.windows.get(id) is .Some(w) { w.process ?? 0 } else { 0i64 }) for id in s.fullscreen]
+    let rows: Vec<str> = [std.text.join([
+        "${c.selected ?? 0}", "${c.top()}", "${c.accent}", id_list(displays), std.text.join(["${p.0}:${p.1}" for p in pid_of], ",")
+    ], FIELD)]
+    for p in c.cards {
+        let w = s.windows.get(p.id) ?? { continue }
+        let display = s.monitor_of(p.id) ?? { continue }
+        rows.push(std.text.join(["${p.id}", "$display", rect_field(p.frame), w.subject.app_id.clone(), plain_field(w.subject.title)], FIELD))
+    }
+    std.text.join(rows, ROW)
+}
+
+/// Sent after every layout, even unchanged: it is also when the shim repairs a card macOS left on the wrong Space.
+pub fn show_cards(s: State, c: CardScene) needs { FullscreenCards } { FullscreenCards.show(s.cards_text(c)) }
+
+pub enum CardEvent {
+    /// Return or a double click: `activate-window`, with this window's card, or the selected one's when none is named.
+    Opened(Option<u64>)
+    /// A click selects the slot: the window takes the focus if it is still in native fullscreen, the session is active and
+    /// the Overview closed.
+    Picked(u64)
+    /// The displays whose desktop a fullscreen Space covers changed: their wallpaper cannot be captured.
+    Covered(Vec<u64>)
+}
+
+pub fn card_event(text: str) -> Option<CardEvent> {
+    let f = std.text.split(text, FIELD)
+    match f[0] {
+        "card-opened" => .Some(.Opened(some_number(f[1])))
+        "card-picked" => .Some(.Picked(digits(f[1])))
+        "cards-covered" => .Some(.Covered(if f[1] == "" { [] } else { [digits(id) for id in std.text.split(f[1], ",")] }))
+        _ => .None
+    }
+}

@@ -1,0 +1,236 @@
+namespace defi
+
+/// The floating window that has the selection. Without a tiled window to select, the floating layer
+/// has it whatever `layer` says.
+pub fn Workspace.effective_floating(w: Workspace) -> Option<u64> {
+    let id = w.focused_floating_window() ?? { return .None }
+    if w.layer == .Floating || w.focused_tiled_window().is_none() { .Some(id) } else { .None }
+}
+
+/// What a column or window command does while a floating window is selected, as in Niri: the columns
+/// behind never change. Returns false for a command it leaves alone.
+pub fn State.run_floating(mut s: State, id: u64, c: Command, at: Spot, desk: Desk) -> bool {
+    let monitor = s.monitors[at.monitor].id
+    let index = s.windows.at(id)
+    let viewport = frame_of(desk.viewports, monitor)
+    match c {
+        .FocusColumn(_) | .FocusWindow(_) => {
+            if s.floating_target(c, id, s.workspace_at(at)) is .Some(target) {
+                s.monitors[at.monitor].workspaces[at.workspace].select(.Some(target))
+            }
+        }
+        .MoveColumn(direction) | .MoveWindow(direction) => {
+            if index is .Some(i) && viewport is .Some(v) {
+                let others = [f.frame for f in desk.displays if f.id != monitor]
+                s.windows.values[i].tile.frame = moved_floating_frame(s.windows.values[i].tile.frame, direction, v, others)
+            }
+        }
+        .CenterColumn => {
+            if index is .Some(i) && viewport is .Some(v) {
+                let centered = centered_floating_frame(s.windows.values[i].tile.frame, v)
+                s.windows.values[i].tile.frame.x = std.f64.round(centered.x)
+                s.windows.values[i].tile.frame.y = std.f64.round(centered.y)
+            }
+        }
+        .CenterVisibleColumns => {}
+        _ => { return false }
+    }
+    // A width the app has yet to settle centers the window where it is now.
+    if (c.moves_floating() || c is .CenterColumn) && index is .Some(i) && s.windows.values[i].width_request is .Some(r) {
+        let frame = s.windows.values[i].tile.frame
+        s.windows.values[i].width_request = .Some(WidthRequest { center_x: frame.x + frame.width / 2.0, ..r })
+    }
+    true
+}
+
+/// An `…-or-monitor` or `…-or-workspace` command on a selected floating window: focus crosses when no
+/// floating window is on that side, except from the scratchpad, and a move never does.
+pub fn State.resolve_floating(s: State, c: Command, id: u64, w: Workspace) -> Command {
+    let stays = s.is_scratchpad_family(id)
+    match c {
+        .FocusColumnOrMonitor(d) => {
+            let inside: Command = .FocusColumn(d)
+            if !stays && s.floating_target(inside, id, w).is_none() { .FocusMonitor(d) } else { inside }
+        }
+        .FocusWindowOrWorkspace(d) => {
+            let inside: Command = .FocusWindow(d)
+            if !stays && s.floating_target(inside, id, w).is_none() { .FocusWorkspace(.Relative(d)) } else { inside }
+        }
+        .MoveColumnOrToMonitor(d) => .MoveColumn(d)
+        .MoveWindowOrToWorkspace(d) => .MoveWindow(d)
+        _ => c.clone()
+    }
+}
+
+/// A scratchpad window, or a dialog opened from one, however deep.
+priv fn State.is_scratchpad_family(s: State, id: u64) -> bool {
+    !s.scratchpad.is_empty() && (s.scratchpad.contains(id) || s.scratchpad.contains(s.root_owner(id)))
+}
+
+/// The floating window with the nearest center on that side, or the outermost one by its left or top
+/// edge for `First` and `Last`. Among equals, the one used last, which is on top. From the scratchpad,
+/// only its own windows count.
+priv fn State.floating_target(s: State, c: Command, id: u64, w: Workspace) -> Option<u64> {
+    let direction: Direction = .Left
+    let across = true
+    match c {
+        .FocusColumn(d) => { direction = d }
+        .FocusWindow(d) => {
+            direction = d
+            across = false
+        }
+        _ => { return .None }
+    }
+    let stays = s.is_scratchpad_family(id)
+    let candidates = [x for x in w.floating if !stays || s.is_scratchpad_family(x)]
+    let order = [x for x in s.recent if candidates.contains(x)]
+    order.append_copy(candidates)
+    let origin = if s.windows.get(id) is .Some(window) { center(window.tile.frame, across) } else { return .None }
+    let best: Option<u64> = .None
+    let least: f64 = 0.0
+    for x in order {
+        let frame = if s.windows.get(x) is .Some(window) { window.tile.frame } else { continue }
+        let edge = if across { frame.x } else { frame.y }
+        let distance = match direction {
+            .First => edge
+            .Last => -edge
+            .Left | .Up | .Previous => origin - center(frame, across)
+            .Right | .Down | .Next => center(frame, across) - origin
+        }
+        if direction != .First && direction != .Last && !(distance > 0.0) { continue }
+        if best.is_none() || distance < least {
+            best = .Some(x)
+            least = distance
+        }
+    }
+    best
+}
+
+priv fn center(r: Rect, across: bool) -> f64 { if across { r.x + r.width / 2.0 } else { r.y + r.height / 2.0 } }
+
+/// A floating window as a column without gaps: as in Niri's floating layer, its widths count in the
+/// whole working area, outer gaps included.
+priv struct FloatingWidth { column: Column, bounds: WidthBounds }
+
+priv fn State.floating_width(s: State, id: u64, c: Command, area: f64) -> Option<FloatingWidth> {
+    let window = s.windows.get(id) ?? { return .None }
+    if !(area > 0.0) { return .None }
+    let column = Column.of(id, .Pixels(window.tile.frame.width), false)
+    let bounds = s.width_bounds(column, [], .Some(area), 0.0)
+    if window.width_request is .Some(r) && r.accepted is .Some(accepted) && std.f64.abs(accepted - window.tile.frame.width) < 1.0 {
+        if std.f64.abs(accepted - r.requested) <= SNAP_LIMIT {
+            // Presets step from the width asked for, so an app that snaps its size does not hold them up.
+            if c is .CycleWidth(_) { column.width = .Pixels(r.requested) }
+        } else if accepted > r.requested {
+            bounds.minimum = .Some(std.f64.max(bounds.minimum ?? 0.0, accepted / area))
+        } else {
+            bounds.maximum = .Some(std.f64.min(bounds.maximum ?? std.f64.INFINITY, accepted / area))
+        }
+    }
+    .Some(FloatingWidth { column, bounds })
+}
+
+pub fn State.resize_floating(mut s: State, id: u64, c: Command, viewport: Rect, presets: Vec<f64>) {
+    let area = viewport.width
+    let f = s.floating_width(id, c, area) ?? { return }
+    s.forget_stale_widths([id])
+    let column = f.column.clone()
+    let current = width_in_points(column.width, area)
+    match c {
+        .SetColumnWidth(change) => { let _ = column.set_width(change, area, 0.0, f.bounds) }
+        .CycleWidth(direction) => column.cycle_width(direction, presets, f.bounds, .Some(area))
+        _ => return
+    }
+    let capped = std.f64.min(width_in_points(column.width, area), (f.bounds.maximum ?? 1.0) * area)
+    let width = std.f64.round(std.f64.max(capped, (f.bounds.minimum ?? 0.0) * area))
+    if std.f64.abs(width - current) < 1.0 || s.app_kept_width(id, width) { return }
+    let i = s.windows.at(id) ?? { return }
+    let frame = s.windows.values[i].tile.frame
+    let center_x = frame.x + frame.width / 2.0
+    s.windows.values[i].tile.frame = resized_floating_frame(frame, width, center_x, viewport)
+    s.windows.values[i].width_request = .Some(WidthRequest { requested: width, center_x })
+}
+
+/// A floating window at another width: its center stays, unless it would leave its display.
+pub fn resized_floating_frame(frame: Rect, width: f64, center_x: f64, viewport: Rect) -> Rect {
+    let x = center_x - width / 2.0
+    // Rounded one way for odd widths and the other for even ones, so going back and forth does not drift.
+    let whole = if std.f64.rem_euclid(width, 2.0) == 0.0 { std.f64.floor(x) } else { std.f64.ceil(x) }
+    Rect { x: std.f64.max(std.f64.min(whole, viewport.right() - width), viewport.x), width, ..frame }
+}
+
+pub fn width_in_points(width: ColumnWidth, area: f64) -> f64 {
+    match width {
+        .Fraction(f) => f * area
+        .Pixels(p) => p
+    }
+}
+
+/// Whether the app already answered this same width by keeping the one it has now.
+priv fn State.app_kept_width(s: State, id: u64, asked: f64) -> bool {
+    let window = s.windows.get(id) ?? { return false }
+    let r = window.width_request ?? { return false }
+    let accepted = r.accepted ?? { return false }
+    std.f64.abs(accepted - window.tile.frame.width) < 1.0 && std.f64.abs(r.requested - asked) < 1.0
+}
+
+/// Why a width command left the focused column or floating window unchanged.
+@derive(Copy, Eq)
+pub enum ResizeRefusal { FullWidth, MinimumWidth, WindowWidth, PinnedWidth, SharedPinnedWidth }
+
+pub fn ResizeRefusal.message(r: ResizeRefusal) -> str {
+    match r {
+        .FullWidth => "already fills the screen"
+        .MinimumWidth => "already at its narrowest"
+        .WindowWidth => "window keeps its width"
+        .PinnedWidth => "a pinned column takes half the screen at most"
+        .SharedPinnedWidth => "two pinned columns take a third of the screen each at most"
+    }
+}
+
+/// The limit a width command that changed nothing ran into; none when it asked for no change.
+pub fn State.resize_refusal(s: State, c: Command, monitor: Option<u64>, viewports: Vec<MonitorFrame>) -> Option<ResizeRefusal> {
+    if !c.resizes_floating() || s.monitors.is_empty() { return .None }
+    let mi = s.monitor_or_first(monitor)
+    let wi = s.monitors[mi].active_index() ?? { return .None }
+    let w = s.monitors[mi].workspaces[wi]
+    let viewport = frame_of(viewports, s.monitors[mi].id) ?? { return .None }
+    let settings = s.settings_on(s.monitors[mi].id)
+    let floating = w.effective_floating()
+    let strip = viewport.width
+    let gaps: f64 = 0.0
+    let column = Column.of(0, .Pixels(0.0), false)
+    let bounds = WidthBounds {}
+    if floating is .Some(id) {
+        let f = s.floating_width(id, c, strip) ?? { return .None }
+        column = f.column.clone()
+        bounds = f.bounds
+    } else {
+        if w.focused >= w.columns.len() { return .None }
+        column = w.columns[w.focused].clone()
+        strip = strip_viewport(viewport, settings.gaps).width
+        gaps = column.gaps(settings.gaps)
+        bounds = s.width_bounds(column, w.columns, .Some(strip), gaps)
+    }
+    if c is .CycleWidth(_) {
+        // Presets only collapse onto one width when the window's own bounds pin it.
+        return if bounds.minimum.is_some() || bounds.maximum.is_some() { .Some(.WindowWidth) } else { .None }
+    }
+    let change = if c is .SetColumnWidth(change) { change } else { return .None }
+    match column.set_width(change, strip, gaps, bounds) {
+        .Some(.Upper) => {
+            let pins = Pins.of(w.columns)
+            if column.pin.is_some() && bounds.maximum == .Some(pins.largest_share()) {
+                .Some(if pins.count() > 1 { .SharedPinnedWidth } else { .PinnedWidth })
+            } else {
+                .Some(if (bounds.maximum ?? 1.0) < 1.0 { .WindowWidth } else { .FullWidth })
+            }
+        }
+        .Some(.Lower) => .Some(if (bounds.minimum ?? 0.0) > 0.05 { .WindowWidth } else { .MinimumWidth })
+        .None => {
+            let id = floating ?? { return .None }
+            let asked = std.f64.round(width_in_points(column.width, strip))
+            if change is .Adjust(_) && s.app_kept_width(id, asked) { .Some(.WindowWidth) } else { .None }
+        }
+    }
+}

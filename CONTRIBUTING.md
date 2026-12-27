@@ -20,6 +20,7 @@ script/dev.sh verify  # build, tests, and workflow checks; never touches your de
 - macOS 26 or newer
 - Swift 6.2 or newer
 - Xcode 26 or newer, for the app icon and signing tools
+- An Apple silicon Mac: `script/blood.sh` downloads the Blood compiler the first time
 - Accessibility permission, for desktop tests and local runtime checks
 
 ## Build and run
@@ -41,6 +42,9 @@ Keep the same signing identity between builds, or macOS treats the app as new
 and asks for its permissions again. On first launch, grant Accessibility; Defi
 picks it up without a restart.
 
+The app is built from `blood/`. `DEFI_IMPLEMENTATION=swift` builds the Swift reference instead
+(see [the Blood implementation](docs/internals/blood.md)).
+
 The script never creates or replaces `~/.config/defi/config.toml`. Without a
 config, Defi uses its built-in Control-Option shortcuts and unnamed workspaces.
 `config.example.toml` is the maintainer's setup, not a default.
@@ -52,8 +56,10 @@ macOS ships, such as `jq` and `lockf`.
 
 | Command | What it does | Touches your desktop |
 | --- | --- | --- |
-| `script/dev.sh test` | Swift tests; desktop tests skip themselves. | No |
-| `script/dev.sh verify` | Build, then the Swift tests without `DesktopE2ETests` and the workflow checks in `Tests/Verification`, side by side. Skips a test bundle, or the workflow checks, unchanged since its last pass (delete `dist/verification/passed` to rerun all). Fails past 30 seconds of tests, more when the Mac is busy (`DEFI_TEST_CEILING` sets a fixed ceiling). Recorded under `dist/verification/`. | No |
+| `script/dev.sh test` | Tests of the Swift reference; desktop tests skip themselves. | No |
+| `script/blood.sh test` | Tests of the daemon and CLI Defi ships, on a simulated desktop. `-k TEXT` picks some. | No |
+| `blood/parity.sh` | Compares the Blood engine with the Swift one on random cases. | No |
+| `script/dev.sh verify` | The Blood tests and the Swift build, then the Swift tests without `DesktopE2ETests` and the workflow checks in `Tests/Verification`, side by side. Skips a test bundle, or the workflow checks, unchanged since its last pass (delete `dist/verification/passed` to rerun all). Fails past 30 seconds of tests, more when the Mac is busy (`DEFI_TEST_CEILING` sets a fixed ceiling). Recorded under `dist/verification/`. | No |
 | `script/dev.sh verify-desktop '…'` | `script/dev.sh verify`, then installs the signed build and runs the selected desktop tests. | Yes |
 | `script/dev.sh verify-status` | Shows the progress of a running verification. | No |
 | `script/dev.sh install` | Builds, installs, and checks the installed daemon starts. | Yes |
@@ -383,6 +389,7 @@ dashes, such as `script/dev.sh with-build`, and each Swift tool in `script/tools
 | Script | Purpose |
 | --- | --- |
 | `build_and_run.sh` | Build, sign, install, and launch Defi; `--install-staged` reuses a prepared bundle. |
+| `blood.sh` | Run the pinned Blood compiler in `blood/`: `blood.sh check`, `blood.sh test`, `blood.sh lint`. |
 | `verify.sh` | Local preparation or exclusive desktop verification, with recorded results. |
 | `test_desktop.sh` | Stop Defi, run desktop tests with two displays, and restore the app. |
 | `with_build.sh` | Run a command with a staged build as the only daemon and a scratch config, then restore the session: `with-build [--wait] [--config FILE] BUNDLE COMMAND...`. The installed app is not replaced. `DEFI_SECOND_DISPLAY=1` adds a virtual display. |

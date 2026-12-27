@@ -70,17 +70,15 @@ Keep Defi fast, deterministic, stable, and glitch-free.
 
 ## Architecture boundaries
 
-- `DefiModel`: pure data and command parsing
-- `DefiCore`: pure layout engine
-- `DefiConfig`: TOML parsing, defaults, validation, app rules
-- `DefiRuntime`: reducer and workspace routing
-- `DefiIPC`: Unix-socket protocol
-- `DefiMacOS`: AppKit, Accessibility, CoreGraphics, hotkeys; never imports `DefiRuntime`
-- `DefiUI`: Defi's own windows (Overview, Settings, cheatsheet, menu bar, recent windows)
-- `DefiDaemon`: daemon wiring
-- `DefiCLI`: `defi` command
+Defi ships from `blood/`; read [its notes](docs/internals/blood.md) first.
 
-Never import AppKit, ApplicationServices, or CoreGraphics from pure modules.
+- `blood/*.blood`: state, layout, config, IPC, CLI, and the daemon's decisions
+- `blood/native`: Objective-C for AppKit, Accessibility, CoreGraphics; no policy
+- `blood/programs`: daemon and CLI entry points
+- `Sources/`: the Swift reference; a change of behavior goes into both
+
+`Daemon` never calls macOS: it pushes an `Order`, which `Brain` carries out.
+In Swift, pure modules never import AppKit, ApplicationServices, or CoreGraphics.
 
 ## Private platform API policy
 
@@ -92,7 +90,7 @@ their position and size change only through public Accessibility.
 
 - use private metadata only when it materially improves a user-visible result
   and a public-API fallback remains fully functional
-- isolate private API use inside `DefiMacOS` behind a narrow backend interface
+- isolate private API use in `blood/native`, behind a narrow interface
 - resolve private symbols dynamically; missing or changed symbols must never prevent startup
 - fall back immediately when optional private metadata is unavailable or invalid
 - focus, lifecycle, Spaces, and compositor control remain on public macOS APIs
@@ -161,7 +159,7 @@ this list and say which entries applied:
 
 ## Runtime rules
 
-All state mutation passes through `DefiRuntime`.
+All state mutation passes through `Daemon` (`DefiRuntime` in Swift).
 
 Run exactly one `defi-daemon` instance per user session. Multiple daemons create
 competing event taps, socket ownership, AX writes, and visible layout glitches.
@@ -285,10 +283,10 @@ Choose verification by the changed behavior:
 - Documentation-only changes: check the diff and any changed links or commands;
   no build, app launch, or desktop validation is needed.
 - Code, tests, or build configuration: run `script/dev.sh verify`, also while
-  iterating. It builds, then runs the non-desktop Swift tests and the workflow
-  tests under a 30-second ceiling. Use `script/dev.sh build` and `test`, not
-  bare `swift`: builds share slots. Test daemon or layout behavior in
-  `DefiRuntimeTests` or `SimulatedDaemonJourneyTests`, not desktop E2E tests.
+  iterating. It builds, then runs the Blood tests, the non-desktop Swift tests
+  and the workflow tests under a 30-second ceiling. Use `script/dev.sh build`
+  and `test`, not bare `swift`: builds share slots. Test daemon or layout
+  behavior in Blood on `Sim` (`script/blood.sh test`), not desktop E2E tests.
 - Raw macOS OS-contract changes (Accessibility writes, `CGEventTap`, Carbon
   hotkeys, native fullscreen Spaces, WindowServer capture, display staircase,
   signing, or packaging) and release tagging: run scoped

@@ -1,0 +1,182 @@
+namespace defi
+
+enum Running {
+    No
+    /// Something listens on the socket, but no usable answer came back.
+    Unresponsive
+    /// A daemon from before it could say its version.
+    Older
+    Known(VersionInfo)
+}
+
+fn running_version(socket: str) -> Running needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    match try send_command(socket, "version", .None) {
+        .Err(f) => if f.code == "unavailable" { .No } else { .Unresponsive }
+        .Ok(r) => match try read_version(r.message) {
+            .Ok(v) if r.ok => .Known(v)
+            _ => .Older
+        }
+    }
+}
+
+pub fn version_report(app: str, socket: str, json: bool) -> str needs { Host, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let own = version_of(app)
+    let state = running_version(socket)
+    let daemon: Option<VersionInfo> = if state is .Known(v) { .Some(v.clone()) } else { .None }
+    let running = !(state is .No)
+    let answers = running && !(state is .Unresponsive)
+    let matches = daemon == .Some(own.clone())
+    if json {
+        let j = JsonWriter.new()
+        j.open("{")
+        j.key("cli")
+        own.write(mut j)
+        if daemon is .Some(v) {
+            j.key("daemon")
+            v.write(mut j)
+        }
+        j.flag_field("matches", matches)
+        j.flag_field("running", running)
+        j.close("}")
+        return j.finish()
+    }
+    let out = "defi ${own.text()}\n${match state {
+        .No => "daemon not running"
+        .Unresponsive => "daemon running but not answering; see defi doctor"
+        .Older => "daemon: an older build that cannot report its version"
+        .Known(v) => "daemon ${v.text()}"
+    }}"
+    if answers && !matches { out = "$out\nThe daemon runs another build; restart it with: defi service restart" }
+    out
+}
+
+@derive(Eq)
+pub struct Check { pub name: str, pub status: str, pub detail: str, pub remedy: Option<str> = .None }
+
+priv fn fine(name: str, detail: str) -> Check { Check { name: name.clone(), status: "ok", detail: detail.clone() } }
+
+priv fn warn(name: str, detail: str, remedy: str) -> Check {
+    Check { name: name.clone(), status: "warn", detail: detail.clone(), remedy: .Some(remedy.clone()) }
+}
+
+priv fn bad(name: str, detail: str, remedy: str) -> Check {
+    Check { name: name.clone(), status: "fail", detail: detail.clone(), remedy: .Some(remedy.clone()) }
+}
+
+pub fn checks_text(checks: Vec<Check>) -> str {
+    let width: u64 = 0
+    for c in checks { width = std.num.max(width, c.name.len()) }
+    let lines: Vec<str> = []
+    for c in checks {
+        lines.push("${padded(c.status, 4)} ${padded(c.name, width)}  ${c.detail}")
+        if c.remedy is .Some(r) { lines.push("     ${padded("", width)}  remedy: $r") }
+    }
+    std.text.join(lines, "\n")
+}
+
+pub fn checks_json(checks: Vec<Check>) -> str {
+    let j = JsonWriter.new()
+    j.open("[")
+    for c in checks {
+        j.open("{")
+        j.text_field("detail", .Some(c.detail.clone()))
+        j.text_field("name", .Some(c.name.clone()))
+        j.text_field("remedy", c.remedy)
+        j.text_field("status", .Some(c.status.clone()))
+        j.close("}")
+    }
+    j.close("]")
+    j.finish()
+}
+
+priv fn config_check(path: str, kept: Option<str>) -> Check needs { Text, std.sys.Fs } {
+    if (try config_at_path(path)) is .Err(f) { return bad("config", f.message, "defi config edit") }
+    if kept is .Some(e) { return warn("config", "the daemon kept its previous config: $e", "save $path again") }
+    let bytes = std.sys.Fs.read(path) ?? { return fine("config", "no config file; defaults apply") }
+    if unknown_keys_notice(unknown_keys(bytes.view_of())) is .Some(notice) { return warn("config", "$path is valid, but $notice", "defi config edit") }
+    fine("config", "$path is valid")
+}
+
+/// What a status report says is wrong. `accessibility` is where macOS keeps that switch.
+pub fn status_checks(n: JsonNode, accessibility: str) -> Vec<Check> {
+    let out: Vec<Check> = []
+    out.push(match said(n, "accessibility") {
+        "granted" => fine("accessibility", "granted")
+        "limited" => warn("accessibility", "granted for some apps only", accessibility)
+        _ => bad("accessibility", "denied: Defi cannot move windows", accessibility)
+    })
+    // A daemon too old to say whether it manages windows says nothing.
+    if n.field("windowManagement") is .Some(active) {
+        let name = "window-management"
+        out.push(if active.as_bool() == .Some(true) { fine(name, "Defi arranges windows") } else {
+            match said(n, "windowManagementBlockedBy") {
+                "welcome-window" => bad(name, "off until the welcome window is closed", "finish or skip the welcome window")
+                "accessibility" => bad(name, "off until Defi may control every app", accessibility)
+                _ => bad(name, "off", "finish the welcome window and grant the permissions")
+            }
+        })
+    }
+    out.push(match said(n, "screenRecording") {
+        "granted" => fine("screen-recording", "granted")
+        "disabled" => fine("screen-recording", "window previews are off")
+        _ => warn("screen-recording", "not granted: the Overview shows cards and windows move without the overlay", "System Settings › Privacy & Security › Screen & System Audio Recording")
+    })
+    let arrangement = said(n, "displayArrangement")
+    if arrangement == "" { arrangement = "unknown" }
+    out.push(if arrangement == "ambiguous" || std.text.starts_with(arrangement, "failed") {
+        warn("displays", "display arrangement $arrangement", "rearrange the displays in System Settings › Displays")
+    } else {
+        fine("displays", "display arrangement $arrangement")
+    })
+    let conflicts = n.texts("conflictingWindowManagers") ?? []
+    out.push(if conflicts.is_empty() { fine("conflicts", "no other window manager is running") } else {
+        warn("conflicts", "also running: ${std.text.join(conflicts, ", ")}", "defi quit-conflicting-window-managers")
+    })
+    if said(n, "session") == "inactive" { out.push(Check { name: "session", status: "warn", detail: "the screen is locked or asleep" }) }
+    out
+}
+
+priv fn said(n: JsonNode, name: str) -> str {
+    let v = n.field(name) ?? { return "" }
+    v.as_str() ?? ""
+}
+
+priv fn instances_check() -> Check needs { Host } {
+    let count = Host.process_count("defi-daemon")
+    if count > 1 { bad("instances", "$count defi-daemon processes fight over windows", "defi service restart") } else { fine("instances", "one defi-daemon") }
+}
+
+pub fn doctor_checks(app: str, socket: str) -> Vec<Check> needs { Host, Text, std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let own = version_of(app)
+    let out: Vec<Check> = []
+    match running_version(socket) {
+        .No => return [bad("daemon", "Defi is not running", "defi service start"), config_check(default_config_path(), .None)]
+        .Unresponsive => return [
+            bad("daemon", "Defi is running but does not answer", "killall -9 defi-daemon; defi service start")
+            instances_check()
+            config_check(default_config_path(), .None)
+        ]
+        .Older => {
+            out.push(fine("daemon", "Defi is running"))
+            out.push(warn("version", "the daemon is older than this CLI (${own.text()})", "defi service restart"))
+        }
+        .Known(v) => {
+            out.push(fine("daemon", "Defi ${v.text()} is running"))
+            out.push(if v == own { fine("version", "the CLI and the daemon are the same build") } else {
+                warn("version", "CLI ${own.text()}, daemon ${v.text()}", "defi service restart")
+            })
+        }
+    }
+    out.push(instances_check())
+    let answer = send_command(socket, "status --json", .None) ?? Response.failure("")
+    let doc = std.json.Doc.parse(if answer.ok { answer.message.clone() } else { "" }) ?? {
+        out.push(Check { name: "status", status: "warn", detail: "the daemon gave no status report" })
+        return out
+    }
+    let n = JsonNode { n: doc.root() }
+    let place = if Host.system_at_least(27, 3) == 1 { "System & App Protection Override" } else { "Accessibility" }
+    for c in status_checks(n, "System Settings › Privacy & Security › $place") { out.push(c.clone()) }
+    let path = said(n, "configPath")
+    out.push(config_check(if path == "" { default_config_path() } else { path }, n.maybe_text("configError") ?? .None))
+    out
+}

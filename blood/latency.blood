@@ -1,0 +1,198 @@
+namespace defi
+
+// How long each command takes, from the input to the last frame seen in place and the keyboard given. Pure.
+
+/// Percentiles are of the latest commands.
+priv const SAMPLES: u64 = 120
+
+pub struct LatencyRecord {
+    pub times: CommandTimes
+    expected: Vec<u64> = []
+    converged: Vec<u64> = []
+    /// When each app took its window's move.
+    accepted: Table<f64> = Table {}
+    told: bool = false
+}
+
+/// A layout computed for a command, until the program says when its writes left.
+priv struct Planned { generation: u64, expected: Vec<u64>, writes: bool }
+
+pub struct Latency {
+    pub started: u64 = 0
+    pub superseded: u64 = 0
+    record: Option<LatencyRecord> = .None
+    planned: Option<Planned> = .None
+    plans: Vec<f64> = []
+    writes: Vec<f64> = []
+    sights: Vec<f64> = []
+    arrivals: Vec<f64> = []
+    focuses: Vec<f64> = []
+    /// Commands that ended, for the diagnostics log.
+    pub done: Vec<CommandTimes> = []
+}
+
+priv fn keep_sample(mut samples: Vec<f64>, ms: f64) {
+    samples.push(ms)
+    if samples.len() > SAMPLES { samples.drop_front(samples.len() - SAMPLES) }
+}
+
+priv fn LatencyRecord.since(r: LatencyRecord, at: f64) -> f64 { std.f64.max(at - r.times.input_at, 0.0) * 1000.0 }
+
+priv fn LatencyRecord.is_over(r: LatencyRecord) -> bool { r.times.converged.is_some() && (!r.times.wants_focus || r.times.focus.is_some()) }
+
+pub fn Latency.begin(mut l: Latency, generation: u64, input_at: f64) {
+    if l.record.take() is .Some(r) {
+        let t = r.times.clone()
+        if t.converged.is_none() && (t.wants_focus || !r.expected.is_empty() || t.first_write.is_some() || t.first_seen.is_some()) { l.superseded += 1 }
+        if !r.told { l.done.push(CommandTimes { end: if r.is_over() { .Completed } else { .Superseded }, ..t }) }
+    }
+    l.planned = .None
+    l.started += 1
+    l.record = .Some(LatencyRecord { times: CommandTimes { generation, input_at } })
+}
+
+/// The record of a command, taken out; `put_back` returns it.
+priv fn Latency.of(mut l: Latency, generation: u64) -> Option<LatencyRecord> {
+    let mine = if l.record is .Some(r) { r.times.generation == generation } else { false }
+    if mine { l.record.take() } else { .None }
+}
+
+priv fn Latency.put_back(mut l: Latency, move r: LatencyRecord) {
+    if !r.told && r.is_over() {
+        r.told = true
+        l.done.push(r.times.clone())
+    }
+    l.record = .Some(move r)
+}
+
+pub fn Latency.expects_focus(mut l: Latency, generation: u64, wanted: bool) {
+    let r = l.of(generation) ?? { return }
+    r.times.wants_focus = wanted
+    l.record = .Some(move r)
+}
+
+pub fn Latency.plans(mut l: Latency, generation: u64, expected: Vec<u64>, writes: bool) {
+    l.planned = .Some(Planned { generation, expected: expected.clone(), writes })
+}
+
+/// The writes of the last layout left at `at`.
+pub fn Latency.submitted(mut l: Latency, at: f64) {
+    let p = l.planned.take() ?? { return }
+    let r = l.of(p.generation) ?? { return }
+    let ms = r.since(at)
+    r.expected = p.expected.clone()
+    r.times.windows = p.expected.len()
+    r.times.plan = .Some(ms)
+    keep_sample(mut l.plans, ms)
+    if p.expected.is_empty() && !r.times.wants_focus && !p.writes && r.times.converged.is_none() {
+        r.times.converged = .Some(ms)
+        keep_sample(mut l.arrivals, ms)
+    }
+    l.put_back(move r)
+}
+
+pub fn Latency.written(mut l: Latency, generation: u64, id: u64, at: f64) {
+    let r = l.of(generation) ?? { return }
+    let ms = r.since(at)
+    r.accepted.put(id, at)
+    r.times.last_write = .Some(std.f64.max(r.times.last_write ?? ms, ms))
+    if r.times.first_write.is_none() {
+        r.times.first_write = .Some(ms)
+        keep_sample(mut l.writes, ms)
+        if r.expected.is_empty() && !r.times.wants_focus && r.times.converged.is_none() {
+            r.times.converged = .Some(ms)
+            keep_sample(mut l.arrivals, ms)
+        }
+    }
+    l.put_back(move r)
+}
+
+pub fn Latency.seen(mut l: Latency, c: Commit, id: u64, actual: Rect, at: f64) {
+    let r = l.of(c.command ?? { return }) ?? { return }
+    let ms = r.since(at)
+    if r.times.first_seen.is_none() && frame_distance(c.from, actual) >= 0.5 {
+        r.times.first_seen = .Some(ms)
+        keep_sample(mut l.sights, ms)
+    }
+    if actual.is_near(c.target) { add_id(mut r.converged, id) } else { let _ = take_id(mut r.converged, id) }
+    if r.times.converged.is_none() && !r.expected.is_empty() && r.expected.all({ x => r.converged.contains(x) }) {
+        r.times.converged = .Some(ms)
+        keep_sample(mut l.arrivals, ms)
+    }
+    l.put_back(move r)
+}
+
+pub fn Latency.focused(mut l: Latency, generation: u64, window: u64, submitted: f64, done: FocusDone) {
+    let r = l.of(generation) ?? { return }
+    if r.times.focus.is_some() {
+        l.record = .Some(move r)
+        return
+    }
+    let ms = r.since(done.ended)
+    r.times.focus = .Some(ms)
+    // An older write belongs to an earlier command.
+    if r.accepted.find(window) is .Some(at) && at >= r.times.input_at { r.times.focus_accepted = .Some(r.since(at)) }
+    r.times.focus_submit = .Some(r.since(submitted))
+    r.times.focus_start = .Some(r.since(done.started))
+    r.times.focus_selection = .Some(done.selecting_ms)
+    r.times.focus_activation = .Some(done.activating_ms)
+    r.times.focus_wait = .Some(done.waiting_ms)
+    r.times.focus_raise = .Some(done.raising_ms)
+    keep_sample(mut l.focuses, ms)
+    if r.expected.is_empty() && r.times.wants_focus && r.times.converged.is_none() {
+        r.times.converged = .Some(ms)
+        keep_sample(mut l.arrivals, ms)
+    }
+    l.put_back(move r)
+}
+
+/// The daemon stops: what the last command did so far is all there is.
+pub fn Latency.stop(mut l: Latency) {
+    if l.record.take() is .Some(r) && !r.told { l.done.push(CommandTimes { end: .Stopped, ..r.times.clone() }) }
+}
+
+priv fn percentile_ms(sorted: Vec<f64>, part: f64) -> str {
+    if sorted.is_empty() { return "0.00" }
+    fixed(sorted[std.f64.ceil((sorted.len() - 1).to_f64() * part).to_u64()], 2)
+}
+
+priv fn latency_text(samples: Vec<f64>) -> str {
+    let s = samples.clone()
+    s.sort_by { a, b => if a < b { Ordering.Less } else if a > b { Ordering.Greater } else { Ordering.Equal } }
+    "${s.len()}/${percentile_ms(s, 0.5)}/${percentile_ms(s, 0.95)}/${percentile_ms(s, 0.99)}"
+}
+
+/// For `defi status`: how many, then the 50th, 95th and 99th percentiles in milliseconds.
+pub fn Latency.counters(l: Latency) -> Vec<(str, str)> {
+    [
+        ("commandLatency", "started:${l.started}/superseded:${l.superseded}")
+        ("inputPlanN/P50/P95/P99", latency_text(l.plans))
+        ("inputWriteN/P50/P95/P99", latency_text(l.writes))
+        ("inputObservedN/P50/P95/P99", latency_text(l.sights))
+        ("inputConvergedN/P50/P95/P99", latency_text(l.arrivals))
+        ("inputFocusN/P50/P95/P99", latency_text(l.focuses))
+    ]
+}
+
+test "a command is timed until its windows are in place and its window has the keyboard" {
+    let l = Latency {}
+    l.begin(1, 10.0)
+    l.expects_focus(1, true)
+    l.plans(1, [7], true)
+    l.submitted(10.002)
+    l.written(1, 7, 10.01)
+    let c = Commit { from: Rect { x: 0.0, y: 0.0, width: 10.0, height: 10.0 }, target: Rect { x: 50.0, y: 0.0, width: 10.0, height: 10.0 }, issued: 10.0, deadline: 11.0, command: .Some(1) }
+    l.seen(c, 7, Rect { x: 20.0, ..c.from }, 10.02)
+    assert l.done.is_empty()
+    l.seen(c, 7, c.target, 10.05)
+    assert l.done.is_empty()
+    l.focused(1, 7, 10.01, FocusDone { request: 1, result: .Completed, started: 10.02, ended: 10.06 })
+    assert l.done.len() == 1
+    assert fixed(l.done[0].converged ?? 0.0, 0) == "50"
+    assert fixed(l.done[0].focus_accepted ?? 0.0, 0) == "10"
+    // An older command says nothing of the next one.
+    l.begin(2, 12.0)
+    l.written(1, 7, 12.5)
+    l.begin(3, 13.0)
+    assert l.superseded == 0 && l.done.len() == 2 && l.done[1].end == .Superseded
+}

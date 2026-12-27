@@ -1,0 +1,75 @@
+namespace defi
+
+priv fn asked(window: u64, at: f64) -> FocusRequest {
+    FocusRequest {
+        window: .Some(window), pid: window, token: window, input_at: .Some(at), echoes: true
+        recovery: .Some(Recovery { at, not_window: .Some(window), not_pid: .Some(window), back: .Some(FocusTarget { window: .Some(9), pid: .Some(9) }) })
+    }
+}
+
+test "a clicked scratchpad window is never covered by its app's other windows" {
+    // 2 overlaps the clicked window and shares its app; 3 lies beside it, 4 is another app's.
+    assert scratchpad_raise([1, 2, 3, 4], .Some(1), [], .Some([1, 2])) == ([3u64, 4], [1u64, 2, 3, 4])
+    assert scratchpad_raise([1, 2, 3, 4], .Some(1), [], .None) == ([2u64, 3, 4, 1], [1u64, 2, 3, 4])
+}
+
+test "a click that lands while macOS gives the keyboard away wins it back" {
+    let f = Focuser {}
+    let id = f.submit(asked(1, 5.0), 5.0, 5.0)
+    let input = Intents {}
+    input.record(InputEvent { at: 6.0, focus: .Some(.Mouse(.Some(3))), press: true })
+    let end = f.end(FocusDone { request: id, result: .CancelledAfterInputMutation, started: 5.0, ended: 6.1 }, 6.1) ?? { assert false; return }
+    let r = end.recover ?? { assert false; return }
+    let t = r.target(input) ?? { assert false; return }
+    assert t.window == .Some(3)
+    input.record(InputEvent { at: 7.0, press: true })
+    let later = r.target(input) ?? { assert false; return }
+    assert later.at == 7.0
+}
+
+test "a failed focus goes back only when its asker gives the selection up" {
+    let f = Focuser {}
+    let keeps = asked(1, 5.0)
+    if keeps.recovery is .Some(r) { keeps.recovery = .Some(Recovery { back_on_failure: false, ..r }) }
+    let first = f.submit(keeps, 5.0, 5.0)
+    let end = f.end(FocusDone { request: first, result: .FailedAfterMutation, started: 5.0, ended: 5.1 }, 5.1) ?? { assert false; return }
+    assert (end.recover ?? { assert false; return }).target(Intents { latest: 5.0 }).is_none()
+    let second = f.submit(asked(1, 5.0), 5.0, 5.0)
+    let again = f.end(FocusDone { request: second, result: .FailedAfterMutation, started: 5.0, ended: 5.1 }, 5.1) ?? { assert false; return }
+    let t = (again.recover ?? { assert false; return }).target(Intents { latest: 5.0 }) ?? { assert false; return }
+    assert t.window == .Some(9)
+}
+
+test "a replaced focus hands its recovery to the next one" {
+    let f = Focuser {}
+    let a = f.submit(asked(1, 5.0), 5.0, 5.0)
+    let b = f.submit(asked(2, 6.0), 6.0, 6.0)
+    let first = f.end(FocusDone { request: a, result: .SupersededAfterMutation, started: 5.0, ended: 6.0 }, 6.0) ?? { assert false; return }
+    assert first.recover.is_none()
+    let second = f.end(FocusDone { request: b, result: .Cancelled, started: 6.0, ended: 6.1 }, 6.1) ?? { assert false; return }
+    let r = second.recover ?? { assert false; return }
+    assert r.at == 5.0
+    assert !f.is_busy()
+}
+
+test "the focused window comes from the app only when macOS agrees on the app" {
+    let d = Desktop {}
+    for id in [1u64, 2] {
+        let frame = Rect { x: id.to_f64() * 500.0, y: 0.0, width: 400.0, height: 400.0 }
+        d.windows.put(id, Followed { token: id + 10, pid: 7, managed: Managed { tile: Window { id, frame }, subject: Subject { app_id: "app", title: "", role: .None, subrole: .None }, process: .Some(7) } })
+    }
+    let read = FocusRead { at: 1.0, app: .Some(7), asked: .Some(7), token: .Some(12) }
+    assert d.focused_window(FocusFacts { read: read.clone(), front: .Some(7) }).window == .Some(2)
+    assert d.focused_window(FocusFacts { read: read.clone(), front: .Some(8) }).window.is_none()
+    let near = FocusRead { at: 1.0, app: .Some(7), asked: .Some(7), frame: .Some(Rect { x: 510.0, y: 0.0, width: 400.0, height: 400.0 }) }
+    assert d.focused_window(FocusFacts { read: near, front: .Some(7) }).window == .Some(1)
+    let menu = FocusRead { at: 1.0, app: .Some(7), asked: .Some(7), subrole: .Some("AXSystemDialog"), frame: .Some(Rect { x: 0.0, y: 900.0, width: 10.0, height: 10.0 }) }
+    let found = d.focused_window(FocusFacts { read: menu, front: .Some(7) })
+    assert found.popup
+    assert found.window.is_none()
+}
+
+test "floating windows stay above the strip window that takes the focus" {
+    assert windows_over(1, [5, 4], [6, 7], [6, 7], [7, 1, 6]) == [4, 5, 6, 7]
+    assert windows_over(6, [5, 4], [6, 7], [6, 7], [7, 1, 6]) == [4, 5, 6]
+}

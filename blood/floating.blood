@@ -1,0 +1,96 @@
+namespace defi
+
+pub fn constrained_floating_frame(frame: Rect, viewport: Rect) -> Rect {
+    let width = std.f64.min(frame.width, viewport.width)
+    let height = std.f64.min(frame.height, viewport.height)
+    Rect {
+        x: held(frame.x, viewport.x, viewport.right() - width)
+        y: held(frame.y, viewport.y, viewport.bottom() - height)
+        width
+        height
+    }
+}
+
+pub fn centered_floating_frame(frame: Rect, viewport: Rect) -> Rect {
+    let width = std.f64.min(frame.width, viewport.width)
+    let height = std.f64.min(frame.height, viewport.height)
+    Rect {
+        x: viewport.x + (viewport.width - width) / 2.0
+        y: viewport.y + (viewport.height - height) / 2.0
+        width
+        height
+    }
+}
+
+/// Restores a window's last floating frame on the same display; otherwise centers the tiled frame
+/// it leaves the strip with.
+pub fn toggled_floating_frame(
+    current: Rect,
+    tiled: Option<Rect>,
+    last_floating: Option<Rect>,
+    viewport: Rect,
+) -> Rect {
+    if last_floating is .Some(last) && viewport.contains_center(last) {
+        return constrained_floating_frame(last, viewport)
+    }
+    centered_floating_frame(tiled ?? current, viewport)
+}
+
+/// `frame` at the same relative place of another display.
+pub fn rebased_floating_frame(frame: Rect, previous: Rect, next: Rect) -> Rect {
+    let across = held((frame.x - previous.x) / std.f64.max(previous.width - frame.width, 1.0), 0.0, 1.0)
+    let down = held((frame.y - previous.y) / std.f64.max(previous.height - frame.height, 1.0), 0.0, 1.0)
+    Rect {
+        x: next.x + across * std.f64.max(next.width - frame.width, 0.0)
+        y: next.y + down * std.f64.max(next.height - frame.height, 0.0)
+        ..frame
+    }
+}
+
+/// How far one move command takes a floating window, as in Niri.
+const FLOATING_STEP: f64 = 50.0
+
+/// How much of a side `length` points long stays on screen.
+priv fn kept_on_screen(length: f64) -> f64 { held(length / 4.0, 10.0, 75.0) }
+
+/// Stopping at the edge must not send a window already past it, under a Dock, backwards.
+priv fn stopped(from: f64, edge: f64, step: f64) -> f64 {
+    if step > 0.0 { std.f64.max(from, edge) } else { std.f64.min(from, edge) }
+}
+
+/// `frame` one step further. As in Niri, it may leave the usable area until 75 points of it, or a
+/// quarter of a small window, remain. Its title bar stays where macOS keeps one, and it never spills
+/// onto another display.
+pub fn moved_floating_frame(frame: Rect, direction: Direction, viewport: Rect, others: [Rect]) -> Rect {
+    let step: (f64, f64) = match direction {
+        .Left => (-FLOATING_STEP, 0.0)
+        .Right => (FLOATING_STEP, 0.0)
+        .Up => (0.0, -FLOATING_STEP)
+        .Down => (0.0, FLOATING_STEP)
+        _ => return frame
+    }
+    let across = kept_on_screen(frame.width)
+    let down = std.f64.max(kept_on_screen(frame.height), SHORTEST_TITLE_BAR)
+    let target = Rect {
+        x: held(frame.x + step.0, viewport.x - frame.width + across, viewport.right() - across)
+        y: held(frame.y + step.1, viewport.y, viewport.bottom() - down)
+        ..frame
+    }
+    let inside = constrained_floating_frame(target, viewport)
+    let halted = if step.0 != 0.0 {
+        Rect { x: stopped(frame.x, inside.x, step.0), ..target }
+    } else {
+        Rect { y: stopped(frame.y, inside.y, step.1), ..target }
+    }
+    let fallback = Rect { x: inside.x, y: inside.y, ..frame }
+    // A window wider than its display clears a neighbour on the right only by its right edge.
+    let by_right = Rect { x: viewport.right() - frame.width, y: inside.y, ..frame }
+    for candidate in [target, halted, frame, fallback, by_right] {
+        let clear = true
+        for other in others {
+            if candidate.intersection_area(other) != 0.0 { clear = false }
+        }
+        if clear { return candidate }
+    }
+    fallback
+}

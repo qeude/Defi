@@ -1,0 +1,411 @@
+namespace defi
+
+// The display staircase. The daemon calls `refresh_displays` when displays change, after `invalidate`, and once at
+// start; it holds the layout while `settling`. `.Arranged` goes to `settle_displays`, `.DisplaysPane` to `suspend`,
+// then `refresh_displays`. When one of them returns true the desk changed: drop frame state, close the panels and
+// refresh again. `restore_displays` runs last at shutdown. Coordinates of commands come from `desk`.
+
+pub shareable extern service Stairs {
+    fn read() -> u64 = "defi_displays_read"
+    /// Applies the first origins for this app only, and puts the second back when macOS does not take them.
+    fn arrange(wanted: [u8], current: [u8]) = "defi_displays_arrange"
+    /// Applies origins for the login session, before returning.
+    fn restore(frames: [u8]) -> i64 = "defi_displays_restore"
+    fn route(technical: [f64], desk: [f64]) = "defi_displays_map"
+    fn route_active(on: u64) = "defi_displays_route_active"
+    fn warps() -> u64 = "defi_displays_warps"
+    fn watch_pane() = "defi_displays_watch_pane"
+}
+
+@derive(Eq)
+pub struct FoundDisplay { pub id: u64, pub frame: Rect, pub mirrored: bool = false, pub hardware: Option<str> = .None }
+
+/// The active displays, in ascending order.
+@derive(Eq)
+pub struct FoundDisplays { pub primary: u64 = 0, pub list: Vec<FoundDisplay> = [] }
+
+/// `seen` is what macOS showed right after, `left` what it shows now.
+@derive(Eq)
+pub struct Arranged { pub error: i64, pub seen: FoundDisplays, pub left: FoundDisplays }
+
+pub enum DisplaysEvent { Arranged(Arranged), Pane(bool) }
+
+@derive(Eq)
+pub struct DisplayName { pub id: u64, pub name: str }
+
+/// A desk by physical display: macOS may hand another panel a display's former number.
+@derive(Eq)
+priv struct NamedFrame { name: str, frame: Rect }
+
+@derive(Eq)
+pub struct SavedDesk {
+    pub technical: Vec<MonitorFrame>
+    pub names: Vec<DisplayName>
+    pub desk: Vec<MonitorFrame>
+}
+
+pub struct Arrangement {
+    /// The desk the user arranged; empty while Defi cannot tell it from its own staircase.
+    pub desk: Vec<MonitorFrame> = []
+    pub status: str = "native"
+    /// Another `refresh` is owed.
+    pub pending: bool = true
+    /// macOS is taking an arrangement.
+    pub settling: bool = false
+    applied: Vec<MonitorFrame> = []
+    names: Vec<DisplayName> = []
+    known: Vec<Vec<NamedFrame>> = []
+    before: Vec<MonitorFrame> = []
+    wanted: Vec<MonitorFrame> = []
+    suspended: bool = false
+    suspension_changed: bool = false
+    pub saved: Option<SavedDesk> = .None
+    /// The maps the pointer crosses displays with: the same when no crossing needs help.
+    pub technical_map: Vec<MonitorFrame> = []
+    pub desk_map: Vec<MonitorFrame> = []
+}
+
+pub enum ArrangeStep { Same, Changed, Apply { wanted: Vec<MonitorFrame>, current: Vec<MonitorFrame> } }
+
+pub fn FoundDisplays.frames(f: FoundDisplays) -> Vec<MonitorFrame> { [MonitorFrame { id: d.id, frame: d.frame } for d in f.list] }
+
+priv fn same_ids(a: Vec<MonitorFrame>, b: Vec<MonitorFrame>) -> bool { [m.id for m in a] == [m.id for m in b] }
+
+priv fn Arrangement.map(mut a: Arrangement, technical: Vec<MonitorFrame>, desk: Vec<MonitorFrame>) {
+    a.technical_map = technical.clone()
+    a.desk_map = desk.clone()
+}
+
+/// The display number keeps names unique: identical panels without a serial share a hardware one.
+priv fn Arrangement.names_of(a: Arrangement, found: FoundDisplays) -> Vec<DisplayName> {
+    let out: Vec<DisplayName> = []
+    for d in found.list {
+        // A name missing during wake or startup must not turn a known display into a new one.
+        let fallback = "#${d.id}"
+        let known = display_name_in(a.names, d.id)
+        if known is .None && a.saved is .Some(s) { known = display_name_in(s.names, d.id) }
+        let name = if known is .Some(k) && k == fallback {
+            fallback
+        } else if d.hardware is .Some(h) {
+            "$h$fallback"
+        } else {
+            known ?? fallback
+        }
+        out.push(DisplayName { id: d.id, name })
+    }
+    out
+}
+
+priv fn display_name_in(names: Vec<DisplayName>, id: u64) -> Option<str> {
+    for n in names { if n.id == id { return .Some(n.name.clone()) } }
+    .None
+}
+
+priv fn named_frames(frames: Vec<MonitorFrame>, names: Vec<DisplayName>) -> Vec<NamedFrame> {
+    let out: Vec<NamedFrame> = []
+    for m in frames {
+        if display_name_in(names, m.id) is .Some(name) { out.push(NamedFrame { name, frame: m.frame }) }
+    }
+    out.sort_by({ l, r => std.text.cmp(l.name, r.name) })
+    out
+}
+
+priv fn Arrangement.remember(mut a: Arrangement, names: Vec<DisplayName>) {
+    let desk = named_frames(a.desk, names)
+    a.known.retain({ k => [n.name.clone() for n in k] != [n.name.clone() for n in desk] })
+    a.known.push(desk)
+}
+
+/// Defi's own staircase is never the user's desk: a known desk replaces it, or none does. A user who really
+/// arranges that exact diagonal stays ambiguous.
+priv fn Arrangement.desk_for(a: Arrangement, found: FoundDisplays) -> Vec<MonitorFrame> {
+    let frames = found.frames()
+    if !is_staircase(frames, found.primary) { return frames }
+    let names = a.names_of(found)
+    let wanted = named_frames(frames, names)
+    for k in a.known {
+        if [n.name.clone() for n in k] != [n.name.clone() for n in wanted] { continue }
+        let desk = frames.clone()
+        for i in 0..desk.len() {
+            for n in k { if display_name_in(names, desk[i].id) == .Some(n.name.clone()) { desk[i].frame = n.frame } }
+        }
+        if !is_staircase(desk, found.primary) { return desk }
+    }
+    if a.saved is .Some(s) && s.names == names && same_ids(s.desk, frames) && !is_staircase(s.desk, found.primary) { return s.desk.clone() }
+    []
+}
+
+/// Suspended, the desk shows as it is. True when a refresh is needed.
+pub fn Arrangement.suspend(mut a: Arrangement, on: bool) -> bool {
+    if on == a.suspended { return false }
+    a.suspended = on
+    a.suspension_changed = true
+    a.pending = true
+    true
+}
+
+pub fn Arrangement.refresh(mut a: Arrangement, found: FoundDisplays) -> ArrangeStep {
+    if !a.pending || a.settling { return .Same }
+    a.pending = false
+    let current = found.frames()
+    let names = a.names_of(found)
+    // A display-mode change can commit the staircase to the login session. Only that exact geometry is recovered;
+    // an arrangement made since wins.
+    if a.applied.is_empty() && !current.is_empty() && a.saved is .Some(s) && s.technical == current && s.names == names
+        && same_ids(s.desk, current) && !is_staircase(s.desk, found.primary)
+    {
+        a.desk = s.desk.clone()
+        a.applied = current.clone()
+        a.names = names.clone()
+        a.remember(names)
+        a.status = if current == a.desk { "native" } else { "isolated" }
+    }
+    if !current.is_empty() && current == a.applied && names == a.names && !a.suspension_changed {
+        let desk = if a.status == "native" { current.clone() } else { a.desk.clone() }
+        a.map(current, desk)
+        return .Same
+    }
+    let home = frame_of(current, found.primary) ?? {
+        a.pending = true
+        return .Same
+    }
+    let showed_desk = a.suspended && !a.suspension_changed && a.status == "suspended"
+    a.suspension_changed = false
+    // A failed arrangement can leave fewer applied frames than names.
+    let same_displays = names == a.names && same_ids(current, a.applied)
+    a.names = names.clone()
+    let resized = false
+    let translated = same_displays
+    if same_displays {
+        let from = frame_of(a.applied, found.primary) ?? home
+        for i in 0..current.len() {
+            let (now, was) = (current[i].frame, a.applied[i].frame)
+            if now.width != was.width || now.height != was.height { resized = true }
+            if now.x - was.x != home.x - from.x || now.y - was.y != home.y - from.y { translated = false }
+        }
+    }
+    // macOS restores its own arrangement for each set of displays, so a new set or a new arrangement is the desk. A
+    // resolution or a main display changed keeps the desk, unless it was showing: macOS moved the neighbours itself.
+    if !same_displays || (!translated && (!resized || showed_desk)) { a.desk = a.desk_for(found) }
+    if frame_of(a.desk, found.primary) is .Some(anchor) {
+        for i in 0..a.desk.len() {
+            a.desk[i].frame.x -= anchor.x
+            a.desk[i].frame.y -= anchor.y
+        }
+    }
+    if a.desk.is_empty() { return a.rest_on(current, current, "ambiguous") }
+    a.remember(names)
+    if current.len() < 2 || found.list.any({ d => d.mirrored }) { return a.rest_on(current, current, "native") }
+    let wanted = if a.suspended { current.clone() } else { isolated_arrangement(current, found.primary) }
+    if a.suspended {
+        // The desk keeps the sizes it had: only its origins are applied.
+        for i in 0..wanted.len() {
+            if frame_of(a.desk, wanted[i].id) is .Some(f) {
+                wanted[i].frame.x = f.x
+                wanted[i].frame.y = f.y
+            }
+        }
+    }
+    if wanted == current { return a.rest_on(current, a.desk.clone(), a.arranged_status()) }
+    a.map([], [])
+    a.settling = true
+    a.before = current.clone()
+    a.wanted = wanted.clone()
+    .Apply { wanted, current }
+}
+
+priv fn Arrangement.arranged_status(a: Arrangement) -> str { if a.suspended { "suspended" } else { "isolated" } }
+
+priv fn Arrangement.rest_on(mut a: Arrangement, current: Vec<MonitorFrame>, desk: Vec<MonitorFrame>, status: str) -> ArrangeStep {
+    a.applied = current.clone()
+    a.map(current, desk)
+    a.status = status.clone()
+    .Same
+}
+
+/// What macOS made of `Apply`. The pointer never crosses with a map macOS did not take.
+pub fn Arrangement.settle(mut a: Arrangement, done: Arranged) -> ArrangeStep {
+    if !a.settling { return .Same }
+    a.settling = false
+    let seen = done.seen.frames()
+    if done.error == 0 && seen == a.wanted {
+        let _ = a.rest_on(seen, a.desk.clone(), a.arranged_status())
+        return .Changed
+    }
+    a.desk = a.desk_for(done.left)
+    let left = done.left.frames()
+    let _ = a.rest_on(left, left, if a.desk.is_empty() { "ambiguous" } else if done.error == 0 { "observation-mismatch" } else { "failed:${done.error}" })
+    if seen == a.before { .Same } else { .Changed }
+}
+
+/// The origins to give back to the login session, unless the user rearranged the displays since.
+pub fn Arrangement.restoration(mut a: Arrangement, current: Vec<MonitorFrame>) -> Option<Vec<MonitorFrame>> {
+    a.map([], [])
+    // An arrangement still on its way is Defi's own as well.
+    let own = current == a.applied || (a.settling && current == a.wanted)
+    if a.desk.is_empty() || !own || !same_ids(current, a.desk) || current == a.desk { return .None }
+    .Some(a.desk.clone())
+}
+
+/// What to save, when it changed since the last time.
+pub fn Arrangement.unsaved(mut a: Arrangement, session: str) -> Option<str> {
+    if a.applied.is_empty() || a.settling { return .None }
+    let now = SavedDesk { technical: a.applied.clone(), names: a.names.clone(), desk: a.desk.clone() }
+    if a.saved is .Some(s) && s == now { return .None }
+    let j = JsonWriter.new()
+    j.open("{")
+    j.id_field("version", .Some(2))
+    j.text_field("sessionID", .Some(session.clone()))
+    j.frames_field("technical", now.technical)
+    j.key("identities")
+    j.open("[")
+    for n in now.names {
+        j.id(n.id)
+        j.text(n.name)
+    }
+    j.close("]")
+    j.frames_field("desk", now.desk)
+    j.close("}")
+    a.saved = .Some(now)
+    .Some(j.finish())
+}
+
+priv fn JsonWriter.frames_field(mut j: JsonWriter, name: str, frames: Vec<MonitorFrame>) {
+    j.key(name)
+    j.open("[")
+    for m in frames {
+        j.id(m.id)
+        j.rect(m.frame)
+    }
+    j.close("]")
+}
+
+priv fn table_frames(t: Table<Rect>) -> Vec<MonitorFrame> { [MonitorFrame { id: t.keys[i], frame: t.values[i] } for i in 0..t.keys.len()] }
+
+/// None when the text belongs to another login session or cannot hold a desk.
+pub fn read_saved_desk(text: str, session: str) -> Option<SavedDesk> fails { JsonError } {
+    let doc = match try std.json.Doc.parse(text) {
+        .Ok(d) => d
+        .Err(_) => { fail .Wrong("document") }
+    }
+    let root = JsonNode { n: doc.root() }
+    if root.need_id("version")? != 2 || root.need_text("sessionID")? != session { return .None }
+    let desk = table_frames(root.rects("desk")?)
+    for m in desk {
+        let f = m.frame
+        if !std.f64.is_finite(f.x + f.y + f.width + f.height) || f.width <= 0.0 || f.height <= 0.0 { return .None }
+    }
+    let names = read_names(root, "identities")?
+    .Some(SavedDesk {
+        technical: table_frames(root.rects("technical")?), names: [DisplayName { id: names.keys[i], name: names.values[i].clone() } for i in 0..names.keys.len()], desk
+    })
+}
+
+priv fn found_displays(rows: Vec<Vec<str>>, from: u64) -> FoundDisplays {
+    let list: Vec<FoundDisplay> = []
+    let primary: u64 = 0
+    for i in from..rows.len() {
+        let r = rows[i]
+        let id = digits(r[0])
+        if r[1] == "1" { primary = id }
+        list.push(FoundDisplay { id, frame: some_rect(r[4]) ?? { continue }, mirrored: r[2] == "1", hardware: some_text(r[3]) })
+    }
+    list.sort_by({ l, r => if l.id < r.id { Ordering.Less } else { Ordering.Greater } })
+    FoundDisplays { primary, list }
+}
+
+pub fn read_found_displays() -> FoundDisplays needs { Mac, Stairs } { found_displays(rows_in(taken(Stairs.read())), 0) }
+
+pub fn displays_event(text: str) -> Option<DisplaysEvent> {
+    let rows = rows_in(text)
+    if rows.is_empty() { return .None }
+    let head = rows[0].clone()
+    match head[0] {
+        "displays-pane" => .Some(.Pane(head[1] == "1"))
+        "arranged" => {
+            // The second list starts after `head[2]` rows.
+            let split = 1 + digits(head[2])
+            .Some(.Arranged(Arranged {
+                error: std.text.parse_i64(head[1]) ?? -1, seen: found_displays([rows[i].clone() for i in 0..split], 1), left: found_displays(rows, split)
+            }))
+        }
+        _ => .None
+    }
+}
+
+priv fn origins(frames: Vec<MonitorFrame>) -> str {
+    std.text.join(["${m.id}$FIELD${frame_text(m.frame)}" for m in frames], ROW)
+}
+
+priv fn frame_text(f: Rect) -> str { "${f.x},${f.y},${f.width},${f.height}" }
+
+priv fn display_numbers(frames: Vec<MonitorFrame>) -> Vec<f64> {
+    let out: Vec<f64> = Vec.with_capacity(5 * frames.len())
+    for m in frames { for v in [m.id.to_f64(), m.frame.x, m.frame.y, m.frame.width, m.frame.height] { out.push(v) } }
+    out
+}
+
+priv fn Arrangement.carry(mut a: Arrangement, step: ArrangeStep, path: str, session: str) -> bool needs { Stairs, std.sys.Fs } {
+    Stairs.route(display_numbers(a.technical_map), display_numbers(a.desk_map))
+    if a.unsaved(session) is .Some(text) {
+        save_in_folder(path, text)
+    }
+    match step {
+        .Same => false
+        .Changed => true
+        .Apply { wanted, current } => {
+            Stairs.arrange(origins(wanted), origins(current))
+            false
+        }
+    }
+}
+
+/// Writes a file whose folder may not exist yet. A file that cannot be written only costs what it remembered.
+pub fn save_in_folder(path: str, text: str) -> bool needs { std.sys.Fs } {
+    if (try std.sys.Fs.write_atomic(path, text)) is .Ok(_) { return true }
+    let _ = try std.sys.Fs.make_dir_all(std.path.parent(path) ?? { return false })
+    (try std.sys.Fs.write_atomic(path, text)) is .Ok(_)
+}
+
+/// Until the next refresh the pointer crosses displays as macOS has them.
+pub fn Arrangement.invalidate(mut a: Arrangement) {
+    a.map([], [])
+    a.pending = true
+}
+
+pub fn invalidate_displays(mut a: Arrangement) needs { Stairs } {
+    a.invalidate()
+    Stairs.route([], [])
+}
+
+pub fn refresh_displays(mut a: Arrangement, path: str, session: str) -> bool needs { Mac, Stairs, std.sys.Fs } {
+    if !a.pending || a.settling { return false }
+    let step = a.refresh(read_found_displays())
+    a.carry(step, path, session)
+}
+
+pub fn settle_displays(mut a: Arrangement, done: Arranged, path: str, session: str) -> bool needs { Stairs, std.sys.Fs } {
+    let step = a.settle(done)
+    a.carry(step, path, session)
+}
+
+pub fn restore_displays(mut a: Arrangement) needs { Mac, Stairs } {
+    Stairs.route([], [])
+    let frames = a.restoration(read_found_displays().frames()) ?? { return }
+    let error = Stairs.restore(origins(frames))
+    a.status = if error == 0 { "restored" } else { "restore-failed:$error" }
+}
+
+priv fn packed_displays(n: [f64]) -> Vec<MonitorFrame> {
+    [MonitorFrame { id: n[5 * i].to_u64(), frame: Rect { x: n[5 * i + 1], y: n[5 * i + 2], width: n[5 * i + 3], height: n[5 * i + 4] } } for i in 0..n.len() / 5]
+}
+
+/// For the tap of `native/displays.m`, once it saw the pointer pushed past an edge: `maps` holds `count` displays of
+/// the technical map, then the desk, five numbers each. Writes where the pointer goes; 0 when it stays.
+@export("defi_pointer_destination")
+pub fn pointer_destination_for(at: [f64], maps: [f64], count: u64, mut out: [f64]) -> u64 {
+    let to = pointer_destination(at[0], at[1], at[2], at[3], packed_displays(maps[0..5 * count]), packed_displays(maps[5 * count..maps.len()])) ?? { return 0 }
+    out[0] = to.x
+    out[1] = to.y
+    1
+}

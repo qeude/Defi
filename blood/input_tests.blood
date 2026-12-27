@@ -1,0 +1,559 @@
+namespace defi
+
+/// The taps with shortcuts of their own, and what the daemon makes of them.
+struct Tapping {
+    taps: Taps
+    keys: Keys
+    intents: Intents = Intents {}
+    lines: Vec<str> = []
+    times: Vec<f64> = []
+    over: Vec<OverviewKey> = []
+    sheet: Vec<str> = []
+    drags: Vec<str> = []
+    closes: Vec<Option<u64>> = []
+    pointed: Vec<Option<u64>> = []
+    recorded: Vec<u64> = []
+    holds: bool = false
+    waits: Vec<(f64, u64)> = []
+    lost: u64 = 0
+}
+
+priv const OWN: u64 = 77
+priv const HYPER: u64 = 0x1c0000
+
+fn tapping_with(bound: Vec<(str, str)>, mod_keys: str, layout: Option<KeyCaps>) -> Tapping needs { Text } {
+    let c = Config { keys: [Binding { keys: b.0.clone(), command: b.1.clone() } for b in bound], mod_keys: mod_keys.clone() }
+    let plan = KeyPlan.of(c, layout) ?? { return Tapping { taps: Taps {}, keys: Keys {} } }
+    let words = plan.pack(c)
+    words[0] = 1
+    let out = Tapping { taps: Taps { own: OWN }, keys: Keys { plan, sent: 1 } }
+    let h = Hearing {}
+    out.taps.adopt(words, mut h)
+    out.set(REGISTERED, true)
+    out
+}
+
+fn plan_or_none(c: Config) -> KeyPlan needs { Text } { KeyPlan.of(c, .None) ?? KeyPlan {} }
+
+fn tapping(bound: Vec<(str, str)>) -> Tapping needs { Text } { tapping_with(bound, "ctrl+alt+cmd", .None) }
+
+fn Tapping.take(mut t: Tapping, h: Hearing) {
+    for i in 0..h.count {
+        // As the shim posts it.
+        let row = h.at[i].row()
+        match h.at[i] {
+            .Holds { on } => { t.holds = on }
+            .PointerWait { delay, turn } => t.waits.push((delay, turn))
+            _ => {}
+        }
+        let one = heard([row[j] for j in 0u64..10]) ?? { continue }
+        assert one == h.at[i]
+        match t.keys.told(one, mut t.intents) {
+            .Run { line, at, .. } => {
+                t.lines.push(line)
+                t.times.push(at)
+            }
+            .Overview { key, .. } => t.over.push(key)
+            .Sheet(.Dismiss) => t.sheet.push("dismiss")
+            .Sheet(.KeyDown { modifiers_held }) => t.sheet.push("key $modifiers_held")
+            .Sheet(.ModifiersChanged { matches, released }) => t.sheet.push("held $matches $released")
+            .Drag { what, .. } => t.drags.push(match what { .Pressed { window, .. } => "pressed $window", .Began => "began", .Ended(_) => "ended", .Cancelled => "cancelled" })
+            .Closes { pid, .. } => t.closes.push(pid)
+            .Pointed(p) => t.pointed.push(p.window)
+            .Recorded { code, .. } => t.recorded.push(code)
+            .RecordedButton { button, .. } => t.recorded.push(button)
+            .Lost { .. } => { t.lost += 1 }
+            _ => {}
+        }
+    }
+}
+
+fn Tapping.set(mut t: Tapping, mode: u64, on: bool) {
+    let h = Hearing {}
+    t.taps.set(mode, on, mut h)
+    t.take(h)
+}
+
+/// An event as macOS sends it through both taps; whether Defi kept it from the app.
+fn Tapping.send(mut t: Tapping, e: Tapped) -> bool {
+    let h = Hearing {}
+    if e.kind == LEFT_DOWN || e.kind == LEFT_UP || e.kind == LEFT_DRAGGED {
+        if t.taps.press(e, mut h) {
+            t.take(h)
+            return true
+        }
+        t.take(h)
+        h = Hearing {}
+    }
+    let kept = t.taps.intercept(e, mut h)
+    if !kept && e.kind != LEFT_UP && e.kind != LEFT_DRAGGED { t.taps.observe(e, mut h) }
+    t.take(h)
+    kept
+}
+
+fn Tapping.key(mut t: Tapping, code: u64, flags: u64) -> bool { t.send(Tapped { kind: KEY_DOWN, code, flags, at: 7.0 }) }
+
+fn Tapping.flags(mut t: Tapping, flags: u64) { let _ = t.send(Tapped { kind: FLAGS_CHANGED, code: 58, flags, at: 43.0 }) }
+
+fn Tapping.button(mut t: Tapping, code: u64, down: bool, flags: u64) -> bool {
+    t.send(Tapped { kind: if down { OTHER_DOWN } else { OTHER_UP }, code, flags, at: 42.0, window: 999 })
+}
+
+fn Tapping.typed(mut t: Tapping, code: u64, scalar: u64, flags: u64) -> bool {
+    t.send(Tapped { kind: KEY_DOWN, code, flags, at: 7.0, text: [scalar, 0, 0, 0] })
+}
+
+test "a shortcut runs only on its chord while registered, and the app still gets it" {
+    for (code, flags, registered, runs) in [(18u64, HYPER, true, true), (18, COMMAND_BIT, true, false), (19, HYPER, true, false), (18, HYPER, false, false)] {
+        let t = provide { Text } { tapping([("mod-1", "workspace 1")]) }
+        t.set(REGISTERED, registered)
+        assert !t.key(code, flags)
+        assert t.lines == (if runs { ["workspace 1"] } else { [] })
+        assert t.taps.captured == t.lines.len()
+    }
+}
+
+test "a chord on one side is taken from the app, and the other side types" {
+    for (side, captured, secure, runs) in [(0x20u64, 0u64, 0u64, true), (0x40, 0, 0, false), (0x60, 0, 0, true), (0, 0, 0, false), (0x20, 1, 0, false), (0x20, 0, 1, false)] {
+        let t = provide { Text } { tapping_with([("mod-h", "focus-column left")], "lalt", .None) }
+        let kept = t.send(Tapped { kind: KEY_DOWN, code: 4, flags: OPTION_BIT | side, captured, secure })
+        assert kept == runs
+        assert t.lines == (if runs { ["focus-column left"] } else { [] })
+    }
+}
+
+test "a chord naming a side wins over one for either side" {
+    let t = provide { Text } { tapping([("lalt-h", "focus-column left"), ("alt-h", "focus-column right")]) }
+    t.key(4, OPTION_BIT | 0x20)
+    t.key(4, OPTION_BIT | 0x40)
+    assert t.lines == ["focus-column left", "focus-column right"]
+}
+
+fn Tapping.carbon(mut t: Tapping, code: u64, now: f64, secure: bool) {
+    let h = Hearing {}
+    for i in 0..t.taps.count { if t.keys.plan.rows[i].code == code && t.keys.plan.rows[i].held & SIDE_BITS == 0 { t.taps.carbon(i, now, secure, false, mut h) } }
+    t.take(h)
+}
+
+test "in a password field, no chord runs in place of one naming a side" {
+    let t = provide { Text } { tapping([("alt-h", "focus-column right"), ("alt-j", "focus-window down"), ("lalt-h", "focus-column left")]) }
+    t.carbon(4, 0.0, true)
+    t.carbon(38, 0.0, true)
+    assert t.lines == ["focus-window down"]
+}
+
+test "in a password field Carbon runs the shortcuts, and only there" {
+    for secure in [false, true] {
+        let t = provide { Text } { tapping([("ctrl-alt-right", "focus-column right")]) }
+        let flags = CONTROL_BIT | OPTION_BIT
+        t.send(Tapped { kind: KEY_DOWN, code: 124, flags, at: 1.0, secure: if secure { 1 } else { 0 } })
+        t.carbon(124, 0.0, secure)
+        assert t.lines == ["focus-column right"]
+        assert t.times == (if secure { [f64.from_bits(1.0f64.to_bits() + 1)] } else { [1.0] })
+        assert [x.clone() for x in t.sheet if x == "key true"].len() == (if secure { 2u64 } else { 1 })
+        t.set(IN_OVERVIEW, true)
+        t.carbon(124, 5.0, secure)
+        assert t.over == (if secure { [OverviewKey.Right] } else { [] })
+        t.set(IN_OVERVIEW, false)
+        t.set(SWITCHER_OPEN, true)
+        // After a motion newer than any key.
+        let h = Hearing {}
+        t.taps.pointer(Tapped { kind: LEFT_DRAGGED, at: 9.0 }, mut h)
+        t.carbon(124, 6.0, secure)
+        if secure {
+            assert t.lines[t.lines.len() - 1] == "recent-windows next"
+            assert t.times[t.times.len() - 1] == f64.from_bits(9.0f64.to_bits() + 1)
+        }
+    }
+}
+
+test "only the named side shows the cheatsheet, and its release confirms the switcher" {
+    let t = provide { Text } { tapping_with([("mod-tab", "recent-windows next")], "lalt", .None) }
+    t.sheet = []
+    t.flags(OPTION_BIT | 0x40)
+    t.flags(OPTION_BIT | 0x20)
+    assert t.sheet == ["held false false", "held true false"]
+    assert t.key(48, OPTION_BIT | 0x20)
+    t.flags(OPTION_BIT | 0x60)
+    assert t.lines == ["recent-windows next"]
+    t.flags(OPTION_BIT | 0x40)
+    assert t.lines == ["recent-windows next", "recent-windows confirm"]
+}
+
+test "a held cheatsheet shortcut toggles once while other commands repeat" {
+    let t = provide { Text } { tapping([("mod-slash", "toggle-cheatsheet"), ("mod-right", "focus-column right")]) }
+    for code in [44u64, 124] {
+        for repeats in [0u64, 1] { t.send(Tapped { kind: KEY_DOWN, code, flags: HYPER, repeats }) }
+    }
+    assert t.lines == ["toggle-cheatsheet", "focus-column right", "focus-column right"]
+}
+
+test "releasing the switcher's modifier confirms, Shift does not, Escape cancels" {
+    let t = provide { Text } { tapping([("alt-tab", "recent-windows next"), ("alt-shift-tab", "recent-windows previous")]) }
+    t.key(48, OPTION_BIT)
+    t.flags(0)
+    t.key(48, OPTION_BIT)
+    t.key(48, OPTION_BIT)
+    t.flags(OPTION_BIT | SHIFT_BIT)
+    t.key(48, OPTION_BIT | SHIFT_BIT)
+    t.flags(OPTION_BIT)
+    t.flags(0)
+    assert t.lines == [
+        "recent-windows next", "recent-windows confirm", "recent-windows next", "recent-windows next", "recent-windows previous", "recent-windows confirm"
+    ]
+    assert !t.key(53, OPTION_BIT)
+    t.lines = []
+    t.key(48, OPTION_BIT)
+    t.set(SWITCHER_OPEN, true)
+    for code in [124u64, 123, 53] { assert t.key(code, OPTION_BIT) }
+    t.flags(0)
+    assert t.lines == ["recent-windows next", "recent-windows next", "recent-windows previous", "recent-windows cancel"]
+}
+
+/// AZERTY's letters, where A is on key 12, W on key 6 and Q on key 0.
+fn azerty() -> KeyCaps {
+    let layers: Vec<Vec<str>> = []
+    for _ in 0..8u64 {
+        let keys: Vec<str> = ["" for _ in 0..95u64]
+        keys[12] = "a"
+        keys[6] = "w"
+        keys[31] = "o"
+        keys[1] = "s"
+        keys[0] = "q"
+        layers.push(keys)
+    }
+    KeyCaps { layers }
+}
+
+test "scope keys follow the layout, only while a shortcut holds the switcher open" {
+    let t = provide { Text } { tapping_with([("alt-tab", "recent-windows next app")], "alt", .Some(azerty())) }
+    // Opened from the command line: letters stay with the app.
+    t.set(SWITCHER_OPEN, true)
+    assert !t.key(12, OPTION_BIT)
+    t.key(48, OPTION_BIT)
+    for code in [12u64, 31, 6, 1] { assert t.key(code, OPTION_BIT) }
+    assert !t.key(0, OPTION_BIT)
+    t.flags(0)
+    assert t.lines == ["recent-windows ${x}" for x in ["next app", "scope all", "scope monitor", "scope workspace", "scope next", "confirm"]]
+}
+
+test "Command-W closes a window of its app, but nothing as a scope key or in Defi's own field" {
+    for (target, pid) in [(0u64, Option<u64>.None), (4242, .Some(4242))] {
+        let t = provide { Text } { tapping([]) }
+        assert !t.send(Tapped { kind: KEY_DOWN, code: 13, flags: COMMAND_BIT, target, at: 3.0 })
+        assert t.closes == [pid] && t.intents.latest_close == 3.0
+    }
+    let t = provide { Text } { tapping([("cmd-alt-tab", "recent-windows next")]) }
+    t.key(48, COMMAND_BIT | OPTION_BIT)
+    t.set(SWITCHER_OPEN, true)
+    assert t.key(13, COMMAND_BIT | OPTION_BIT)
+    assert t.lines[t.lines.len() - 1] == "recent-windows scope workspace" && t.closes == []
+    let swapped = provide { Text } { tapping_with([], "alt", .Some(azerty())) }
+    swapped.key(6, COMMAND_BIT)
+    swapped.key(13, COMMAND_BIT)
+    assert swapped.closes == [Option<u64>.None]
+    let own = provide { Text } { tapping([("alt-left", "focus-column left")]) }
+    own.set(SETTINGS_TEXT, true)
+    assert !own.send(Tapped { kind: KEY_DOWN, code: 13, flags: COMMAND_BIT, target: OWN })
+    assert !own.send(Tapped { kind: KEY_DOWN, code: 123, flags: OPTION_BIT, target: OWN })
+    assert own.closes == [] && own.lines == []
+}
+
+test "the Overview takes its keys, and typed text, but not other shortcuts" {
+    let t = provide { Text } { tapping([("mod-left", "focus-column left"), ("mod-1", "workspace dev"), ("mod-2", "focus-workspace-position 2"), ("shift-q", "spawn-sh true")]) }
+    assert !t.typed(0, 97, 0)
+    t.set(IN_OVERVIEW, true)
+    for code in [123u64, 18, 19] { assert t.key(code, HYPER) }
+    assert t.over == [OverviewKey.Left, .Workspace(.Named("dev")), .Workspace(.Position(2))]
+    assert t.taps.captured == 3
+    t.over = []
+    assert t.typed(0, 97, 0)
+    assert !t.typed(0, 97, COMMAND_BIT)
+    assert !t.typed(12, 81, SHIFT_BIT)
+    assert t.typed(53, 27, 0)
+    assert t.over == [OverviewKey.Typed("a"), .Escape]
+    assert t.lines == ["spawn-sh true"]
+    t.over = []
+    // Command-Tab leaves the Overview as it switches apps.
+    assert !t.key(48, COMMAND_BIT)
+    assert t.over == [OverviewKey.Cancel]
+}
+
+test "the Overview's search field composes text while its shortcuts still work" {
+    let t = provide { Text } { tapping([("alt-o", "toggle-overview"), ("alt-h", "focus-column left")]) }
+    t.set(IN_OVERVIEW, true)
+    t.set(OVERVIEW_TEXT, true)
+    for (code, scalar) in [(0u64, 97u64), (49, 32), (36, 13), (53, 27), (123, 0), (48, 9)] { assert !t.typed(code, scalar, 0) }
+    assert t.over == []
+    assert t.key(4, OPTION_BIT) && t.key(13, COMMAND_BIT) && t.key(31, OPTION_BIT)
+    assert t.over == [OverviewKey.Left, .Layout(.CloseWindow(.None)), .Cancel]
+    t.set(OVERVIEW_TEXT, false)
+    assert t.typed(0, 97, 0) && t.typed(53, 27, 0)
+}
+
+test "an app that captures the keyboard silences shortcuts, sheet and buttons" {
+    let t = provide { Text } { tapping_with([("alt-left", "focus-column left"), ("mouseback", "focus-column left")], "alt", .None) }
+    t.sheet = []
+    t.send(Tapped { kind: KEY_DOWN, code: 123, flags: OPTION_BIT, captured: 1 })
+    t.send(Tapped { kind: FLAGS_CHANGED, flags: OPTION_BIT, captured: 1 })
+    assert !t.send(Tapped { kind: OTHER_DOWN, code: 3, captured: 1 })
+    assert t.lines == [] && t.sheet[1] == "held false false"
+}
+
+test "what counts as typing, as a press and as input" {
+    let t = provide { Text } { tapping([]) }
+    t.send(Tapped { kind: KEY_DOWN, code: 45, flags: SHIFT_BIT, at: 3.0 })
+    t.send(Tapped { kind: KEY_DOWN, code: 45, flags: COMMAND_BIT, at: 5.0 })
+    // A scroll is input, but no press: a window it shows is not one the user opened.
+    t.send(Tapped { kind: SCROLLED, at: 6.0 })
+    assert t.intents.latest_typing == 3.0 && t.intents.latest_press == 5.0 && t.intents.latest == 6.0
+    // The first of a run is told, and the last with whatever comes next.
+    t.send(Tapped { kind: SCROLLED, at: 6.01 })
+    assert t.intents.latest == 6.0
+    t.send(Tapped { kind: FLAGS_CHANGED, code: 54, flags: COMMAND_BIT, at: 7.0 })
+    t.send(Tapped { kind: FLAGS_CHANGED, code: 54, at: 8.0 })
+    assert t.intents.latest_press == 7.0 && t.intents.latest == 8.0
+    t.send(Tapped { kind: LEFT_DOWN, window: 9, at: 9.0 })
+    assert t.intents.focus == .Some(FocusIntent { at: 9.0, source: .Mouse(.Some(9)) })
+}
+
+test "releasing a shortcut's modifiers is no newer input" {
+    for (changes, counts) in [([COMMAND_BIT | OPTION_BIT, OPTION_BIT, 0u64], false), ([HYPER | SHIFT_BIT, HYPER | SHIFT_BIT, HYPER | SHIFT_BIT], true), ([COMMAND_BIT | OPTION_BIT, HYPER, HYPER], true)] {
+        let t = provide { Text } { tapping([("mod-1", "workspace 1")]) }
+        t.key(18, HYPER)
+        for flags in changes { t.flags(flags) }
+        assert (t.intents.latest > 7.0) == counts
+    }
+}
+
+test "a mouse button runs its command once and keeps its release from the app" {
+    let t = provide { Text } { tapping([("ctrl-mouseback", "focus-column left"), ("mouseforward", "toggle-cheatsheet")]) }
+    t.set(REGISTERED, false)
+    assert t.button(3, true, CONTROL_BIT) && t.button(3, true, CONTROL_BIT)
+    assert t.lines == ["focus-column left"] && t.intents.latest_command == 42.0 && t.intents.focus.is_none()
+    t.set(SHORTCUTS_OFF, true)
+    assert t.button(3, false, 0) && !t.button(3, false, 0) && !t.button(3, true, CONTROL_BIT)
+    t.set(SHORTCUTS_OFF, false)
+    assert !t.button(3, true, SHIFT_BIT) && !t.button(2, true, 0)
+    t.sheet = []
+    assert t.button(4, true, 0) && t.sheet == []
+    t.set(SHEET_SHOWN, true)
+    assert t.button(4, false, 0) && t.button(4, true, 0)
+    assert t.sheet == ["key false"]
+}
+
+test "a button holds the switcher open until its own release" {
+    let t = provide { Text } { tapping([("mouseback", "recent-windows next"), ("mouseforward", "recent-windows cancel")]) }
+    assert t.button(3, true, 0) && !t.button(4, false, 0)
+    t.set(SWITCHER_OPEN, true)
+    assert t.key(13, 0)
+    assert t.button(3, false, 0) && !t.button(3, false, 0) && !t.key(13, 0)
+    assert t.lines == ["recent-windows next", "recent-windows scope workspace", "recent-windows confirm"]
+    for reason in 0..4u64 {
+        let c = provide { Text } { tapping([("mouseback", "recent-windows next"), ("mouseforward", "recent-windows cancel")]) }
+        c.button(3, true, 0)
+        c.set(SWITCHER_OPEN, true)
+        if reason == 0 { c.key(53, 0) }
+        if reason == 1 { c.button(4, true, 0) }
+        if reason == 2 { c.set(SHORTCUTS_OFF, true) }
+        if reason == 3 { c.set(IN_OVERVIEW, true) }
+        assert c.button(3, false, 0)
+        assert c.lines == (if reason < 2 { ["recent-windows next", "recent-windows cancel"] } else { ["recent-windows next"] })
+    }
+}
+
+test "a switcher opened by a button with a modifier confirms on the modifier" {
+    let t = provide { Text } { tapping([("alt-mouseback", "recent-windows next"), ("alt-shift-mouseforward", "recent-windows previous")]) }
+    for (button, flags) in [(3u64, OPTION_BIT), (4, OPTION_BIT | SHIFT_BIT)] {
+        t.button(button, true, flags)
+        t.set(SWITCHER_OPEN, true)
+        t.button(button, false, flags)
+    }
+    assert t.lines == ["recent-windows next", "recent-windows previous"]
+    for flags in [OPTION_BIT, 0u64, 0] { t.flags(flags) }
+    assert t.times == [42.0, 42.0, 43.0]
+}
+
+test "the Overview runs the button commands it knows and refuses the others" {
+    let t = provide { Text } { tapping([("mouseback", "focus-column right"), ("mouseforward", "spawn-sh true")]) }
+    t.set(IN_OVERVIEW, true)
+    for code in [3u64, 4] { for down in [true, false] { assert t.button(code, down, 0) } }
+    assert t.over == [OverviewKey.Right] && t.lines == []
+}
+
+test "the recorder takes keys and buttons before any shortcut" {
+    let t = provide { Text } { tapping([("alt-h", "focus-column left"), ("mouseback", "focus-column left")]) }
+    t.set(RECORDS_KEYS, true)
+    assert t.key(4, OPTION_BIT) && t.key(13, COMMAND_BIT) && !t.button(3, true, 0)
+    t.set(RECORDS_KEYS, false)
+    t.set(RECORDS_BUTTONS, true)
+    assert t.button(3, true, 0)
+    t.set(RECORDS_BUTTONS, false)
+    assert t.button(3, false, 0)
+    assert t.recorded == [4, 13, 3] && t.lines == [] && t.closes == []
+}
+
+fn Tapping.left(mut t: Tapping, kind: u64, x: f64, flags: u64) -> bool { t.send(Tapped { kind, x, y: 7.0, flags, window: 7, at: 5.0 }) }
+
+priv const DRAG_KEYS: u64 = 0xc0000
+
+fn dragging() -> Tapping needs { Text } { tapping_with([], "ctrl+alt", .None) }
+
+test "a held modifier takes the press, its drags and its release, even once it is up" {
+    let t = provide { Text } { dragging() }
+    assert t.left(LEFT_DOWN, 100.0, DRAG_KEYS)
+    assert t.intents.focus == .Some(FocusIntent { at: 5.0, source: .Mouse(.Some(7)) })
+    assert t.left(LEFT_DRAGGED, 104.0, DRAG_KEYS)
+    assert t.drags == ["pressed 7"]
+    assert t.left(LEFT_DRAGGED, 120.0, 0) && t.left(LEFT_DRAGGED, 140.0, 0) && t.left(LEFT_UP, 140.0, 0)
+    assert t.drags == ["pressed 7", "began", "ended"]
+    assert !t.left(LEFT_DOWN, 100.0, 0) && !t.left(LEFT_UP, 100.0, 0)
+}
+
+test "only a modifier key arms a click without flags, never a shortcut another app posts" {
+    let t = provide { Text } { dragging() }
+    for (kind, flags, armed) in [(KEY_DOWN, DRAG_KEYS, false), (FLAGS_CHANGED, DRAG_KEYS, true), (KEY_DOWN, DRAG_KEYS, true), (KEY_DOWN, 0u64, false)] {
+        t.send(Tapped { kind, code: 124, flags })
+        assert t.holds == armed
+        assert t.left(LEFT_DOWN, 1.0, 0) == armed
+        assert t.left(LEFT_UP, 1.0, 0) == armed
+    }
+}
+
+test "a press left to the app keeps its drags and its release" {
+    let t = provide { Text } { dragging() }
+    for (flags, window, captured, mode) in [
+        (0u64, 7u64, 0u64, 0u64), (CONTROL_BIT, 7, 0, 0), (DRAG_KEYS | SHIFT_BIT, 7, 0, 0), (DRAG_KEYS, 0, 0, 0), (DRAG_KEYS, 7, 1, 0), (DRAG_KEYS, 7, 0, IN_OVERVIEW)
+    ] {
+        if mode != 0 { t.set(mode, true) }
+        assert !t.send(Tapped { kind: LEFT_DOWN, flags, window, captured })
+        assert !t.left(LEFT_DRAGGED, 160.0, DRAG_KEYS) && !t.left(LEFT_UP, 160.0, DRAG_KEYS)
+        if mode != 0 { t.set(mode, false) }
+    }
+    t.set(REGISTERED, false)
+    assert !t.left(LEFT_DOWN, 1.0, DRAG_KEYS)
+    assert t.drags == []
+}
+
+test "Escape and a lost session cancel the move and still keep the release from the app" {
+    let t = provide { Text } { dragging() }
+    assert !t.key(53, DRAG_KEYS)
+    t.left(LEFT_DOWN, 100.0, DRAG_KEYS)
+    assert !t.key(53, DRAG_KEYS)
+    t.left(LEFT_DRAGGED, 140.0, DRAG_KEYS)
+    assert t.key(53, DRAG_KEYS) && !t.key(53, DRAG_KEYS)
+    assert t.left(LEFT_DRAGGED, 300.0, DRAG_KEYS) && t.left(LEFT_UP, 300.0, DRAG_KEYS)
+    assert t.drags == ["pressed 7", "began", "cancelled"]
+    t.left(LEFT_DOWN, 100.0, DRAG_KEYS)
+    let h = Hearing {}
+    t.taps.forget(mut h)
+    t.take(h)
+    assert t.left(LEFT_UP, 100.0, DRAG_KEYS)
+    assert t.drags[t.drags.len() - 1] == "cancelled" && !t.holds
+}
+
+test "taps macOS turned off forget what was held" {
+    let t = provide { Text } { tapping([("alt-tab", "recent-windows next"), ("mouseback", "focus-column left")]) }
+    t.flags(OPTION_BIT)
+    t.key(48, OPTION_BIT)
+    t.button(3, true, 0)
+    let h = Hearing {}
+    t.taps.lost(50.0, mut h)
+    t.take(h)
+    assert t.lines[t.lines.len() - 1] == "recent-windows cancel" && t.lost == 1
+    assert t.intents.latest > 50.0 && t.taps.reenabled == 1
+    assert !t.button(3, false, 0)
+    t.flags(0)
+    assert t.lines[t.lines.len() - 1] == "recent-windows cancel"
+}
+
+fn Tapping.move_to(mut t: Tapping, at: f64, window: u64) {
+    let h = Hearing {}
+    t.taps.pointer(Tapped { kind: POINTER_MOVED, at, window }, mut h)
+    t.take(h)
+}
+
+test "motions reach the daemon at once over another window, and 120 times a second over one" {
+    let c = Config { keys: [], input: InputConfig { focus_follows_mouse: true } }
+    let t = provide { Text } { tapping([]) }
+    let words = (provide { Text } { plan_or_none(c) }).pack(c)
+    let h = Hearing {}
+    t.taps.adopt(words, mut h)
+    t.move_to(1.0, 4)
+    t.move_to(1.001, 4)
+    assert t.pointed == [Option<u64>.Some(4)] && t.waits.len() == 1
+    let (delay, turn) = t.waits[0]
+    assert std.f64.abs(delay - (1.0 / 120.0 - 0.001)) < 0.0000001
+    t.move_to(1.002, 4)
+    assert t.waits.len() == 1
+    let due = Hearing {}
+    t.taps.rested(turn, mut due)
+    t.take(due)
+    assert t.pointed.len() == 2
+    t.move_to(1.003, 0)
+    assert t.pointed == [Option<u64>.Some(4), .Some(4), .None]
+    t.move_to(1.004, 0)
+    // What waits is void once the daemon wants the next motion told again.
+    t.taps.rearm_pointer()
+    let void = Hearing {}
+    t.taps.rested(t.waits[1].1, mut void)
+    assert void.count == 0
+    t.move_to(1.0041, 0)
+    assert t.pointed.len() == 4
+}
+
+test "a new plan ends the swipe only when the trackpad's settings change" {
+    let c = Config { keys: [], input: InputConfig { scroll_gestures: true, scroll_gesture_fingers: 2, scroll_gesture_modifier: .Some("alt") } }
+    let plan = provide { Text } { plan_or_none(c) }
+    let t = provide { Text } { tapping([]) }
+    let h = Hearing {}
+    t.taps.adopt(plan.pack(c), mut h)
+    for (phase, dx) in [(1i64, 0.0f64), (2, -20.0), (2, -20.0)] {
+        assert t.send(Tapped { kind: SCROLLED, phase, dx, flags: OPTION_BIT })
+    }
+    t.taps.adopt(plan.pack(c), mut h)
+    assert t.taps.hand.panning().is_some()
+    let faster = Config { input: InputConfig { scroll_gesture_speed: 2.0, ..c.input }, ..c }
+    let ends = Hearing {}
+    t.taps.adopt(plan.pack(faster), mut ends)
+    assert t.taps.hand.panning().is_none() && ends.at[0] is .Swipe(.Cancelled { .. })
+}
+
+test "a key the Overview answers follows its command, then itself" {
+    for (code, held, line, wanted) in [
+        (31u64, HYPER, "toggle-overview", Option<OverviewKey>.Some(.Cancel)), (33, HYPER, "focus-column first", .Some(.FirstColumn))
+        (126, HYPER, "focus-workspace up", .Some(.WorkspaceUp)), (123, 0, "", .Some(.Left)), (123, HYPER, "", .None)
+        (50, HYPER, "focus-workspace-previous", .Some(.Workspace(.LastActive))), (125, HYPER, "focus-window-or-workspace down", .Some(.Down))
+        (123, HYPER | SHIFT_BIT, "move-column left", .Some(.Layout(.MoveColumn(.Left)))), (40, HYPER, "move-window up", .Some(.MoveUp))
+        (38, HYPER, "move-window-or-to-workspace down", .Some(.MoveDown)), (123, HYPER, "focus-monitor left", .Some(.Monitor(.Left)))
+        (125, HYPER, "move-window-to-monitor down", .Some(.MoveToMonitor(.Down))), (124, HYPER, "focus-column-or-monitor right", .Some(.Right))
+        (124, HYPER, "move-column-or-to-monitor right", .Some(.Layout(.MoveColumn(.Right)))), (38, HYPER, "focus-window down", .Some(.Down))
+        (37, HYPER, "focus-column-or-monitor right", .Some(.Right)), (4, HYPER, "focus-column-or-monitor left", .Some(.Left))
+        (38, HYPER, "focus-window-or-workspace down", .Some(.Down)), (40, HYPER, "focus-window-or-workspace up", .Some(.Up))
+        (36, 0, "", .Some(.Select)), (36, HYPER, "focus-column left", .Some(.Left)), (53, 0, "", .Some(.Escape)), (0, 0, "", .None)
+        (13, COMMAND_BIT, "", .Some(.Layout(.CloseWindow(.None)))), (13, 0, "", .None), (12, COMMAND_BIT, "", .None), (13, HYPER, "", .None)
+        (31, HYPER, "close-window", .Some(.Layout(.CloseWindow(.None)))), (13, COMMAND_BIT, "toggle-overview", .Some(.Cancel))
+    ] {
+        let command: Option<Command> = match try parse_command(line) { .Ok(c) => .Some(c), .Err(_) => .None }
+        assert overview_key(code, held, command, 13) == wanted
+    }
+}
+
+test "the Overview's filter takes printable text, Delete and Tab" {
+    for (code, held, text, wanted) in [
+        (0u64, 0u64, "a", Option<OverviewKey>.Some(.Typed("a"))), (14, OPTION_BIT, "é", .Some(.Typed("é"))), (49, 0, " ", .Some(.Typed(" ")))
+        (0, COMMAND_BIT, "a", .None), (0, CONTROL_BIT, "\u{1}", .None), (51, 0, "\u{8}", .Some(.DeleteBackward)), (51, OPTION_BIT, "\u{8}", .Some(.DeleteWord))
+        (48, 0, "\t", .Some(.NextMatch)), (48, SHIFT_BIT, "\t", .Some(.PreviousMatch)), (122, 0, "\u{f704}", .None), (53, 0, "\u{1b}", .None), (0, 0, "", .None)
+    ] { assert overview_filter_key(code, held, text) == wanted }
+}
+
+test "the shim's structs are laid out as native/input.h has them" {
+    assert std.mem.size_of<Tapped>() == 200 && std.mem.size_of<Contacts>() == 296
+}
+
+test "a pinch the shim wrote reaches the daemon" {
+    let k = Keys {}
+    let t = Intents {}
+    let said = provide { Text, Input } { k.hear("input\x1f31\x1f0.25\x1f700\x1f300", mut t) }
+    assert said is .Some(.Swipe(.Pinched { by, x, .. })) && by == 0.25 && x == 700.0
+}

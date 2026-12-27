@@ -1,0 +1,869 @@
+namespace defi
+
+// The open Overview: what it shows, what is selected, and what a new layout does to it. Pure. Each call leaves what
+// macOS must draw in `orders` (carried out by `overview_panel.blood`) and what the daemon must do in `asks`.
+//
+// The daemon keeps one `Overview`, gives a `World` made by `Daemon.overview_world`, and
+//  - calls `toggle` for the command, the hotkey and the swipe that opens it, `close` when the session or the screens go;
+//  - calls `refresh` after every layout, open or not, with the window a drop just answered for;
+//  - calls `key`, `input` and the `swipe_…` calls with what the keyboard, the panels and the trackpad did;
+//  - calls `committed` once the windows stand where the choice it was asked for puts them;
+//  - calls `tick` when `due` says so.
+
+const OVERVIEW_MORPH: f64 = 0.16
+/// The strip above the cards that holds the filter field: its height and the space around it.
+const OVERVIEW_FIELD: f64 = 36.0
+const OVERVIEW_FIELD_SPACE: f64 = 20.0
+/// An opening the fingers took back may still be on its way this long.
+const TAKEN_BACK: f64 = 0.5
+
+/// What the Overview shows of a window.
+@derive(Eq)
+pub struct OverviewInfo {
+    pub pid: u64 = 0, pub app: str = "", pub title: str = "", pub floating: bool = false, pub transient: bool = false, pub fullscreen: bool = false
+}
+
+pub struct World {
+    /// Every display, in the desk's order.
+    pub displays: Vec<Display> = []
+    /// `frames` hold the part of each display its windows are laid out in.
+    pub scene: OverviewScene = OverviewScene { monitors: [], frames: [], windows: [] }
+    pub tiles: Vec<Window> = []
+    pub infos: Table<OverviewInfo> = Table {}
+    /// The displays as the user arranged them.
+    pub routing: Vec<MonitorFrame> = []
+    pub active: Option<u64> = .None
+    pub settings: Table<Settings> = Table {}
+    /// The windows WindowServer lists on the Spaces shown.
+    pub onscreen: Vec<u64> = []
+}
+
+/// The options the Overview obeys, and what macOS allows.
+pub struct OverviewOptions {
+    pub overview: OverviewConfig = OverviewConfig {}
+    pub borders: BordersConfig = BordersConfig {}
+    pub animation: AnimationConfig = AnimationConfig {}
+    /// Closing it with a swipe takes the window under the pointer.
+    pub takes_hovered: bool = false
+    pub can_capture: bool = false
+    pub reduce_motion: bool = false
+}
+
+/// The Overview hides the windows behind a picture of the desktop. Without one its panel is transparent, and the
+/// daemon parks them.
+pub fn OverviewOptions.parks(p: OverviewOptions) -> bool { !((p.overview.window_previews || p.animation.enabled) && p.can_capture) }
+
+fn OverviewOptions.moves(p: OverviewOptions) -> bool { p.animation.enabled && !p.reduce_motion }
+
+/// What is selected: a window, or a workspace without one.
+@derive(Eq)
+pub struct Chosen { pub window: Option<u64>, pub monitor: u64, pub workspace: str }
+
+pub enum OverviewAsk {
+    /// Shown. When `parks`, the windows are parked at the next `Covered`.
+    Opened { parks: bool }
+    Covered
+    Closed { parks: bool }
+    /// Selects a window or a workspace for good. The daemon lays out, focuses, then calls `committed`.
+    Focus { pick: Picked, offsets: Vec<StripOffset>, session: u64 }
+    ShowWorkspace { monitor: u64, workspace: str, offsets: Vec<StripOffset>, session: u64 }
+    /// Answered by `refresh` with the window.
+    Drop { pick: Picked, monitor: u64, target: DropTarget }
+    Edit { command: Command, pick: Picked }
+    Activate(u64)
+    /// Closed without a choice: where the strips were left.
+    Commit(Vec<StripOffset>)
+}
+
+/// What the panels are told; `overview_panel.blood` says how.
+@derive(Eq)
+pub enum PanelOrder {
+    AskCapture
+    Prepare(str)
+    Windows(str)
+    Style(str)
+    /// Shows the boards told before. `held`: fingers carry the zoom.
+    Open { session: u64, held: bool }
+    Board(str)
+    Motion(Vec<f64>)
+    Select { window: u64, monitor: u64 }
+    Filter(str)
+    /// The card the pointer carries, 0 for none.
+    Carry { window: u64, width: f64, height: f64 }
+    Hint(Vec<f64>)
+    Ticks { monitor: u64, on: bool }
+    /// Lifts the windows so the fingers can zoom them back.
+    Lift(str)
+    Hold(f64)
+    Release { velocity: f64, left: f64 }
+    Restore { velocity: f64, left: f64 }
+    FadeOut
+    Commit
+    Close(str)
+}
+
+/// The cards of a display on their way to new places and sizes.
+struct CardMorph { from: Projection, to: Projection, start: f64 }
+
+fn CardMorph.is_over(m: CardMorph, now: f64) -> bool { now - m.start >= OVERVIEW_MORPH }
+
+/// What one display's panel looks at.
+struct Board {
+    id: u64
+    /// In global points, y down.
+    panel: Rect
+    /// Where the ribbons draw, in the panel.
+    area: Rect
+    /// The workspaces, in the order of `look.strips`, and how far each strip scrolls.
+    workspaces: Vec<str>
+    ends: Vec<f64>
+    look: Vista
+    glide: Option<Glide> = .None
+    morph: Option<CardMorph> = .None
+    pull: Option<EdgePull> = .None
+    sent: str = ""
+}
+
+fn Board.holds(b: Board, p: Point) -> bool { p.x >= b.panel.x && p.x < b.panel.right() && p.y >= b.panel.y && p.y < b.panel.bottom() }
+
+fn Board.local(b: Board, p: Point) -> Point { Point { x: p.x - b.panel.x, y: p.y - b.panel.y } }
+
+fn Board.at(b: Board, now: f64) -> Vista { if b.glide is .Some(g) { g.at(now).0 } else { b.look.clone() } }
+
+/// Where it goes, or where it is when still.
+fn Board.wanted(b: Board) -> Vista { if b.glide is .Some(g) { g.to.clone() } else { b.look.clone() } }
+
+/// Stops it where it is.
+fn Board.halt(mut b: Board, now: f64) {
+    b.look = b.at(now)
+    b.glide = .None
+    b.morph = .None
+}
+
+fn Board.strip(b: Board, workspace: str) -> Option<u64> { b.workspaces.find_index({ w => w == workspace }) }
+
+struct CardDrag { pick: Picked, width: f64, height: f64, at: Point, over: Option<u64> = .None, target: Option<DropTarget> = .None }
+
+struct OverviewSwiping {
+    opening: bool
+    progress: f64 = 0.0
+    /// The zoom follows the fingers.
+    follows: bool = false
+    /// The window a committed closing chooses, as a click would.
+    choice: Option<Chosen> = .None
+}
+
+struct Pinch { board: u64, zoom: f64, anchor: Point }
+
+/// How an app is called, for the filter.
+pub struct AppNames { pub app: str, pub names: Vec<str>, pub keywords: Vec<str> }
+
+pub struct Overview {
+    pub open: bool = false
+    pub session: u64 = 0
+    pub options: OverviewOptions = OverviewOptions {}
+    pub world: World = World {}
+    pub selection: Option<Chosen> = .None
+    pub orders: Vec<PanelOrder> = []
+    pub asks: Vec<OverviewAsk> = []
+    pub names: Vec<AppNames> = []
+    pub query: str = ""
+    matches: Vec<Chosen> = []
+    filter_monitor: u64 = 0
+    boards: Vec<Board> = []
+    /// The last selection of each workspace.
+    remembered: Vec<Chosen> = []
+    /// The Overview's selection leads: a new layout does not bring it back to the focused window.
+    leads: bool = false
+    /// The strip follows the selection at the next layout.
+    aligns: bool = false
+    /// The windows chosen take their places behind; it closes once `ready` and past `aligned_at`.
+    pub committing: bool = false
+    ready: bool = false
+    aligned_at: Option<f64> = .None
+    zooms_back: bool = true
+    drag: Option<CardDrag> = .None
+    /// A dropped card waits where it was let go until the daemon answers.
+    released: Option<CardDrag> = .None
+    swipe: Option<OverviewSwiping> = .None
+    pinch: Option<Pinch> = .None
+    pinched: Option<f64> = .None
+    skips_until: f64 = 0.0
+    opened_on: Option<u64> = .None
+    asked_capture: bool = false
+    /// What the panels were last told, to skip repeats.
+    told_windows: str = ""
+    told_panels: str = ""
+    told_style: str = ""
+    told_filter: str = ""
+    told_window: u64 = 0
+    told_monitor: u64 = 0
+    told_hint: Vec<f64> = []
+    press: Option<PanelPress> = .None
+    strip_scroll: bool = false
+    springs_back: bool = false
+}
+
+fn World.monitor(w: World, id: u64) -> Option<view Monitor> {
+    w.scene.monitors.get_view(w.scene.monitors.find_index({ m => m.id == id }) ?? { return .None })
+}
+
+fn World.workspace(w: World, monitor: u64, id: str) -> Option<view Workspace> {
+    let m = w.monitor(monitor) ?? { return .None }
+    m.workspaces.get_view(m.index_of(id) ?? { return .None })
+}
+
+fn World.settings_on(w: World, monitor: u64) -> Settings { w.settings.find(monitor) ?? Settings {} }
+
+/// What a workspace of a display is laid out against, in the display's own coordinates.
+fn World.screen(w: World, monitor: u64) -> Option<Screen> {
+    let f = frame_of(w.scene.frames, monitor) ?? { return .None }
+    .Some(Screen { viewport: Rect { x: 0.0, y: 0.0, ..f }, windows: w.tiles.clone(), settings: w.settings_on(monitor) })
+}
+
+fn World.holds(w: World, c: Chosen) -> bool {
+    let s = w.workspace(c.monitor, c.workspace) ?? { return false }
+    let id = c.window ?? { return true }
+    w.infos.holds(id) && (s.column_of(id).is_some() || s.floating.contains(id))
+}
+
+fn World.home_of(w: World, id: u64) -> Option<(u64, str)> {
+    for m in w.scene.monitors {
+        for s in m.workspaces {
+            if s.column_of(id).is_some() || s.floating.contains(id) { return .Some((m.id, s.id.clone())) }
+        }
+    }
+    .None
+}
+
+/// A tiled window's place.
+@derive(Eq)
+struct TiledPlace { monitor: u64, workspace: str, column: u64, row: u64 }
+
+fn World.tiled_place(w: World, id: u64) -> Option<TiledPlace> {
+    for m in w.scene.monitors {
+        for s in m.workspaces {
+            let column = s.column_of(id) ?? { continue }
+            return .Some(TiledPlace { monitor: m.id, workspace: s.id.clone(), column, row: s.columns[column].row_of(id) ?? 0 })
+        }
+    }
+    .None
+}
+
+/// How far the strip of a workspace scrolls: its last column at the left.
+fn World.strip_end(w: World, monitor: u64, s: Workspace) -> f64 {
+    let screen = w.screen(monitor) ?? { return 0.0 }
+    let last = s.clone()
+    last.focused = 0
+    for i in 0..s.columns.len() { if s.columns[i].pin.is_none() { last.focused = i } }
+    focused_left_offset(last, screen)
+}
+
+fn first_choice(s: Workspace, monitor: u64) -> Chosen {
+    let window = s.selected_window()
+    if window.is_none() && !s.columns.is_empty() && !s.columns[0].rows.is_empty() { window = .Some(s.columns[0].rows[0].id) }
+    if window.is_none() && !s.floating.is_empty() { window = .Some(s.floating[0]) }
+    Chosen { window, monitor, workspace: s.id.clone() }
+}
+
+/// The active display's active workspace, at its selected window.
+fn World.initial(w: World) -> Option<Chosen> {
+    if w.scene.monitors.is_empty() { return .None }
+    let i = if w.active is .Some(id) { w.scene.monitors.find_index({ m => m.id == id }) ?? 0 } else { 0 }
+    let m = w.scene.monitors[i]
+    .Some(first_choice(m.workspaces[m.active_index() ?? { return .None }], m.id))
+}
+
+fn Overview.zoom(o: Overview) -> f64 { o.pinched ?? o.options.overview.zoom }
+
+fn Overview.board_of(o: Overview, monitor: u64) -> Option<u64> { o.boards.find_index({ b => b.id == monitor }) }
+
+fn Overview.room(o: Overview, i: u64) -> Room {
+    let m = o.world.monitor(o.boards[i].id)
+    let active: u64 = if m is .Some(m) { m.active_index() ?? 0 } else { 0 }
+    Room { bounds: o.boards[i].area, zoom: o.zoom(), active, count: o.boards[i].workspaces.len() }
+}
+
+fn Overview.chosen_window(o: Overview) -> Option<u64> { if o.selection is .Some(c) { c.window } else { .None } }
+
+/// The cards of a display at `look`; `all` includes those out of view.
+fn Overview.projection(o: Overview, i: u64, look: Vista, zoom: f64, all: bool) -> Projection {
+    let b = o.boards[i]
+    project_overview(o.world.scene, b.id, OverviewView {
+        bounds: b.area, workspace_offset: look.row, pan: look.pan, zoom, offscreen: all
+        scrolls: [ScrollOverride { workspace: b.workspaces[k].clone(), offset: look.strips[k] } for k in 0..b.workspaces.len()]
+        shown_tab: o.chosen_window(), dragged: if o.carried() is .Some(d) { .Some(d.pick.window) } else { .None }
+    }, o.world.tiles, o.world.settings_on(b.id))
+}
+
+/// The card on the pointer, or let go of and not yet answered for.
+fn Overview.carried(o: Overview) -> Option<CardDrag> { if o.drag.is_some() { o.drag.clone() } else { o.released.clone() } }
+
+/// What the panel shows now.
+fn Overview.displayed(o: Overview, i: u64, now: f64, all: bool) -> Projection {
+    if o.boards[i].morph is .Some(m) && !m.is_over(now) {
+        return interpolated(m.from, m.to, animated_scalar(0.0, 1.0, now - m.start, OVERVIEW_MORPH), o.chosen_window())
+    }
+    o.projection(i, o.boards[i].at(now), o.zoom(), all)
+}
+
+fn Overview.make_boards(mut o: Overview) {
+    o.boards = []
+    for m in o.world.scene.monitors {
+        let d = o.world.displays.find_index({ d => d.id == m.id }) ?? { continue }
+        let physical = o.world.displays[d].physical
+        let top: f64 = 0.0
+        if o.options.overview.search_bar { top = o.world.displays[d].frame.y - physical.y + OVERVIEW_FIELD + OVERVIEW_FIELD_SPACE * 2.0 }
+        o.boards.push(Board {
+            id: m.id, panel: physical, area: Rect { x: 0.0, y: top, width: physical.width, height: std.f64.max(physical.height - top, 1.0) }
+            workspaces: [w.id.clone() for w in m.workspaces], ends: [o.world.strip_end(m.id, w) for w in m.workspaces]
+            look: Vista { strips: [w.scroll for w in m.workspaces] }
+        })
+    }
+}
+
+/// Opens it, or closes it.
+pub fn Overview.toggle(mut o: Overview, move world: World, move options: OverviewOptions, now: f64) needs { Text } {
+    if o.open { return o.close(now) }
+    // Asked before presenting: the panel would cover the system's question. After a refusal it opens with plain cards.
+    if options.overview.window_previews && !options.can_capture && !o.asked_capture {
+        o.asked_capture = true
+        o.orders.push(.AskCapture)
+        return
+    }
+    if now < o.skips_until {
+        o.skips_until = 0.0
+        return
+    }
+    o.session += 1
+    o.world = move world
+    o.options = move options
+    o.query = ""
+    o.matches = []
+    o.pinched = .None
+    o.pinch = .None
+    o.selection = o.world.initial()
+    o.opened_on = o.chosen_window()
+    o.remembered = []
+    if o.selection.clone() is .Some(c) { o.remembered.push(c) }
+    o.leads = false
+    o.aligns = false
+    o.committing = false
+    o.zooms_back = true
+    o.drag = .None
+    o.released = .None
+    o.press = .None
+    o.make_boards()
+    o.open = true
+    o.tell_panels()
+    o.told_filter = "-"
+    o.told_window = 0
+    o.told_monitor = 0
+    o.told_hint = []
+    o.asks.push(.Opened { parks: o.options.parks() })
+    for i in 0..o.boards.len() { o.push_motion(i, now) }
+    o.push(now)
+    o.orders.push(.Open { session: o.session, held: if o.swipe is .Some(s) { s.opening } else { false } })
+}
+
+/// The panels, the windows and the look, when they changed.
+priv fn Overview.tell_panels(mut o: Overview) {
+    let panels: Vec<str> = []
+    for d in o.world.displays {
+        if o.world.monitor(d.id).is_some() { panels.push("${d.id}$FIELD${told_rect(d.physical)}$FIELD${told_rect(d.frame)}$FIELD${told_flag(!o.options.parks())}") }
+    }
+    let text = std.text.join(panels, ROW)
+    if text != o.told_panels {
+        o.told_panels = text.clone()
+        o.orders.push(.Prepare(text))
+    }
+    let rows: Vec<str> = []
+    for i in 0..o.world.infos.keys.len() {
+        let w = o.world.infos.values[i]
+        rows.push("${o.world.infos.keys[i]}$FIELD${w.pid}$FIELD${told_flag(w.floating)}$FIELD${w.app}$FIELD${told_text(w.title)}")
+    }
+    let windows = std.text.join(rows, ROW)
+    if windows != o.told_windows {
+        o.told_windows = windows.clone()
+        o.orders.push(.Windows(windows))
+    }
+    let p = o.options
+    let b = p.borders
+    let style = std.text.join([
+        "${p.overview.window_corner_radius}", told_flag(p.animation.enabled), told_flag(p.overview.search_bar), told_flag(p.overview.window_previews)
+        told_flag(b.enabled), "${b.width}", "${parse_color(b.color) ?? 0}", "${parse_color(b.floating_color.clone() ?? b.color) ?? 0}"
+        "${if b.inactive_enabled { parse_color(b.inactive_color) ?? 0 } else { 0 }}", "${b.inactive_dim}", told_flag(b.placement == "outside")
+    ], FIELD)
+    if style != o.told_style {
+        o.told_style = style.clone()
+        o.orders.push(.Style(style))
+    }
+}
+
+fn told_flag(on: bool) -> str { if on { "1" } else { "" } }
+
+fn told_rect(r: Rect) -> str { "${r.x},${r.y},${r.width},${r.height}" }
+
+/// A title without the marks that split a message.
+priv fn told_text(s: str) -> str { std.text.replace(std.text.replace(s, FIELD, " "), ROW, " ") }
+
+/// Tells the panels what changed besides the motion.
+fn Overview.push(mut o: Overview, now: f64) needs { Text } {
+    for i in 0..o.boards.len() {
+        if o.boards[i].morph is .Some(m) && m.is_over(now) { o.boards[i].morph = .None }
+        let text = o.board_text(i)
+        if text == o.boards[i].sent { continue }
+        o.boards[i].sent = text.clone()
+        o.orders.push(.Board(text))
+    }
+    let c = o.selection.clone() ?? Chosen { window: .None, monitor: 0, workspace: "" }
+    let window = c.window ?? 0
+    if window != o.told_window || c.monitor != o.told_monitor {
+        o.told_window = window
+        o.told_monitor = c.monitor
+        o.orders.push(.Select { window, monitor: c.monitor })
+    }
+    let filter = o.filter_text()
+    if filter != o.told_filter {
+        o.told_filter = filter.clone()
+        o.orders.push(.Filter(filter))
+    }
+    o.push_hint()
+}
+
+/// The cards at the configured zoom with every strip and the view at rest: the panel moves them from there by itself.
+/// While they change places, each also tells where it leaves from.
+priv fn Overview.board_text(o: Overview, i: u64) -> str {
+    let b = o.boards[i]
+    let m = o.world.monitor(b.id) ?? { return "" }
+    let zoom = o.options.overview.zoom
+    let rest = o.projection(i, Vista { strips: [0.0 for _ in b.workspaces] }, zoom, true)
+    let from: Option<Projection> = .None
+    let start: f64 = 0.0
+    if b.morph is .Some(morph) {
+        from = .Some(interpolated(morph.from, morph.to, 0.0, o.chosen_window()))
+        start = morph.start
+    }
+    let overlay: u64 = if from is .Some(f) { f.overlay ?? 0 } else { 0 }
+    let rows: Vec<str> = [std.text.join(["${b.id}", told_rect(b.area), "${zoom}", "${m.active_index() ?? 0}", "$start", "$overlay"], FIELD)]
+    let screen = o.world.screen(b.id) ?? { return "" }
+    for w in 0..rest.workspaces.len() {
+        let r = rest.workspaces[w]
+        let columns = m.workspaces[w].columns
+        let measures = Measures.of(columns, screen)
+        let old: Option<Ribboned> = if from is .Some(f) { .Some(f.workspaces[w].clone()) } else { .None }
+        rows.push(std.text.join([
+            "r", r.label.clone(), told_rect(r.frame), told_rect(r.shown), "${measures.strip.width * r.frame.height / screen.viewport.height}"
+            if old is .Some(p) { told_rect(p.frame) } else { "" }, if old is .Some(p) { told_rect(p.shown) } else { "" }
+        ], FIELD))
+        // The morph draws the card that changes workspaces last.
+        let order: Vec<Card> = if old is .Some(p) { p.cards.clone() } else { r.cards.clone() }
+        for card in order {
+            let k = r.cards.find_index({ c => c.id == card.id }) ?? { continue }
+            let c = r.cards[k]
+            let (kind, column) = match c.layer {
+                .Tiled { column, .. } => (if measures.pins.holds(column) { "p" } else { "t" }, "$column")
+                .Floating => ("f", "")
+            }
+            rows.push(std.text.join([
+                "c", "${c.id}", kind.clone(), column, told_rect(c.frame), told_flag(c.fullscreen)
+                std.text.join(["$t" for t in c.tabs], ","), if from.is_some() { told_rect(card.frame) } else { "" }
+            ], FIELD))
+        }
+    }
+    std.text.join(rows, ROW)
+}
+
+/// The place of a display's view and how it moves: the panel draws it at every refresh by itself. Zoom, whether the
+/// cards keep changing places, then the spring's start, stiffness and damping, and the start, end and speed of each axis.
+fn Overview.push_motion(mut o: Overview, i: u64, now: f64) {
+    let b = o.boards[i]
+    let g = b.glide.clone() ?? Glide { from: b.look.clone(), to: b.look.clone(), speed: Vista { strips: [0.0 for _ in b.look.strips] }, start: now, spring: o.options.animation }
+    let out: Vec<f64> = [b.id.to_f64(), o.zoom(), if b.morph.is_some() { 1.0 } else { 0.0 }, g.start, g.spring.stiffness, g.spring.damping_ratio]
+    for v in [(g.from.row, g.to.row, g.speed.row), (g.from.pan, g.to.pan, g.speed.pan)] {
+        out.push(v.0)
+        out.push(v.1)
+        out.push(v.2)
+    }
+    for k in 0..g.to.strips.len() {
+        out.push(g.from.strips[k])
+        out.push(g.to.strips[k])
+        out.push(g.speed.strips[k])
+    }
+    o.orders.push(.Motion(out))
+}
+
+/// Glides a display's view to `to` from wherever it is, at the speed it has.
+fn Overview.glide(mut o: Overview, i: u64, to: Vista, now: f64) {
+    if o.boards[i].glide is .Some(g) && g.to == to { return }
+    let (place, speed): (Vista, Vista) = if o.boards[i].glide is .Some(g) { g.at(now) } else { (o.boards[i].look.clone(), Vista { strips: [0.0 for _ in to.strips] }) }
+    if o.boards[i].glide.is_none() && place == to { return }
+    o.boards[i].morph = .None
+    o.boards[i].look = to.clone()
+    o.boards[i].glide = if o.options.moves() && place != to { .Some(Glide { from: place, to: to.clone(), speed, start: now, spring: o.options.animation }) } else { .None }
+    o.push_motion(i, now)
+}
+
+/// Puts a display's view at `to`, as fingers do.
+fn Overview.place(mut o: Overview, i: u64, to: Vista, now: f64) {
+    o.boards[i].glide = .None
+    o.boards[i].morph = .None
+    o.boards[i].look = to.clone()
+    o.push_motion(i, now)
+}
+
+fn Overview.remember(mut o: Overview, c: Chosen) {
+    o.remembered.retain({ r => r.workspace != c.workspace })
+    o.remembered.push(c.clone())
+}
+
+fn Overview.activate(mut o: Overview, monitor: u64) {
+    if o.world.active == .Some(monitor) { return }
+    o.world.active = .Some(monitor)
+    o.asks.push(.Activate(monitor))
+}
+
+/// Selects without scrolling; the view follows with `follow`.
+fn Overview.select(mut o: Overview, c: Chosen) {
+    if o.selection is .Some(old) && old.monitor == c.monitor { } else { o.activate(c.monitor) }
+    o.selection = .Some(c.clone())
+    o.remember(c)
+}
+
+fn mapped(v: Vista, order: Vec<Option<u64>>, others: Vec<f64>) -> Vista {
+    Vista { strips: [if order[i] is .Some(k) { v.strips[k] } else { others[i] } for i in 0..order.len()], row: v.row, pan: v.pan }
+}
+
+/// The layout, the windows or the configuration changed. `dropped` is the window a drop was answered for, done or refused.
+pub fn Overview.refresh(mut o: Overview, move world: World, move options: OverviewOptions, dropped: Option<u64>, now: f64) needs { Text } {
+    if !o.open {
+        o.world = move world
+        o.options = move options
+        o.tell_panels()
+        return
+    }
+    let shown = [o.displayed(i, now, true) for i in 0..o.boards.len()]
+    let before = std.mem.replace(mut o.world, move world)
+    o.options = move options
+
+    // A closed card hands its selection over only once macOS destroyed its window.
+    if o.selection.clone() is .Some(c) && c.window is .Some(id) && !o.world.infos.holds(id)
+        && before.workspace(c.monitor, c.workspace) is .Some(was) && o.world.workspace(c.monitor, c.workspace) is .Some(left)
+        && overview_neighbor(id, was, left) is .Some(next)
+    {
+        o.selection = .Some(Chosen { window: .Some(next), ..c })
+        o.leads = true
+        o.aligns = true
+    }
+    o.find_matches()
+    let kept = o.remembered.clone()
+    o.remembered = [c.clone() for c in kept if o.world.holds(c)]
+
+    if o.drag.clone() is .Some(d) {
+        let home = o.world.home_of(d.pick.window)
+        let app = if o.world.infos.get(d.pick.window) is .Some(w) { w.app.clone() } else { "" }
+        let stays = home is .Some(h) && h.0 == d.pick.monitor && h.1 == d.pick.workspace && app == d.pick.app
+        if !stays && (o.leads && (if o.selection is .Some(c) { o.world.holds(c) } else { false })) { o.end_drag() }
+    } else if !(o.leads && (if o.selection is .Some(c) { o.world.holds(c) } else { false })) {
+        o.leads = false
+        let focused = o.world.initial()
+        if focused != o.selection {
+            o.selection = focused.clone()
+            if focused is .Some(c) { o.remember(c) }
+            o.aligns = true
+        }
+    }
+    let moved: Option<(TiledPlace, TiledPlace)> = .None
+    if o.drag.is_none() && o.chosen_window() is .Some(id) && before.tiled_place(id) is .Some(a) && o.world.tiled_place(id) is .Some(b) && a != b {
+        moved = .Some((a, b))
+        o.aligns = true
+    }
+
+    if o.world.scene.monitors.len() != o.boards.len()
+        || o.world.scene.monitors.any({ m => o.board_of(m.id).is_none() || !o.world.displays.any({ d => d.id == m.id }) })
+    {
+        return o.close(now)
+    }
+    let wanted: Vec<Option<Vista>> = [o.rebase(i, before, now) for i in 0..o.boards.len()]
+    if o.aligns && o.selection.clone() is .Some(c) && o.board_of(c.monitor) is .Some(i) && o.boards[i].strip(c.workspace) is .Some(strip) {
+        let lands = moved is .Some(m) && m.1.monitor == c.monitor
+        let left: Option<u64> = if moved is .Some(m) && m.0.monitor == c.monitor { o.boards[i].strip(m.0.workspace) } else { .None }
+        let target = o.world.workspace(c.monitor, c.workspace) ?? { return }
+        let base = wanted[i].clone() ?? o.boards[i].wanted()
+        let to = aligned_vista(base, strip, target.target_scroll, left, o.boards[i].ends)
+        wanted[i] = if lands { .None } else { .Some(to.clone()) }
+        // The morph carries the moved card: the view is there at once.
+        if lands { o.place(i, to, now) }
+        o.aligns = false
+    }
+    if o.selection.clone() is .Some(c) && !o.world.holds(c) {
+        o.selection = o.world.initial()
+        o.end_drag()
+    }
+    // The daemon answered the drop: the card flies from where it was let go, landed or refused.
+    let landed: Option<CardDrag> = .None
+    if o.released.clone() is .Some(d) && dropped == .Some(d.pick.window) {
+        landed = .Some(d)
+        o.released = .None
+        o.orders.push(.Carry { window: 0, width: 0.0, height: 0.0 })
+    }
+    o.tell_panels()
+    for i in 0..o.boards.len() {
+        if wanted[i].clone() is .Some(to) { o.glide(i, to, now) }
+        let from = shown[i].clone()
+        let next = o.projection(i, o.boards[i].wanted(), o.zoom(), true)
+        let lands = false
+        if landed.clone() is .Some(d) && d.over == .Some(i) {
+            for w in next.workspaces {
+                let k = w.cards.find_index({ c => c.id == d.pick.window }) ?? { continue }
+                let p = o.boards[i].local(d.at)
+                from = from.placing(w.cards[k], Rect { x: p.x - d.width / 2.0, y: p.y - d.height / 2.0, width: d.width, height: d.height })
+                lands = true
+            }
+        }
+        let changes = lands || resizes_cards(from, next) || reorders_cards(from, next)
+        let follows = moved is .Some(m) && m.1.monitor == o.boards[i].id
+        if !changes && !follows { continue }
+        // Sizes and places change on one clock.
+        if changes && o.boards[i].glide.is_some() { o.boards[i].glide = .None }
+        if o.boards[i].glide.is_some() || (if o.boards[i].morph is .Some(m) { m.to == next } else { from == next }) { continue }
+        o.boards[i].morph = if o.options.moves() { .Some(CardMorph { from, to: next, start: now }) } else { .None }
+        o.push_motion(i, now)
+    }
+    o.push(now)
+}
+
+/// Brings a board to the new workspaces of its display. Returns where its view should go, when that changed.
+priv fn Overview.rebase(mut o: Overview, i: u64, before: World, now: f64) -> Option<Vista> {
+    let id = o.boards[i].id
+    let m = o.world.monitor(id) ?? { return .None }
+    let ids = [w.id.clone() for w in m.workspaces]
+    let ends = [o.world.strip_end(id, w) for w in m.workspaces]
+    let scrolls = [w.scroll for w in m.workspaces]
+    let old = o.boards[i].workspaces.clone()
+    let order: Vec<Option<u64>> = [old.find_index({ w => w == n }) for n in ids]
+    let same = old == ids
+    let wanted: Option<Vista> = .None
+    let shift: f64 = 0.0
+    let targets: Vec<(u64, f64)> = []
+    if before.monitor(id) is .Some(was) {
+        if was.active != m.active && m.index_of(was.active) is .Some(p) && m.active_index() is .Some(n) { shift = p.to_f64() - n.to_f64() }
+        for k in 0..m.workspaces.len() {
+            if was.index_of(m.workspaces[k].id) is .Some(w) && was.workspaces[w].target_scroll != m.workspaces[k].target_scroll {
+                targets.push((k, m.workspaces[k].target_scroll))
+            }
+        }
+    }
+    let b = o.boards[i].clone()
+    if !same {
+        b.look = mapped(b.look, order, scrolls)
+        if b.glide.clone() is .Some(g) {
+            b.glide = .Some(Glide { from: mapped(g.from, order, scrolls), to: mapped(g.to, order, scrolls), speed: mapped(g.speed, order, [0.0 for _ in ids]), ..g })
+        }
+        b.workspaces = ids
+    }
+    b.ends = ends
+    if shift != 0.0 {
+        if b.glide.clone() is .Some(g) && std.f64.abs(g.to.row + shift) < 0.000_001 {
+            // The workspace it goes to became the active one: the origin moves, not the picture.
+            b.glide = .Some(Glide { from: Vista { row: g.from.row + shift, ..g.from }, to: Vista { row: 0.0, ..g.to }, ..g })
+            b.look.row = 0.0
+            wanted = .Some(b.wanted())
+        } else {
+            b.halt(now)
+            b.look.row += shift
+            wanted = .Some(Vista { row: 0.0, ..b.look.clone() })
+        }
+    }
+    for (k, offset) in targets {
+        let to = wanted.clone() ?? b.at(now)
+        to.strips[k] = offset
+        wanted = .Some(to)
+    }
+    let changed = !same || shift != 0.0
+    o.boards[i] = b
+    if changed { o.push_motion(i, now) }
+    wanted
+}
+
+/// Where each strip rests after a close: a scroll still under way lands where it was going, and the daemon keeps the
+/// selected column in view, so any other offset would move the windows once more after the zoom.
+priv fn Overview.landing(o: Overview) -> Vec<StripOffset> {
+    let out: Vec<StripOffset> = []
+    for b in o.boards {
+        let screen = o.world.screen(b.id) ?? { continue }
+        let look = b.wanted()
+        for k in 0..b.workspaces.len() {
+            let w = (o.world.workspace(b.id, b.workspaces[k]) ?? { continue }).to_owned()
+            w.scroll = look.strips[k]
+            w.target_scroll = look.strips[k]
+            out.push(StripOffset { monitor: b.id, workspace: w.id.clone(), offset: scroll_target(w, screen).offset })
+        }
+    }
+    out
+}
+
+/// Where the strips are now.
+fn Overview.offsets(o: Overview, now: f64) -> Vec<StripOffset> {
+    let out: Vec<StripOffset> = []
+    for b in o.boards {
+        let look = b.at(now)
+        for k in 0..b.workspaces.len() { out.push(StripOffset { monitor: b.id, workspace: b.workspaces[k].clone(), offset: look.strips[k] }) }
+    }
+    out
+}
+
+/// Nothing scrolled, zoomed or chose another place: the windows go back to where they were.
+priv fn Overview.returns(o: Overview) -> bool {
+    if o.pinched.is_some() { return false }
+    for b in o.boards {
+        if b.glide.is_some() || b.look.row != 0.0 || b.look.pan != 0.0 { return false }
+        for k in 0..b.workspaces.len() {
+            if o.world.workspace(b.id, b.workspaces[k]) is .Some(w) && w.scroll != b.look.strips[k] { return false }
+        }
+    }
+    true
+}
+
+/// What the closing zoom needs: how it runs, then for each display its active workspace and where its windows land.
+fn Overview.closing_text(o: Overview, commits: bool, velocity: f64, left: f64) -> str {
+    let active = o.world.monitor(o.world.active ?? 0)
+    let focus: Option<u64> = .None
+    if o.committing { focus = o.chosen_window() } else if active is .Some(m) && m.active_index() is .Some(i) { focus = m.workspaces[i].selected_window() }
+    let rows: Vec<str> = [std.text.join([
+        told_flag(o.zooms_back && o.options.moves()), told_flag(o.returns()), told_flag(o.options.animation.enabled), "${focus ?? 0}"
+        told_flag(o.committing), told_flag(o.options.parks()), "$velocity", "$left"
+    ], FIELD)]
+    let offsets = o.landing()
+    for b in o.boards {
+        let m = o.world.monitor(b.id) ?? { continue }
+        let wi = m.active_index() ?? { continue }
+        let w = m.workspaces[wi]
+        let frame = frame_of(o.world.scene.frames, b.id) ?? { continue }
+        let screen = Screen { viewport: frame, ..(o.world.screen(b.id) ?? { continue }) }
+        let offset = w.scroll
+        if commits {
+            for l in offsets { if l.monitor == b.id && l.workspace == w.id { offset = l.offset } }
+        }
+        // A scroll the close commits moves the windows only after it, and the zoom lands where they will be.
+        let moves = offset != w.scroll
+        rows.push(std.text.join(["m", "${b.id}", "$wi"], FIELD))
+        let places = compute_layout(w.columns, offset, screen)
+        for p in places {
+            let c = w.columns[w.column_of(p.id) ?? { continue }]
+            if c.tabbed && c.focused_window() != .Some(p.id) { continue }
+            rows.push(std.text.join(["w", "${p.id}", told_rect(p.frame), told_flag(moves)], FIELD))
+        }
+        for id in w.floating {
+            let i = o.world.scene.windows.find_index({ x => x.id == id }) ?? { continue }
+            rows.push(std.text.join(["w", "$id", told_rect(o.world.scene.windows[i].frame), ""], FIELD))
+        }
+    }
+    std.text.join(rows, ROW)
+}
+
+pub fn Overview.close(mut o: Overview, now: f64) needs { Text } { o.close_at(0.0, 1.0, now) }
+
+/// `velocity` and `left`: how fast fingers let go of the zoom, and how much of it was left.
+fn Overview.close_at(mut o: Overview, velocity: f64, left: f64, now: f64) needs { Text } {
+    if !o.open { return }
+    for i in 0..o.boards.len() {
+        if o.boards[i].glide is .Some(g) && g.is_over(now) { o.boards[i].glide = .None }
+    }
+    let commits = !o.ready
+    let text = o.closing_text(commits, velocity, left)
+    if commits { o.asks.push(.Commit(o.landing())) }
+    o.end_drag()
+    o.orders.push(.Close(text))
+    o.open = false
+    o.swipe = .None
+    o.pinch = .None
+    o.press = .None
+    o.committing = false
+    o.ready = false
+    o.aligned_at = .None
+    o.leads = false
+    o.session += 1
+    o.boards = []
+    o.asks.push(.Closed { parks: o.options.parks() })
+}
+
+/// Commits the selection: the daemon focuses it, and the Overview closes once its windows are in place.
+fn Overview.commit(mut o: Overview, now: f64) needs { Text } {
+    let c = o.selection.clone() ?? { return }
+    if o.committing { return }
+    o.orders.push(.Commit)
+    o.leads = false
+    if c.window is .Some(id) {
+        if !o.world.infos.holds(id) { return o.close(now) }
+    }
+    o.committing = true
+    o.ready = false
+    o.aligns = true
+    if c.window is .Some(id) {
+        o.asks.push(.Focus { pick: o.pick(id, c), offsets: o.offsets(now), session: o.session })
+    } else {
+        o.asks.push(.ShowWorkspace { monitor: c.monitor, workspace: c.workspace.clone(), offsets: o.offsets(now), session: o.session })
+    }
+    // macOS slides to another Space by itself: the Overview must not ride the slide.
+    if o.is_elsewhere(c) {
+        o.zooms_back = false
+        o.orders.push(.FadeOut)
+    }
+    // A card already in place has nothing to align: closing waits for its windows only.
+    o.aligned_at = .Some(if o.options.moves() && o.must_align(now) { now + glide_rests(o.options.animation) } else { now })
+}
+
+fn Overview.pick(o: Overview, id: u64, c: Chosen) -> Picked {
+    Picked { window: id, app: if o.world.infos.get(id) is .Some(w) { w.app.clone() } else { "" }, monitor: c.monitor, workspace: c.workspace.clone() }
+}
+
+/// Every window of the choice is on another Space, which only fullscreen ones are.
+priv fn Overview.is_elsewhere(o: Overview, c: Chosen) -> bool {
+    if !o.world.infos.values.any({ w => w.fullscreen }) { return false }
+    let ids: Vec<u64> = if c.window is .Some(id) { [id] } else if o.world.workspace(c.monitor, c.workspace) is .Some(w) { w.ids() } else { [] }
+    !ids.is_empty() && !ids.any({ id => o.world.onscreen.contains(id) })
+}
+
+priv fn Overview.must_align(o: Overview, now: f64) -> bool {
+    if o.boards.any({ b => if b.glide is .Some(g) { !g.is_over(now) } else { false } }) { return true }
+    let c = o.selection.clone() ?? { return true }
+    let m = o.world.monitor(c.monitor) ?? { return true }
+    let w = o.world.workspace(c.monitor, c.workspace) ?? { return true }
+    let b = o.boards[o.board_of(c.monitor) ?? { return true }]
+    m.active != c.workspace || b.look.row != 0.0 || b.look.pan != 0.0 || b.look.strips[b.strip(c.workspace) ?? { return true }] != w.target_scroll
+}
+
+/// The daemon is done with the choice of `session`; `landed` when every window stands where the zoom would leave it.
+/// Its last `refresh` comes first: cards that stay in place have nothing to wait for.
+pub fn Overview.committed(mut o: Overview, session: u64, landed: bool, now: f64) needs { Text } {
+    if !o.open || !o.committing || session != o.session { return }
+    o.ready = true
+    o.zooms_back = o.zooms_back && landed
+    if o.zooms_back && !o.boards.any({ b => if b.morph is .Some(m) { !m.is_over(now) } else { false } }) && !o.must_align(now) { o.aligned_at = .Some(now) }
+    o.tick(now)
+}
+
+/// When it must run again though nothing happens.
+pub fn Overview.due(o: Overview) -> Option<f64> { if o.committing && o.ready { o.aligned_at } else { .None } }
+
+pub fn Overview.tick(mut o: Overview, now: f64) needs { Text } {
+    if o.due() is .Some(at) && now >= at { o.close(now) }
+}
+
+/// Whether the cursor may still join the window a session chose.
+pub fn Overview.warps(o: Overview, session: u64, landed: Option<u64>) -> bool { landed == .Some(session) || (o.open && o.session == session) }
+
+/// The window a layout command edits, if the selection can take it. From then on the selection leads.
+pub fn Overview.command_target(mut o: Overview, c: Command) -> Option<Picked> {
+    if !o.open || o.committing { return .None }
+    let s = o.selection.clone() ?? { return .None }
+    let id = s.window ?? { return .None }
+    let w = o.world.infos.find(id) ?? { return .None }
+    if !(c is .CloseWindow(_)) {
+        if w.fullscreen || w.transient { return .None }
+        if w.floating && !(c is .ToggleFloating) && !c.moves_floating() && !c.resizes_floating() { return .None }
+    }
+    o.leads = true
+    .Some(o.pick(id, s))
+}

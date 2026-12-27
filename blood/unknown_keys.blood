@@ -1,0 +1,66 @@
+namespace defi
+
+/// What a key of the configuration holds. Unknown keys are looked for in the tables Defi reads.
+priv enum Known {
+    /// A value, or a table whose keys the user chooses.
+    Any
+    Table(Vec<(str, Known)>)
+    /// Tables under names the user chooses.
+    Named(Vec<(str, Known)>)
+    Entries(Vec<(str, Known)>)
+}
+
+priv fn values(names: str) -> Vec<(str, Known)> { [(n.clone(), Known.Any) for n in std.text.split_whitespace(names)] }
+
+priv fn known_keys() -> Vec<(str, Known)> {
+    let layout = values("default_column_width preset_column_widths preset_window_heights center_focused_column always_center_single_column default_column_display gaps outer_top_gap outer_right_gap outer_bottom_gap outer_left_gap reserved_top reserved_bottom hide_parked_edges")
+    layout.push(("monitors", .Named(values("default_column_width preset_column_widths outer_top_gap outer_right_gap outer_bottom_gap outer_left_gap"))))
+    let root = values("mod show_cheatsheet_on_modifier_hold disabled_keys keys")
+    root.push(("input", .Table(values("focus_follows_mouse focus_follows_mouse_max_scroll_amount focus_follows_mouse_delay_ms mouse_follows_focus mod_drag_moves_windows scroll_gestures scroll_gesture_modifier scroll_gesture_fingers scroll_gesture_speed scroll_gesture_snap haptics overview_gesture overview_gesture_fingers overview_gesture_focuses_hovered"))))
+    root.push(("layout", .Table(layout)))
+    root.push(("animation", .Table(values("enabled stiffness damping_ratio"))))
+    root.push(("overview", .Table(values("zoom window_previews window_corner_radius search_bar free_scroll pinch_zoom"))))
+    root.push(("decorations", .Table([("borders", .Table(values("enabled width color floating_color inactive_enabled inactive_color inactive_dim capture_enabled placement")))])))
+    root.push(("menu_bar", .Table(values("enabled workspace_style indicator inactive_style equal_width show columns columns_style columns_app_colors columns_width"))))
+    root.push(("workspaces", .Table(values("icons names default monitors monitor_ids show_name_on_switch"))))
+    root.push(("rules", .Entries(values("app_id title title_regex role subrole workspace monitor follow_focus open_focused window intrinsic_size initial_column_width include_initial_width_in_cycle pin"))))
+    root
+}
+
+/// Dotted paths of the keys Defi does not read, such as `animation.duration_ms`, in alphabetical
+/// order. Rules count from 1. Empty when the file does not parse: reading it reports that problem.
+pub fn unknown_keys(source: [u8]) -> Vec<str> {
+    let root = toml.parse_bytes_with(source, .V1_1) ?? { return [] }
+    let out: Vec<str> = []
+    collect_unknown(root, known_keys(), "", mut out)
+    out.sort_by({ a, b => std.text.cmp(a, b) })
+    out
+}
+
+priv fn collect_unknown(table: toml.Value, known: Vec<(str, Known)>, prefix: str, mut out: Vec<str>) {
+    let toml.Value.Table { entries } = table else { return }
+    for e in entries {
+        let path = "$prefix${quoted_key(e.key)}"
+        let at = known.find_index({ k => k.0 == e.key }) ?? {
+            out.push(path)
+            continue
+        }
+        match known[at].1 {
+            .Any => {}
+            .Table(inner) => collect_unknown(e.value, inner, "$path.", mut out)
+            .Named(inner) => {
+                let toml.Value.Table { entries: tables } = e.value else { continue }
+                for t in tables { collect_unknown(t.value, inner, "$path.${quoted_key(t.key)}.", mut out) }
+            }
+            .Entries(inner) => {
+                let toml.Value.Array { items } = e.value else { continue }
+                for i in 0..items.len() { collect_unknown(items[i], inner, "$path.${i + 1}.", mut out) }
+            }
+        }
+    }
+}
+
+/// One sentence for a log, a command or an alert.
+pub fn unknown_keys_notice(keys: Vec<str>) -> Option<str> {
+    if keys.is_empty() { .None } else { .Some("Defi ignores unknown keys: ${std.text.join(keys, ", ")}") }
+}

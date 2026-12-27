@@ -1,0 +1,390 @@
+namespace defi
+
+/// Slack for offsets that rounding pushed past an edge.
+const NUDGE: f64 = 0.000000001
+
+/// The columns in widths of the strip they scroll in: what the scroll policy reads, whichever column
+/// is selected. A gesture measures them once.
+pub struct Ribbon {
+    pub pins: Pins
+    /// Pinned columns take no room.
+    pub widths: Vec<f64>
+    /// Where each column starts, then where the last one ends.
+    pub lefts: Vec<f64>
+}
+
+pub fn Ribbon.of(columns: Vec<Column>, s: Screen) -> Ribbon {
+    let m = Measures.of(columns, s)
+    let widths: Vec<f64> = Vec.with_capacity(columns.len())
+    let lefts: Vec<f64> = Vec.with_capacity(columns.len() + 1)
+    let left: f64 = 0.0
+    lefts.push(left)
+    for i in 0..columns.len() {
+        let width = if m.pins.holds(i) { 0.0 } else { m.widths[i] / m.strip.width }
+        widths.push(width)
+        left += width
+        lefts.push(left)
+    }
+    Ribbon { pins: m.pins, widths, lefts }
+}
+
+pub fn Ribbon.left(r: Ribbon, i: u64) -> f64 { r.lefts[std.num.min(i, r.widths.len())] }
+
+pub fn Ribbon.end(r: Ribbon) -> f64 { r.lefts[r.widths.len()] }
+
+/// How far the strip scrolls before a gap opens past its last column.
+pub fn Ribbon.furthest(r: Ribbon) -> f64 { std.f64.max(r.end() - 1.0, 0.0) }
+
+/// Whether an unpinned column is fully in view with the strip at `offset`.
+priv fn Ribbon.shows(r: Ribbon, i: u64, offset: f64, slack: f64) -> bool {
+    !r.pins.holds(i) && r.lefts[i] >= offset - slack && r.lefts[i] + r.widths[i] <= offset + 1.0 + slack
+}
+
+pub fn focused_left_offset(w: Workspace, s: Screen) -> f64 {
+    let r = Ribbon.of(w.columns, s)
+    // A pinned column has no place in the strip, which stays where it is heading.
+    let left = if r.pins.holds(w.focused) { w.target_scroll } else { r.left(w.focused) }
+    held(left, 0.0, r.furthest())
+}
+
+@derive(Copy, Eq)
+pub struct ScrollTarget { pub offset: f64, pub focus: Option<ScrollFocus> }
+
+/// Where the strip scrolls for the selected column, and the scroll focus to record with it.
+pub fn scroll_target(w: Workspace, s: Screen) -> ScrollTarget {
+    target_on(Ribbon.of(w.columns, s), w.columns, w.focused, w.scroll, w.target_scroll, w.scroll_focus, s.settings)
+}
+
+/// `scroll_target` for a ribbon already measured.
+pub fn target_on(
+    r: Ribbon, columns: Vec<Column>, focused: u64, scroll: f64, target_scroll: f64,
+    recorded: Option<ScrollFocus>, settings: Settings,
+) -> ScrollTarget {
+    // A pinned column is always in view, so selecting it leaves the strip where it is heading.
+    if r.pins.holds(focused) {
+        return ScrollTarget { offset: held(target_scroll, 0.0, r.furthest()), focus: recorded }
+    }
+    let exists = focused < columns.len()
+    let selected: Option<u64> = if exists { columns[focused].focused_window() } else { .None }
+    let left = r.left(focused)
+    let width = if exists { r.widths[focused] } else { 0.0 }
+    let right = left + width
+    let lowest = std.f64.max(right - 1.0, 0.0)
+    let highest = std.f64.min(left, r.furthest())
+    let revealed = held(scroll, lowest, highest)
+
+    // On-overflow decides once, when the selected window changes, in every mode.
+    let overflowed = false
+    let centered = false
+    let free = false
+    let kept: Option<f64> = .None
+    if recorded is .Some(last) {
+        if (if selected is .Some(id) { id == last.window } else { false }) {
+            overflowed = last.overflowed
+        } else {
+            for i in 0..columns.len() {
+                if columns[i].contains(last.window) {
+                    // Slots include their gaps, so slots spanning exactly one viewport fit.
+                    let span = std.f64.max(r.lefts[i] + r.widths[i], right) - std.f64.min(r.lefts[i], left)
+                    overflowed = span > 1.0 + NUDGE
+                    break
+                }
+            }
+        }
+        let same_column = exists && columns[focused].contains(last.window)
+        centered = last.centered && same_column
+        free = last.free && same_column
+        if !centered {
+            let handed: Option<f64> = if last.held.is_some() {
+                last.held
+            } else if last.centered && settings.centering != .Always {
+                .Some(target_scroll)
+            } else {
+                .None
+            }
+            if handed is .Some(offset) {
+                if same_column {
+                    // Width changes may move the strip only as far as keeps the column in view.
+                    kept = .Some(held(offset, right - 1.0, left))
+                } else if exists && left >= offset - NUDGE && right <= offset + 1.0 + NUDGE {
+                    kept = .Some(offset)
+                }
+            }
+        }
+    }
+
+    // Exact centering may leave edge space; an oversized column stays left-aligned.
+    let exact = if exists && width <= 1.0 + NUDGE { left + width / 2.0 - 0.5 } else { left }
+    let single = settings.always_center_single && columns.len() == r.pins.count() + 1
+    let offset = if kept is .Some(o) {
+        o
+    } else if free {
+        revealed
+    } else if centered || settings.centering == .Always || single {
+        exact
+    } else if settings.centering == .OnOverflow && overflowed {
+        held(left + width / 2.0 - 0.5, lowest, highest)
+    } else {
+        revealed
+    }
+    let focus: Option<ScrollFocus> = if selected is .Some(window) {
+        .Some(ScrollFocus {
+            window, overflowed, centered, free
+            held: if kept.is_some() { .Some(offset) } else { .None }
+        })
+    } else {
+        .None
+    }
+    ScrollTarget { offset, focus }
+}
+
+/// Recomputes where the strip is heading after its columns changed.
+pub fn Workspace.repair_scroll(mut w: Workspace, settings: Settings) {
+    w.target_scroll = scroll_target(w, Screen.abstract(settings)).offset
+}
+
+@derive(Copy, Eq)
+pub struct Growth { pub width: f64, pub offset: f64 }
+
+/// The width, in strip widths, that gives the selected column the space the other fully visible
+/// columns leave free, and the offset that keeps them in view. None when it would not grow by a point.
+pub fn available_width(w: Workspace, s: Screen, maximum: Option<f64>) -> Option<Growth> {
+    let m = Measures.of(w.columns, s)
+    if w.focused >= w.columns.len() || m.pins.holds(w.focused) { return .None }
+    let r = Ribbon.of(w.columns, s)
+    let point = 1.0 / m.strip.width
+    if !r.shows(w.focused, w.target_scroll, point) { return .None }
+    let used: f64 = 0.0
+    let first: Option<u64> = .None
+    for i in 0..r.widths.len() {
+        if r.shows(i, w.target_scroll, point) {
+            used += r.widths[i]
+            if first is .None { first = .Some(i) }
+        }
+    }
+    let current = r.widths[w.focused]
+    let width = std.f64.min(current + 1.0 - used, maximum ?? 1.0)
+    if width < current + point { return .None }
+    .Some(Growth { width, offset: r.lefts[first ?? 0] })
+}
+
+/// Where the columns fully in view are centered together. None when the mode already centers the
+/// focused column, or when there is nothing to move.
+pub fn visible_centered_offset(w: Workspace, s: Screen) -> Option<f64> {
+    let r = Ribbon.of(w.columns, s)
+    let alone = s.settings.always_center_single && w.columns.len() <= r.pins.count() + 1
+    if s.settings.centering == .Always || alone || w.focused >= w.columns.len() { return .None }
+    if !r.shows(w.focused, w.target_scroll, NUDGE) { return .None }
+    let left: Option<f64> = .None
+    let right: f64 = 0.0
+    for i in 0..r.widths.len() {
+        if r.shows(i, w.target_scroll, NUDGE) {
+            if left is .None { left = .Some(r.lefts[i]) }
+            right = r.lefts[i] + r.widths[i]
+        }
+    }
+    let .Some(start) = left else { return .None }
+    if right - start >= 1.0 - NUDGE { return .None }
+    let centered = (start + right) / 2.0 - 0.5
+    if std.f64.abs(centered - w.target_scroll) > NUDGE { .Some(centered) } else { .None }
+}
+
+/// The first and last scrolling columns in view where the strip is heading: fully in view when any
+/// is, else partly.
+pub fn visible_columns(w: Workspace, s: Screen) -> Option<(u64, u64)> {
+    let r = Ribbon.of(w.columns, s)
+    let offset = w.target_scroll
+    for partly in [false, true] {
+        let found: Option<(u64, u64)> = .None
+        for i in 0..r.widths.len() {
+            let shown = if partly {
+                !r.pins.holds(i) && r.lefts[i] + r.widths[i] > offset + NUDGE && r.lefts[i] < offset + 1.0 - NUDGE
+            } else {
+                r.shows(i, offset, NUDGE)
+            }
+            if shown { found = .Some((if found is .Some(f) { f.0 } else { i }, i)) }
+        }
+        if found.is_some() { return found }
+    }
+    .None
+}
+
+@derive(Copy)
+pub struct Rest { pub column: u64, pub offset: f64, pub focus: Option<ScrollFocus> }
+
+/// The resting places a snapping swipe chooses from, in column order. They depend only on the view
+/// before the gesture, so a gesture reads them once.
+pub struct SnapRests {
+    rests: Vec<Rest>
+    focused: u64
+    start: f64
+}
+
+const TIE: f64 = 0.000001
+
+/// Each column as key presses stepping to it from the view before the gesture would leave it.
+/// Starting from the released view would leave any column already in view where the fingers stopped.
+pub fn SnapRests.of(w: Workspace, s: Screen, start: f64) -> Option<SnapRests> {
+    if w.focused >= w.columns.len() { return .None }
+    let r = Ribbon.of(w.columns, s)
+    let before: Vec<Rest> = []
+    let scroll = start
+    let focus = w.scroll_focus
+    let column = w.focused
+    while column > 0 {
+        column -= 1
+        if r.pins.holds(column) { continue }
+        let t = target_on(r, w.columns, column, scroll, w.target_scroll, focus, s.settings)
+        scroll = t.offset
+        focus = t.focus
+        before.push(Rest { column, offset: t.offset, focus: t.focus })
+    }
+    before.reverse()
+    let rests = before
+    scroll = start
+    focus = w.scroll_focus
+    for i in w.focused..w.columns.len() {
+        if r.pins.holds(i) { continue }
+        let t = target_on(r, w.columns, i, scroll, w.target_scroll, focus, s.settings)
+        // The selected column's own rest does not start the walk to the next ones.
+        if i != w.focused {
+            scroll = t.offset
+            focus = t.focus
+        }
+        rests.push(Rest { column: i, offset: t.offset, focus: t.focus })
+    }
+    if rests.is_empty() { return .None }
+    .Some(SnapRests { rests, focused: w.focused, start })
+}
+
+/// Where a swipe at `current`, carried to `projected`, settles. A flick reaches the next resting
+/// place at most: macOS's accelerated speeds would make a longer landing hard to predict.
+pub fn SnapRests.snap(g: SnapRests, current: f64, projected: f64) -> Rest {
+    let forward = projected >= current
+    let next: Option<f64> = .None
+    let extreme = g.rests[0].offset
+    for rest in g.rests {
+        let o = rest.offset
+        if forward {
+            extreme = std.f64.max(extreme, o)
+            if o > current + TIE { next = .Some(std.f64.min(next ?? o, o)) }
+        } else {
+            extreme = std.f64.min(extreme, o)
+            if o < current - TIE { next = .Some(std.f64.max(next ?? o, o)) }
+        }
+    }
+    let limit = next ?? extreme
+    let wanted = if forward { std.f64.min(projected, limit) } else { std.f64.max(projected, limit) }
+    let nearest: u64 = 0
+    for i in 1..g.rests.len() {
+        if std.f64.abs(g.rests[i].offset - wanted) < std.f64.abs(g.rests[nearest].offset - wanted) - NUDGE {
+            nearest = i
+        }
+    }
+    // Columns resting at the same place are all in view there: as in Niri, the furthest in the
+    // gesture's direction takes focus. A gesture that has not moved keeps the selection.
+    let onward: Option<bool> = if std.f64.abs(wanted - current) > TIE {
+        .Some(forward)
+    } else if std.f64.abs(current - g.start) > TIE {
+        .Some(current > g.start)
+    } else {
+        .None
+    }
+    let place = g.rests[nearest].offset
+    let first: Option<u64> = .None
+    let last: u64 = nearest
+    let own: Option<u64> = .None
+    for i in 0..g.rests.len() {
+        if std.f64.abs(g.rests[i].offset - place) >= TIE { continue }
+        if first is .None { first = .Some(i) }
+        last = i
+        if own is .None && g.rests[i].column == g.focused { own = .Some(i) }
+    }
+    let start = first ?? nearest
+    g.rests[if onward is .Some(f) { if f { last } else { start } } else { own ?? start }]
+}
+
+/// The column a release at `current` without momentum lands on.
+pub fn SnapRests.landing(g: SnapRests, current: f64) -> u64 { g.snap(current, current).column }
+
+@derive(Copy, Eq)
+pub struct Extent { pub low: f64, pub high: f64 }
+
+/// Each column's resting offsets, pushed from the right then from the left. It is fully in view
+/// anywhere between them.
+pub fn scroll_extents(w: Workspace, s: Screen) -> Vec<Extent> { extents_on(Ribbon.of(w.columns, s), w, s.settings) }
+
+priv fn extents_on(r: Ribbon, w: Workspace, settings: Settings) -> Vec<Extent> {
+    let out: Vec<Extent> = Vec.with_capacity(w.columns.len())
+    for i in 0..w.columns.len() {
+        let a = target_on(r, w.columns, i, -1000000000.0, w.target_scroll, .None, settings).offset
+        let b = target_on(r, w.columns, i, 1000000000.0, w.target_scroll, .None, settings).offset
+        out.push(Extent { low: std.f64.min(a, b), high: std.f64.max(a, b) })
+    }
+    out
+}
+
+/// What an unsnapped swipe rests against, read once per gesture.
+pub struct FreeRests {
+    extents: Vec<Extent>
+    middles: Vec<f64>
+    windows: Vec<Option<u64>>
+    pins: Pins
+    range: Extent
+}
+
+pub fn FreeRests.of(w: Workspace, s: Screen) -> Option<FreeRests> {
+    if w.columns.is_empty() { return .None }
+    let r = Ribbon.of(w.columns, s)
+    // Where each column is fully in view, whatever the centring policy.
+    let extents = extents_on(r, w, Settings { centering: .Never, always_center_single: false, ..s.settings })
+    let range = extents[0]
+    for e in extents {
+        range = Extent { low: std.f64.min(range.low, e.low), high: std.f64.max(range.high, e.high) }
+    }
+    let middles: Vec<f64> = Vec.with_capacity(w.columns.len())
+    for i in 0..w.columns.len() { middles.push(r.lefts[i] + r.widths[i] / 2.0) }
+    .Some(FreeRests { extents, middles, windows: [c.focused_window() for c in w.columns], pins: r.pins, range })
+}
+
+/// The column a release at `projected` rests on, moving from `current`: fully in view nearest the
+/// middle, the one further in the gesture's direction on a tie.
+pub fn FreeRests.column(g: FreeRests, current: f64, projected: f64) -> Option<u64> {
+    let wanted = held(projected, g.range.low, g.range.high)
+    let forward = projected >= current
+    let best: Option<u64> = .None
+    let best_out: f64 = 0.0
+    let best_off: f64 = 0.0
+    for i in 0..g.extents.len() {
+        if g.pins.holds(i) { continue }
+        let out = std.f64.max(std.f64.max(g.extents[i].low - wanted, wanted - g.extents[i].high), 0.0)
+        let off = std.f64.abs(g.middles[i] - (wanted + 0.5))
+        let better = best is .None || out < best_out || (out == best_out && (off < best_off || (off == best_off && forward)))
+        if better {
+            best = .Some(i)
+            best_out = out
+            best_off = off
+        }
+    }
+    best
+}
+
+pub fn FreeRests.rest(g: FreeRests, current: f64, projected: f64) -> Option<Rest> {
+    let .Some(column) = g.column(current, projected) else { return .None }
+    let wanted = held(projected, g.range.low, g.range.high)
+    let offset = held(wanted, g.extents[column].low, g.extents[column].high)
+    let focus: Option<ScrollFocus> = if g.windows[column] is .Some(window) {
+        .Some(ScrollFocus { window, free: true })
+    } else {
+        .None
+    }
+    .Some(Rest { column, offset, focus })
+}
+
+/// Past `bounds`, travel meets growing resistance and never exceeds `dimension`.
+pub fn rubber_banded(value: f64, bounds: Extent, dimension: f64, stiffness: f64) -> f64 {
+    let over = if value < bounds.low { bounds.low - value } else { value - bounds.high }
+    if over <= 0.0 { return value }
+    let given = (1.0 - 1.0 / (over * stiffness / dimension + 1.0)) * dimension
+    if value < bounds.low { bounds.low - given } else { bounds.high + given }
+}

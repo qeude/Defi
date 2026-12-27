@@ -1,0 +1,952 @@
+namespace defi
+
+// The pages, from the configuration and what macOS says.
+
+pub fn SettingsState.cards(s: SettingsState, page: str) -> Vec<FormCard> needs { Text } {
+    match page {
+        "general" => s.general_cards()
+        "layout" => s.layout_cards()
+        "keyboard" => s.keyboard_cards()
+        "input" => s.input_cards()
+        "appearance" => s.appearance_cards()
+        "menuBar" => s.menu_bar_cards()
+        "workspaces" => s.workspace_cards()
+        "appRules" => s.rule_cards()
+        _ => s.about_cards()
+    }
+}
+
+priv fn SettingsState.card(s: SettingsState, id: str, title: str, symbol: str, color: str, rows: Vec<FormRow>) -> FormCard {
+    FormCard { id: id.clone(), title: s.t(title), symbol: symbol.clone(), color: color.clone(), rows: rows.clone() }
+}
+
+// General
+
+priv fn SettingsState.general_cards(s: SettingsState) -> Vec<FormCard> {
+    let out: Vec<FormCard> = []
+    if !s.rivals.is_empty() {
+        let rows: Vec<FormRow> = []
+        for r in s.rivals {
+            rows.push(FormRow {
+                id: "rival ${r.name}", title: s.words.fill("%@ is running", [r.name.clone()]), style: "medium"
+                lines: [s.t("Another window manager can fight Defi over window sizes and shortcuts. Quit it while using Defi to avoid layout glitches.")]
+                controls: [Control { kind: "button", edit: "quit-rival", subject: r.name.clone(), title: s.words.fill("Quit %@", [r.name.clone()]) }]
+            })
+        }
+        out.push(s.card("rivals", "Conflicting Window Manager", "exclamationmark.triangle.fill", "orange", rows))
+    }
+    let by_hand = s.status.manual_access
+    let access = s.status.access
+    let permissions: Vec<FormRow> = [FormRow { id: "permissions", style: "permissions", data: s.permission_tiles() }]
+    if access.settings_note(by_hand) is .Some(note) { permissions.push(s.note("permissions note", note)) }
+    out.push(s.card("permissions", "Permissions", "lock.shield", "green", permissions))
+    let startup: Vec<FormRow> = [FormRow {
+        controls: [Control { kind: "switch", edit: "login", value: flag_text(s.status.login == 1) }]
+        ..s.option("launchAtLogin", "")
+    }]
+    if s.status.login == 2 { startup.push(s.note("login note", "Approval required in System Settings")) }
+    if s.status.login == 3 { startup.push(s.note("login note", "Unavailable for this app build")) }
+    if s.updates.eligible {
+        startup.push(FormRow { controls: [Control { kind: "switch", edit: "preference", subject: "updates", value: flag_text(s.prefs.updates) }], ..s.option("automaticUpdates", "") })
+        startup.push(FormRow { controls: [Control { kind: "switch", edit: "preference", subject: "support", value: flag_text(s.prefs.support) }], ..s.option("supportPrompt", "") })
+    }
+    out.push(s.card("startup", "Startup", "power", "green", startup))
+    let lines: Vec<str> = [s.shown_path()]
+    if !s.unknown.is_empty() { lines.push(s.words.fill("Unknown keys, ignored: %@", [std.text.join(s.unknown, ", ")])) }
+    let file = std.text.split(s.path, "/")
+    out.push(s.card("configuration", "Configuration", "doc.text", "blue", [FormRow {
+        id: "configurationFile", title: file.pop() ?? "config.toml", style: "medium", icon: "file:${s.path}", lines
+        controls: [
+            Control { help: s.t("Open Configuration File…"), ..s.button("Open", "open", "configuration") }
+            Control { help: s.t("Configuration Guide…"), ..s.button("Guide", "url", CONFIGURATION_GUIDE) }
+        ]
+    }]))
+    let tools: Vec<Control> = [Control { symbol: "folder", help: s.t("Open Logs Folder…"), ..s.button("Logs", "open", "logs") }]
+    let row = FormRow { id: "logs", style: "buttons" }
+    if s.status.can_triage {
+        tools.push(Control { symbol: "sparkle.magnifyingglass", ..s.button("Start Triage", "open", "triage") })
+        row.info = s.t("Your own coding agent investigates a problem in Terminal and drafts an issue. It asks before it fixes or posts anything.")
+        if !s.triage_failure.is_empty() {
+            row.info = s.triage_failure.clone()
+            tools.push(Control { kind: "text", title: s.triage_failure.clone(), style: "error" })
+        }
+    }
+    row.controls = tools
+    out.push(s.card("diagnostics", "Diagnostics", "stethoscope", "red", [row]))
+    out
+}
+
+pub const CONFIGURATION_GUIDE: str = "https://github.com/qeude/Defi/blob/main/CONFIGURATION.md"
+
+priv fn SettingsState.shown_path(s: SettingsState) -> str {
+    if !s.home.is_empty() && s.path.starts_with("${s.home}/") { "~${s.path[s.home.len()..s.path.len()]}" } else { s.path.clone() }
+}
+
+priv fn SettingsState.permission_tiles(s: SettingsState) -> str {
+    let access = s.status.access
+    let j = JsonWriter.new()
+    j.open("[")
+    for (title, symbol, purpose, granted, button, url) in [
+        (access_name(s.status.manual_access), "accessibility", "Moves and focuses windows", access == .Granted, if access == .Limited { "Fix…" } else { "Grant…" }, ACCESSIBILITY_PANE)
+        ("Screen Recording", "record.circle", "Animations and previews", s.status.capture, "Grant…", SCREEN_RECORDING_PANE)
+    ] {
+        j.open("{")
+        j.text_field("title", .Some(s.t(title)))
+        j.text_field("symbol", .Some(symbol.clone()))
+        j.text_field("purpose", .Some(s.t(purpose)))
+        j.flag_field("granted", granted)
+        j.text_field("button", .Some(s.t(button)))
+        j.text_field("url", .Some(url.clone()))
+        j.close("}")
+    }
+    j.close("]")
+    j.finish()
+}
+
+// Layout
+
+priv fn SettingsState.layout_cards(s: SettingsState) -> Vec<FormCard> needs { Text } {
+    let l = s.config.layout
+    let centering = centering_word(l.centering)
+    let preview = JsonWriter.new()
+    preview.open("{")
+    preview.real_field("width", .Some(l.default_column_width))
+    preview.text_field("centering", .Some(centering.clone()))
+    preview.flag_field("lone", l.always_center_single_column)
+    preview.close("}")
+    let info = "Give a display its own column widths and outer gaps. Other displays use the values above."
+    [
+        s.card("columns", "Columns", "rectangle.split.3x1", "teal", [
+            FormRow { id: "columns preview", style: "columns", label: s.t("Preview of new columns and how the strip follows focus"), data: preview.finish() }
+            s.numeric("defaultColumnWidth", "", "percent|layout|default_column_width", l.default_column_width, 5.0, 100.0, 5.0, "%")
+            s.choice("focusedColumn", "layout|center_focused_column", centering, [("never", "Reveal as needed"), ("always", "Always center"), ("on-overflow", "Center on overflow")])
+            s.toggle("centerLoneColumn", "", "layout|always_center_single_column", l.always_center_single_column)
+            s.choice("newColumns", "layout|default_column_display", if l.tabbed { "tabbed" } else { "normal" }, [("normal", "Stack windows"), ("tabbed", "Show as tabs")])
+        ])
+        s.presets_card("widthPresets", "width", l.preset_column_widths, "Cycle Width switches between these sizes in list order.")
+        s.presets_card("heightPresets", "height", l.preset_window_heights, "Switch Preset Window Height gives a stacked window these shares of its column in list order.")
+        FormCard { info: s.t(info), ..s.card("displayLayouts", "Displays", "display", "cyan", [FormRow {
+            id: "display $name", title: name.clone(), style: "open", lines: [s.layout_summary(name)], edit: "edit-display", subject: name.clone()
+            help: s.t("Customize widths and outer gaps on this display")
+        } for name in s.layout_displays()]) }
+        FormCard {
+            info: s.t("Margins at each screen edge, the gap between windows, and the areas kept free at the top and bottom of the screen.")
+            ..s.card("spacing", "Spacing", "square.dashed", "mint", [
+                FormRow { id: "screenMargins", style: "spacing", data: s.spacing_data() }
+                s.toggle("hideParkedEdges", "A thin black line on each side of the screen covers the edge of hidden windows.", "layout|hide_parked_edges", l.hide_parked_edges)
+            ])
+        }
+    ]
+}
+
+priv fn centering_word(c: Centering) -> str {
+    match c {
+        .Never => "never"
+        .Always => "always"
+        .OnOverflow => "on-overflow"
+    }
+}
+
+/// `subject` is the kind of the presets, then a display when they are its own.
+priv fn SettingsState.preset_menu(s: SettingsState, subject: str, values: Vec<f64>) -> Control {
+    let width = subject.starts_with("width")
+    let most = if width { 100.0 } else { 95.0 }
+    let free = [p for p in [25u64, 33, 50, 67, 75, 100] if p.to_f64() <= most && !preset_taken(values, p.to_f64(), .None)]
+    Control {
+        kind: "menu", symbol: "plus", edit: "preset", subject: "$subject|add", label: s.t(if width { "Add width preset" } else { "Add height preset" })
+        choices: [Choice { value: "$p", title: "$p%" } for p in free]
+    }
+}
+
+priv fn SettingsState.chips(s: SettingsState, id: str, subject: str, values: Vec<f64>) -> FormRow {
+    let j = JsonWriter.new()
+    j.open("{")
+    j.key("values")
+    j.open("[")
+    for v in values { j.real(v) }
+    j.close("]")
+    j.text_field("subject", .Some(subject.clone()))
+    j.close("}")
+    FormRow { id: id.clone(), style: "chips", data: j.finish() }
+}
+
+priv fn SettingsState.presets_card(s: SettingsState, id: str, kind: str, values: Vec<f64>, info: str) -> FormCard needs { Text } {
+    let width = kind == "width"
+    let list = std.text.join([s.words.fill("%lld percent", [whole_percent(v)]) for v in values], ", ")
+    let j = JsonWriter.new()
+    j.open("{")
+    j.text_field("kind", .Some(kind.clone()))
+    j.text_field("centering", .Some(centering_word(s.config.layout.centering)))
+    j.key("values")
+    j.open("[")
+    for v in values { j.real(v) }
+    j.close("]")
+    j.close("}")
+    let preview = FormRow { id: "$kind preview", style: "presets", label: s.words.fill(if width { "Width presets: %@" } else { "Height presets: %@" }, [list]), data: j.finish() }
+    FormCard {
+        info: s.t(info), controls: [s.preset_menu(kind, values)]
+        ..s.card(id, if width { "Width presets" } else { "Height presets" }, if width { "arrow.left.and.right" } else { "arrow.up.and.down" }, if width { "blue" } else { "indigo" }, [preview, s.chips("$kind chips", kind, values)])
+    }
+}
+
+priv fn whole_percent(v: f64) -> str { "${std.f64.round(v * 100.0).to_i64()}" }
+
+priv fn percent_list(values: Vec<f64>) -> str { "${std.text.join([whole_percent(v) for v in values], ", ")} %" }
+
+priv fn SettingsState.points(s: SettingsState, v: f64) -> str { "${s.words.number(v, 2)} pt" }
+
+priv fn SettingsState.layout_summary(s: SettingsState, name: str) -> str needs { Text } {
+    let parts: Vec<str> = if s.display_names.contains(name) { [] } else { [s.t("Not connected")] }
+    if s.display_layout(name) is .Some(d) {
+        parts.push(if d.default_column_width is .Some(w) { "${whole_percent(w)} %" } else { s.t("same width") })
+        parts.push(if d.preset_column_widths is .Some(p) { s.words.fill("presets %@", [percent_list(p)]) } else { s.t("same presets") })
+        let gaps: Vec<str> = []
+        for e in screen_edges() {
+            if d.outer.at(e) is .Some(g) { gaps.push("${std.text.lower(s.t(e.name()))} ${s.points(g)}") }
+        }
+        if !gaps.is_empty() { parts.push(s.words.fill("gaps %@", [std.text.join(gaps, ", ")])) }
+    } else {
+        parts.push(s.t("Same as all displays"))
+    }
+    std.text.join(parts, " · ")
+}
+
+priv fn one_rect(r: Rect) -> Vec<Rect> { [r] }
+
+/// Two columns laid out by the real engine on a small screen, and the space each value controls. The shim eases
+/// from one push to the next.
+priv fn SettingsState.spacing_data(s: SettingsState) -> str {
+    let l = s.config.layout
+    let b = s.config.borders
+    let width = 400.0
+    let height = 220.0
+    // Between a band thick enough to read as a bar, even when empty, and one that leaves room for the windows.
+    let top = std.f64.clamp(l.reserved_top, 12.0, 36.0)
+    let bottom = std.f64.clamp(l.reserved_bottom, 12.0, 36.0)
+    let columns: Vec<Column> = [Column { rows: [Row { id: 1 }], width: .Fraction(0.5) }, Column { rows: [Row { id: 2 }, Row { id: 3 }], width: .Fraction(0.5) }]
+    let screen = Screen { viewport: Rect { x: 0.0, y: top, width, height: height - top - bottom }, windows: [], settings: Layout.of(s.config).settings }
+    let frames = [p.frame for p in compute_layout(columns, 0.0, screen)]
+    let border = if b.enabled { b.width } else { 0.0 }
+    let outset = if b.placement == "outside" { border } else { 0.0 }
+    let outer = [Rect { x: f.x - outset, y: f.y - outset, width: f.width + outset * 2.0, height: f.height + outset * 2.0 } for f in frames]
+    let between = Rect { x: outer[0].x + outer[0].width, y: outer[0].y, width: outer[1].x - outer[0].x - outer[0].width, height: outer[0].height }
+    let floor = height - bottom
+    let middle = outer[0].x + outer[0].width / 2.0
+    let j = JsonWriter.new()
+    j.open("{")
+    j.key("windows")
+    j.open("[")
+    for f in frames { j.rect(f) }
+    j.close("]")
+    j.real_field("border", .Some(border))
+    j.real_field("outset", .Some(outset))
+    j.flag_field("inactive", b.inactive_enabled)
+    j.text_field("color", .Some(s.border_color("color")))
+    j.text_field("inactiveColor", .Some(s.border_color("inactive_color")))
+    j.key("zones")
+    j.open("[")
+    let gaps: Vec<Rect> = [between, Rect { x: outer[1].x, y: outer[1].y + outer[1].height, width: outer[1].width, height: outer[2].y - outer[1].y - outer[1].height }]
+    for (id, rects, x, y, value, name, help) in [
+        ("top", one_rect(Rect { x: 0.0, y: top, width, height: l.edge_gap(.Top) }), middle, top + l.edge_gap(.Top) / 2.0, l.edge_gap(.Top), "Top", "Top edge")
+        ("bottom", one_rect(Rect { x: 0.0, y: floor - l.edge_gap(.Bottom), width, height: l.edge_gap(.Bottom) }), middle, floor - l.edge_gap(.Bottom) / 2.0, l.edge_gap(.Bottom), "Bottom", "Bottom edge")
+        ("reserved_top", one_rect(Rect { x: 0.0, y: 0.0, width, height: top }), width - 70.0, top / 2.0, l.reserved_top, "Space for a top bar", "Space kept free below the menu bar, for a status bar such as SketchyBar")
+        ("reserved_bottom", one_rect(Rect { x: 0.0, y: floor, width, height: bottom }), width - 70.0, height - bottom / 2.0, l.reserved_bottom, "Space for a bottom bar", "Space kept free at the bottom of the screen, for a bar or dock")
+        ("left", one_rect(Rect { x: 0.0, y: 0.0, width: l.edge_gap(.Left), height }), l.edge_gap(.Left) / 2.0, height / 2.0, l.edge_gap(.Left), "Left", "Left edge")
+        ("right", one_rect(Rect { x: width - l.edge_gap(.Right), y: 0.0, width: l.edge_gap(.Right), height }), width - l.edge_gap(.Right) / 2.0, height / 2.0, l.edge_gap(.Right), "Right", "Right edge")
+        // Below the stacked-window gap, so the value never lines up with it and the right edge.
+        ("gap", gaps, between.x + between.width / 2.0, between.y + between.height * 0.75, l.gaps, "Gap", "Gap between windows")
+    ] {
+        j.open("{")
+        j.text_field("id", .Some(id.clone()))
+        j.key("rects")
+        j.open("[")
+        for r in rects { j.rect(r) }
+        j.close("]")
+        j.real_field("x", .Some(x))
+        j.real_field("y", .Some(y))
+        j.real_field("value", .Some(value))
+        j.text_field("name", .Some(s.t(name)))
+        j.text_field("help", .Some(s.t(help)))
+        j.close("}")
+    }
+    j.close("]")
+    j.flag_field("linksSides", s.linked_edges(.Left).len() == 2)
+    j.flag_field("linksEnds", s.linked_edges(.Top).len() == 2)
+    j.close("}")
+    j.finish()
+}
+
+priv fn same_as_all(on: bool, key: str, title: str, name: str) -> FormRow {
+    FormRow { id: key.clone(), title: title.clone(), controls: [Control { kind: "switch", edit: "display-same", subject: "$key|$name", value: flag_text(on) }] }
+}
+
+/// Each value inherits the global one until customized.
+pub fn SettingsState.display_cards(s: SettingsState, name: str) -> Vec<FormCard> needs { Text } {
+    let l = s.config.layout
+    let d = s.display_layout(name) ?? DisplayLayout { name: name.clone() }
+    let widths: Vec<FormRow> = [same_as_all(d.default_column_width.is_none(), "default_column_width", s.t("Same as all displays"), name)]
+    widths.push(if d.default_column_width is .Some(w) {
+        FormRow { id: "width", title: s.t("Width"), controls: [stepper("display-number", "default_column_width|$name", w * 100.0, 5.0, 100.0, 5.0, "%")] }
+    } else {
+        FormRow { id: "width inherited", title: s.t("Width"), style: "faint", controls: [Control { kind: "text", title: "${whole_percent(l.default_column_width)} %" }] }
+    })
+    let presets: Vec<FormRow> = [same_as_all(d.preset_column_widths.is_none(), "preset_column_widths", s.t("Same as all displays"), name)]
+    if d.preset_column_widths is .Some(p) {
+        presets.push(s.chips("chips", "width|$name", p))
+        presets.push(FormRow { id: "add preset", title: s.t("Add preset"), controls: [s.preset_menu("width|$name", p)] })
+    } else {
+        presets.push(FormRow { id: "presets inherited", title: s.t("Presets"), style: "faint", controls: [Control { kind: "text", title: percent_list(l.preset_column_widths) }] })
+    }
+    let gaps: Vec<FormRow> = []
+    for e in screen_edges() {
+        let own = d.outer.at(e)
+        gaps.push(FormRow {
+            id: e.key(), title: s.t(e.name())
+            controls: [
+                Control { kind: "text", title: s.points(own ?? l.edge_gap(e)) }
+                Control { kind: "switch", edit: "display-same", subject: "${e.key()}|$name", value: flag_text(own.is_some()), label: s.t(e.name()) }
+            ]
+        })
+        if own is .Some(v) { gaps.push(FormRow { id: "${e.key()} value", title: s.words.fill("%@ gap", [s.t(e.name())]), controls: [stepper("display-number", "${e.key()}|$name", v, 0.0, 256.0, 1.0, "pt")] }) }
+    }
+    [
+        FormCard { id: "width", title: s.t("Default column width"), info: s.words.fill("New windows on %@ open at this width.", [name.clone()]), rows: widths }
+        FormCard { id: "presets", title: s.t("Width presets"), info: s.words.fill("Cycle Width steps through these on %@.", [name.clone()]), rows: presets }
+        FormCard { id: "gaps", title: s.t("Outer gaps"), info: s.words.fill("Each edge uses the same value as all displays until you turn it on for %@.", [name.clone()]), rows: gaps }
+    ]
+}
+
+// Keyboard
+
+/// The rows a search of the page leaves, in one card.
+pub fn SettingsState.shortcut_results(s: SettingsState) -> Vec<FormCard> needs { Text } {
+    let live = if s.shortcut_filter is .Command(_) { true } else { false }
+    let rows: Vec<FormRow> = [s.shortcut_row(c, live) for c in s.commands() if s.shortcut_filter.includes(c)]
+    if rows.is_empty() { rows.push(FormRow { id: "none", title: s.t("No matching actions."), style: "faint" }) }
+    [FormCard { id: "keyboardShortcuts", rows }]
+}
+
+priv fn SettingsState.keyboard_cards(s: SettingsState) -> Vec<FormCard> needs { Text } {
+    let commands = s.commands()
+    let out: Vec<FormCard> = []
+    if s.keyboard_message is .Some(m) { out.push(FormCard { id: "keyboard message", rows: [FormRow { id: "message", title: m.clone(), style: "faint" }] }) }
+    let held = mod_modifiers(s.config.mod_keys)
+    let toggles: Vec<Control> = [Control { kind: "toggle", edit: "mod-key", subject: m.name(), title: m.symbol(), value: flag_text(held.any({ h => h.modifier == m })), help: s.t(m.title()), label: s.t(m.title()) } for m in modifiers()]
+    toggles.push(Control { enabled: s.config.mod_keys != "ctrl+alt", help: s.t("Use Control–Option"), ..s.button("Reset", "set", "word||mod") })
+    let sides: Vec<Control> = []
+    for m in modifiers() {
+        if !held.any({ h => h.modifier == m }) { continue }
+        let now = side_of(m, held)
+        sides.push(Control { kind: "popup", edit: "mod-side", subject: m.name(), value: now.id(), choices: s.side_choices(m, now), label: s.t(m.title()) })
+    }
+    out.push(s.card("modifier", "Modifier key", "command", "gray", [
+        FormRow { controls: toggles, ..s.option("modKey", "Every built-in shortcut and each mod- shortcut you write uses these modifiers.") }
+        FormRow { controls: sides, ..s.option("modKeySide", "With one side, the same key on the other side stays free for typing and for your apps. Shortcuts then pause while a password field has the keyboard.") }
+        FormRow { id: "modSymbol", title: s.words.fill("Show mod (%@) as ✧", [modifier_symbols(held)]), controls: [Control { kind: "switch", edit: "preference", subject: "mod", value: flag_text(s.prefs.mod_symbol) }] }
+        s.toggle("cheatsheet", "", "|show_cheatsheet_on_modifier_hold", s.config.cheatsheet_on_hold)
+    ]))
+    out.push(FormCard {
+        info: s.t("Click a shortcut to change it. Right-click it to choose the left or right key, or to reset it. A lock marks a shortcut that pauses in password fields.")
+        ..s.card("keyboardShortcuts", "Keyboard shortcuts", "keyboard", "indigo", [FormRow { style: "add", edit: "new-shortcut", ..s.option("customShortcut", "") }])
+    })
+    let grouped: Vec<Vec<FormRow>> = [[], [], [], [], [], [], []]
+    let categories: Vec<Category> = [.Column, .Window, .Workspace, .Monitor, .Size, .Floating, .Other]
+    let kinds: std.Map<str, Category> = std.Map.new()
+    for v in verb_specs() { kinds.insert(v.name.clone(), v.category) }
+    for c in commands {
+        let words = std.text.split_whitespace(c)
+        let category = kinds.get_cloned_str(if words.is_empty() { "" } else { words[0].clone() }) ?? .Other
+        let i = categories.find_index({ x => x == category }) ?? 6
+        grouped[i].push(s.shortcut_row(c, false))
+    }
+    for i in 0..grouped.len() {
+        if grouped[i].is_empty() { continue }
+        let (symbol, color) = match categories[i] {
+            .Column => ("rectangle.split.3x1", "teal")
+            .Window => ("rectangle.split.1x2", "blue")
+            .Workspace => ("rectangle.3.group", "indigo")
+            .Monitor => ("display.2", "cyan")
+            .Size => ("arrow.up.left.and.arrow.down.right", "orange")
+            .Floating => ("macwindow.on.rectangle", "pink")
+            .Other => ("ellipsis.circle", "gray")
+        }
+        out.push(s.card("group $i", category_title(categories[i]), symbol, color, grouped[i]))
+    }
+    out
+}
+
+/// An action and its shortcuts. `live` puts the keyboard on the recorder of the action a search revealed.
+priv fn SettingsState.shortcut_row(s: SettingsState, command: str, live: bool) -> FormRow needs { Text } {
+    let j = JsonWriter.new()
+    j.open("[")
+    let bound = false
+    for r in s.shortcuts {
+        if r.command != command { continue }
+        bound = true
+        j.open("{")
+        j.text_field("keys", .Some(r.keys.clone()))
+        if !r.enabled { j.flag_field("off", true) }
+        if r.can_restore { j.flag_field("restores", true) }
+        s.pill(mut j, r.keys)
+        let chord = parse_chord(r.keys, s.config.mod_keys)
+        j.key("sides")
+        j.open("[")
+        for m in modifiers() {
+            let held = if chord is .Some(c) { c.held.clone() } else { [] }
+            if !held.any({ h => h.modifier == m }) { continue }
+            let now = side_of(m, held)
+            j.control(Control { kind: "popup", edit: "shortcut-side", subject: "${m.name()}|${r.keys}", title: s.t(m.title()), value: now.id(), choices: s.side_choices(m, now) })
+        }
+        j.close("]")
+        j.close("}")
+    }
+    if !bound { j.open("{"); j.close("}") }
+    j.close("]")
+    FormRow {
+        id: "shortcut|$command", title: s.action_title(command), style: "shortcut", subject: command.clone(), help: if live { "live" } else { "" }
+        label: s.words.fill("Record shortcut for %@", [command.clone()]), data: j.finish()
+    }
+}
+
+/// How a recorder shows keys.
+pub fn SettingsState.pill(s: SettingsState, mut j: JsonWriter, keys: str) needs { Text } {
+    let label = s.key_label(keys)
+    j.text_field("label", .Some(label.clone()))
+    if label.contains("ʟ") || label.contains("ʀ") {
+        j.text_field("spoken", .Some(std.text.replace(std.text.replace(label, "ʟ", "${s.t("Left")} "), "ʀ", "${s.t("Right")} ")))
+    }
+    if s.keys.password_pause(keys) is .Some(p) { j.text_field("pause", .Some(s.pause_text(p))) }
+}
+
+// Mouse & Trackpad
+
+priv fn SettingsState.input_cards(s: SettingsState) -> Vec<FormCard> needs { Text } {
+    let c = s.config.input
+    let pointer: Vec<FormRow> = [s.toggle("focusFollowsPointer", "Moving the pointer onto a window focuses it, without a click.", "input|focus_follows_mouse", c.focus_follows_mouse)]
+    if c.focus_follows_mouse || s.reveals(["pointerFocusDelay", "pointerFocusScroll"]) {
+        pointer.push(s.numeric("pointerFocusDelay", "How long the pointer must rest on a window before it takes focus. 0 ms focuses at once.", "whole|input|focus_follows_mouse_delay_ms", c.focus_follows_mouse_delay_ms.to_f64(), 0.0, 1000.0, 10.0, "ms"))
+        pointer.push(s.numeric("pointerFocusScroll", "How far the strip may scroll to focus a window under the pointer, as a share of the screen width. 0 % focuses only windows already fully in view.", "percent|input|focus_follows_mouse_max_scroll_amount", c.focus_follows_mouse_max_scroll, 0.0, 100.0, 1.0, "%"))
+    }
+    pointer.push(s.toggle("pointerFollowsFocus", "Moves the pointer to the center of a window you focus with the keyboard, unless it is already inside.", "input|mouse_follows_focus", c.mouse_follows_focus))
+    pointer.push(s.toggle("modDragMovesWindows", "Hold your shortcut modifier and drag anywhere in a window. Apps then no longer get clicks made with exactly that modifier: if it is only Option or only Command, turn this off to keep their Option-click or Command-click.", "input|mod_drag_moves_windows", c.mod_drag_moves_windows))
+    let buttons: Vec<FormRow> = []
+    for b in s.mouse_bindings() {
+        buttons.push(FormRow {
+            id: "mouse ${b.keys}", title: s.plain_label(b.keys), style: "keys", edit: "edit-mouse", subject: b.keys.clone()
+            controls: [
+                Control { kind: "text", title: s.action_title(b.command) }
+                Control { kind: "icon", symbol: "minus.circle", edit: "remove-mouse", subject: b.keys.clone(), label: s.words.fill("Remove mouse binding for %@", [b.keys.clone()]) }
+            ]
+        })
+    }
+    buttons.push(FormRow { style: "add", edit: "edit-mouse", ..s.option("mouseButtons", "") })
+    buttons.push(s.note("mouse note", "Assign commands to mouse buttons, with optional modifiers. Unassigned buttons keep their normal behavior."))
+    [
+        s.card("pointer", "Pointer", "cursorarrow", "blue", pointer)
+        s.card("mouse", "Mouse Buttons", "computermouse", "indigo", buttons)
+        s.card("trackpad", "Trackpad", "hand.draw", "teal", s.trackpad_rows())
+    ]
+}
+
+/// Whether macOS takes horizontal and vertical swipes of as many fingers.
+priv fn SettingsState.system_swipes(s: SettingsState, fingers: i64) -> (bool, bool) {
+    if fingers < 3 || fingers > 4 || s.status.swipes.len() < 4 { return (false, false) }
+    let at = (fingers.to_u64() - 3) * 2
+    (s.status.swipes[at], s.status.swipes[at + 1])
+}
+
+/// What macOS already does, with the way to its settings.
+priv fn SettingsState.warning(s: SettingsState, id: str, text: str, button: str, url: str) -> FormRow {
+    let row = FormRow { id: id.clone(), title: text.clone(), style: "warning" }
+    if !button.is_empty() { row.controls = [s.button(button, "url", url)] }
+    row
+}
+
+priv const MORE_GESTURES_PANE: str = "x-apple.systempreferences:com.apple.Trackpad-Settings.extension?MoreGestures"
+
+priv fn SettingsState.fingers_row(s: SettingsState, id: str, edit: str, value: i64, taken_by: Option<i64>, reason: str, choices: Vec<(i64, str)>) -> FormRow {
+    let out: Vec<Choice> = []
+    let shown = ""
+    for (n, title) in choices {
+        if n == value { shown = s.t(title) }
+        let taken = taken_by == .Some(n)
+        out.push(Choice { value: "$n", title: if taken { "${s.t(title)} · ${s.t(reason)}" } else { s.t(title) }, enabled: !taken })
+    }
+    FormRow { controls: [Control { kind: "popup", edit: edit.clone(), value: "$value", choices: out, title: shown }], ..s.option(id, "") }
+}
+
+priv fn SettingsState.trackpad_rows(s: SettingsState) -> Vec<FormRow> {
+    let c = s.config.input
+    let fingers = c.scroll_gesture_fingers
+    let (sideways, upright) = s.system_swipes(fingers)
+    let taken: Option<i64> = if c.overview_gesture { .Some(c.overview_gesture_fingers) } else { .None }
+    let blocked = !c.scroll_gestures && taken == .Some(fingers)
+    let demo = JsonWriter.new()
+    demo.open("{")
+    demo.flag_field("scrolls", c.scroll_gestures)
+    demo.flag_field("snaps", c.scroll_gesture_snap)
+    demo.int_field("fingers", .Some(fingers))
+    demo.flag_field("overview", c.overview_gesture)
+    demo.int_field("overviewFingers", .Some(c.overview_gesture_fingers))
+    demo.text_field("swipeLabel", .Some(s.words.fill("Demo: %lld fingers swipe the strip", ["$fingers"])))
+    demo.text_field("overviewLabel", .Some(if c.overview_gesture { s.words.fill("Demo: %lld fingers swipe up for the Overview", ["${c.overview_gesture_fingers}"]) } else { s.t("The Overview swipe is off") }))
+    demo.close("}")
+    let out: Vec<FormRow> = [FormRow { id: "demo", style: "demo", data: demo.finish() }]
+    let swipes: Vec<FormRow> = [FormRow { controls: [Control { kind: "switch", edit: "scroll-gestures", value: flag_text(c.scroll_gestures), enabled: !blocked }], ..s.option("scrollGestures", "") }]
+    if blocked { swipes.push(s.note("scroll blocked", "The Overview uses this gesture. Choose a different number of fingers to enable scrolling.")) }
+    if c.scroll_gestures || blocked || s.reveals(["scrollGestureFingers", "scrollGestureModifier"]) {
+        swipes.push(s.fingers_row("scrollGestureFingers", "scroll-fingers", fingers, taken, "used by the Overview", [(2, "Two"), (3, "Three"), (4, "Four")]))
+        let modifier = s.config.scroll_modifier()
+        swipes.push(FormRow {
+            id: "scrollGestureModifier", title: s.t("Only while holding the modifier"), info: s.swipe_caption(fingers, modifier, sideways, upright)
+            controls: [Control { kind: "switch", edit: "scroll-modifier", value: flag_text(modifier != "none"), enabled: c.scroll_gestures && fingers != 2 }]
+        })
+        if sideways || upright {
+            let which = if sideways && upright { "" } else if upright { " up or down" } else { " left or right" }
+            let used = s.t("macOS already uses ${if fingers == 3 { "three" } else { "four" }}-finger swipes$which.")
+            swipes.push(s.warning("scroll conflict", "$used ${s.t("Change them in More Gestures to use them here.")}", "More Gestures…", MORE_GESTURES_PANE))
+        }
+    }
+    if c.scroll_gestures || s.reveals(["scrollGestureSpeed", "scrollGestureSnap"]) {
+        swipes.push(s.numeric("scrollGestureSpeed", "", "percent|input|scroll_gesture_speed", c.scroll_gesture_speed, 25.0, 400.0, 5.0, "%"))
+        swipes.push(s.toggle("scrollGestureSnap", if c.scroll_gesture_snap { "The strip lands on the nearest column." } else { "The strip stops where you let go. The column in the middle gets focus." }, "input|scroll_gesture_snap", c.scroll_gesture_snap))
+    }
+    for r in swipes { out.push(FormRow { demo: "swipe", ..r.clone() }) }
+    out.push(s.toggle("haptics", "Taps a Force Touch trackpad as a swipe or a dragged window reaches another column or workspace, or a resized window its width limit.", "input|haptics", c.haptics))
+    let zoom: Vec<FormRow> = [s.fingers_row("overviewGesture", "overview-fingers", if c.overview_gesture { c.overview_gesture_fingers } else { 0 }, if c.scroll_gestures { .Some(fingers) } else { .None }, "used by scrolling", [(0, "Off"), (3, "Three fingers"), (4, "Four fingers")])]
+    let three = c.overview_gesture_fingers == 3
+    if c.overview_gesture && c.overview_swipes_move_strip() {
+        zoom.push(s.warning("overview conflict", s.t(if three { "Three-finger swipes move the strip. Choose another number of fingers for one of them." } else { "Four-finger swipes move the strip. Choose another number of fingers for one of them." }), "", ""))
+    } else if c.overview_gesture && s.system_swipes(c.overview_gesture_fingers).1 {
+        zoom.push(s.warning("overview conflict", s.t(if three {
+            "macOS already uses three-finger swipes up and down. Set Mission Control's gesture to Off or another number of fingers in More Gestures; Mission Control stays on its key."
+        } else {
+            "macOS already uses four-finger swipes up and down. Set Mission Control's gesture to Off or another number of fingers in More Gestures; Mission Control stays on its key."
+        }), "More Gestures…", MORE_GESTURES_PANE))
+    }
+    if c.overview_gesture || s.reveals(["overviewGestureFocusesHovered"]) {
+        let row = s.toggle("overviewGestureFocusesHovered", "Like Mission Control: point at a window in the Overview, then swipe down to focus it.", "input|overview_gesture_focuses_hovered", c.overview_gesture_focuses_hovered)
+        row.controls[0].enabled = c.overview_gesture
+        zoom.push(row)
+    }
+    for r in zoom { out.push(FormRow { demo: "overview", ..r.clone() }) }
+    if s.status.tiling.sides || s.status.tiling.top {
+        let text = if s.status.tiling.sides && s.status.tiling.top {
+            "macOS also tiles a window you drag to a screen edge or the menu bar, then Defi puts it back. Turn off its tiling in Desktop & Dock to drag there smoothly."
+        } else if s.status.tiling.sides {
+            "macOS also tiles a window you drag to a screen's side edge, then Defi puts it back. Turn off its tiling in Desktop & Dock to drag there smoothly."
+        } else {
+            "macOS also tiles a window you drag to the menu bar, then Defi puts it back. Turn off its tiling in Desktop & Dock to drag there smoothly."
+        }
+        out.push(s.warning("tiling conflict", s.t(text), "Desktop & Dock…", DESKTOP_AND_DOCK_PANE))
+    }
+    out
+}
+
+/// Only the directions macOS leaves to Defi.
+priv fn SettingsState.swipe_caption(s: SettingsState, fingers: i64, modifier: str, sideways: bool, upright: bool) -> str {
+    let count = s.t(if fingers == 2 { "Two fingers" } else if fingers == 3 { "Three fingers" } else { "Four fingers" })
+    let bare = modifier == "none"
+    let hand = if bare { count } else { s.words.fill("%@ with %@ held", [count, modifier.clone()]) }
+    let axes: Vec<str> = []
+    if !sideways { axes.push(s.t("left or right for columns")) }
+    if !upright { axes.push(s.t("up or down for workspaces")) }
+    let wheel = if bare { "" } else { s.t("The mouse wheel works too.") }
+    if axes.is_empty() { return wheel }
+    let directions = s.words.fill("%@: %@.", [hand, std.text.join(axes, ", ")])
+    if wheel.is_empty() { directions } else { "$directions $wheel" }
+}
+
+// Appearance
+
+priv fn SettingsState.appearance_cards(s: SettingsState) -> Vec<FormCard> {
+    let b = s.config.borders
+    let a = s.config.animation
+    let o = s.config.overview
+    let borders: Vec<FormRow> = [s.toggle("focusedBorder", "", "decorations.borders|enabled", b.enabled)]
+    if b.enabled || s.reveals(["borderWidth", "focusedBorderColor", "floatingBorderColor", "borderPlacement", "captureBorders"]) {
+        let floating = b.floating_color.is_some() || s.colors.any({ c => c.0 == "floating_color" })
+        borders.push(s.numeric("borderWidth", "", "number|decorations.borders|width", b.width, 0.0, 64.0, 1.0, "px"))
+        borders.push(s.color("focusedBorderColor", "color"))
+        borders.push(FormRow { id: "separate floating color", title: s.t("Separate floating border color"), controls: [Control { kind: "switch", edit: "floating-color", value: flag_text(floating) }] })
+        if floating || s.reveals(["floatingBorderColor"]) { borders.push(s.color("floatingBorderColor", "floating_color")) }
+        borders.push(s.choice("borderPlacement", "decorations.borders|placement", b.placement, [("inside", "Inside window"), ("outside", "Outside window")]))
+        borders.push(s.toggle("captureBorders", "", "decorations.borders|capture_enabled", b.capture_enabled))
+    }
+    let unfocused: Vec<FormRow> = [
+        s.numeric("unfocusedDim", "", "percent|decorations.borders|inactive_dim", b.inactive_dim, 0.0, 90.0, 5.0, "%")
+        s.toggle("unfocusedBorders", "", "decorations.borders|inactive_enabled", b.inactive_enabled)
+    ]
+    if b.inactive_enabled || s.reveals(["unfocusedBorderColor"]) { unfocused.push(s.color("unfocusedBorderColor", "inactive_color")) }
+    let motion: Vec<FormRow> = [s.toggle("animations", "", "animation|enabled", a.enabled)]
+    let springs = s.reveals(["animationStiffness", "animationDamping"])
+    if a.enabled || springs {
+        motion.push(s.advanced("motion advanced", s.prefs.advanced))
+        if s.prefs.advanced || springs {
+            motion.push(s.numeric("animationStiffness", "Spring stiffness of every motion. Higher is faster.", "number|animation|stiffness", a.stiffness, 100.0, 2000.0, 50.0, ""))
+            motion.push(s.numeric("animationDamping", "1 never overshoots. Lower values arrive sooner and overshoot slightly.", "number|animation|damping_ratio", a.damping_ratio, 0.5, 1.0, 0.05, ""))
+        }
+    }
+    let overview: Vec<FormRow> = [
+        s.toggle("windowPreviews", "", "overview|window_previews", o.window_previews)
+        s.toggle("overviewSearchBar", "", "overview|search_bar", o.search_bar)
+        s.toggle("overviewFreeScroll", "", "overview|free_scroll", o.free_scroll)
+        s.toggle("overviewPinchZoom", "", "overview|pinch_zoom", o.pinch_zoom)
+        s.advanced("overview advanced", s.prefs.advanced)
+    ]
+    if s.prefs.advanced || s.reveals(["overviewScale", "overviewCornerRadius"]) {
+        overview.push(s.numeric("overviewScale", "", "percent|overview|zoom", o.zoom, 0.0, 75.0, 5.0, "%"))
+        overview.push(s.numeric("overviewCornerRadius", "", "number|overview|window_corner_radius", o.window_corner_radius, 0.0, 64.0, 1.0, "px"))
+    }
+    [
+        FormCard { id: "borders preview", rows: [FormRow { id: "borders preview", style: "borders", label: s.t("Preview of window borders"), data: s.border_data() }] }
+        s.card("borders", "Window borders", "square.dashed.inset.filled", "purple", borders)
+        s.card("unfocused", "Unfocused windows", "circle.lefthalf.filled", "gray", unfocused)
+        s.card("animation", "Animation", "wand.and.stars", "pink", motion)
+        s.card("overview", "Overview", "square.grid.2x2", "blue", overview)
+    ]
+}
+
+/// Four columns on a virtual display 860 points wide, for the shim to scale.
+priv fn SettingsState.border_data(s: SettingsState) -> str {
+    let b = s.config.borders
+    let columns = [Column.of(i, .Fraction(0.36), false) for i in 1u64..5]
+    // The preview's height at its usual width; the shim stretches the columns to its own.
+    let screen = Screen { viewport: Rect { x: 0.0, y: 0.0, width: 860.0, height: 330.0 }, windows: [], settings: Layout.of(s.config).settings }
+    let j = JsonWriter.new()
+    j.open("{")
+    j.key("windows")
+    j.open("[")
+    for p in compute_layout(columns, 0.0, screen) { j.rect(p.frame) }
+    j.close("]")
+    j.real_field("border", .Some(if b.enabled { b.width } else { 0.0 }))
+    j.real_field("inactive", .Some(if b.inactive_enabled { 1.0 } else { 0.0 }))
+    j.real_field("dim", .Some(b.inactive_dim))
+    j.real_field("outside", .Some(if b.placement == "outside" { 1.0 } else { 0.0 }))
+    j.text_field("color", .Some(b.color.clone()))
+    j.text_field("inactiveColor", .Some(b.inactive_color.clone()))
+    j.close("}")
+    j.finish()
+}
+
+// Menu Bar
+
+priv fn SettingsState.menu_bar_cards(s: SettingsState) -> Vec<FormCard> {
+    let m = s.config.menu_bar
+    let rows: Vec<FormRow> = [
+        FormRow { id: "menu bar preview", style: "menubar", label: s.t("Preview of the menu bar"), data: s.bar_data.clone() }
+        s.toggle("menuBar", "", "menu_bar|enabled", m.enabled)
+    ]
+    if m.enabled || s.reveals(["workspaceDisplay", "menuBarIndicator", "menuBarInactiveStyle", "menuBarEqualWidth", "menuBarDisplays"]) {
+        rows.push(s.choice("workspaceDisplay", "menu_bar|workspace_style", label_word(m.workspace_style), [("name", "Name only"), ("icon", "Icon only"), ("icon_and_name", "Icon and name"), ("number", "Number"), ("none", "None")]))
+        rows.push(s.choice("menuBarIndicator", "menu_bar|indicator", indicator_word(m.indicator), [("dot", "Dots"), ("pill", "Pills"), ("box", "Boxes"), ("circle", "Circles")]))
+        rows.push(s.choice("menuBarInactiveStyle", "menu_bar|inactive_style", if m.inactive_style == .Filled { "filled" } else { "outlined" }, [("filled", "Filled"), ("outlined", "Outlined")]))
+        rows.push(s.toggle("menuBarEqualWidth", "", "menu_bar|equal_width", m.equal_width))
+        let show = match m.show {
+            .All => "all"
+            .Current => "current"
+            .Active => "active"
+        }
+        rows.push(FormRow {
+            help: s.t("Every display's menu bar shows this same item. With All displays, a click switches the display the workspace belongs to.")
+            ..s.choice("menuBarDisplays", "menu_bar|show", show, [("all", "All displays"), ("current", "Focused display"), ("active", "Active workspace")])
+        })
+    }
+    rows.push(s.toggle("menuBarColumns", "", "menu_bar|columns", m.columns))
+    if m.columns || s.reveals(["menuBarColumnsStyle", "menuBarColumnsAppColors", "menuBarColumnsWidth"]) {
+        rows.push(s.choice("menuBarColumnsStyle", "menu_bar|columns_style", if m.columns_style == .Bars { "bars" } else { "icons" }, [("bars", "Bars"), ("icons", "App icons")]))
+        if m.columns_style == .Icons || s.reveals(["menuBarColumnsAppColors"]) { rows.push(s.toggle("menuBarColumnsAppColors", "", "menu_bar|columns_app_colors", m.columns_app_colors)) }
+        rows.push(s.numeric("menuBarColumnsWidth", "", "number|menu_bar|columns_width", m.columns_width, 30.0, 300.0, 10.0, "pt"))
+    }
+    [FormCard { id: "menu bar", rows }]
+}
+
+pub fn label_word(l: LabelStyle) -> str {
+    match l {
+        .Name => "name"
+        .Icon => "icon"
+        .IconAndName => "icon_and_name"
+        .Number => "number"
+        .Nothing => "none"
+    }
+}
+
+pub fn indicator_word(i: Indicator) -> str {
+    match i {
+        .Dot => "dot"
+        .Pill => "pill"
+        .Box => "box"
+        .Circle => "circle"
+    }
+}
+
+/// The configured named workspaces, then numbered ones, the first active and the last empty. Without any, a named
+/// example keeps the label styles distinguishable.
+pub fn SettingsState.sample_monitors(s: SettingsState) -> Vec<BarMonitor> {
+    let m = s.config.menu_bar
+    let shown: Vec<BarWorkspace> = []
+    for w in s.config.workspaces.named { if shown.len() < 3 { shown.push(BarWorkspace { id: w.name.clone(), label: w.name.clone(), icon: w.icon.clone() }) } }
+    if shown.is_empty() { shown.push(BarWorkspace { id: "Code", label: "Code", icon: .Some("terminal") }) }
+    for i in shown.len() + 1..std.num.max(shown.len() + 1, 3u64) + 1 { shown.push(BarWorkspace { id: "$i", label: "$i" }) }
+    for i in 0..shown.len() { shown[i].position = i + 1 }
+    shown[shown.len() - 1].is_empty = true
+    let w: Vec<BarWindow> = [BarWindow { id: i, process: if m.columns_style == .Icons && i < s.status.apps.len() { .Some(s.status.apps[i]) } else { .None } } for i in 0u64..4]
+    let out: Vec<BarMonitor> = [BarMonitor {
+        id: 1, is_focused: true, active: shown[0].id.clone(), workspaces: shown, focused_column: .Some(1), screen_width: 1440.0
+        columns: [BarColumn { x: -300.0, width: 500.0, windows: [w[0]] }, BarColumn { x: 220.0, width: 700.0, windows: [w[1], w[2]] }, BarColumn { x: 940.0, width: 520.0, windows: [w[3]] }]
+    }]
+    if s.displays.len() > 1 && m.show == .All { out.push(BarMonitor { id: 2, is_focused: false, active: "display-2", workspaces: [BarWorkspace { id: "display-2", label: "2" }] }) }
+    out
+}
+
+priv const BAR_FRAMES: u64 = 30
+
+priv fn JsonWriter.ink(mut j: JsonWriter, name: str, frames: u64, k: Ink) {
+    j.key(name)
+    j.open("{")
+    j.id_field("frames", .Some(frames))
+    j.key("texts")
+    j.texts(k.texts)
+    j.key("numbers")
+    j.open("[")
+    for n in k.numbers { j.real(n) }
+    j.close("]")
+    j.close("}")
+}
+
+/// The items as the menu bar draws them. A change morphs the workspaces from where they are.
+pub fn SettingsState.draw_bar(mut s: SettingsState) needs { BarItems, Mac } {
+    let m = s.config.menu_bar
+    let monitors = s.sample_monitors()
+    let contrast = BarItems.options() & 1 != 0
+    let j = JsonWriter.new()
+    j.open("{")
+    if m.enabled {
+        let to = marks_of(monitors, m, Glyphs.of(monitors), false, contrast)
+        let now = Mac.now()
+        if s.bar_marks is .Some(old) {
+            if old.to != to { s.bar_marks = .Some(Morph { from: old.from.toward(old.to, bar_progress(now - old.start)), to, start: now }) }
+        } else {
+            s.bar_marks = .Some(Morph { from: to.clone(), to, start: now })
+        }
+        if s.bar_marks is .Some(morph) {
+            let k = Ink {}
+            let frames: u64 = if morph.from == morph.to { 1 } else { BAR_FRAMES }
+            for i in 1..frames { k.marks(morph.from.toward(morph.to, (i - 1).to_f64() / (frames - 1).to_f64())) }
+            k.marks(morph.to)
+            j.ink("marks", frames, k)
+        }
+    }
+    if m.columns {
+        let k = Ink {}
+        k.bars(bars_of(.Some(monitors[0].clone()), m, contrast))
+        j.ink("bars", 1, k)
+    }
+    j.close("}")
+    s.bar_data = j.finish()
+}
+
+/// How far the 0.35 s spring of the preview got.
+priv fn bar_progress(t: f64) -> f64 {
+    let w = 2.0 * std.f64.PI / 0.35 * t
+    if w > 14.0 { 1.0 } else { 1.0 - (1.0 + w) * std.f64.exp(-w) }
+}
+
+// Workspaces
+
+priv fn SettingsState.workspace_cards(s: SettingsState) -> Vec<FormCard> {
+    let c = s.config.workspaces
+    let rows: Vec<FormRow> = []
+    if c.named.is_empty() { rows.push(FormRow { id: "no workspaces", title: s.t("No named workspaces are configured."), style: "faint" }) }
+    for w in c.named {
+        let controls: Vec<Control> = [
+            Control { kind: "symbol", edit: "workspace-icon", subject: w.name.clone(), value: w.icon.clone() ?? "", label: s.words.fill("Choose icon for %@", [w.name.clone()]) }
+            Control { kind: "name", edit: "rename-workspace", subject: w.name.clone(), value: w.name.clone(), help: s.t("Double-click to rename") }
+            s.displays_control(w)
+        ]
+        if w.monitor is .Some(n) {
+            controls.push(Control { kind: "position", edit: "workspace-displays", subject: "position|${w.name}", title: s.t("Display number"), value: "$n", help: s.t("One-based display position; this can change when displays are rearranged.") })
+        }
+        controls.push(Control { kind: "icon", symbol: "trash", edit: "ask-remove-workspace", subject: w.name.clone(), help: s.t("Delete named workspace"), style: "destructive" })
+        rows.push(FormRow {
+            id: "workspace|${w.name}", style: "workspace", drag: "workspaces", subject: w.name.clone(), controls
+            menu: [s.button("Move workspace earlier", "shift-workspace", "earlier|${w.name}"), s.button("Move workspace later", "shift-workspace", "later|${w.name}")]
+        })
+    }
+    let names: Vec<Choice> = [Choice { value: "", title: s.t("First declared workspace") }]
+    for w in c.named { names.push(Choice { value: w.name.clone(), title: w.name.clone() }) }
+    let out: Vec<FormCard> = [
+        FormCard {
+            controls: [Control { kind: "icon", symbol: "plus", edit: "ask-workspace", label: s.t("Add workspace"), help: s.t("Add workspace") }]
+            ..s.card("namedWorkspaces", "Named workspaces", "tag", "indigo", rows)
+        }
+        s.card("startup workspace", "Startup workspace", "power", "green", [FormRow {
+            controls: [Control { kind: "popup", edit: "set", subject: "word|workspaces|default", value: c.default_name.clone() ?? "", choices: names }]
+            ..s.option("defaultWorkspace", "")
+        }])
+        s.card("switching", "Switching", "arrow.up.arrow.down", "orange", [s.toggle("workspaceNameOnSwitch", "", "workspaces|show_name_on_switch", c.show_name_on_switch)])
+    ]
+    if s.displays.is_empty() {
+        out.push(s.card("no displays", "Displays", "display", "cyan", [FormRow { id: "no displays", title: s.t("No display identity is available. Display affinity remains unchanged."), style: "faint" }]))
+    }
+    out
+}
+
+/// The display a workspace opens on, with the list its popover edits: each choice is a listed display, and
+/// `step` holds nothing. The data the popover needs beyond that is in `unit`, as JSON.
+priv fn SettingsState.displays_control(s: SettingsState, w: NamedWorkspace) -> Control {
+    let summary = s.display_summary(w)
+    let more = if w.monitor_ids.len() > 1 { w.monitor_ids.len() - 1 } else { 0 }
+    let active = s.active_display(w)
+    let j = JsonWriter.new()
+    j.open("{")
+    j.text_field("title", .Some(s.words.fill("Displays for “%@”", [w.name.clone()])))
+    j.text_field("caption", .Some(s.t(if w.monitor.is_some() {
+        "Display positions change when displays are rearranged. Add a display instead to follow it."
+    } else if w.monitor_ids.is_empty() {
+        "With no display listed, the workspace opens on the primary display."
+    } else {
+        "The workspace goes to the first connected display in this list. Drag to reorder."
+    })))
+    j.key("rows")
+    j.open("[")
+    if w.monitor is .Some(n) { display_entry(mut j, "position", "number", s.words.fill("Display position %lld", ["$n"]), s.t("Matches whichever display has this position"), true) }
+    for id in w.monitor_ids {
+        let connected = s.displays.any({ d => d.id == id })
+        let first = active == .Some(id.clone())
+        let subtitle = if first {
+            s.t("Preferred now")
+        } else if connected {
+            s.t("Connected · fallback")
+        } else {
+            s.words.fill("Not connected · %@", [std.text.upper(id[0..std.num.min(id.len(), 8u64)].clone())])
+        }
+        display_entry(mut j, id, "display", s.display_label(id), subtitle, first)
+    }
+    j.close("]")
+    j.key("add")
+    j.open("[")
+    for d in s.displays {
+        if w.monitor_ids.contains(d.id) { continue }
+        j.open("{")
+        j.text_field("value", .Some(d.id.clone()))
+        j.text_field("title", .Some(s.display_label(d.id)))
+        j.close("}")
+    }
+    j.close("]")
+    j.id_field("positions", .Some(std.num.max(8u64, s.displays.len())))
+    j.close("}")
+    Control {
+        kind: "displays", edit: "workspace-displays", subject: w.name.clone(), title: summary.clone(), value: if more > 0 { "+$more" } else { "" }
+        label: s.words.fill("Display for %@", [w.name.clone()]), help: std.text.join([s.display_label(id) for id in w.monitor_ids], s.t(", then "))
+        symbol: if more > 0 { s.words.fill("%@, %lld fallback displays", [summary, "$more"]) } else { summary }, unit: j.finish()
+    }
+}
+
+priv fn display_entry(mut j: JsonWriter, id: str, symbol: str, title: str, subtitle: str, active: bool) {
+    j.open("{")
+    j.text_field("id", .Some(id.clone()))
+    j.text_field("symbol", .Some(symbol.clone()))
+    j.text_field("title", .Some(title.clone()))
+    j.text_field("subtitle", .Some(subtitle.clone()))
+    j.flag_field("active", active)
+    j.close("}")
+}
+
+// App Rules
+
+priv fn SettingsState.rule_cards(s: SettingsState) -> Vec<FormCard> needs { Text } {
+    let groups = s.rule_groups()
+    let rows: Vec<FormRow> = []
+    if groups.is_empty() { rows.push(FormRow { id: "no rules", title: s.t("No apps yet. Add one to choose where its windows open."), style: "faint" }) }
+    for i in 0..groups.len() {
+        let g = groups[i]
+        let rules = s.rules_of(g)
+        let name = s.rule_name(g.rules[0])
+        let lines = s.rule_summary(rules)
+        let words: Vec<str> = [name.clone(), rules[0].app_id.clone() ?? ""]
+        words.append_cloned(lines)
+        if !s.rule_search.is_empty() && Text.contains(std.text.join(words, " "), s.rule_search) != 1 { continue }
+        let app = s.app(rules[0].app_id)
+        rows.push(FormRow {
+            id: "rule ${g.id}", title: name, lines, style: "app", icon: if app is .Some(a) { "app:${a.path}" } else { "app.dashed" }
+            label: if app is .Some(a) { a.name.clone() } else { s.t("Custom application rule") }
+            controls: [
+                Control { style: "plain", ..s.button("Edit…", "edit-rule", "${g.id}") }
+                Control { kind: "icon", symbol: "minus.circle", edit: "remove-rule", subject: "${g.id}", help: s.t("Remove application rule"), style: "destructive" }
+            ]
+            menu: [
+                Control { enabled: i > 0, ..s.button("Move rule earlier", "shift-rule", "earlier|${g.id}") }
+                Control { enabled: i + 1 < groups.len(), ..s.button("Move rule later", "shift-rule", "later|${g.id}") }
+            ]
+        })
+    }
+    if !groups.is_empty() && rows.is_empty() { rows.push(FormRow { id: "no match", title: s.t("No matching rules."), style: "faint" }) }
+    rows.push(FormRow { style: "add", edit: "choose-app", ..s.option("addAppRule", "") })
+    let controls: Vec<Control> = []
+    let gone = s.uninstalled_names()
+    if !gone.is_empty() {
+        controls.push(Control { kind: "button", symbol: "trash", style: "faint", edit: "ask-uninstalled", title: s.words.fill("%lld uninstalled", ["${gone.len()}"]), help: s.t("Remove the rules of apps that are no longer installed") })
+    }
+    controls.push(Control { kind: "search", edit: "rule-search", title: s.t("Search rules"), value: s.rule_search.clone() })
+    [FormCard {
+        controls, info: s.t("An app’s settings apply to the windows it opens next. Settings for a display also apply to open windows when you connect it, and are undone when you disconnect it. What you change by hand stays.")
+        ..s.card("appRules", "Application rules", "app.badge", "orange", rows)
+    }]
+}
+
+/// The bundle identifiers of the uninstalled apps, each once.
+pub fn SettingsState.uninstalled_names(s: SettingsState) -> Vec<str> {
+    let out = [s.config.rules[i].app_id.clone() ?? "" for i in s.uninstalled()]
+    out.sort_by({ a, b => std.text.cmp(a, b) })
+    out.dedup()
+    out
+}
+
+// About
+
+priv fn SettingsState.about_cards(s: SettingsState) -> Vec<FormCard> {
+    let version = if s.status.version.is_empty() {
+        s.t("Development build")
+    } else if s.status.build.is_empty() {
+        s.words.fill("Version %@", [s.status.version.clone()])
+    } else {
+        s.words.fill("Version %@ (%@)", [s.status.version.clone(), s.status.build.clone()])
+    }
+    let u = s.updates
+    let j = JsonWriter.new()
+    j.open("{")
+    j.text_field("version", .Some(version))
+    j.text_field("tagline", .Some(s.t("A native macOS window manager with scrolling columns.")))
+    if u.eligible {
+        j.text_field("button", .Some(s.t(if u.available.is_some() { "Update" } else { "Check for Updates" })))
+        j.text_field("edit", .Some(if u.available.is_some() { "install-update" } else { "check-updates" }))
+        j.flag_field("busy", u.busy)
+        j.text_field("status", .Some(if u.status.is_empty() && u.available is .Some(v) { s.words.fill("Defi %@ is available.", [v.clone()]) } else { u.status.clone() }))
+    }
+    j.close("}")
+    let links: Vec<FormRow> = [FormRow { id: "welcome", title: s.t("Welcome Guide"), style: "link", icon: "hand.wave", edit: "welcome", controls: [Control { kind: "text", title: s.t("Onboarding walkthrough") }, Control { kind: "chevron", symbol: "chevron.right" }] }]
+    for (title, icon, detail, url) in [
+        ("Website", "globe", "getdefi.app", "https://getdefi.app/")
+        ("Documentation", "book", "Configuration guide", CONFIGURATION_GUIDE)
+        ("Release Notes", "shippingbox", "Latest releases", "https://github.com/qeude/Defi/releases")
+        ("GitHub", "brand:github", "qeude/Defi", "https://github.com/qeude/Defi")
+        ("Report an Issue", "ladybug", "Bugs and feature requests", "https://github.com/qeude/Defi/issues")
+        ("X", "brand:x", "@q_eude", "https://x.com/q_eude")
+    ] {
+        links.push(FormRow {
+            id: title.clone(), title: s.t(title), style: "link", icon: icon.clone(), edit: "url", subject: url.clone(), help: url.clone()
+            controls: [Control { kind: "text", title: s.t(detail) }, Control { kind: "chevron", symbol: "arrow.up.right" }]
+        })
+    }
+    [
+        FormCard { id: "about", rows: [FormRow { id: "about", style: "about", data: j.finish() }] }
+        s.card("links", "Links", "link", "blue", links)
+        FormCard { id: "support", rows: [FormRow {
+            id: "support", title: s.t("Support"), style: "support", icon: "heart.fill", lines: [s.t("Defi is free and built in my spare time. A coffee keeps it going.")]
+            controls: [Control { style: "pink", help: SPONSORS, ..s.button("Sponsor…", "url", SPONSORS) }]
+        }] }
+    ]
+}
+
+priv const SPONSORS: str = "https://github.com/sponsors/qeude"

@@ -1,0 +1,50 @@
+namespace defi
+
+test "a window its app announced still holds the screen when it shows, once" {
+    let p = Opened {}
+    assert !p.repeats(1, 1, false)
+    assert !p.repeats(1, 1, true)
+    assert p.repeats(1, 1, true)
+    assert !p.repeats(2, 1, true)
+    assert p.repeats(2, 1, false)
+    // Without a number, nothing tells one from another.
+    assert !p.repeats(0, 1, false)
+    assert !p.repeats(0, 1, false)
+}
+
+test "what the overlay says" {
+    assert overlay_event("window-shown${FIELD}1").is_none()
+    assert (if overlay_event("overlay-still") is .Some(.Still) { true } else { false })
+    let landed = overlay_event("overlay-landed${ROW}7${FIELD}0,40,500,800${FIELD}0,44,500,794")
+    if landed is .Some(.Landed(frames)) {
+        assert frames.len() == 1
+        assert frames[0] == (7u64, rect(0.0, 40.0, 500.0, 800.0), rect(0.0, 44.0, 500.0, 794.0))
+    } else { assert false }
+    let shown = overlay_event(std.text.join(["overlay-shown", "4", "50", "9", "12.5", "10,20,300,200", "-3", "0.5", "1", "9", "0", "5", "", "", "", ""], FIELD))
+    if shown is .Some(.Shown { opening, pid, window, at, frame, layer, alpha, input_method, traits }) {
+        assert opening == 4 && pid == 50 && window == 9 && at == 12.5 && layer == -3 && alpha == 0.5 && input_method
+        assert frame == rect(10.0, 20.0, 300.0, 200.0) && traits is .Some(t) && t.tags == 5 && t.parent.is_none()
+    } else { assert false }
+    let own = overlay_event(std.text.join(["overlay-opening", "4", "own", "9", "", "50"], FIELD))
+    if own is .Some(.Checked { opening: _, window: _, pid, what }) { assert pid == 50 && what == .Own(.None) } else { assert false }
+}
+
+test "a press on a side edge that moves sideways resizes, before the app follows" {
+    let start = rect(100.0, 40.0, 500.0, 800.0)
+    let edge = PressedEdge { window: 1, frame: start, x: .Some(598.0) }
+    assert !edge.stretches(start, 599.0)
+    assert edge.stretches(start, 601.0)
+    let inside = PressedEdge { x: .None, ..edge }
+    assert !inside.stretches(start, 700.0)
+    assert inside.stretches(Rect { width: 520.0, ..start }, 600.0)
+    // From its left edge, then moved by its title bar.
+    assert inside.stretches(rect(80.0, 40.0, 520.0, 800.0), 80.0)
+    assert !inside.stretches(rect(80.0, 60.0, 500.0, 800.0), 80.0)
+}
+
+test "a held window's width stays in its own limits and its pin's reach" {
+    assert CarryLimits {}.widths() == (240.0, std.f64.INFINITY)
+    assert CarryLimits { min_width: .Some(504.0), max_width: .Some(900.0) }.widths() == (504.0, 900.0)
+    let reach = PinReach { edge: .Left, maximum: 400.0, before: 0.0, after: 0.0 }
+    assert CarryLimits { min_width: .Some(504.0), max_width: .Some(900.0), reach: .Some(reach) }.widths() == (400.0, 400.0)
+}

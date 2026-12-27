@@ -1,0 +1,314 @@
+namespace defi
+
+/// A shortcut as the configuration spells it, and the command it runs.
+@derive(Eq)
+pub struct Binding {
+    pub keys: str
+    pub command: str
+}
+
+/// The virtual key code of a key name on an ANSI keyboard.
+pub fn key_code(name: str) -> Option<u16> {
+    let code: u16 = match name {
+        "a" => 0
+        "s" => 1
+        "d" => 2
+        "f" => 3
+        "h" => 4
+        "g" => 5
+        "z" => 6
+        "x" => 7
+        "c" => 8
+        "v" => 9
+        "b" => 11
+        "q" => 12
+        "w" => 13
+        "e" => 14
+        "r" => 15
+        "y" => 16
+        "t" => 17
+        "1" => 18
+        "2" => 19
+        "3" => 20
+        "4" => 21
+        "6" => 22
+        "5" => 23
+        "equal" => 24
+        "9" => 25
+        "7" => 26
+        "minus" => 27
+        "8" => 28
+        "0" => 29
+        "rightbracket" => 30
+        "o" => 31
+        "u" => 32
+        "leftbracket" => 33
+        "i" => 34
+        "p" => 35
+        "return" => 36
+        "l" => 37
+        "j" => 38
+        "quote" => 39
+        "k" => 40
+        "semicolon" => 41
+        "backslash" => 42
+        "comma" => 43
+        "slash" => 44
+        "n" => 45
+        "m" => 46
+        "period" => 47
+        "tab" => 48
+        "space" => 49
+        "grave" => 50
+        "home" => 115
+        "pageup" => 116
+        "end" => 119
+        "pagedown" => 121
+        "left" => 123
+        "right" => 124
+        "down" => 125
+        "up" => 126
+        _ => { return .None }
+    }
+    .Some(code)
+}
+
+/// Return, Tab, Space and the navigation keys keep their name on every keyboard layout.
+pub fn key_keeps_name(code: u16) -> bool { code == 36 || code == 48 || code == 49 || code >= 115 }
+
+/// The table name of a punctuation character; any other character is its own name. `grave` names a
+/// physical key instead: many layouts print it on a key that other defaults use.
+pub fn key_name(character: str) -> str {
+    let name = match character {
+        "[" => "leftbracket"
+        "]" => "rightbracket"
+        "\\" => "backslash"
+        "/" => "slash"
+        ";" => "semicolon"
+        "'" => "quote"
+        "-" => "minus"
+        "=" => "equal"
+        "," => "comma"
+        "." => "period"
+        _ => { return character.clone() }
+    }
+    name.clone()
+}
+
+/// The character behind a punctuation name.
+pub fn key_symbol(name: str) -> Option<str> {
+    for symbol in ["[", "]", "\\", "/", ";", "'", "-", "=", ",", "."] {
+        if key_name(symbol) == name { return .Some(symbol.clone()) }
+    }
+    .None
+}
+
+@derive(Copy, Eq)
+pub enum Modifier { Alt, Cmd, Ctrl, Shift }
+
+@derive(Copy, Eq)
+pub enum Side { Either, Left, Right }
+
+/// A modifier, and which key of the pair: `lalt` is the left Option.
+@derive(Copy, Eq)
+pub struct HeldKey { pub modifier: Modifier, pub side: Side = .Either }
+
+pub fn Modifier.name(m: Modifier) -> str {
+    match m {
+        .Alt => "alt"
+        .Cmd => "cmd"
+        .Ctrl => "ctrl"
+        .Shift => "shift"
+    }
+}
+
+priv fn modifier_named(name: str) -> Option<Modifier> {
+    match name {
+        "cmd" | "command" => .Some(.Cmd)
+        "alt" | "option" => .Some(.Alt)
+        "ctrl" | "control" => .Some(.Ctrl)
+        "shift" => .Some(.Shift)
+        _ => .None
+    }
+}
+
+pub fn held_key(name: str) -> Option<HeldKey> {
+    if modifier_named(name) is .Some(modifier) { return .Some(HeldKey { modifier }) }
+    if name.len < 2 { return .None }
+    let side: Side = if name.starts_with("l") { .Left } else if name.starts_with("r") { .Right } else { return .None }
+    let modifier = modifier_named(name[1..]) ?? { return .None }
+    .Some(HeldKey { modifier, side })
+}
+
+/// The canonical spelling: `l` or `r` in front names one key of the pair.
+pub fn HeldKey.name(h: HeldKey) -> str {
+    match h.side {
+        .Either => h.modifier.name()
+        .Left => "l${h.modifier.name()}"
+        .Right => "r${h.modifier.name()}"
+    }
+}
+
+/// An accelerator read into what it holds and presses, so aliases collide consistently.
+@derive(Eq)
+pub struct Chord {
+    /// Sorted by name, each once. A named side makes its plain modifier redundant.
+    pub held: Vec<HeldKey>
+    /// A mouse button, a table name, or one other character the keyboard layout may have.
+    pub key: str
+}
+
+pub fn Chord.name(c: Chord) -> str {
+    let parts = [h.name() for h in c.held]
+    parts.push(c.key.clone())
+    std.text.join(parts, "-")
+}
+
+/// `mod` stands for the `+`-separated modifiers of `mod_keys`.
+pub fn parse_chord(keys: str, mod_keys: str) -> Option<Chord> needs { Text } {
+    let parts = std.text.split(std.text.lower(keys), "-")
+    if parts.any({ p => p.is_empty() }) { return .None }
+    let last = parts.pop() ?? { return .None }
+    let key = key_name(composed(last))
+    let mouse = mouse_button(key).is_some()
+    if parts.is_empty() && !mouse { return .None }
+    if !mouse && key_code(key).is_none() && (std.text.grapheme_count(key) != 1 || has_space(key)) { return .None }
+    let named: Vec<HeldKey> = []
+    for part in parts {
+        let spelled = if part == "mod" { std.text.lower(mod_keys) } else { part.clone() }
+        for name in std.text.split(spelled, "+") {
+            named.push(held_key(std.text.trim(name)) ?? { return .None })
+        }
+    }
+    let held: Vec<HeldKey> = []
+    for h in named {
+        if h.side == .Either && named.any({ o => o.modifier == h.modifier && o.side != .Either }) { continue }
+        if !held.any({ o => o == h }) { held.push(h) }
+    }
+    held.sort_by({ a, b => std.text.cmp(a.name(), b.name()) })
+    .Some(Chord { held, key })
+}
+
+/// The one spelling two accelerators share when they are the same shortcut.
+pub fn canonical_keys(keys: str, mod_keys: str) -> Option<str> needs { Text } {
+    let chord = parse_chord(keys, mod_keys) ?? { return .None }
+    .Some(chord.name())
+}
+
+pub fn is_mouse_binding(keys: str, mod_keys: str) -> bool needs { Text } {
+    let chord = parse_chord(keys, mod_keys) ?? { return false }
+    mouse_button(chord.key).is_some()
+}
+
+pub fn mouse_button_name(number: u64) -> Option<str> {
+    match number {
+        3 => .Some("mousemiddle")
+        4 => .Some("mouseback")
+        5 => .Some("mouseforward")
+        _ => if number >= 6 && number <= 32 { .Some("mouse$number") } else { .None }
+    }
+}
+
+pub fn mouse_button(name: str) -> Option<u64> {
+    if !name.starts_with("mouse") { return .None }
+    for number in 3..33 {
+        if mouse_button_name(number) is .Some(n) && n == name { return .Some(number) }
+    }
+    .None
+}
+
+/// Later layers replace the shortcuts they respell. Malformed accelerators stay as they are, so
+/// validation refuses them instead of losing a default to them.
+pub fn merge_bindings(layers: Vec<Vec<Binding>>, mod_keys: str) -> Vec<Binding> needs { Text } {
+    let merged: std.Map<str, Binding> = std.Map.new()
+    for layer in layers {
+        for i in sorted_bindings(layer) {
+            let b = layer[i]
+            merged.insert(canonical_keys(b.keys, mod_keys) ?? b.keys.clone(), b.clone())
+        }
+    }
+    let out = merged.values()
+    out.sort_by({ a, b => std.text.cmp(a.keys, b.keys) })
+    out
+}
+
+priv fn sorted_bindings(bindings: Vec<Binding>) -> Vec<u64> {
+    let order: Vec<u64> = [i for i in 0..bindings.len()]
+    order.sort_by({ a, b => std.text.cmp(bindings[a].keys, bindings[b].keys) })
+    order
+}
+
+/// `mod` focuses, the first of Command and Shift that `mod` lacks moves, and the other one reaches
+/// other monitors; a layer with no free modifier stays unbound.
+pub fn default_bindings(names: Vec<str>, mod_keys: str) -> Vec<Binding> needs { Text } {
+    let used: Vec<Modifier> = match parse_chord("mod-a", mod_keys) {
+        .Some(chord) => [h.modifier for h in chord.held]
+        .None => []
+    }
+    let free: Vec<str> = []
+    if !used.any({ m => m == .Cmd }) { free.push("mod-cmd") }
+    if !used.any({ m => m == .Shift }) { free.push("mod-shift") }
+    let out: Vec<Binding> = []
+    for (key, command) in [
+        ("home", "focus-column first"), ("end", "focus-column last"),
+        ("u", "focus-workspace down"), ("i", "focus-workspace up"),
+        ("pagedown", "focus-workspace down"), ("pageup", "focus-workspace up"),
+        ("leftbracket", "consume-or-expel-window left"), ("rightbracket", "consume-or-expel-window right"),
+        ("period", "unjoin-windows"), ("semicolon", "join-window left"), ("quote", "join-window right"),
+        ("w", "toggle-column-tabbed-display"), ("r", "cycle-width next"), ("minus", "cycle-width previous"),
+        ("equal", "cycle-width next"), ("f", "maximize-column"), ("c", "center-column"),
+        ("p", "pin-column left"), ("shift-p", "pin-column right"),
+        ("v", "toggle-floating"), ("shift-v", "activate-floating"),
+        ("s", "toggle-scratchpad"), ("shift-s", "toggle-scratchpad-window"), ("return", "activate-window"),
+        ("shift-comma", "focus-floating previous"), ("shift-period", "focus-floating next"),
+        ("o", "toggle-overview"), ("tab", "recent-windows next"), ("shift-tab", "recent-windows previous"),
+        ("shift-slash", "toggle-cheatsheet"),
+    ] {
+        out.push(Binding { keys: "mod-$key", command: command.clone() })
+    }
+    // On Command alone, these are macOS's own shortcuts for an app's next and previous window.
+    if used.any({ m => m == .Ctrl || m == .Alt }) {
+        out.push(Binding { keys: "mod-grave", command: "recent-windows next app" })
+        out.push(Binding { keys: "mod-shift-grave", command: "recent-windows previous app" })
+    }
+    if !free.is_empty() {
+        for (key, command) in [
+            ("home", "move-column first"), ("end", "move-column last"),
+            ("u", "move-column-to-workspace down"), ("i", "move-column-to-workspace up"),
+            ("pagedown", "move-column-to-workspace down"), ("pageup", "move-column-to-workspace up"),
+        ] {
+            out.push(Binding { keys: "${free[0]}-$key", command: command.clone() })
+        }
+    }
+    if free.len() > 1 {
+        for (key, way) in [("u", "down"), ("i", "up"), ("pagedown", "down"), ("pageup", "up")] {
+            out.push(Binding { keys: "${free[1]}-$key", command: "reorder-workspace $way" })
+        }
+    }
+    for (way, letter) in [("left", "h"), ("right", "l"), ("up", "k"), ("down", "j")] {
+        let what = if way == "left" || way == "right" { "column" } else { "window" }
+        for key in [way.clone(), letter.clone()] {
+            out.push(Binding { keys: "mod-$key", command: "focus-$what $way" })
+            if !free.is_empty() { out.push(Binding { keys: "${free[0]}-$key", command: "move-$what $way" }) }
+            if free.len() > 1 {
+                out.push(Binding { keys: "${free[1]}-$key", command: "focus-monitor $way" })
+                out.push(Binding { keys: "mod-shift-cmd-$key", command: "move-column-to-monitor $way" })
+            }
+        }
+    }
+    for number in 1..10 {
+        let named = number <= names.len()
+        let focus = if named { "workspace ${names[number - 1]}" } else { "focus-workspace-position $number" }
+        let move_ = if named { "move-column-to-workspace-name ${names[number - 1]}" } else { "move-column-to-workspace-position $number" }
+        out.push(Binding { keys: "mod-$number", command: focus })
+        if !free.is_empty() { out.push(Binding { keys: "${free[0]}-$number", command: move_ }) }
+    }
+    // When `mod` already includes Shift or Command, the binding with fewer added modifiers wins
+    // the chord they share.
+    let layers: Vec<Vec<Binding>> = [[], [], []]
+    for b in out {
+        let added: u64 = (if b.keys.contains("-shift-") { 1 } else { 0 }) + (if b.keys.contains("-cmd-") { 1 } else { 0 })
+        layers[2 - added].push(b.clone())
+    }
+    merge_bindings(layers, mod_keys)
+}

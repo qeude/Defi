@@ -1,0 +1,278 @@
+namespace defi
+
+// The columns item: one bar per column of the focused display's active workspace, in image points from the top.
+
+@derive(Copy, Eq)
+pub struct BarWindow { pub id: u64, pub process: Option<i64> = .None }
+
+@derive(Eq)
+pub struct BarColumn {
+    /// From the screen's left edge, at the scroll the strip is heading to.
+    pub x: f64
+    pub width: f64
+    /// The windows shown, top to bottom.
+    pub windows: Vec<BarWindow>
+    /// The one a click focuses.
+    pub focused: u64 = 0
+    pub tabbed: bool = false
+}
+
+/// A window whose icon fades out of the place another took.
+@derive(Copy, Eq)
+pub struct Replaced { pub process: Option<i64>, pub icon_alpha: f64, pub progress: f64 }
+
+/// The part of a bar one window takes. A window keeps its cell from one column to the next.
+@derive(Copy, Eq)
+pub struct Cell {
+    pub window: u64
+    pub process: Option<i64>
+    pub column: u64
+    pub row: u64
+    pub rect: Rect
+    pub top_radius: f64
+    pub bottom_radius: f64
+    pub alpha: f64
+    /// From 0 to 1, for the focused window.
+    pub focus: f64
+    pub icon_size: f64
+    pub icon_alpha: f64
+    pub replaced: Option<Replaced> = .None
+}
+
+/// A column's bar, or the line left of a tabbed one.
+@derive(Copy, Eq)
+pub struct Bar { pub window: u64, pub rect: Rect, pub alpha: f64 = 1.0 }
+
+@derive(Eq)
+pub struct Bars {
+    pub width: f64
+    pub bars: Vec<Bar> = []
+    pub cells: Vec<Cell> = []
+    pub rails: Vec<Bar> = []
+    /// The screen, over the columns it shows.
+    pub frame: Rect
+    pub left_radius: f64 = 3.0
+    pub right_radius: f64 = 3.0
+    pub icons: bool = false
+    /// Fills the bars behind icons with the apps' colors.
+    pub app_colors: bool = false
+    pub contrast: bool = false
+    /// Between two layouts, where nothing snaps to pixels.
+    pub moving: bool = false
+}
+
+priv const PADDING: f64 = 3.0
+
+/// What bars, and wider bars with icons, measure.
+@derive(Copy)
+priv struct BarSizes { per_screen: f64, gap: f64, least: f64, rail: f64, line: Rect, inset: f64, lift: f64 }
+priv const PLAIN_BARS: BarSizes = BarSizes { per_screen: 18.0, gap: 2.0, least: 2.0, rail: 2.6, line: Rect { x: 0.0, y: 0.0, width: 1.4, height: 9.0 }, inset: 0.75, lift: 0.25 }
+priv const ICON_BARS: BarSizes = BarSizes { per_screen: 32.0, gap: 3.0, least: 14.0, rail: 3.0, line: Rect { x: 0.0, y: 0.0, width: 1.5, height: 10.0 }, inset: 0.5, lift: 0.12 }
+
+pub fn bars_of(monitor: Option<BarMonitor>, c: MenuBarConfig, contrast: bool) -> Bars {
+    let icons = c.columns_style == .Icons
+    let app_colors = icons && c.columns_app_colors
+    let z = if icons { ICON_BARS } else { PLAIN_BARS }
+    let none = if icons {
+        Bars { width: 12.0, frame: Rect { x: 1.5, y: 0.5, width: 9.0, height: 17.0 }, left_radius: 4.5, right_radius: 4.5, icons, app_colors, contrast }
+    } else {
+        Bars { width: 12.0, frame: Rect { x: 1.0, y: 0.75, width: 10.0, height: 16.5 } }
+    }
+    let m = monitor.clone() ?? { return none }
+    if m.columns.is_empty() || m.screen_width <= 0.0 { return none }
+    let count = m.columns.len()
+    let least = [z.least + (if icons && k.tabbed { z.rail } else { 0.0 }) for k in m.columns]
+    let total = 0.0
+    for k in m.columns { total += k.width }
+    let room = c.columns_width - 2.0 * PADDING - z.gap * (count - 1).to_f64()
+    let scale = std.f64.min(z.per_screen / m.screen_width, std.f64.max(room, 0.0) / std.f64.max(total, 1.0))
+    if icons {
+        // Columns at their minimum leave less room to the others: each pass finds more of them.
+        for _ in 0..count {
+            let (wide, narrow): (f64, f64) = (0.0, 0.0)
+            for i in 0..count {
+                if m.columns[i].width * scale > least[i] { wide += m.columns[i].width } else { narrow += least[i] }
+            }
+            if wide == 0.0 { break }
+            scale = std.f64.min(scale, std.f64.max(room - narrow, 0.0) / wide)
+        }
+    }
+    // With icons, the bar tells the focused column and the icon tells what is on screen.
+    let (full, on, off): (f64, f64, f64) = if !icons { (1.0, 0.55, 0.28) } else if app_colors { (1.0, 0.45, 0.25) } else { (if contrast { 0.95 } else { 0.8 }, 0.2, 0.12) }
+    let out = Bars { width: 0.0, frame: Rect { x: 0.0, y: 0.0, width: 0.0, height: 0.0 }, icons, app_colors, contrast: icons && contrast }
+    let x = PADDING
+    for i in 0..count {
+        let k = m.columns[i].clone()
+        let width = std.f64.max(least[i], k.width * scale)
+        if icons {
+            // An even number of whole points keeps the icons sharp and centered on every display.
+            let rail = if k.tabbed { z.rail } else { 0.0 }
+            width = std.f64.floor((width - rail) / 2.0) * 2.0 + rail
+        }
+        let rect = Rect { x, y: if icons { 2.0 } else { 3.0 }, width, height: if icons { 14.0 } else { 12.0 } }
+        let center = k.x + k.width / 2.0
+        let on_screen = center > 0.0 && center < m.screen_width
+        let focused = m.focused_column == .Some(i)
+        let quiet = contrast_alpha(if on_screen { on } else { off }, contrast, z.lift)
+        let window = if k.focused < k.windows.len() { k.windows[k.focused].id } else { 0 }
+        out.bars.push(Bar { window, rect })
+        let body = rect
+        if k.tabbed && width >= 6.0 {
+            let rail_alpha = (if focused { full } else { quiet }) * (if app_colors { 0.7 } else { 1.0 })
+            out.rails.push(Bar { window, rect: Rect { x, y: rect.y + rect.height / 2.0 - z.line.height / 2.0, ..z.line }, alpha: rail_alpha })
+            body = Rect { x: x + z.rail, width: width - z.rail, ..rect }
+        }
+        // Past three windows the slices would be thinner than a point, so a taller stack shows the three around
+        // the focused one.
+        let rows = std.num.min(k.windows.len(), 3)
+        let first = std.num.min(k.focused.saturating_sub(1), k.windows.len() - rows)
+        let slice = (body.height - rows.saturating_sub(1).to_f64()) / std.num.max(rows, 1).to_f64()
+        for row in 0..rows {
+            let w = k.windows[first + row]
+            let lit = focused && (!icons || first + row == k.focused)
+            out.cells.push(Cell {
+                window: w.id, process: if icons { w.process } else { .None }, column: i, row
+                rect: Rect { x: body.x, y: body.y + row.to_f64() * (slice + 1.0), width: body.width, height: slice }
+                top_radius: if !icons { 1.5 } else if row == 0 { 3.0 } else { 1.0 }
+                bottom_radius: if !icons { 1.5 } else if row + 1 == rows { 3.0 } else { 1.0 }
+                alpha: if lit { full } else { quiet }, focus: if lit { 1.0 } else { 0.0 }
+                icon_size: if !icons { 0.0 } else if rows == 1 { 10.0 } else if rows == 2 { 6.0 } else { slice }
+                icon_alpha: if !icons { 0.0 } else if on_screen || focused { 1.0 } else if contrast { 0.85 } else { 0.75 }
+            })
+        }
+        x = rect.right() + z.gap
+    }
+    out.width = std.f64.ceil(x - z.gap + PADDING - 0.001)
+    let left = std.f64.max(z.inset, m.image_x(out.bars, 0.0, true, scale) - 1.5)
+    let right = std.f64.min(out.width - z.inset, m.image_x(out.bars, m.screen_width, false, scale) + 1.5)
+    // The one-point line fills whole pixels when centered on a half point.
+    if icons {
+        left = std.f64.floor(left) + 0.5
+        right = std.f64.ceil(right) - 0.5
+    }
+    out.frame = Rect { x: left, y: z.inset, width: std.f64.max(right - left, 3.0), height: BAR_HEIGHT - 2.0 * z.inset }
+    if icons {
+        out.left_radius = frame_radius(out.bars, left)
+        out.right_radius = frame_radius(out.bars, right)
+    }
+    out
+}
+
+/// Around whole columns the corners follow their bars. Across a column they are tighter, or no straight line would
+/// show above and below its icon.
+priv fn frame_radius(bars: Vec<Bar>, x: f64) -> f64 {
+    for b in bars { if b.rect.x < x && x < b.rect.right() { return 2.5 } }
+    4.5
+}
+
+/// Bars have gaps and minimum widths, so each screen edge maps through the column it falls in. An edge on a column
+/// boundary belongs to the column on screen: the next one for the left edge.
+priv fn BarMonitor.image_x(m: BarMonitor, bars: Vec<Bar>, point: f64, leading: bool, scale: f64) -> f64 {
+    let (end, right): (f64, f64) = (0.0, 0.0)
+    for i in 0..bars.len() {
+        let (k, r) = (m.columns[i].clone(), bars[i].rect)
+        if point < k.x {
+            if i == 0 || k.x <= end { return r.x - (k.x - point) * scale }
+            // A screen edge between two windows frames the whole column on screen.
+            return if leading { r.x } else { right }
+        }
+        if (if leading { point < k.x + k.width } else { point <= k.x + k.width }) {
+            return r.x + (point - k.x) / std.f64.max(k.width, 1.0) * r.width
+        }
+        end = k.x + k.width
+        right = r.right()
+    }
+    right + (point - end) * scale
+}
+
+pub fn Bars.window_at(b: Bars, x: f64) -> Option<u64> { .Some(b.bars[hit_at([k.rect for k in b.bars], x, PLAIN_BARS.gap) ?? { return .None }].window) }
+
+priv fn shifted(r: Rect, dx: f64) -> Rect { Rect { x: r.x + dx, ..r } }
+
+priv fn cell_of(cells: Vec<Cell>, window: u64) -> Option<Cell> {
+    for c in cells { if c.window == window { return .Some(c) } }
+    .None
+}
+
+priv fn rail_of(rails: Vec<Bar>, window: u64) -> Option<Bar> {
+    for r in rails { if r.window == window { return .Some(r) } }
+    .None
+}
+
+/// Windows in both layouts move to their new place. Another window at the same place fades into it, so changing
+/// workspace morphs its columns. The rest fades in or out where it stands.
+pub fn Bars.toward(from: Bars, to: Bars, progress: f64) -> Bars {
+    if progress <= 0.0 { return from.clone() }
+    if progress >= 1.0 { return to.clone() }
+    // The last frame before the end stays on screen when the item keeps its size, so it lands exactly.
+    let moving = progress < 0.9999
+    let t = if moving { progress } else { 1.0 }
+    let width = std.f64.max(from.width, to.width)
+    let (from_x, to_x) = (width - from.width, width - to.width)
+    let leaving = [c for c in from.cells if cell_of(to.cells, c.window).is_none()]
+    let arriving: Vec<Cell> = Vec.with_capacity(to.cells.len())
+    for target in to.cells {
+        let c = target
+        let source = cell_of(from.cells, target.window)
+        if source.is_none() {
+            if leaving.find_index({ k => k.column == target.column && k.row == target.row }) is .Some(i) { if (try leaving.remove(i)) is .Ok(taken_over) { source = .Some(taken_over) } }
+        }
+        if source is .Some(s) {
+            c.rect = settled(shifted(s.rect, from_x), shifted(target.rect, to_x), t)
+            c.top_radius = blend(s.top_radius, target.top_radius, t)
+            c.bottom_radius = blend(s.bottom_radius, target.bottom_radius, t)
+            c.alpha = blend(s.alpha, target.alpha, t)
+            c.focus = blend(s.focus, target.focus, t)
+            c.icon_size = blend(s.icon_size, target.icon_size, t)
+            if s.process == target.process {
+                c.icon_alpha = blend(s.icon_alpha, target.icon_alpha, t)
+            } else {
+                c.icon_alpha = target.icon_alpha * t
+                c.replaced = .Some(Replaced { process: s.process, icon_alpha: s.icon_alpha * (1.0 - t), progress: t })
+            }
+        } else {
+            c.rect.x += to_x
+            c.alpha *= t
+            c.icon_alpha *= t
+        }
+        arriving.push(c)
+    }
+    let out = Bars {
+        width, bars: [Bar { rect: shifted(b.rect, to_x), ..b } for b in to.bars], cells: [], rails: []
+        frame: settled(shifted(from.frame, from_x), shifted(to.frame, to_x), t)
+        left_radius: blend(from.left_radius, to.left_radius, t), right_radius: blend(from.right_radius, to.right_radius, t), moving, ..to.clone()
+    }
+    for c in leaving { out.cells.push(Cell { rect: shifted(c.rect, from_x), alpha: c.alpha * (1.0 - t), icon_alpha: c.icon_alpha * (1.0 - t), replaced: .None, ..c }) }
+    out.cells.append_copy(arriving)
+    for r in to.rails {
+        out.rails.push(if rail_of(from.rails, r.window) is .Some(s) {
+            Bar { rect: settled(shifted(s.rect, from_x), shifted(r.rect, to_x), t), alpha: blend(s.alpha, r.alpha, t), ..r }
+        } else {
+            Bar { rect: shifted(r.rect, to_x), alpha: r.alpha * t, ..r }
+        })
+    }
+    for r in from.rails {
+        if rail_of(to.rails, r.window).is_none() { out.rails.push(Bar { rect: shifted(r.rect, from_x), alpha: r.alpha * (1.0 - t), ..r }) }
+    }
+    out
+}
+
+/// `a + (b - a)` can miss `b` by one ulp, which would snap to another pixel.
+priv fn settled(a: Rect, b: Rect, t: f64) -> Rect { if t == 1.0 { b } else { blend_rect(a, b, t) } }
+
+pub fn Ink.bars(mut k: Ink, b: Bars) {
+    let flags = [b.icons, b.app_colors, b.contrast, b.moving]
+    for n in [b.width, b.rails.len().to_f64(), b.cells.len().to_f64()] { k.numbers.push(n) }
+    k.rect(b.frame)
+    for n in [b.left_radius, b.right_radius] { k.numbers.push(n) }
+    for on in flags { k.numbers.push(if on { 1.0 } else { 0.0 }) }
+    for r in b.rails {
+        k.rect(r.rect)
+        k.numbers.push(r.alpha)
+    }
+    for c in b.cells {
+        k.rect(c.rect)
+        let old = c.replaced ?? Replaced { process: .None, icon_alpha: 0.0, progress: -1.0 }
+        for n in [c.top_radius, c.bottom_radius, c.alpha, c.focus, c.icon_size, c.icon_alpha, (c.process ?? -1).to_f64(), c.column.to_f64(), (old.process ?? -1).to_f64(), old.icon_alpha, old.progress] { k.numbers.push(n) }
+    }
+}

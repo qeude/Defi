@@ -1,0 +1,398 @@
+namespace defi
+
+// The shortcuts the cheatsheet lists. The daemon gives `sheet_groups` the shortcuts in effect once, and again after a
+// change of configuration, keyboard layout or `displayModSymbol`; `sheet_text` is what `Panels.sheet` takes. Labels
+// stay English here: the shim translates them, with their argument apart.
+
+/// A shortcut as it holds on this keyboard layout.
+pub struct SheetKey {
+    pub held: Vec<HeldKey>
+    /// The key's table name or character, or a mouse button.
+    pub key: str
+    pub command: str
+}
+
+@derive(Eq)
+pub struct SheetLabel { pub text: str, pub argument: str = "" }
+
+@derive(Eq)
+pub struct SheetRow {
+    pub modifiers: str
+    pub key: str
+    pub action: SheetLabel
+    /// The same key with Shift or Command added, on the same row.
+    pub added: Option<(str, SheetLabel)> = .None
+}
+
+@derive(Eq)
+pub struct SheetGroup { pub title: str, pub rows: Vec<SheetRow> }
+
+struct SheetEntry { held: Vec<HeldKey>, key: str, verb: str, argument: Option<str>, command: str, section: u64, rank: u64, added: Option<u64> = .None }
+
+priv const SECTIONS: [str; 7] = ["Columns", "Windows in a column", "Workspaces", "Displays", "Size", "Floating", "Other"]
+
+priv fn section_of(verb: str) -> u64 {
+    let v = verb_named(verb) ?? { return 6 }
+    match v.category {
+        .Column => 0
+        .Window => 1
+        .Workspace => 2
+        .Monitor => 3
+        .Size => 4
+        .Floating => 5
+        .Other => 6
+    }
+}
+
+priv fn held_names(held: Vec<HeldKey>) -> str {
+    let names = [h.name() for h in held]
+    names.sort_by({ a, b => std.text.cmp(a, b) })
+    std.text.join(names, "-")
+}
+
+/// In macOS's order. The side is a small capital, so it never reads as the L or R key, and a thin space sets it apart
+/// from the modifier before it.
+fn held_symbols(held: Vec<HeldKey>) -> str {
+    let out = ""
+    let order: [(Modifier, str); 4] = [(.Ctrl, "⌃"), (.Alt, "⌥"), (.Shift, "⇧"), (.Cmd, "⌘")]
+    for (modifier, symbol) in order {
+        for (side, mark) in [(Side.Either, ""), (Side.Left, "ʟ"), (Side.Right, "ʀ")] {
+            if !held.contains(HeldKey { modifier, side }) { continue }
+            if side != .Either && !out.is_empty() { out.push("\u{2009}") }
+            out.push(mark)
+            out.push(symbol)
+        }
+    }
+    out
+}
+
+/// `✧` stands for `mod` when the user asked for it.
+priv fn sheet_modifiers(held: Vec<HeldKey>, compact: Vec<HeldKey>) -> str {
+    if compact.is_empty() || !compact.all({ h => held.contains(h) }) { return held_symbols(held) }
+    "✧${held_symbols([h for h in held if !compact.contains(h)])}"
+}
+
+priv fn sheet_cap(key: str) -> str {
+    let cap = match key {
+        "left" => "←"
+        "right" => "→"
+        "up" => "↑"
+        "down" => "↓"
+        "tab" => "⇥"
+        "space" => "␣"
+        "return" => "↩"
+        "home" => "↖"
+        "end" => "↘"
+        "pageup" => "⇞"
+        "pagedown" => "⇟"
+        "minus" => "−"
+        "grave" => "`"
+        "mousemiddle" => "Mouse Middle"
+        "mouseback" => "Mouse Back"
+        "mouseforward" => "Mouse Forward"
+        _ => {
+            if mouse_button(key) is .Some(n) { return "Button $n" }
+            return key_symbol(key) ?? std.text.upper(key)
+        }
+    }
+    cap.clone()
+}
+
+/// Arrows first; Home, End and the page keys last.
+priv fn key_preference(key: str) -> u64 {
+    match key {
+        "left" | "right" | "up" | "down" => 0
+        "home" | "end" | "pageup" | "pagedown" => 2
+        _ => 1
+    }
+}
+
+priv fn SheetEntry.of(b: SheetKey, labels: Vec<(str, str)>) -> SheetEntry {
+    let words = std.text.split_whitespace(b.command)
+    let verb = if words.is_empty() { b.command.clone() } else { words[0].clone() }
+    let rest = std.text.trim_start(b.command[verb.len()..b.command.len()].clone())
+    let rank = labels.find_index({ l => l.0 == b.command }) ?? labels.find_index({ l => l.0 == verb }) ?? labels.len()
+    SheetEntry { held: b.held.clone(), key: b.key.clone(), section: section_of(verb), verb, command: b.command.clone(), rank, argument: if rest.is_empty() { .None } else { .Some(rest) } }
+}
+
+priv fn SheetEntry.chord(e: SheetEntry, held: Vec<HeldKey>) -> str { "${e.section}|${held_names(held)}|${e.key}" }
+
+/// The label of the whole family, for an argument of its own or a merged row.
+priv fn SheetEntry.family(e: SheetEntry, labels: Vec<(str, str)>) -> str {
+    if labels.find({ l => l.0 == e.verb }) is .Some(l) { return l.1.clone() }
+    let name = std.text.replace(e.verb, "-", " ")
+    "${std.text.upper(name[0..1].clone())}${name[1..name.len()]}"
+}
+
+priv fn SheetEntry.label(e: SheetEntry, labels: Vec<(str, str)>) -> SheetLabel {
+    if labels.find({ l => l.0 == e.command }) is .Some(l) { return SheetLabel { text: l.1.clone() } }
+    SheetLabel { text: e.family(labels), argument: e.argument.clone() ?? "" }
+}
+
+/// The key is the argument itself, as in `mod-3` for workspace 3.
+priv fn SheetEntry.is_own_key(e: SheetEntry) -> bool { e.argument == .Some(e.key.clone()) }
+
+priv fn digit_of(key: str) -> Option<u64> { if key.len() == 1 && key.byte(0) >= 48 && key.byte(0) <= 57 { .Some((key.byte(0) - 48).to_u64()) } else { .None } }
+
+/// `drags` adds the row for dragging a window with `mod` held; `mod_symbol` writes `mod` as ✧.
+pub fn sheet_groups(keys: Vec<SheetKey>, mod_keys: str, drags: bool, mod_symbol: bool) -> Vec<SheetGroup> needs { Text } {
+    let labels = sheet_labels()
+    let mod_held: Vec<HeldKey> = if parse_chord("mod-a", mod_keys) is .Some(c) { c.held.clone() } else { [] }
+    let compact: Vec<HeldKey> = if mod_symbol { mod_held.clone() } else { [] }
+    let entries = [SheetEntry.of(k, labels) for k in keys]
+    entries.sort_by({ a, b => key_preference(a.key).cmp(key_preference(b.key)).then(std.text.cmp(a.key, b.key)) })
+    // A chord with Shift or Command added joins the row of the same chord without it; Command, the layer that moves,
+    // wins when both exist.
+    let at: std.Map<str, u64> = std.Map.new()
+    for i in 0..entries.len() { at.insert(entries[i].chord(entries[i].held), i) }
+    let added: std.Map<str, u64> = std.Map.new()
+    for modifier in [Modifier.Shift, Modifier.Cmd] {
+        let one = HeldKey { modifier }
+        for i in 0..entries.len() {
+            if !entries[i].held.contains(one) { continue }
+            let base = entries[i].chord([h for h in entries[i].held if h != one])
+            if at.contains_str(base) { added.insert(base, i) }
+        }
+    }
+    // A chord with its own companion keeps its row instead of joining another.
+    let paired: Vec<u64> = []
+    for (base, i) in added.entries() {
+        if added.contains_str(entries[i].chord(entries[i].held)) { continue }
+        entries[at.get_cloned_str(base) ?? continue].added = .Some(i)
+        paired.push(i)
+    }
+    // Other keys for the same commands, such as H beside ←, show once.
+    let seen: std.Map<str, bool> = std.Map.new()
+    let kept: Vec<u64> = []
+    for i in 0..entries.len() {
+        if paired.contains(i) { continue }
+        let e = entries[i]
+        let mouse = if mouse_button(e.key).is_some() { e.key.clone() } else { "" }
+        let same = "$mouse|${held_names(e.held)}|${e.command}|${if e.added is .Some(a) { entries[a].command.clone() } else { "" }}"
+        if seen.contains_str(same) { continue }
+        seen.insert(same, true)
+        kept.push(i)
+    }
+    let out: Vec<SheetGroup> = []
+    for section in 0..SECTIONS.len {
+        let rows: Vec<(u64, str, SheetRow)> = []
+        let families: std.Map<str, Vec<u64>> = std.Map.new()
+        for i in kept {
+            let e = entries[i]
+            if e.section != section { continue }
+            let family = "${held_names(e.held)}|${e.verb}|${if e.added is .Some(a) { entries[a].verb.clone() } else { "" }}"
+            let members = families.get_cloned_str(family) ?? []
+            members.push(i)
+            families.insert(family, members)
+        }
+        for (_, members) in families.entries() { sheet_family(entries, members, labels, compact, mut rows) }
+        rows.sort_by({ a, b => a.0.cmp(b.0).then(std.text.cmp(a.2.modifiers, b.2.modifiers)).then(std.text.cmp(a.1, b.1)) })
+        let shown = [r.2.clone() for r in rows]
+        if section == SECTIONS.len - 1 && drags && !mod_held.is_empty() {
+            shown.push(SheetRow { modifiers: sheet_modifiers(mod_held, compact), key: "Drag", action: SheetLabel { text: "Move window" } })
+        }
+        if !shown.is_empty() { out.push(SheetGroup { title: SECTIONS[section].clone(), rows: shown }) }
+    }
+    out
+}
+
+/// The rows of one command under the same modifiers. 1–9 and the four arrows merge when each argument is its own key.
+priv fn sheet_family(entries: Vec<SheetEntry>, members: Vec<u64>, labels: Vec<(str, str)>, compact: Vec<HeldKey>, mut rows: Vec<(u64, str, SheetRow)>) {
+    let prefix = sheet_modifiers(entries[members[0]].held, compact)
+    let own = [i for i in members if entries[i].is_own_key() && (if entries[i].added is .Some(a) { entries[a].is_own_key() } else { true })]
+    let digits = [digit_of(entries[i].key) ?? 0 for i in own if digit_of(entries[i].key).is_some()]
+    digits.sort()
+    let merged_key = ""
+    let merged: Vec<u64> = []
+    if digits.len() > 1 && digits[digits.len() - 1] - digits[0] == digits.len() - 1 {
+        merged_key = "${digits[0]}–${digits[digits.len() - 1]}"
+        merged = [i for i in own if digit_of(entries[i].key).is_some()]
+    } else {
+        let arrows = [i for i in own if key_preference(entries[i].key) == 0]
+        if arrows.len() == 4 { merged_key = "←↑↓→"; merged = arrows }
+    }
+    let argument = if digits.len() > 1 { merged_key.clone() } else { "" }
+    if !merged.is_empty() {
+        let e = entries[merged[0]]
+        rows.push((e.rank, merged_key.clone(), SheetRow {
+            modifiers: prefix.clone(), key: merged_key, action: SheetLabel { text: e.family(labels), argument: argument.clone() }
+            added: if e.added is .Some(a) { .Some((sheet_modifiers(entries[a].held, compact), SheetLabel { text: entries[a].family(labels), argument })) } else { .None }
+        }))
+    }
+    for i in members {
+        if merged.contains(i) { continue }
+        let e = entries[i]
+        rows.push((e.rank, e.key.clone(), SheetRow {
+            modifiers: prefix.clone(), key: sheet_cap(e.key), action: e.label(labels)
+            added: if e.added is .Some(a) { .Some((sheet_modifiers(entries[a].held, compact), entries[a].label(labels))) } else { .None }
+        }))
+    }
+}
+
+/// Where each column starts, in sections kept in reading order, so that the tallest column is the shortest possible. A
+/// taller column on the left wins a tie.
+pub fn sheet_cuts(weights: Vec<u64>, columns: u64) -> Vec<u64> {
+    if weights.is_empty() { return [] }
+    let cuts: Vec<u64> = [0]
+    cuts.append_copy(split_from(weights, 0, std.num.min(columns, weights.len())).1)
+    cuts
+}
+
+priv fn split_from(weights: Vec<u64>, start: u64, columns: u64) -> (u64, Vec<u64>) {
+    if columns <= 1 {
+        let height: u64 = 0
+        for i in start..weights.len() { height += weights[i] }
+        return (height, [])
+    }
+    let (best, cuts): (u64, Vec<u64>) = (~0, [])
+    let height: u64 = 0
+    for end in start..weights.len() - columns + 1 {
+        height += weights[end]
+        let (rest, more) = split_from(weights, end + 1, columns - 1)
+        if std.num.max(height, rest) > best { continue }
+        best = std.num.max(height, rest)
+        cuts = [end + 1]
+        cuts.append_copy(more)
+    }
+    (best, cuts)
+}
+
+/// First the columns' first sections for one column, two, up to four; then each section and its rows.
+pub fn sheet_text(groups: Vec<SheetGroup>) -> str {
+    let weights = [g.rows.len() + 2 for g in groups]
+    let rows: Vec<str> = []
+    let splits = [std.text.join(["$c" for c in sheet_cuts(weights, n)], ",") for n in 1u64..std.num.min(4, groups.len()) + 1]
+    rows.push(std.text.join(splits, FIELD))
+    for g in groups {
+        rows.push(g.title.clone())
+        for r in g.rows {
+            let f: Vec<str> = [r.modifiers.clone(), r.key.clone(), r.action.text.clone(), r.action.argument.clone()]
+            if r.added is .Some(a) { for t in [a.0.clone(), a.1.text.clone(), a.1.argument.clone()] { f.push(t.clone()) } }
+            rows.push(std.text.join(f, FIELD))
+        }
+    }
+    std.text.join(rows, ROW)
+}
+
+/// Below this, labels stop being comfortable to read: the panel scrolls instead.
+priv const LEAST_SCALE: f64 = 0.85
+
+/// The number of columns that shrinks least, then the one shaped most like the screen. `sizes` holds the natural width
+/// and height with one column, two, and so on.
+@export("defi_sheet_columns")
+pub fn sheet_columns(sizes: [f64], width: f64, height: f64) -> u64 {
+    let best: u64 = 0
+    for i in 1..sizes.len / 2 {
+        let (fit, least) = (sheet_fit(sizes, i, width, height), sheet_fit(sizes, best, width, height))
+        if fit > least || fit == least && sheet_mismatch(sizes, i, width, height) < sheet_mismatch(sizes, best, width, height) { best = i }
+    }
+    best + 1
+}
+
+@export("defi_sheet_scale")
+pub fn sheet_scale(sizes: [f64], columns: u64, width: f64, height: f64) -> f64 { std.f64.max(LEAST_SCALE, sheet_fit(sizes, columns - 1, width, height)) }
+
+priv fn sheet_fit(sizes: [f64], i: u64, width: f64, height: f64) -> f64 { std.f64.min(1.0, std.f64.min(width / sizes[2 * i], height / sizes[2 * i + 1])) }
+priv fn sheet_mismatch(sizes: [f64], i: u64, width: f64, height: f64) -> f64 { std.f64.abs(std.f64.ln(sizes[2 * i] / sizes[2 * i + 1] / (width / height))) }
+
+/// The order is the rows' inside a section. Entries without an argument label the whole command family.
+pub fn sheet_labels() -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for (command, label) in [
+        ("focus-column left", "Column left"),
+        ("focus-column right", "Column right"),
+        ("focus-column first", "First column"),
+        ("focus-column last", "Last column"),
+        ("center-column", "Center column"),
+        ("center-visible-columns", "Center visible columns"),
+        ("focus-window up", "Window up"),
+        ("focus-window down", "Window down"),
+        ("consume-or-expel-window left", "Join or leave stack left"),
+        ("consume-or-expel-window right", "Join or leave stack right"),
+        ("unjoin-windows", "Unjoin"),
+        ("join-window left", "Join left column"),
+        ("join-window right", "Join right column"),
+        ("swap-window left", "Swap window left"),
+        ("swap-window right", "Swap window right"),
+        ("focus-workspace up", "Workspace up"),
+        ("focus-workspace down", "Workspace down"),
+        ("focus-window-or-workspace up", "Window or workspace up"),
+        ("focus-window-or-workspace down", "Window or workspace down"),
+        ("move-window-or-to-workspace up", "Move window or to workspace up"),
+        ("move-window-or-to-workspace down", "Move window or to workspace down"),
+        ("focus-workspace-previous", "Previous workspace"),
+        ("focus-window-previous", "Previous window"),
+        ("recent-windows next", "Recent windows"),
+        ("recent-windows previous", "Recent windows, backward"),
+        ("recent-windows next app", "Recent windows of this app"),
+        ("recent-windows previous app", "Recent windows of this app, backward"),
+        ("focus-workspace-name", "Workspace"),
+        ("workspace", "Workspace"),
+        ("focus-workspace-position", "Workspace"),
+        ("toggle-overview", "Overview"),
+        ("focus-column-or-monitor left", "Column or display left"),
+        ("focus-column-or-monitor right", "Column or display right"),
+        ("reorder-workspace up", "Reorder workspace up"),
+        ("reorder-workspace down", "Reorder workspace down"),
+        ("focus-monitor", "Focus display"),
+        ("move-workspace-to-monitor", "Move workspace to display"),
+        ("cycle-width previous", "Narrower"),
+        ("cycle-width next", "Wider"),
+        ("maximize-column", "Maximize column"),
+        ("set-column-width", "Set width"),
+        ("expand-column-to-available-width", "Fill free width"),
+        ("pin-column left", "Pin column left"),
+        ("pin-column right", "Pin column right"),
+        ("toggle-column-tabbed-display", "Tabs or stack"),
+        ("set-window-height", "Window height"),
+        ("switch-preset-window-height", "Next window height"),
+        ("reset-window-height", "Even window heights"),
+        ("toggle-floating", "Float or tile window"),
+        ("toggle-scratchpad", "Show or hide scratchpad"),
+        ("toggle-scratchpad-window", "Add to or take out of scratchpad"),
+        ("close-window", "Close window"),
+        ("focus-floating previous", "Previous floating"),
+        ("focus-floating next", "Next floating"),
+        ("focus-floating first", "First floating"),
+        ("focus-floating last", "Last floating"),
+        ("focus-window previous", "Previous window in stack"),
+        ("focus-window next", "Next window in stack"),
+        ("focus-window first", "First window in stack"),
+        ("focus-window last", "Last window in stack"),
+    ] { out.push((command.clone(), label.clone())) }
+    for way in ["left", "right", "up", "down", "next", "previous"] {
+        out.push(("focus-monitor $way", "Focus display $way"))
+        for what in ["column", "window", "workspace"] { out.push(("move-$what-to-monitor $way", "Move $what to display $way")) }
+    }
+    for (command, label) in [
+        ("toggle-cheatsheet", "Shortcuts"),
+        ("open-settings", "Settings"),
+        ("spawn-sh", "Run"),
+        ("move-column left", "Move column left"),
+        ("move-column right", "Move column right"),
+        ("move-column first", "Move column to first"),
+        ("move-column last", "Move column to last"),
+        ("move-window up", "Move window up"),
+        ("move-window down", "Move window down"),
+        ("move-column-to-workspace up", "Move column to workspace up"),
+        ("move-column-to-workspace down", "Move column to workspace down"),
+        ("move-column-to-workspace", "Move column to workspace"),
+        ("move-column-to-workspace-name", "Move column to workspace"),
+        ("move-column-to-workspace-position", "Move column to workspace"),
+        ("move-column-or-to-monitor left", "Move column or to display left"),
+        ("move-column-or-to-monitor right", "Move column or to display right"),
+        ("move-column-to-monitor", "Move column to display"),
+        ("send-column-to-workspace", "Send column to workspace"),
+        ("send-column-to-workspace-name", "Send column to workspace"),
+        ("move-window-to-workspace", "Move window to workspace"),
+        ("move-window-to-workspace-name", "Move window to workspace"),
+        ("move-window-to-workspace-position", "Move window to workspace"),
+        ("send-window-to-workspace", "Send window to workspace"),
+        ("send-window-to-workspace-name", "Send window to workspace"),
+        ("send-window-to-workspace-position", "Send window to workspace"),
+        ("move-window-to-monitor", "Move window to display"),
+        ("activate-floating", "Floating windows or columns"),
+        ("activate-window", "Activate window"),
+    ] { out.push((command.clone(), label.clone())) }
+    out
+}

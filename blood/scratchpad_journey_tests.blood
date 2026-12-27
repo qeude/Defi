@@ -1,0 +1,59 @@
+namespace defi
+
+test "a window from the strip returns there when it leaves the scratchpad" {
+    provide { Text } {
+        let s = Sim.desk(TWO)
+        s.tell("workspace a")
+        let tiled = s.add()
+        let scratch = s.add()
+        s.tell("toggle-scratchpad-window")
+        s.tell("toggle-scratchpad")
+        assert s.floats(scratch)
+        s.tell("toggle-scratchpad-window")
+        assert s.columns_of("a") == [[tiled], [scratch]] && s.d.selected() == .Some(scratch)
+        assert s.frame(scratch).height == s.frame(tiled).height && !s.floats(scratch)
+        // Made floating first, it floats on.
+        for line in ["toggle-floating", "toggle-scratchpad-window", "toggle-scratchpad", "toggle-scratchpad-window"] { s.tell(line) }
+        assert s.floats(scratch) && s.columns_of("a") == [[tiled]]
+    }
+}
+
+test "a scratchpad window returns to the strip after it was minimized, and after a restart" {
+    provide { Text } {
+        let s = Sim.desk(TWO)
+        s.tell("workspace a")
+        let tiled = s.add()
+        let scratch = s.add()
+        s.tell("toggle-scratchpad-window")
+        s.tell("toggle-scratchpad")
+        s.minimize([scratch])
+        s.rest()
+        s.minimize([scratch], false)
+        s.rest()
+        s.restart()
+        s.tell("focus-window-id $scratch")
+        s.tell("toggle-scratchpad-window")
+        assert s.columns_of("a") == [[tiled], [scratch]]
+    }
+}
+
+test "directional focus stays in the scratchpad while it has the focus" {
+    provide { Text } {
+        let s = Sim.desk(TWO)
+        s.tell("workspace a")
+        let tiled = s.add()
+        let left = s.add()
+        s.tell("toggle-scratchpad-window")
+        let right = s.add()
+        s.tell("toggle-scratchpad-window")
+        s.tell("toggle-scratchpad")
+        s.drag_to(left, Rect { x: 100.0, y: 200.0, width: 300.0, height: 300.0 })
+        s.drag_to(right, Rect { x: 800.0, y: 200.0, width: 300.0, height: 300.0 })
+        s.tell("focus-window-id $left")
+        for (line, expected) in [("right", right), ("right", right), ("left", left), ("left", left), ("last", right), ("first", left)] {
+            s.tell("focus-column $line")
+            assert s.d.selected() == .Some(expected)
+        }
+        assert !s.parked(tiled)
+    }
+}

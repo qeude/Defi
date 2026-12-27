@@ -1,0 +1,154 @@
+namespace defi
+
+fn panned_by(vertical: bool, scale: f64) -> StripPan {
+    StripPan { id: 1, monitor: 1, vertical, scale, dimension: 1000.0, stiffness: 0.55, strip: 1000.0, step: 700.0 }
+}
+
+test "a gesture moves the display under the pointer, and only that one" {
+    // A laptop below-left of a taller external display, as in a staircase arrangement.
+    let displays: Vec<MonitorFrame> = [
+        MonitorFrame { id: 1, frame: Rect { x: 0.0, y: 0.0, width: 2560.0, height: 1440.0 } }
+        MonitorFrame { id: 2, frame: Rect { x: -1512.0, y: 1440.0, width: 1512.0, height: 982.0 } }
+    ]
+    assert pan_monitor(Point { x: 1280.0, y: 700.0 }, displays) == .Some(1)
+    assert pan_monitor(Point { x: -700.0, y: 2000.0 }, displays) == .Some(2)
+    assert pan_monitor(Point { x: -700.0, y: 700.0 }, displays) == .None
+}
+
+test "the strip shift rubber-bands past the ends and the workspace stack holds one step" {
+    let pan = StripPan { low: -1440.0, high: 0.0, dimension: 72.0, stiffness: 0.5, step: 1440.0, forward: 1, ..panned_by(true, 1440.0 / PAN_WORKSPACE_TRAVEL) }
+    assert pan.shift(-100.0) == -100.0 * 1440.0 / PAN_WORKSPACE_TRAVEL
+    // Pulling up from the top workspace stays within Niri's 5% band.
+    assert pan.shift(10000.0) < 72.0
+    assert pan.shift(-10000.0) > -1440.0 - 72.0
+}
+
+test "a release past an end keeps the rubber band's speed" {
+    let pan = StripPan { low: -500.0, high: 0.0, stiffness: 0.5, ..panned_by(false, 1.0) }
+    assert pan.release_speed(-100.0, -800.0) == -800.0
+    let outward = pan.release_speed(200.0, 800.0)
+    assert is_close(outward, 800.0 * 0.5 / 1.21, 0.001)
+    // Pulling back in keeps its speed through the band instead of stopping dead.
+    assert pan.release_speed(200.0, -800.0) == -outward
+    let slope = (pan.shift(200.001) - pan.shift(200.0)) / 0.001
+    assert std.f64.abs(outward / 800.0 - slope) < 0.001
+}
+
+test "a vertical swipe lands on the nearest workspace in reach" {
+    let pan = StripPan { low: -700.0, high: 700.0, dimension: 35.0, stiffness: 0.5, back: -1, forward: 1, ..panned_by(true, 700.0 / PAN_WORKSPACE_TRAVEL) }
+    for (travel, step) in [(0.0f64, 0i64), (-150.0, 0), (-250.0, 1), (-2000.0, 1), (250.0, -1)] { assert pan.landing_step(travel, 0.0) == step }
+}
+
+test "a blind swipe flips once at the threshold, and a flick or a pull-back decides under it" {
+    let pan = StripPan { blind: true, step: FULLSCREEN_STEP, back: -1, ..panned_by(false, 1.0) }
+    for (travel, step) in [(0.0f64, 0i64), (-500.0, 0), (90.0, 0), (130.0, -1), (2000.0, -1), (80.0, 0)] { assert pan.landing_step(travel, 0.0) == step }
+    assert pan.blind_step(60.0, 700.0) == -1
+    assert pan.blind_step(60.0, -700.0) == 0
+    assert pan.blind_step(20.0, 700.0) == 0
+    assert pan.blind_step(-60.0, -700.0) == 0
+}
+
+test "the pill previews only reachable neighbours and arms at the commit threshold" {
+    let pan = StripPan { blind: true, step: PAN_WORKSPACE_TRAVEL, back: -1, ..panned_by(false, 1.0) }
+    assert pan.pill(10.0) == .None
+    assert pan.pill(-250.0) == .None
+    let last = -1.0
+    for i in 4..51 {
+        let shown = pan.pill(i.to_f64() / 100.0 * PAN_WORKSPACE_TRAVEL + 0.000000001) ?? { assert false; return }
+        if i == 4 { assert shown.opacity() < 0.01 } else { assert shown.opacity() > last && shown.opacity() - last < 0.06 }
+        last = shown.opacity()
+    }
+    assert last > 0.85
+    let halfway = pan.pill(93.75) ?? { assert false; return }
+    assert !halfway.armed && !halfway.forward && std.f64.abs(halfway.progress - 0.5) < 0.001 && halfway.overpull == 0.0
+    let armed = pan.pill(200.0) ?? { assert false; return }
+    assert armed.armed && armed.progress == 1.0 && armed.overpull > 0.0 && armed.overpull < 1.0
+}
+
+/// Four half-width columns on a display of 1000 by 700, and an empty workspace after theirs.
+fn four_columns() -> State needs { Text } {
+    let s = State.new(Config {})
+    s.layout.settings = Settings { gaps: Gaps { inner_horizontal: 0.0, inner_vertical: 0.0, top: 0.0, right: 0.0, bottom: 0.0, left: 0.0 }, ..s.layout.settings }
+    let first = Workspace { id: "1" }
+    for id in 1u64..5 { first.columns.push(Column.of(id, .Fraction(0.5), false)) }
+    s.monitors.push(Monitor { id: 1, workspaces: [first, Workspace { id: "2" }], active: "1" })
+    s
+}
+
+fn asked_pan(vertical: bool, blind: bool) -> PanAsk {
+    let area = Rect { x: 0.0, y: 0.0, width: 1000.0, height: 700.0 }
+    PanAsk { id: 1, vertical, monitor: 1, display: area, viewport: area, speed: 1.0, blind }
+}
+
+test "a sideways swipe lands on each column it passes, as a release there would" {
+    let s = provide { Text } { four_columns() }
+    let p = s.pan(asked_pan(false, false), Table {}) ?? { assert false; return }
+    assert p.pan.low == -1000.0 && p.pan.high == 0.0 && p.moving == [1, 2, 3, 4]
+    let detents = Detents.of(p, s, true) ?? { assert false; return }
+    // Half-width columns rest at 0 (the first two), 0.5 and 1: the second, in view from the start, takes focus as
+    // soon as the strip moves towards it.
+    let landings: Vec<u64> = []
+    let taps: u64 = 0
+    for i in 0..81 {
+        let travel = i.to_f64() * -25.0
+        let rest = p.pan.rests_at(travel, 0.0, s.monitors[0].workspaces[0], s.screen(s.monitors[0].workspaces[0].columns, p.viewport, s.settings_on(1)), true) ?? { assert false; return }
+        assert detents.land(travel) == .Some(rest.column.to_i64())
+        if landings.is_empty() || landings[landings.len() - 1] != rest.column { landings.push(rest.column) }
+        if detents.taps(travel, i.to_f64() * 0.1) { taps += 1 }
+    }
+    assert landings == [0, 1, 2, 3]
+    assert taps == 3
+}
+
+test "taps keep a distance on a fast flick" {
+    let s = provide { Text } { four_columns() }
+    let p = s.pan(asked_pan(false, false), Table {}) ?? { assert false; return }
+    let detents = Detents.of(p, s, true) ?? { assert false; return }
+    assert !detents.taps(0.0, 1.0)
+    assert detents.taps(-25.0, 1.01)
+    assert !detents.taps(-1400.0, 1.03)
+    assert detents.taps(0.0, 1.07)
+}
+
+test "a swipe rests on the card of a fullscreen window at the end of the strip" {
+    let s = provide { Text } { four_columns() }
+    s.fullscreen = [4]
+    s.monitors[0].workspaces[0].focused = 2
+    s.monitors[0].workspaces[0].scroll = 0.5
+    s.monitors[0].workspaces[0].target_scroll = 0.5
+    let p = s.pan(asked_pan(false, false), Table {}) ?? { assert false; return }
+    let end = s.release_pan(p, -750.0, 0.0, .Some(p.viewport), true)
+    assert end is .Rest { .. }
+    assert s.monitors[0].workspaces[0].focused == 3 && s.monitors[0].workspaces[0].target_scroll == 1.0
+}
+
+test "over a fullscreen window a swipe moves one column or workspace at most" {
+    let s = provide { Text } { four_columns() }
+    s.monitors[0].workspaces[0].focused = 3
+    let area: Option<Rect> = .Some(asked_pan(false, true).viewport)
+    let p = s.pan(asked_pan(false, true), Table {}) ?? { assert false; return }
+    assert p.back == .Some(.Window(3)) && p.forward == .None
+    assert s.release_pan(p, 90.0, -1500.0, area, true) is .Back { .. }
+    assert s.release_pan(p, 2500.0, 4000.0, area, true) is .Step { vertical: false, forward: false, .. }
+    let v = s.pan(asked_pan(true, true), Table {}) ?? { assert false; return }
+    assert v.back == .None && v.forward.is_some()
+    assert s.release_pan(v, -90.0, 800.0, area, true) is .Back { .. }
+    assert s.release_pan(v, -70.0, -900.0, area, true) is .Step { vertical: true, forward: true, .. }
+}
+
+test "the neighbour workspace travels in with its windows, and pinned columns stay" {
+    let s = provide { Text } { four_columns() }
+    s.monitors[0].workspaces[0].columns[0].pin = .Some(.Left)
+    s.monitors[0].workspaces[1].columns.push(Column.of(9, .Fraction(0.5), false))
+    s.monitors[0].workspaces[1].floating.push(10)
+    let floating: Table<Rect> = Table {}
+    floating.put(10, Rect { x: 50.0, y: 60.0, width: 100.0, height: 100.0 })
+    let p = s.pan(asked_pan(true, false), floating) ?? { assert false; return }
+    assert !p.moving.contains(1) && p.moving.contains(9) && p.moving.contains(10)
+    assert p.neighbors.find(1).is_none()
+    assert (p.neighbors.find(9) ?? asked_pan(true, false).display).y == 700.0
+    assert (p.neighbors.find(10) ?? asked_pan(true, false).display).y == 760.0
+    assert p.pan.low == -700.0 && p.pan.high == 0.0
+    // The display changed while the fingers were down.
+    assert s.release_pan(p, -300.0, 0.0, .None, true) is .Drop
+}

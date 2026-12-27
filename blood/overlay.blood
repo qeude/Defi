@@ -1,0 +1,866 @@
+namespace defi
+
+// The overlay that draws every motion of the strip, over windows already in place.
+//
+// The daemon keeps one `Overlay`. It gives each call an `OverlayView` of what it knows now, and calls:
+//   when the config or Reduce Motion changes         `enable`, and `style` before each layout and selection
+//   for every layout, animated or not, before the windows are written    `begin`, whose answer goes to `Stage.apply`
+//   a left press, or a drag that ends out of sight   `Overlays.fade()`
+//   the left button is released                      `Overlays.end_drag()`, then `end_preview` once the drop is laid out
+//   a drag                                           `stretches_from`, `carry`, `preview`, `end_preview`
+//   a swipe                                          `begin_pan`, `end_pan`, `cancel_pan`
+//   an app is asked for a width                      `hold_for_answer`, `answered`, `start_from`
+//   the desktop changes, sleeps or closes            `forget`
+//   each text `read_event` does not know             `overlay_event`, then `heard`
+// `Overlays.is_moving()` and `carrying()` answer at any time; `.Still` tells when the last motion stopped.
+
+pub shareable extern service Overlays {
+    fn enable(on: u64) = "defi_overlay_enable"
+    fn style(text: [u8]) = "defi_overlay_style"
+    /// The window the native dim leaves lit.
+    fn dim_focus(window: u64) = "defi_overlay_dim_focus"
+    fn state(display: u64) -> u64 = "defi_overlay_state"
+    /// Whether it may draw on this display. Waits for nothing.
+    fn ready(display: u64) -> u64 = "defi_overlay_ready"
+    fn is_moving() -> u64 = "defi_overlay_is_moving"
+    fn carrying() -> u64 = "defi_overlay_carrying"
+    fn stretching() -> u64 = "defi_overlay_stretching"
+    /// Where the held window follows the pointer, and when that shows. 0 while none is held.
+    fn pointer(mut out: [f64]) -> u64 = "defi_overlay_pointer"
+    fn begin(text: [u8]) -> u64 = "defi_overlay_begin"
+    fn retargets(display: u64, layout: u64, frames: [f64], ends: u64) -> u64 = "defi_overlay_retargets"
+    /// Every display for 0, here and below.
+    fn cancel(display: u64, reason: [u8]) = "defi_overlay_cancel"
+    fn fade() = "defi_overlay_fade"
+    fn hold(text: [u8], window: u64) = "defi_overlay_hold"
+    fn release_hold(display: u64) = "defi_overlay_release_hold"
+    fn extend_holds(seconds: f64) = "defi_overlay_extend_holds"
+    fn note(display: u64, text: [u8]) = "defi_overlay_note"
+    fn take_now(text: [u8]) -> u64 = "defi_overlay_take"
+    fn carry(text: [u8], numbers: [f64]) -> u64 = "defi_overlay_carry"
+    fn host(text: [u8]) -> u64 = "defi_overlay_host"
+    fn preview(held: u64, frames: [f64], marks: [f64], scrolled: [u64], shift: f64) = "defi_overlay_preview"
+    fn end_drag() = "defi_overlay_end_drag"
+    fn release(display: u64, window: u64, target: [f64]) -> u64 = "defi_overlay_release"
+    fn land_drop(display: u64, window: u64, target: [f64]) = "defi_overlay_land_drop"
+    fn pan(text: [u8], strip: [u64], numbers: [f64]) -> f64 = "defi_overlay_pan"
+    fn end_pan(display: u64, velocity: f64, vertical: u64) = "defi_overlay_end_pan"
+    fn check(opening: u64, pid: u64, typing: u64, known: u64, held: u64) = "defi_opening_check"
+    fn ignore(opening: u64) = "defi_opening_ignore"
+    fn watch(opening: u64, pid: u64, window: u64) = "defi_opening_watch"
+}
+
+priv const ON_SCREEN: u64 = 1
+priv const RELEASES_PAN: u64 = 2
+priv const COVERS: u64 = 4
+priv const HOLDS: u64 = 8
+priv const CARRIES: u64 = 16
+priv const HOSTS: u64 = 32
+
+/// Seconds before a refused carry is tried again: a drag comes every frame.
+priv const CARRY_AGAIN: f64 = 0.1
+
+/// A window as the daemon knows it, and where it was last seen.
+@derive(Eq)
+pub struct OverlayWindow { pub pid: u64, pub app: str, pub title: str = "", pub frame: Rect }
+
+/// What the daemon knows when it asks something of the overlay.
+pub struct OverlayView {
+    pub now: f64
+    pub displays: Vec<MotionDisplay>
+    pub windows: Table<OverlayWindow>
+    pub selected: Option<u64> = .None
+    /// The windows of the pinned columns that show.
+    pub pinned: Vec<u64> = []
+    /// Windows in native fullscreen, those whose Space shows, and the place on the strip of each one's card.
+    pub fullscreen: Vec<u64> = []
+    pub covering: Vec<u64> = []
+    pub cards: Table<Rect> = Table {}
+    /// Minimized, or of a hidden app.
+    pub away: Vec<u64> = []
+}
+
+/// A layout, as `Scene` has it.
+pub struct MotionLayout {
+    pub source: str
+    pub animated: bool
+    pub places: Vec<Placement>
+    pub strip: Vec<Placement>
+    pub hidden: Vec<u64> = []
+    /// What the layout before it had hidden.
+    pub was_hidden: Vec<u64> = []
+    pub skipped: Vec<u64> = []
+    /// Windows the last look found.
+    pub opened: Vec<u64> = []
+    pub dropped: Option<u64> = .None
+    /// The dropped window when macOS zoomed it, rather than the pointer placing it.
+    pub zoomed: Option<u64> = .None
+    pub sent: Table<f64> = Table {}
+    pub floating: Vec<u64> = []
+    pub scratchpad: Vec<u64> = []
+    pub rails: Table<TabRail> = Table {}
+}
+
+@derive(Eq)
+pub struct Preview {
+    /// Where every window goes as the strip stands without the held one, which keeps its landing slot.
+    pub frames: Table<Rect>
+    pub held: u64
+    /// The column a drop is refused by, and the mark of the drop.
+    pub rejected: Option<Rect> = .None
+    pub hint: Option<Rect> = .None
+}
+
+/// A press that may turn out to resize a window: its frame, and where the pointer was if it pressed a side edge.
+@derive(Copy, Eq)
+pub struct PressedEdge { window: u64, frame: Rect, x: Option<f64> }
+
+pub struct Overlay {
+    pub enabled: bool = false
+    /// Counts the layouts: a newer one may retarget the motion of an older one.
+    pub layouts: u64 = 0
+    /// Where the last layout put the strip, and the cards on it.
+    strip: Table<Rect> = Table {}
+    cards: Table<Rect> = Table {}
+    pinned: Vec<u64> = []
+    /// Strip moves an animated layout could not write yet: the layout that writes them animates.
+    deferred: Vec<u64> = []
+    settled: Table<Settle> = Table {}
+    shown: Option<Preview> = .None
+    carry_at: f64 = 0.0
+    host_at: f64 = 0.0
+    press: Option<PressedEdge> = .None
+    panned: Option<u64> = .None
+    openings: Opened = Opened {}
+    asked_at: f64 = -1.0
+    last_style: str = ""
+}
+
+pub fn Overlay.enable(mut o: Overlay, on: bool) needs { Overlays } {
+    if o.enabled == on { return }
+    o.enabled = on
+    Overlays.enable(if on { 1 } else { 0 })
+}
+
+/// How cards look: the spring, the rings, the floating windows, the selection of each other display, and the rails.
+pub fn Overlay.style(mut o: Overlay, a: AnimationConfig, b: BorderStyle, floating: Vec<u64>, others: Vec<u64>, rails: Table<TabRail>, windows: Table<OverlayWindow>) needs { Overlays } {
+    if !o.enabled { return }
+    let head = std.text.join(["${a.stiffness}", "${a.damping_ratio}", "${b.width}", "${b.dim}", "${b.active}", "${b.floating}", "${b.inactive}", bit(b.enabled), bit(b.outside), bit(b.inactive_enabled)], FIELD)
+    let rows: Vec<str> = [head, "${id_list(floating)}$FIELD${id_list(others)}"]
+    for i in 0..rails.keys.len() {
+        let pids = [if windows.get(t) is .Some(w) { w.pid } else { 0u64 } for t in rails.values[i].tabs]
+        rows.push("${rails.keys[i]}$FIELD${rails.values[i].selected}$FIELD${id_list(pids)}")
+    }
+    let text = std.text.join(rows, ROW)
+    if text == o.last_style { return }
+    Overlays.style(text)
+    o.last_style = move text
+}
+
+/// Everything known of the last layout is void: the session or the displays changed, or every window goes back.
+pub fn Overlay.forget(mut o: Overlay) needs { Overlays } {
+    Overlays.cancel(0, "external")
+    o.layouts += 1
+    o.strip = Table {}
+}
+
+// What the shim draws
+
+/// One window of a motion.
+priv struct Mover {
+    id: u64
+    pid: u64
+    app: str
+    from: Rect
+    to: Rect
+    appears: bool = false
+    /// The size macOS gave a window that appears.
+    placed: Option<Size> = .None
+    pinned: bool = false
+    lean: Option<f64> = .None
+    floats: bool = false
+    tucked: bool = false
+}
+
+priv fn Mover.row(m: Mover) -> str {
+    let placed = if m.placed is .Some(s) { "0,0,${s.width},${s.height}" } else { "" }
+    let lean = if m.lean is .Some(l) { "$l" } else { "" }
+    std.text.join(["w", "${m.id}", "${m.pid}", plain_field(m.app), rect_field(m.from), rect_field(m.to), "${bit(m.appears)}${bit(m.pinned)}${bit(m.floats)}${bit(m.tucked)}", placed, lean], FIELD)
+}
+
+priv fn OverlayView.still(v: OverlayView, id: u64, at: Rect) -> Option<Mover> {
+    let w = v.windows.get(id) ?? { return .None }
+    .Some(Mover { id, pid: w.pid, app: w.app.clone(), from: at, to: at, pinned: v.pinned.contains(id) })
+}
+
+priv fn OverlayView.display_of(v: OverlayView, id: u64) -> Option<u64> { v.displays.find_index({ d => d.windows.contains(id) }) }
+
+/// The cards of a display's fullscreen windows travel with the strip.
+priv fn OverlayView.card_rows(v: OverlayView, d: MotionDisplay, before: Table<Rect>) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..v.cards.keys.len() {
+        let id = v.cards.keys[i]
+        let w = v.windows.get(id) ?? { continue }
+        if !d.windows.contains(id) { continue }
+        let to = v.cards.values[i]
+        out.push(std.text.join(["c", "$id", plain_field(w.app), plain_field(w.title), rect_field(before.find(id) ?? to), rect_field(to)], FIELD))
+    }
+    out
+}
+
+@derive(Copy)
+priv struct MotionKind { whole: bool = false, holds: bool = false, held: bool = false, transform: bool = false }
+
+priv fn Overlay.head(o: Overlay, display: u64, selected: Option<u64>, carried: Option<u64>, k: MotionKind) -> str {
+    std.text.join(["m", "$display", "${o.layouts}", "${selected ?? 0}", "${carried ?? 0}", "${bit(k.whole)}${bit(k.holds)}${bit(k.held)}${bit(k.transform)}"], FIELD)
+}
+
+priv fn note_row(id: u64, w: OverlayWindow, frame: Rect, strip: Option<Rect>) -> str {
+    std.text.join(["$id", "${w.pid}", plain_field(w.app), rect_field(frame), if strip is .Some(s) { rect_field(s) } else { "" }], FIELD)
+}
+
+/// Takes the pictures of these windows now; the ones it has.
+priv fn take_pictures(v: OverlayView, frames: Table<Rect>) -> Vec<u64> needs { Overlays, Mac } {
+    let rows: Vec<str> = []
+    for i in 0..frames.keys.len() {
+        if v.windows.get(frames.keys[i]) is .Some(w) { rows.push(note_row(frames.keys[i], w, frames.values[i], .None)) }
+    }
+    if rows.is_empty() { return [] }
+    let text = taken(Overlays.take_now(std.text.join(rows, ROW)))
+    if text == "" { [] } else { [digits(t) for t in std.text.split(text, ",")] }
+}
+
+priv fn packed_frames(places: Vec<Placement>) -> Vec<f64> {
+    let out: Vec<f64> = []
+    for p in places { for n in [p.id.to_f64(), p.frame.x, p.frame.y, p.frame.width, p.frame.height] { out.push(n) } }
+    out
+}
+
+priv fn packed_rect(r: Option<Rect>) -> Vec<f64> {
+    if r is .Some(f) { [f.x, f.y, f.width, f.height] } else { [std.f64.NAN, 0.0, 0.0, 0.0] }
+}
+
+// A layout
+
+pub fn motion_cause(source: str) -> MotionCause {
+    match source {
+        "window-lifecycle-animation" => .Lifecycle
+        "mouse-drop-animation" => .Drop
+        "command-animation" => .Command
+        "command-layout-animation" => .CommandLayout
+        "workspace-transition" => .Workspace
+        "native-focus-animation" => .Focus
+        _ => .Sync
+    }
+}
+
+/// What every display of a layout shares.
+priv struct MotionPass {
+    cause: MotionCause
+    animated: bool
+    before: Table<Rect>
+    cards_before: Table<Rect>
+    /// Scratchpad windows a command shows or parks: the Overview and restores park them too.
+    toggled: Table<bool>
+    /// Windows a command just pinned or unpinned.
+    docked: Vec<u64>
+}
+
+/// Draws what a layout moves. Returns the windows it writes without their size as the layout asked, the overlay holding
+/// the picture of those that slide; none when a workspace switch is not drawn, which must then show at once.
+pub fn Overlay.begin(mut o: Overlay, v: OverlayView, l: MotionLayout) -> Option<Vec<u64>> needs { Overlays, Mac } {
+    let asked = motion_cause(l.source)
+    let before = o.strip.clone()
+    let animates = l.animated && asked != .Sync
+    // A window that cannot be written yet, its focus still pending, stays in place; the next layout that writes it, even
+    // a plain sync, moves it on the overlay instead of at once.
+    if animates { o.deferred = deferred_moves(l.strip, before, l.skipped) }
+    let resumed = [id for id in o.deferred if !l.skipped.contains(id) && l.strip.any({ p => p.id == id })]
+    o.strip = o.next_strip(v, l, before)
+    let cards_before = o.cards.clone()
+    o.cards = v.cards.clone()
+    o.deferred.retain({ id => !resumed.contains(id) })
+    o.layouts += 1
+    let slides = v.displays.any({ d => d.slide.is_some() })
+    let slid = o.enabled
+    if o.enabled {
+        let resumes = !animates && !resumed.is_empty()
+        let command = asked == .CommandLayout
+        let toggled: Table<bool> = Table {}
+        let docked: Vec<u64> = []
+        if command {
+            for id in l.scratchpad { if l.hidden.contains(id) != l.was_hidden.contains(id) { toggled.put(id, !l.hidden.contains(id)) } }
+            for id in v.pinned { if !o.pinned.contains(id) && !l.hidden.contains(id) { add_id(mut docked, id) } }
+            for id in o.pinned { if !v.pinned.contains(id) && !l.hidden.contains(id) { add_id(mut docked, id) } }
+        }
+        let pass = MotionPass { cause: if resumes { .Focus } else { asked }, animated: l.animated || resumes, before, cards_before, toggled, docked }
+        for d in v.displays {
+            let drawn = o.draw(v, l, d, pass)
+            if d.slide.is_some() && !drawn { slid = false }
+        }
+    }
+    o.pinned = v.pinned.clone()
+    if !slides { return .Some([p.id for p in l.places]) }
+    if !slid { return .None }
+    let out: Vec<u64> = []
+    for d in v.displays { if d.slide.is_some() { out.append_copy(d.windows) } }
+    .Some(out)
+}
+
+/// Where the next layout moves from.
+priv fn Overlay.next_strip(o: Overlay, v: OverlayView, l: MotionLayout, before: Table<Rect>) -> Table<Rect> {
+    let out = strip_history(l.strip, before, v.displays)
+    for id in o.deferred {
+        if !l.skipped.contains(id) { continue }
+        if before.find(id) is .Some(was) { out.put(id, was) } else { out.drop(id) }
+    }
+    // Nothing is written behind a fullscreen Space: the strip stays where the user left it.
+    let frozen = v.fullscreen.clone()
+    for d in v.displays { if d.windows.any({ id => v.fullscreen.contains(id) }) { frozen.append_copy(d.windows) } }
+    for id in frozen {
+        if l.skipped.contains(id) && before.find(id) is .Some(was) { out.put(id, was) }
+    }
+    out
+}
+
+/// Each display moves on its own overlay, exactly as a single one does.
+priv fn Overlay.draw(mut o: Overlay, v: OverlayView, l: MotionLayout, d: MotionDisplay, m: MotionPass) -> bool needs { Overlays, Mac } {
+    let state = Overlays.state(d.id)
+    if state == 0 { return false }
+    let target: Option<Rect> = .None
+    let released = false
+    if l.dropped is .Some(id) && !d.windows.contains(id) {
+        if l.places.find_index({ p => p.id == id }) is .Some(i) { target = .Some(l.places[i].frame) }
+        released = Overlays.release(d.id, id, packed_rect(target)) != 0
+    }
+    // Its windows are absent from this layout's strip, not leaving it.
+    let drawn = d.laid_out && o.draw_laid_out(v, l, d, m, state)
+    // The new window opened on another display.
+    if !d.laid_out && !l.opened.is_empty() { Overlays.release_hold(d.id) }
+    if released && !drawn { Overlays.land_drop(d.id, l.dropped ?? 0, packed_rect(target)) }
+    drawn
+}
+
+priv fn Overlay.draw_laid_out(mut o: Overlay, v: OverlayView, l: MotionLayout, d: MotionDisplay, m: MotionPass, state: u64) -> bool needs { Overlays, Mac } {
+    let owned = [p for p in l.places if d.windows.contains(p.id)]
+    let assigned = packed_frames(owned)
+    // A fullscreen Space hides this desktop: the layout lands at once, ready when it slides back.
+    if d.windows.any({ id => v.covering.contains(id) }) {
+        let _ = Overlays.retargets(d.id, o.layouts, assigned, 1)
+        return false
+    }
+    let releases = (state & RELEASES_PAN) != 0
+    let native = [p for p in owned if !l.skipped.contains(p.id)]
+    let has_strip = l.strip.any({ p => d.windows.contains(p.id) })
+    let strip: Table<Rect> = Table {}
+    for p in l.strip { if d.windows.contains(p.id) && !l.skipped.contains(p.id) { strip.put(p.id, p.frame) } }
+    let seen: Table<Rect> = Table {}
+    for i in 0..v.windows.keys.len() { seen.put(v.windows.keys[i], v.windows.values[i].frame) }
+    let toggled: Table<bool> = Table {}
+    for i in 0..m.toggled.keys.len() { if d.windows.contains(m.toggled.keys[i]) { toggled.put(m.toggled.keys[i], m.toggled.values[i]) } }
+    let command = m.cause == .CommandLayout
+    let floats: Vec<u64> = []
+    if command {
+        let written: Table<Rect> = Table {}
+        for p in native { if !l.hidden.contains(p.id) { written.put(p.id, p.frame) } }
+        floats = moved_floats(written, l.floating, seen, m.before, d.viewport)
+    }
+
+    // Back from full screen, a window grows into its slot from where macOS put it: with a picture of now, or not at all.
+    let returning: Table<Rect> = Table {}
+    let returns = false
+    if m.cause == .Lifecycle {
+        for p in native {
+            if !m.cards_before.holds(p.id) { continue }
+            returns = true
+            if seen.find(p.id) is .Some(f) && f.shown_width(d.viewport) > 1.01 { returning.put(p.id, f) }
+        }
+    }
+    let ready = !returning.is_empty() && take_pictures(v, returning).len() == returning.keys.len()
+    let comes_back = false
+    if ready {
+        for i in 0..returning.keys.len() {
+            if strip.find(returning.keys[i]) is .Some(slot) && frame_distance(returning.values[i], slot) > 1.0 { comes_back = true }
+        }
+    }
+    let change = DisplayChange { strip: strip.clone(), before: m.before.clone(), opened: l.opened.clone(), dropped: l.dropped, skipped: l.skipped.clone(), touched: floats.clone() }
+    change.touched.append_copy(m.docked)
+    // A released swipe settles from where the strip is drawn, even back to where it was.
+    let moves = !(returns && !ready) && (comes_back || releases || !toggled.is_empty() || d.moves(change, v.displays.len()))
+    let has_motion = has_strip || !floats.is_empty() || !toggled.is_empty() || releases || d.windows.any({ id => l.sent.holds(id) })
+        || (if l.dropped is .Some(id) { d.windows.contains(id) } else { false })
+    // A plain layout landing during a motion carries it on towards its targets instead of cutting it.
+    let draws = moves && (m.cause.draws(m.animated, has_motion, d.slide.is_some()) || (has_strip && Overlays.retargets(d.id, o.layouts, assigned, 0) != 0))
+    if !draws {
+        let _ = Overlays.retargets(d.id, o.layouts, assigned, 1)
+        // No overlay for this opening: a hold for it would only freeze the screen over the window.
+        if !moves && !l.opened.is_empty() { Overlays.release_hold(d.id) }
+        // The strip by distance, then the other workspaces, so a switch finds their pictures warm.
+        let rows: Vec<str> = []
+        for p in native {
+            if v.windows.get(p.id) is .Some(w) { rows.push(note_row(p.id, w, w.frame, strip.find(p.id))) }
+        }
+        Overlays.note(d.id, std.text.join(rows, ROW))
+        return false
+    }
+
+    let tucked = tucked_tabs(l.rails, strip, m.before)
+    let others: Table<Rect> = Table {}
+    for p in native { if !strip.holds(p.id) { others.put(p.id, p.frame) } }
+    for i in 0..tucked.keys.len() { others.put(tucked.keys[i], tucked.values[i]) }
+    let travels = Moves {
+        strip: strip.clone(), others, before: m.before.clone(), seen: seen.clone(), slide: d.slide, settled: o.settled.clone(), dropped: l.dropped, zoomed: l.zoomed
+        opened: l.opened.clone(), floats, sent: l.sent.clone(), viewport: .Some(d.viewport)
+    }.travels()
+
+    // A window just opened shows where macOS placed it: its picture is taken there before it is written, so it grows in
+    // its slot as itself. Behind the overlay, one that changes size shows only once its app drew it again.
+    let covered = (state & COVERS) != 0
+    let placed = returning.clone()
+    let spawned: Table<Rect> = Table {}
+    for t in travels {
+        if !l.opened.contains(t.id) { continue }
+        let f = seen.find(t.id) ?? { continue }
+        if f.shown_width(d.viewport) <= 1.01 { continue }
+        placed.put(t.id, f)
+        if !covered || sizes_match(f.size(), t.to.size()) { spawned.put(t.id, f) }
+    }
+    let _ = take_pictures(v, spawned)
+    // The released window starts exactly where the pointer left it.
+    let let_go: Option<Rect> = if l.dropped is .Some(id) { read_bounds([id]).find(id) } else { .None }
+
+    let movers: Vec<Mover> = []
+    for t in travels {
+        let w = v.windows.get(t.id) ?? { continue }
+        if toggled.find(t.id) is .Some(shows) {
+            let (from, to) = scratchpad_slide(shows, if shows { t.to } else { seen.find(t.id) ?? t.from }, d.viewport)
+            movers.push(Mover { id: t.id, pid: w.pid, app: w.app.clone(), from, to, floats: true })
+            continue
+        }
+        let from = placed.find(t.id) ?? t.from
+        let appears = false
+        if l.opened.contains(t.id) {
+            let (start, grows) = opening_start(t.from, placed.find(t.id), covered)
+            from = start
+            appears = grows
+        } else if l.dropped == .Some(t.id) {
+            from = let_go ?? t.from
+        }
+        let pinned = v.pinned.contains(t.id)
+        movers.push(Mover {
+            id: t.id, pid: w.pid, app: w.app.clone(), from, to: t.to, appears, placed: if appears && placed.find(t.id) is .Some(f) { .Some(f.size()) } else { .None }, pinned
+            lean: if m.docked.contains(t.id) { .Some(docking_lean(pinned, from, t.to, d.viewport)) } else { .None }, tucked: tucked.holds(t.id)
+        })
+    }
+    // Windows in view with no motion of their own, floating or skipped, are drawn where they are.
+    for id in d.windows {
+        if movers.any({ k => k.id == id }) || v.cards.holds(id) || v.fullscreen.contains(id) { continue }
+        let f = seen.find(id) ?? { continue }
+        if f.shown_width(d.viewport) > 1.01 && v.still(id, f) is .Some(k) { movers.push(move k) }
+    }
+
+    let rows: Vec<str> = [o.head(d.id, v.selected, .None, MotionKind { transform: command || m.cause == .Drop })]
+    for k in movers { rows.push(k.row()) }
+    rows.append_move(v.card_rows(d, m.cards_before))
+    for p in native {
+        if l.hidden.contains(p.id) { continue }
+        let i = travels.find_index({ t => t.id == p.id }) ?? { continue }
+        rows.push("t$FIELD${p.id}$FIELD${rect_field(native_target(p.frame, strip.find(p.id), travels[i].to))}$FIELD${rect_field(p.frame)}")
+    }
+    rows.push("i$FIELD${id_list(v.windows.keys)}$FIELD${id_list(v.away)}$FIELD${id_list(d.windows)}")
+    Overlays.begin(std.text.join(rows, ROW)) != 0
+}
+
+/// A picture taken at one size still shows a window of another.
+priv fn sizes_match(a: Size, b: Size) -> bool { std.f64.abs(a.width - b.width) < 3.0 && std.f64.abs(a.height - b.height) < 3.0 }
+
+/// Where the native window lands: written at `asked`, with the place its app gives it on the strip.
+pub fn native_target(asked: Rect, strip: Option<Rect>, drawn: Rect) -> Rect {
+    let on = strip ?? Rect { x: drawn.x, y: asked.y, width: drawn.width, height: drawn.height }
+    Rect { x: asked.x + drawn.x - on.x, y: drawn.y + asked.y - on.y, width: asked.width + drawn.width - on.width, height: drawn.height }
+}
+
+// Windows that open
+
+pub struct Opened {
+    /// The latest one holds the screen: an earlier one timing out would cut its hold short.
+    latest: u64 = 0
+    at: f64 = -1.0
+    /// Windows that opened before, with their process, and whether they showed: a browser's link bubble is one window
+    /// its app says it created at each hover.
+    before: Table<(u64, bool)> = Table {}
+}
+
+pub fn Opened.repeats(mut p: Opened, window: u64, pid: u64, shown: bool) -> bool {
+    if window == 0 { return false }
+    let was = p.before.find(window)
+    let showed = if was is .Some(w) { w.1 } else { false }
+    p.before.put(window, (pid, shown || showed))
+    if shown { showed } else { was.is_some() }
+}
+
+pub enum OverlayEvent {
+    /// Nothing moves any more.
+    Still
+    /// Where apps put windows asked to be somewhere.
+    Landed(Vec<(u64, Rect, Rect)>)
+    /// An app says it made a window. `tiles`: it could have a column, by its app and its kind.
+    Created { opening: u64, pid: u64, window: u64, at: f64, tiles: bool, floats: bool, input_method: bool }
+    /// WindowServer shows a window.
+    Shown { opening: u64, pid: u64, window: u64, at: f64, frame: Rect, layer: i64, alpha: f64, input_method: bool, traits: Option<SurfaceTraits> }
+    /// What a window that opens turned out to be.
+    Checked { opening: u64, window: u64, pid: u64, what: OpeningCheck }
+}
+
+@derive(Copy, Eq)
+pub enum OpeningCheck {
+    /// About to show, or just shown.
+    Shows
+    /// Above every normal window.
+    Floats
+    /// The app's own window, or none for a dialog, a panel or a tab.
+    Own(Option<Rect>)
+    /// Its app does not say yet; then WindowServer shows it, or it never came.
+    Unsure
+    Confirmed
+    Gone
+}
+
+pub fn overlay_event(text: str) -> Option<OverlayEvent> {
+    if !text.starts_with("overlay-") { return .None }
+    let rows = rows_in(text)
+    let f = rows[0].clone()
+    match f[0] {
+        "overlay-still" => .Some(.Still)
+        "overlay-landed" => {
+            let out: Vec<(u64, Rect, Rect)> = []
+            for i in 1..rows.len() {
+                if some_rect(rows[i][1]) is .Some(asked) && some_rect(rows[i][2]) is .Some(native) { out.push((digits(rows[i][0]), asked, native)) }
+            }
+            .Some(.Landed(move out))
+        }
+        "overlay-created" => .Some(.Created { opening: digits(f[1]), pid: digits(f[2]), window: digits(f[3]), at: real(f[4]), tiles: f[5] == "1", floats: f[6] == "1", input_method: f[7] == "1" })
+        "overlay-shown" => .Some(.Shown {
+            opening: digits(f[1]), pid: digits(f[2]), window: digits(f[3]), at: real(f[4]), frame: some_rect(f[5]) ?? { return .None }
+            layer: std.text.parse_i64(f[6]) ?? 0, alpha: real(f[7]), input_method: f[8] == "1", traits: traits_row([f[i].clone() for i in 9..f.len()])
+        })
+        "overlay-opening" => {
+            let what: OpeningCheck = match f[2] {
+                "hold" => .Shows
+                "floats" => .Floats
+                "own" => .Own(some_rect(f[4]))
+                "wait" => .Unsure
+                "shown" => .Confirmed
+                _ => .Gone
+            }
+            .Some(.Checked { opening: digits(f[1]), window: digits(f[3]), pid: digits(f[5]), what })
+        }
+        _ => .None
+    }
+}
+
+/// Takes what the shim says. The app to read when only this tells of its window.
+pub fn Overlay.heard(mut o: Overlay, e: OverlayEvent, v: OverlayView, input: Intents) -> Option<u64> needs { Overlays, Mac } {
+    match e {
+        .Still => {}
+        .Landed(frames) => {
+            for (id, asked, native) in frames {
+                if Settle.of(asked, native) is .Some(s) { o.settled.put(id, s) } else { o.settled.drop(id) }
+            }
+        }
+        .Created { opening, pid, window, at, tiles, floats, input_method } => {
+            let known = v.windows.values.any({ w => w.pid == pid })
+            // A link's bubble or a tooltip shows on a hover: the next window of an app opens on a key or a click.
+            let unasked = known && at - input.latest_press > 1.5
+            if unasked || !tiles || o.openings.repeats(window, pid, false) || floats {
+                Overlays.ignore(opening)
+                return .None
+            }
+            let typing = input_method && at - input.latest_typing < 0.5
+            // Without a number, nothing tells whether the window already shows.
+            let holds = !typing && !known && window != 0
+            if holds { o.hold_opening(v, opening, window, at) }
+            Overlays.check(opening, pid, bit_of(typing), bit_of(known), bit_of(holds))
+        }
+        .Shown { opening, pid, window, at, frame, layer, alpha, input_method, traits } => {
+            let s = Surface { id: window, pid, layer, onscreen: true, alpha, frame, owner: "", title: "" }
+            if !shown_window_opens_column(s, traits) { return .None }
+            if (input_method && at - input.latest_typing < 0.5) || o.openings.repeats(window, pid, true) { return .None }
+            // Known already, or a new tab showing over its group's window: nothing opens.
+            if at >= o.openings.at && !v.windows.holds(window) && !v.shows_own(pid, frame) {
+                // Without its number: shown a frame ago, it is not too late to hide.
+                o.hold_opening(v, opening, 0, at)
+                // An app busy launching can take longer than a hold lasts to name its window.
+                Overlays.extend_holds(0.8)
+                Overlays.watch(opening, pid, window)
+            }
+            if !v.windows.values.any({ w => w.pid == pid }) { return .Some(pid) }
+        }
+        .Checked { opening, window, pid, what } => {
+            if what is .Shows {
+                // Held after a slow answer, a window the layout already opened would only freeze the screen.
+                if opening >= o.openings.latest && !v.windows.holds(window) { o.hold_opening(v, opening, window, v.now) }
+                return .None
+            }
+            if opening != o.openings.latest { return .None }
+            match what {
+                .Own(at) => { if at is .Some(f) && !v.shows_own(pid, f) { Overlays.extend_holds(1.2) } else { Overlays.release_hold(0) } }
+                .Unsure => Overlays.extend_holds(0.8)
+                .Confirmed => Overlays.extend_holds(1.2)
+                _ => Overlays.release_hold(0)
+            }
+        }
+    }
+    .None
+}
+
+priv fn bit_of(b: bool) -> u64 { if b { 1 } else { 0 } }
+
+/// A window of the app is there already: a new tab can show first over its group's window.
+priv fn OverlayView.shows_own(v: OverlayView, pid: u64, at: Rect) -> bool { v.windows.values.any({ w => w.pid == pid && frame_distance(w.frame, at) <= 2.0 }) }
+
+/// A quit app's numbers may come back for other windows.
+pub fn Overlay.app_quit(mut o: Overlay, pid: u64) {
+    let kept: Vec<u64> = []
+    for i in 0..o.openings.before.keys.len() { if o.openings.before.values[i].0 != pid { kept.push(o.openings.before.keys[i]) } }
+    o.openings.before.keep(kept)
+}
+
+priv fn Overlay.hold_opening(mut o: Overlay, v: OverlayView, opening: u64, window: u64, at: f64) needs { Overlays } {
+    o.openings.latest = opening
+    o.openings.at = at
+    // It lands beside the selected window, as Defi places it there.
+    let i = v.display_of(v.selected ?? 0) ?? 0
+    if i < v.displays.len() { o.hold(v, v.displays[i], window) }
+}
+
+/// Draws a display still, until the layout that moves its windows.
+priv fn Overlay.hold(o: Overlay, v: OverlayView, d: MotionDisplay, window: u64) needs { Overlays } {
+    if !o.enabled { return }
+    let rows: Vec<str> = [o.head(d.id, v.selected, .None, MotionKind { holds: true })]
+    for id in d.windows {
+        let w = v.windows.get(id) ?? { continue }
+        if w.frame.shown_width(d.viewport) <= 1.01 { continue }
+        rows.push(Mover { id, pid: w.pid, app: w.app.clone(), from: w.frame, to: w.frame }.row())
+    }
+    rows.push("i$FIELD${id_list(v.windows.keys)}$FIELD$FIELD${id_list(d.windows)}")
+    Overlays.hold(std.text.join(rows, ROW), window)
+}
+
+// An app asked for a width
+
+/// Before the question, when the answer may move its neighbours: a width it takes shows only once they move with it.
+pub fn Overlay.hold_for_answer(mut o: Overlay, v: OverlayView, id: u64) needs { Overlays, Mac } {
+    o.asked_at = v.now
+    if !o.enabled { return }
+    let i = v.display_of(id) ?? { return }
+    let w = v.windows.get(id) ?? { return }
+    // Taken before the write: a later picture could already show the new width.
+    let frame: Table<Rect> = Table {}
+    frame.put(id, w.frame)
+    if take_pictures(v, frame).contains(id) { o.hold(v, v.displays[i], 0) }
+}
+
+/// The answer to the question of `asked` came: first when it was a refusal, so it flashes on a ring already back, and
+/// after its layout otherwise, which takes the hold over. A later question or opening holds the screen for itself.
+pub fn Overlay.answered(o: Overlay, asked: f64) needs { Overlays } {
+    if o.asked_at == asked && o.openings.at < asked { Overlays.release_hold(0) }
+}
+
+/// The window took its new width already. Under a hold the next motion resizes it from the old one, still drawn;
+/// otherwise it starts from the new one, with a new picture.
+pub fn Overlay.start_from(mut o: Overlay, v: OverlayView, id: u64, at: Rect) needs { Overlays, Mac } {
+    if v.display_of(id) is .Some(i) {
+        if (Overlays.state(v.displays[i].id) & HOLDS) != 0 { return }
+        // A hold still lifting would start the motion from the old width.
+        Overlays.cancel(v.displays[i].id, "late-answer")
+    }
+    if o.strip.find(id) is .Some(was) { o.strip.put(id, Rect { width: at.width, ..was }) }
+    if !o.enabled { return }
+    let frame: Table<Rect> = Table {}
+    frame.put(id, at)
+    let _ = take_pictures(v, frame)
+}
+
+// Drags
+
+/// The whole strip of a display: windows in view where they are, the held one under the pointer already, and those off
+/// screen at their place on the strip, though they are parked at an edge.
+priv fn Overlay.whole_strip(o: Overlay, v: OverlayView, d: MotionDisplay, except: Table<Rect>) -> Vec<str> needs { Mac } {
+    let native = read_bounds(d.windows)
+    let out: Vec<str> = []
+    for id in d.windows {
+        if v.fullscreen.contains(id) || except.holds(id) { continue }
+        let on_strip = o.strip.find(id)
+        let at = on_strip
+        if native.find(id) is .Some(f) && f.shown_width(d.viewport) > 1.01 {
+            // One on its way to or from its parking spot is not on the strip yet.
+            if on_strip is .None || (if on_strip is .Some(s) { std.f64.abs(s.y - f.y) < 40.0 } else { false }) { at = .Some(f) }
+        }
+        if v.still(id, at ?? { continue }) is .Some(m) { out.push(m.row()) }
+    }
+    out.append_move(v.card_rows(d, o.cards))
+    out
+}
+
+/// Where the pointer pressed or dragged a tiled window of macOS's own. True when its edge moves with the pointer from
+/// now on, before any look at the desktop: `carry` it then with `stretches`. An app that resizes in steps, as a terminal
+/// in cells, moves its edge only later, so a press on a side edge that moves sideways is enough.
+pub fn Overlay.stretches_from(mut o: Overlay, id: u64, press: bool, pointer: Point) -> bool needs { Mac } {
+    let held = if o.press is .Some(p) { p.window == id } else { false }
+    if (!press && !held) || !o.strip.holds(id) { return false }
+    let f = read_bounds([id]).find(id) ?? { return false }
+    if press {
+        let on_edge = pointer.y >= f.y && pointer.y <= f.bottom() && ((pointer.x >= f.x - 8.0 && pointer.x <= f.x + 3.0) || (pointer.x >= f.right() - 3.0 && pointer.x <= f.right() + 8.0))
+        o.press = .Some(PressedEdge { window: id, frame: f, x: if on_edge { .Some(pointer.x) } else { .None } })
+        return false
+    }
+    let p = o.press ?? { return false }
+    if !p.stretches(f, pointer.x) { return false }
+    o.press = .None
+    true
+}
+
+/// The press was on a side edge: it holds a window, though nothing moved yet.
+pub fn Overlay.presses_edge(o: Overlay) -> bool { if o.press is .Some(p) { p.x.is_some() } else { false } }
+
+pub fn PressedEdge.stretches(p: PressedEdge, now: Rect, x: f64) -> bool {
+    let start = p.frame
+    let resized = std.f64.abs(now.width - start.width) >= 2.0 && std.f64.abs(now.y - start.y) < 1.0
+        && (std.f64.abs(now.x - start.x) < 1.0 || std.f64.abs(now.right() - start.right()) < 1.0)
+    resized || (if p.x is .Some(from) { std.f64.abs(x - from) >= 2.0 } else { false })
+}
+
+/// What bounds the held window's width: its own limits, and the reach of its pinned column without its gaps.
+@derive(Copy)
+pub struct CarryLimits { pub min_width: Option<f64> = .None, pub max_width: Option<f64> = .None, pub reach: Option<PinReach> = .None, pub haptics: bool = false }
+
+pub fn CarryLimits.widths(c: CarryLimits) -> (f64, f64) {
+    let high = std.f64.min(c.max_width ?? std.f64.INFINITY, if c.reach is .Some(r) { r.maximum } else { std.f64.INFINITY })
+    (std.f64.min(std.f64.max(c.min_width ?? 0.0, 240.0), high), high)
+}
+
+/// Hands the window under the pointer to the overlay. `grab` is its centre from the pointer for a drag that moves no
+/// native window; none reads the one macOS moves.
+pub fn Overlay.carry(mut o: Overlay, v: OverlayView, id: u64, stretches: bool, grab: Option<Point>, limits: CarryLimits) -> bool needs { Overlays, Mac } {
+    if Overlays.carrying() != 0 {
+        if o.host_preview(v) { o.show_preview([], 0.0) }
+        return true
+    }
+    if !o.enabled || v.now < o.carry_at { return false }
+    let i = v.display_of(id) ?? { return false }
+    let d = v.displays[i].clone()
+    let known = (Overlays.state(d.id) & ON_SCREEN) != 0
+    let (low, high) = limits.widths()
+    let numbers: Vec<f64> = [if stretches { 1.0 } else { 0.0 }, low, high]
+    if limits.reach is .Some(r) {
+        for n in [1.0f64, if r.edge == .Left { 1.0 } else { 0.0 }, r.maximum, r.before, r.after] { numbers.push(n) }
+    } else {
+        for _ in 0..5 { numbers.push(0.0) }
+    }
+    numbers.push(if limits.haptics { 1.0 } else { 0.0 })
+    numbers.append_copy(packed_rect(o.strip.find(id)))
+    let center = grab ?? Point { x: std.f64.NAN, y: 0.0 }
+    numbers.push(center.x)
+    numbers.push(center.y)
+    let rows: Vec<str> = [o.head(d.id, .Some(id), .Some(id), MotionKind { whole: true, held: true })]
+    if known { rows.append_move(o.whole_strip(v, d, Table {})) }
+    if !known || Overlays.carry(std.text.join(rows, ROW), numbers) == 0 {
+        o.carry_at = v.now + CARRY_AGAIN
+        return false
+    }
+    // A preview computed before the carry shows now; one of an earlier drag goes.
+    if o.shown is .Some(p) && p.held != id { o.shown = .None }
+    let _ = o.host_preview(v)
+    o.show_preview([], 0.0)
+    true
+}
+
+/// Marks where a drop would land. `scrolled` are the windows of a strip that scrolled by `shift` points since the last
+/// preview: they follow at once instead of springing.
+pub fn Overlay.preview(mut o: Overlay, v: OverlayView, move p: Preview, scrolled: Vec<u64>, shift: f64) needs { Overlays, Mac } {
+    if !o.enabled { return }
+    o.shown = .Some(move p)
+    let _ = o.host_preview(v)
+    o.show_preview(scrolled, shift)
+}
+
+pub fn Overlay.end_preview(mut o: Overlay) { o.shown = .None }
+
+priv fn Overlay.show_preview(o: Overlay, scrolled: Vec<u64>, shift: f64) needs { Overlays } {
+    let .Some(p) = o.shown else { return }
+    let marks = packed_rect(p.rejected)
+    marks.append_copy(packed_rect(p.hint))
+    Overlays.preview(p.held, packed_frames([Placement { id: p.frames.keys[i], frame: p.frames.values[i] } for i in 0..p.frames.keys.len()]), marks, scrolled, shift)
+}
+
+/// Puts the display the drop would land on, when it is not the window's own, on its overlay: its strip makes room there.
+priv fn Overlay.host_preview(mut o: Overlay, v: OverlayView) -> bool needs { Overlays, Mac } {
+    let .Some(p) = o.shown else { return false }
+    let id = p.held
+    let slot = p.frames.find(id) ?? { return false }
+    if v.now < o.host_at { return false }
+    let i = v.displays.find_index({ d => !d.windows.contains(id) && slot.shown_width(d.viewport) > 0.0 }) ?? { return false }
+    if Overlays.carrying() == 0 { return false }
+    let d = v.displays[i].clone()
+    let state = Overlays.state(d.id)
+    if (state & ON_SCREEN) == 0 || (state & (CARRIES | HOSTS)) != 0 { return false }
+    let rows: Vec<str> = [o.head(d.id, .Some(id), .Some(id), MotionKind { whole: true, held: true })]
+    let native = read_bounds([id]).find(id)
+    if native is .Some(f) && v.still(id, f) is .Some(m) {
+        rows.append_move(o.whole_strip(v, d, Table {}))
+        rows.push(Mover { pinned: false, ..m }.row())
+        if Overlays.host(std.text.join(rows, ROW)) != 0 { return true }
+    }
+    o.host_at = v.now + CARRY_AGAIN
+    false
+}
+
+// Swipes
+
+/// A strip under the fingers: it moves by `scale` points for each of theirs, rests in `low` to `high`, and meets a
+/// rubber band past them.
+pub struct OverlayPan {
+    pub swipe: u64
+    pub display: u64
+    pub vertical: bool
+    pub moving: Vec<u64>
+    /// The workspaces above and below, where they are drawn.
+    pub neighbours: Table<Rect> = Table {}
+    pub scale: f64
+    pub low: f64
+    pub high: f64
+    pub dimension: f64
+    pub stiffness: f64
+}
+
+/// Puts a display's windows under the fingers; the input tap feeds their travel straight to the overlay. Where the strip
+/// is drawn from its rest, a motion still running, or none when the overlay cannot draw it. A fullscreen Space hides the
+/// strip: that swipe acts on its release, as a key does. `returned` are fullscreen windows on their way back.
+pub fn Overlay.begin_pan(mut o: Overlay, v: OverlayView, p: OverlayPan, returned: Vec<u64>) -> Option<f64> needs { Overlays, Mac } {
+    if !o.enabled || Overlays.carrying() != 0 { return .None }
+    let i = v.displays.find_index({ d => d.id == p.display }) ?? { return .None }
+    let d = v.displays[i].clone()
+    if Overlays.state(d.id) == 0 || d.windows.any({ id => v.covering.contains(id) && !returned.contains(id) }) { return .None }
+    o.panned = .Some(d.id)
+    let rows: Vec<str> = [o.head(d.id, v.selected, .None, MotionKind { whole: true, held: true })]
+    rows.append_move(o.whole_strip(v, d, p.neighbours))
+    for k in 0..p.neighbours.keys.len() {
+        let id = p.neighbours.keys[k]
+        if v.windows.get(id) is .Some(w) { rows.push(Mover { id, pid: w.pid, app: w.app.clone(), from: p.neighbours.values[k], to: p.neighbours.values[k] }.row()) }
+    }
+    let shift = Overlays.pan(std.text.join(rows, ROW), p.moving, [p.swipe.to_f64(), if p.vertical { 1.0 } else { 0.0 }, p.scale, p.low, p.high, p.dimension, p.stiffness])
+    if std.f64.is_nan(shift) { .None } else { .Some(shift) }
+}
+
+/// The fingers lifted: the next animated layout settles the strip from where it is drawn.
+pub fn Overlay.end_pan(mut o: Overlay, velocity: f64, vertical: bool) needs { Overlays } {
+    if o.panned is .Some(d) { Overlays.end_pan(d, velocity, bit_of(vertical)) }
+    o.panned = .None
+}
+
+/// The swipe gave way to something else: the windows show where they really are.
+pub fn Overlay.cancel_pan(mut o: Overlay) needs { Overlays } {
+    if o.panned is .Some(d) { Overlays.cancel(d, "scroll-pan") }
+    o.panned = .None
+}

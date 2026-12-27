@@ -1,0 +1,31 @@
+namespace defi
+
+priv fn edited(source: str, table: str, key: str, value: str) -> str {
+    let d = Document.of(source)
+    d.set(table, key, .Some(value.clone()))
+    d.render()
+}
+
+test "replacing a multiline string leaves the lines around it alone" {
+    let after = "app_id = \"example\"\n[layout]\ngaps = 8\n"
+    assert edited("[[rules]]\ntitle = '''it's #1'''\n", "rules", "title", "\"new\"") == "[[rules]]\ntitle = \"new\"\n"
+    assert edited("[[rules]]\ntitle = '''don't'''' # keep\n$after", "rules", "title", "\"new\"") == "[[rules]]\ntitle = \"new\" # keep\n$after"
+    assert edited("[[rules]]\ntitle = \"\"\"it \\\n\"\"\"\n$after", "rules", "title", "\"new\"") == "[[rules]]\ntitle = \"new\"\n$after"
+}
+
+test "a file with mixed line endings keeps the next key" {
+    assert edited("[layout]\r\ngaps = 8\nreserved_top = 10\r\n", "layout", "gaps", "12") == "[layout]\r\ngaps = 12\r\nreserved_top = 10\r\n"
+}
+
+test "removing a workspace leaves an implicit default implicit" {
+    provide { Text } {
+        let source = "[workspaces]\nnames = [\"dev\", \"web\"]\n"
+        let d = Document.of(source)
+        d.remove_workspace("web", parse_config(source)?, true)?
+        assert d.render() == "[workspaces]\nnames = [\"dev\"]\n"
+        let named = "${source}default = \"web\"\n"
+        let e = Document.of(named)
+        e.remove_workspace("web", parse_config(named)?, true)?
+        assert std.text.contains(e.render(), "default = \"dev\"")
+    }
+}

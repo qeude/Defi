@@ -1,0 +1,341 @@
+namespace defi
+
+// Updates from GitHub's releases, and what an update brought. The daemon makes `Updater.start` once, calls
+// `update_due` when `due_at` passes, sends `UpdateEvent`s to `update_event_taken`, `check-for-updates` and
+// `install-update` to `check_updates` and `install_update`. `UpdateStep.Quit` asks for a normal shutdown: the swap
+// waits for this process to end. `WhatsNew` works the same way once at start.
+
+pub shareable extern service Releases {
+    /// Only an app signed for release reaches the network: development builds are signed differently.
+    fn eligible() -> u64 = "defi_update_eligible"
+    /// Posts `fetched`, `tag`, the HTTP status and the text.
+    fn fetch(tag: [u8], url: [u8], seconds: f64) = "defi_update_fetch"
+    /// Downloads, checks the signature and the version, and leaves the swap waiting for Defi to quit. Posts `staged`.
+    fn install(url: [u8], version: [u8]) = "defi_update_install"
+    fn show_panel(text: [u8]) = "defi_update_show_panel"
+    fn close_panel() = "defi_update_close_panel"
+    fn show_support(text: [u8]) = "defi_support_show"
+}
+
+/// What the user chose, kept by macOS for the app.
+pub shareable extern service Prefs {
+    fn flag(key: [u8], fallback: u64) -> u64 = "defi_prefs_flag"
+    fn set_flag(key: [u8], on: u64) = "defi_prefs_set_flag"
+    fn text(key: [u8]) -> u64 = "defi_prefs_text"
+    fn set_text(key: [u8], value: [u8]) = "defi_prefs_set_text"
+    /// Copies what versions before 0.5 kept under another bundle identifier. First thing at launch.
+    fn adopt_old() = "defi_prefs_adopt_old"
+}
+
+pub const AUTOMATIC_CHECKS: str = "automaticallyCheckForUpdates"
+pub const SUPPORT_AFTER_UPDATES: str = "askForSupportAfterUpdates"
+pub const LAST_VERSION: str = "lastLaunchedVersion"
+priv const REPOSITORY: str = "https://api.github.com/repos/qeude/Defi/releases"
+pub const RELEASE_PAGE: str = "https://github.com/qeude/Defi/releases/latest"
+priv const FIRST_CHECK: f64 = 30.0
+priv const CHECK_EVERY: f64 = 86_400.0
+priv const BAD_ANSWER: str = "GitHub returned an unexpected response."
+
+pub enum UpdateEvent {
+    Fetched { tag: str, code: u64, body: str }
+    /// None once the swap waits; else why it does not.
+    Staged(Option<str>)
+    Press(UpdatePress)
+}
+
+@derive(Copy, Eq)
+pub enum UpdatePress { Later, Install, ReleasePage }
+
+pub fn update_event(text: str) -> Option<UpdateEvent> {
+    let f = (rows_in(text).get(0) ?? { return .None }).clone()
+    match f[0] {
+        "fetched" => .Some(.Fetched { tag: f[1].clone(), code: digits(f[2]), body: f[3].clone() })
+        "staged" => .Some(.Staged(some_text(f[1])))
+        "update-press" => .Some(.Press(if f[1] == "install" { .Install } else if f[1] == "page" { .ReleasePage } else { .Later }))
+        _ => .None
+    }
+}
+
+@derive(Eq)
+pub struct AppRelease { pub version: str, pub archive: str }
+
+/// None unless the answer names this repository's archive for its own tag.
+pub fn read_release(json: str) -> Option<AppRelease> {
+    let doc = std.json.Doc.parse(json) ?? { return .None }
+    let root = JsonNode { n: doc.root() }
+    let tag = (root.field("tag_name") ?? { return .None }).as_str() ?? { return .None }
+    let version = std.text.strip_prefix(tag, "v") ?? { return .None }
+    let assets = root.field("assets") ?? { return .None }
+    for i in 0..assets.len() {
+        let asset = assets.at(i) ?? { return .None }
+        let name = (asset.field("name") ?? { return .None }).as_str() ?? { return .None }
+        let url = (asset.field("browser_download_url") ?? { return .None }).as_str() ?? { return .None }
+        if name != "Defi-v$version.zip" { continue }
+        if !std.text.starts_with(url, "https://github.com/qeude/Defi/releases/download/") { return .None }
+        return .Some(AppRelease { version, archive: url })
+    }
+    .None
+}
+
+/// Runs of digits compare as numbers. It ignores the order of prereleases, which GitHub's latest never is.
+pub fn is_newer_version(candidate: str, installed: str) -> bool {
+    let (i, j): (u64, u64) = (0, 0)
+    while i < candidate.len() && j < installed.len() {
+        let (a, b) = (std.text.byte(candidate, i), std.text.byte(installed, j))
+        if is_digit(a) && is_digit(b) {
+            let (x, y): (u64, u64) = (0, 0)
+            while i < candidate.len() && is_digit(std.text.byte(candidate, i)) {
+                x = x.saturating_mul(10).saturating_add((std.text.byte(candidate, i) - 48).to_u64())
+                i += 1
+            }
+            while j < installed.len() && is_digit(std.text.byte(installed, j)) {
+                y = y.saturating_mul(10).saturating_add((std.text.byte(installed, j) - 48).to_u64())
+                j += 1
+            }
+            if x != y { return x > y }
+        } else {
+            if a != b { return a > b }
+            i += 1
+            j += 1
+        }
+    }
+    i < candidate.len()
+}
+
+priv fn is_digit(b: u8) -> bool { b >= 48 && b <= 57 }
+
+@derive(Eq)
+pub enum UpdateStatus { Idle, Checking, UpToDate, Installing, Failed(str) }
+
+@derive(Eq)
+pub enum UpdateStep { Fetch, Install(AppRelease), Show, Close, OpenPage, Quit }
+
+pub struct Updater {
+    pub eligible: bool = false
+    pub installed: str = ""
+    pub status: UpdateStatus = .Idle
+    pub release: Option<AppRelease> = .None
+    /// The version whose panel already opened by itself since this launch.
+    prompted: Option<str> = .None
+    panel: bool = false
+    by_hand: bool = false
+    next_check: Option<f64> = .None
+}
+
+pub fn Updater.start(eligible: bool, installed: str, now: f64) -> Updater {
+    Updater { eligible, installed: installed.clone(), next_check: if eligible { .Some(now + FIRST_CHECK) } else { .None } }
+}
+
+pub fn Updater.available(u: Updater) -> Option<str> { if u.release is .Some(r) { .Some(r.version.clone()) } else { .None } }
+
+pub fn Updater.due_at(u: Updater) -> Option<f64> { u.next_check }
+
+/// The daily check, when `allowed` by the user's setting.
+pub fn Updater.due(mut u: Updater, allowed: bool, now: f64) -> Vec<UpdateStep> {
+    if now < (u.next_check ?? { return [] }) { return [] }
+    u.next_check = .Some(now + CHECK_EVERY)
+    if allowed { u.check(false) } else { [] }
+}
+
+pub fn Updater.check(mut u: Updater, by_hand: bool) -> Vec<UpdateStep> {
+    if !u.eligible || u.status == .Checking || u.status == .Installing { return [] }
+    let steps: Vec<UpdateStep> = []
+    // An open panel waits for the user: only a check asked for replaces it.
+    if u.panel {
+        if !by_hand { return [] }
+        steps = u.dismiss()
+    }
+    u.status = .Checking
+    u.by_hand = by_hand
+    steps.push(.Fetch)
+    steps
+}
+
+/// The answer to a check. The menu bar announces an update without interrupting; the panel answers a check asked for,
+/// and opens by itself once per version when the menu bar item is hidden.
+pub fn Updater.fetched(mut u: Updater, code: u64, body: str, menu_bar_shown: bool) -> Vec<UpdateStep> {
+    if u.status != .Checking { return [] }
+    let found: Option<AppRelease> = if code == 200 { read_release(body) } else { .None }
+    let latest = found ?? {
+        // Without an answer at all, the text says why.
+        u.status = if u.by_hand { .Failed(if code == 0 && body != "" { body.clone() } else { BAD_ANSWER }) } else { .Idle }
+        return if u.by_hand { u.show() } else { [] }
+    }
+    let fresh = is_newer_version(latest.version, u.installed)
+    u.status = if !fresh && u.by_hand { .UpToDate } else { .Idle }
+    let asks = u.by_hand || (fresh && !menu_bar_shown && u.prompted != .Some(latest.version.clone()))
+    if asks && fresh { u.prompted = .Some(latest.version.clone()) }
+    u.release = if fresh { .Some(latest) } else { .None }
+    if asks { u.show() } else { [] }
+}
+
+priv fn Updater.show(mut u: Updater) -> Vec<UpdateStep> {
+    u.panel = true
+    [.Show]
+}
+
+pub fn Updater.install(mut u: Updater) -> Vec<UpdateStep> {
+    if u.release is .Some(r) && u.status != .Installing {
+        u.status = .Installing
+        u.panel = true
+        return [.Show, .Install(r.clone())]
+    }
+    []
+}
+
+pub fn Updater.staged(mut u: Updater, why: Option<str>) -> Vec<UpdateStep> {
+    if why is .Some(reason) {
+        u.status = .Failed(reason.clone())
+        return u.show()
+    }
+    [.Quit]
+}
+
+pub fn Updater.dismiss(mut u: Updater) -> Vec<UpdateStep> {
+    u.panel = false
+    if u.status == .UpToDate || u.status is .Failed(_) { u.status = .Idle }
+    [.Close]
+}
+
+pub fn Updater.pressed(mut u: Updater, press: UpdatePress) -> Vec<UpdateStep> {
+    match press {
+        .Later => u.dismiss()
+        .Install => u.install()
+        .ReleasePage => {
+            let steps = u.dismiss()
+            steps.push(.OpenPage)
+            steps
+        }
+    }
+}
+
+/// The reply to `defi check-for-updates`, once the check ended; an error refuses it.
+pub fn Updater.reply(u: Updater) -> Result<str, str> {
+    if u.status is .Failed(why) { return .Err("update check failed: $why") }
+    .Ok(if u.available() is .Some(v) { "Defi $v is available; run defi install-update" } else { "Defi ${u.installed} is up to date" })
+}
+
+/// What the panel shows: a state, the version, and the detail under its title.
+pub fn Updater.panel_text(u: Updater) -> str {
+    let (state, detail) = match u.status {
+        .Installing => ("installing", "Defi restarts by itself and keeps your workspaces.")
+        .Failed(why) => ("failed", why.clone())
+        .UpToDate => ("current", "You have the latest version of Defi.")
+        _ => ("available", "Defi restarts by itself and keeps your workspaces.")
+    }
+    "$state$FIELD${u.available() ?? ""}$FIELD$detail"
+}
+
+priv fn Updater.carry(u: Updater, steps: Vec<UpdateStep>) -> bool needs { Releases, Permits } {
+    let quits = false
+    for step in steps {
+        match step {
+            .Fetch => Releases.fetch("latest", "$REPOSITORY/latest", 60.0)
+            .Install(r) => Releases.install(r.archive, r.version)
+            .Show => Releases.show_panel(u.panel_text())
+            .Close => Releases.close_panel()
+            .OpenPage => Permits.open(RELEASE_PAGE)
+            .Quit => { quits = true }
+        }
+    }
+    quits
+}
+
+pub fn update_due(mut u: Updater, now: f64) needs { Releases, Permits, Prefs } {
+    if now < (u.next_check ?? { return }) { return }
+    let steps = u.due(Prefs.flag(AUTOMATIC_CHECKS, 1) == 1, now)
+    let _ = u.carry(steps)
+}
+
+pub fn check_updates(mut u: Updater) needs { Releases, Permits } {
+    let steps = u.check(true)
+    let _ = u.carry(steps)
+}
+
+pub fn install_update(mut u: Updater) needs { Releases, Permits } {
+    let steps = u.install()
+    let _ = u.carry(steps)
+}
+
+/// True when Defi must quit for the update.
+pub fn update_event_taken(mut u: Updater, event: UpdateEvent, menu_bar_shown: bool) -> bool needs { Releases, Permits } {
+    let steps = match event {
+        .Fetched { tag, code, body } => if tag == "latest" { u.fetched(code, body, menu_bar_shown) } else { [] }
+        .Staged(why) => u.staged(why)
+        .Press(p) => u.pressed(p)
+    }
+    u.carry(steps)
+}
+
+/// The short names of the bullets a release page opens with, as script/release_notes.sh writes them.
+@derive(Eq)
+pub struct Highlights {
+    pub version: str
+    pub titles: Vec<str>
+    /// Such as "Plus 3 more bug fixes."
+    pub more: Option<str> = .None
+}
+
+/// None for a page without them, such as one published before they existed.
+pub fn read_highlights(version: str, page: str) -> Option<Highlights> {
+    let titles: Vec<str> = []
+    let more: Option<str> = .None
+    for line in std.text.split(std.text.replace(page, "\r", "\n"), "\n") {
+        if std.text.starts_with(line, "### Plus ") {
+            more = .Some(line[4..line.len()].clone())
+            continue
+        }
+        if std.text.starts_with(line, "#") || std.text.starts_with(line, "<details>") { break }
+        if !std.text.starts_with(line, "- ") { continue }
+        titles.push(short_name(without_comments(line[2..line.len()].clone())))
+    }
+    if titles.is_empty() { .None } else { .Some(Highlights { version: version.clone(), titles, more }) }
+}
+
+priv fn without_comments(text: str) -> str {
+    let out = text.clone()
+    while (try std.text.find(out, "<!--")) is .Ok(open) {
+        let to = std.text.find_from(out, "-->", open) ?? { break }
+        out = "${std.text.trim_end(out[0..open])}${out[to + 3..out.len()]}"
+    }
+    out
+}
+
+/// The bold start of a bullet, without its full stop.
+priv fn short_name(text: str) -> str {
+    if !std.text.starts_with(text, "**") || text.len() < 5 { return text.clone() }
+    let end = std.text.find_from(text, "**", 3) ?? { return text.clone() }
+    let stop = if end > 3 && std.text.byte(text, end - 1) == 46 { end - 1 } else { end }
+    text[2..stop].clone()
+}
+
+/// Shows what an update brought, once its workspaces have settled. Never on a first launch or a downgrade.
+pub struct WhatsNew { version: str = "", show_at: Option<f64> = .None, found: Option<Highlights> = .None }
+
+pub fn WhatsNew.start(updater: Updater, now: f64) -> WhatsNew needs { Mac, Prefs, Releases } {
+    let current = updater.installed.clone()
+    if !updater.eligible || current == "" { return WhatsNew {} }
+    let previous = taken(Prefs.text(LAST_VERSION))
+    Prefs.set_text(LAST_VERSION, current)
+    if !is_update(previous, current) || Prefs.flag(SUPPORT_AFTER_UPDATES, 1) == 0 { return WhatsNew {} }
+    Releases.fetch("notes", "$REPOSITORY/tags/v$current", 5.0)
+    WhatsNew { version: current, show_at: .Some(now + 5.0) }
+}
+
+pub fn is_update(previous: str, current: str) -> bool { previous != "" && is_newer_version(current, previous) }
+
+/// The notes, for `Fetched` with the tag "notes". Without them the panel would only ask for support: none shows.
+pub fn WhatsNew.fetched(mut w: WhatsNew, code: u64, body: str) {
+    if w.show_at is .None || code != 200 { return }
+    let doc = std.json.Doc.parse(body) ?? { return }
+    let page = (JsonNode { n: doc.root() }.field("body") ?? { return }).as_str() ?? { return }
+    w.found = read_highlights(w.version, page)
+}
+
+pub fn WhatsNew.due_at(w: WhatsNew) -> Option<f64> { if w.found is .Some(_) { w.show_at } else { .None } }
+
+pub fn WhatsNew.show(mut w: WhatsNew) needs { Releases } {
+    let h = std.mem.take(mut w.found) ?? { return }
+    w.show_at = .None
+    Releases.show_support(std.text.join([h.version.clone(), h.more ?? "", std.text.join(h.titles, ROW)], ROW))
+}

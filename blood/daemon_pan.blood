@@ -1,0 +1,155 @@
+namespace defi
+
+// A swipe of the fingers over a strip, or over a display's workspaces. The overlay draws it from `BeginPan` on without
+// asking the daemon, whose windows stay where they are until the fingers lift.
+
+fn Daemon.takes_pan(d: Daemon) -> bool { d.session_active && !d.stopping && !d.restoring && !d.overview }
+
+/// The fingers move. `at` is the pointer, whose display they move.
+pub fn Daemon.begin_pan(mut d: Daemon, id: u64, vertical: bool, at: Point) needs { Text } {
+    d.cancel_pan()
+    if !d.takes_pan() { return }
+    let monitor = pan_monitor(at, d.physical()) ?? d.active ?? { return }
+    let display = frame_of(d.physical(), monitor) ?? { return }
+    let viewport = frame_of(d.viewports(), monitor) ?? { return }
+    // The gesture overrides any motion or focus still on its way.
+    let interrupted = if d.focus.pending.is_some() { d.focus.pending.clone() } else { d.focus.submitted.clone() }
+    d.generation += 1
+    d.focus.pending = .None
+    d.stop_command_focus(.None)
+    d.preempt_drag()
+    let _ = d.settle_scroll()
+    let blind = d.state.returned_from(monitor, d.desktop.shown_fullscreen).is_some()
+    let ask = PanAsk { id, vertical, monitor, display, viewport, speed: d.config.input.scroll_gesture_speed, blind }
+    let panned = d.state.pan(ask, d.floating) ?? { return }
+    d.pan = .Some(panned.clone())
+    d.interrupted = interrupted
+    d.trace("scroll-pan-begin id=$id vertical=$vertical monitor=$monitor blind=$blind")
+    d.orders.push(.BeginPan(panned))
+}
+
+/// Where the overlay had the content as it took it over, when it did.
+pub fn Daemon.pan_started(mut d: Daemon, start: Option<f64>) {
+    let p = d.pan.clone() ?? { return }
+    p.pan.started(start ?? 0.0)
+    d.pan = .Some(p)
+}
+
+/// Where the swipe can land, for the taps on the trackpad and the pill over a fullscreen window.
+pub fn Daemon.pan_detents(d: Daemon) -> Option<Detents> {
+    let p = d.pan.clone() ?? { return .None }
+    if !d.config.input.haptics && !p.pan.blind { return .None }
+    Detents.of(p, d.state, d.config.input.scroll_gesture_snap)
+}
+
+/// Another input took over: the windows show where they really are.
+pub fn Daemon.cancel_pan(mut d: Daemon) {
+    let p = d.pan.clone() ?? { return }
+    d.pan = .None
+    d.interrupted = .None
+    d.orders.push(.CancelPan { blind: p.pan.blind })
+}
+
+/// A command took over: its layout glides the windows from where the gesture drew them. Returns the display that layout
+/// must settle.
+pub fn Daemon.release_pan(mut d: Daemon) -> Option<u64> {
+    let p = d.pan.clone() ?? { return .None }
+    if p.pan.blind {
+        d.cancel_pan()
+        return .None
+    }
+    d.end_drawn(p.pan, 0.0)
+    .Some(p.pan.monitor)
+}
+
+/// The commands went to another display, or a finger more made it another gesture: the content glides back to rest, and
+/// lifting the fingers does nothing.
+pub fn Daemon.return_pan(mut d: Daemon) {
+    let p = d.pan.clone() ?? { return }
+    let mi = d.state.monitor_index(p.pan.monitor) ?? { return d.cancel_pan() }
+    if frame_of(d.viewports(), p.pan.monitor) != .Some(p.viewport) || d.state.monitors[mi].active != p.workspace { return d.cancel_pan() }
+    if d.release_pan() is .Some(m) { d.settle_pan(m) }
+}
+
+priv fn Daemon.end_drawn(mut d: Daemon, p: StripPan, velocity: f64) {
+    d.pan = .None
+    d.interrupted = .None
+    d.orders.push(.EndPan { velocity, vertical: p.vertical, blind: p.blind })
+}
+
+/// The released content glides from where it is drawn to the layout's resting place.
+priv fn Daemon.settle_pan(mut d: Daemon, monitor: u64) {
+    d.lay_out(Pass { monitors: .Some([monitor]), animated: true, positions_only: true, source: "command-animation" })
+    d.needs_look = true
+}
+
+/// The swipe changed nothing: the shortcut before it still gets its focus.
+priv fn Daemon.resume_interrupted(mut d: Daemon, monitor: u64, move was: Option<CommandFocus>) needs { Text } {
+    let r = was ?? { return }
+    if d.state.selected_on(monitor) != .Some(r.window) { return }
+    d.focus.pending = .Some(CommandFocus { generation: d.generation, ..r })
+    d.finish_pending()
+}
+
+/// The swipe turned out to be another gesture.
+pub fn Daemon.pan_returned(mut d: Daemon, id: u64) needs { Text } {
+    let p = d.pan.clone() ?? { return }
+    if p.pan.id != id { return }
+    let was = d.interrupted.clone()
+    d.return_pan()
+    d.resume_interrupted(p.pan.monitor, was)
+}
+
+/// The fingers lifted after `travel`, at `velocity` a second.
+pub fn Daemon.end_pan(mut d: Daemon, id: u64, travel: f64, velocity: f64, at: f64) needs { Text } {
+    let p = d.pan.clone() ?? { return }
+    if p.pan.id != id { return }
+    if !d.takes_pan() { return d.cancel_pan() }
+    let monitor = p.pan.monitor
+    let previous = d.state.selected_on(monitor)
+    let was = d.interrupted.clone()
+    match d.state.release_pan(p, travel, velocity, frame_of(d.viewports(), monitor), d.config.input.scroll_gesture_snap) {
+        .Drop => d.cancel_pan()
+        .Back { speed } => {
+            d.end_drawn(p.pan, speed)
+            if !p.pan.blind { d.settle_pan(monitor) }
+            d.resume_interrupted(monitor, was)
+        }
+        .Step { vertical, forward, speed } => {
+            d.end_drawn(p.pan, speed)
+            // The command acts on the active display: make it the one the swipe moved.
+            d.active = .Some(monitor)
+            d.step_from_swipe(vertical, forward, at)
+            // macOS starts to leave the fullscreen Space at once, while the workspace's windows come back.
+            if p.pan.blind && vertical && d.state.selected_on(monitor) is .Some(id) && !d.state.fullscreen.contains(id) {
+                let _ = d.seek(id, Wish { input_at: .Some(at) })
+            }
+        }
+        .Rest { speed, .. } => {
+            d.end_drawn(p.pan, speed)
+            d.state.aim_strips(d.viewports())
+            d.generation += 1
+            d.active = .Some(monitor)
+            d.settle_pan(monitor)
+            // A swipe only selects the card of a fullscreen window: focusing the window would switch to its Space.
+            if d.state.selected_on(monitor) is .Some(id) && !d.state.fullscreen.contains(id) {
+                d.focus.pending = .Some(CommandFocus {
+                    window: id, previous, monitor, source_workspace: p.workspace.clone(), generation: d.generation, input_at: at, warp_at: .None
+                })
+            }
+            d.finish_pending()
+            d.save_soon()
+        }
+    }
+    d.trace("scroll-pan-end id=$id travel=$travel velocity=$velocity")
+}
+
+/// One step of a wheel with the modifier held, or of a swipe.
+pub fn Daemon.step_from_swipe(mut d: Daemon, vertical: bool, forward: bool, at: f64) needs { Text } {
+    if !d.takes_pan() { return d.cancel_pan() }
+    let direction: Direction = if vertical { if forward { .Down } else { .Up } } else if forward { .Right } else { .Left }
+    let (c, line): (Command, str) = if vertical { (.FocusWorkspace(.Relative(direction)), if forward { "focus-workspace down" } else { "focus-workspace up" }) } else {
+        (.FocusColumn(direction), if forward { "focus-column right" } else { "focus-column left" })
+    }
+    let _ = d.command(c, Call { line, input_at: .Some(at), gesture: true })
+}

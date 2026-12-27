@@ -1,0 +1,92 @@
+namespace defi
+
+/// Values by the number of a window or a monitor, in ascending order.
+@derive(Eq)
+pub struct Table<V> {
+    pub keys: Vec<u64> = []
+    pub values: Vec<V> = []
+}
+
+/// Where `key` is, or where it would go.
+priv fn Table.place<V>(t: Table<V>, key: u64) -> u64 {
+    let low: u64 = 0
+    let high = t.keys.len()
+    while low < high {
+        let mid = (low + high) / 2
+        if t.keys[mid] < key { low = mid + 1 } else { high = mid }
+    }
+    low
+}
+
+pub fn Table.at<V>(t: Table<V>, key: u64) -> Option<u64> {
+    let i = t.place(key)
+    if i < t.keys.len() && t.keys[i] == key { .Some(i) } else { .None }
+}
+
+pub fn Table.holds<V>(t: Table<V>, key: u64) -> bool { t.at(key).is_some() }
+
+pub fn Table.is_empty<V>(t: Table<V>) -> bool { t.keys.is_empty() }
+
+pub fn Table.get<V>(t: Table<V>, key: u64) -> Option<view V> {
+    if t.at(key) is .Some(i) { t.values.get_view(i) } else { .None }
+}
+
+pub fn Table.put<V>(mut t: Table<V>, key: u64, move value: V) {
+    let i = t.place(key)
+    if i < t.keys.len() && t.keys[i] == key {
+        t.values[i] = move value
+    } else {
+        insert_at(mut t.keys, i, key)
+        insert_at(mut t.values, i, move value)
+    }
+}
+
+pub fn Table.take<V>(mut t: Table<V>, key: u64) -> Option<V> {
+    let i = t.at(key) ?? { return .None }
+    let _ = t.keys.try_remove(i)
+    t.values.try_remove(i)
+}
+
+pub fn Table.drop<V>(mut t: Table<V>, key: u64) { let _ = t.take(key) }
+
+/// Moves the value of `from` to `to`.
+pub fn Table.rename<V>(mut t: Table<V>, from: u64, to: u64) {
+    if t.take(from) is .Some(v) { t.put(to, move v) }
+}
+
+pub fn take_id(mut ids: Vec<u64>, id: u64) -> bool {
+    if ids.find_index({ x => x == id }) is .Some(i) {
+        let _ = ids.try_remove(i)
+        return true
+    }
+    false
+}
+
+pub fn add_id(mut ids: Vec<u64>, id: u64) { if !ids.contains(id) { ids.push(id) } }
+
+/// A copy of the value of `key`.
+pub fn Table.find<V: Clone>(t: Table<V>, key: u64) -> Option<V> {
+    if t.at(key) is .Some(i) { .Some(t.values[i].clone()) } else { .None }
+}
+
+/// The number kept for `key`.
+pub fn Table.value_of(t: Table<u64>, key: u64) -> Option<u64> {
+    if t.at(key) is .Some(i) { .Some(t.values[i]) } else { .None }
+}
+
+/// Drops the values of every key not in `keys`.
+pub fn Table.keep<V>(mut t: Table<V>, keys: Vec<u64>) {
+    let count = t.keys.len()
+    for i in 0..count {
+        let at = count - 1 - i
+        if keys.contains(t.keys[at]) { continue }
+        let _ = t.keys.try_remove(at)
+        let _ = t.values.try_remove(at)
+    }
+}
+
+pub fn sorted_ids(ids: Vec<u64>) -> Vec<u64> {
+    let out = ids.clone()
+    out.sort()
+    out
+}

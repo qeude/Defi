@@ -1,0 +1,411 @@
+namespace defi
+
+// The Settings window. The daemon keeps one `SettingsState` and:
+// - calls `start` once, then `open` for the menu, `open-settings` and links to a page;
+// - hands every message `settings_event` knows to `handle`, then takes `take_saved` (settings_apply.blood
+//   says when a save applies) and `take_request` (what other parts of Defi must do);
+// - calls `file_changed` when its watcher fires, `set_displays` when displays change, `set_keyboard` when the
+//   keyboard layout, the shortcuts other apps hold or the state of the event tap change, and `set_updates`
+//   when the updater does.
+// The shim tells the event taps by itself when a text field has the keyboard, or when a recorder listens: the taps then
+// give it each key and button through `defi_settings_key` and `defi_settings_mouse`.
+
+/// Every push is one JSON document whose "what" names it; the shim draws it and answers with messages.
+pub shareable extern service SettingsWindow {
+    /// Translations, then the number of preferences, for the thread that asks. Taken with `taken`.
+    fn words() -> u64 = "defi_settings_words"
+    fn push(document: [u8]) = "defi_settings_push"
+    /// Reads permissions, the login item, rival window managers and trackpad settings off the main thread.
+    fn read_status() = "defi_settings_read_status"
+    /// Looks up the apps of rules, split by newlines, and with `all` every installed app.
+    fn find_apps(ids: [u8], all: u64) = "defi_settings_find_apps"
+    /// `subject` names what to open: see `defi_settings_do`.
+    fn act(what: [u8], subject: [u8]) = "defi_settings_do"
+    fn set_preference(name: [u8], on: u64) = "defi_settings_set_preference"
+    /// Sends "wake" back after a delay.
+    fn wake_in(ms: u64) = "defi_settings_wake_in"
+}
+
+@derive(Eq)
+pub struct SettingsEvent { pub name: str, pub rows: Vec<Vec<str>> }
+
+/// `settings`, the event's name, then its fields; more rows follow for lists.
+pub fn settings_event(text: str) -> Option<SettingsEvent> {
+    let rows = rows_in(text)
+    if rows.is_empty() || rows[0].len() < 2 || rows[0][0] != "settings" { return .None }
+    let name = rows[0][1].clone()
+    rows[0].drop_front(2)
+    .Some(SettingsEvent { name, rows })
+}
+
+pub fn SettingsEvent.field(e: SettingsEvent, i: u64) -> str { if i < e.rows[0].len() { e.rows[0][i].clone() } else { "" } }
+
+/// The English text of the source is the key of its translation.
+pub struct Words { table: std.Map<str, str> = std.Map.new(), decimal: str = "." }
+
+pub fn Words.of(w: Words, key: str) -> str { w.table.get_cloned_str(key) ?? key.clone() }
+
+/// Replaces each `%@`, `%lld` or numbered `%1$$@` with its argument.
+pub fn Words.fill(w: Words, key: str, args: Vec<str>) -> str {
+    let text = w.of(key)
+    let out = ""
+    let next: u64 = 0
+    let i: u64 = 0
+    let from: u64 = 0
+    while i < text.len() {
+        if text.byte(i) != 37 { i += 1; continue }
+        let at = i + 1
+        let index = next
+        if at + 1 < text.len() && text.byte(at) >= 49 && text.byte(at) <= 57 && text.byte(at + 1) == 36 {
+            index = (text.byte(at) - 49).to_u64()
+            at += 2
+        }
+        let size: u64 = if std.text.matches_at(text, at, "@") { 1 } else if std.text.matches_at(text, at, "lld") { 3 } else { 0 }
+        if size == 0 || index >= args.len() { i += 1; continue }
+        out.push(text[from..i])
+        out.push(args[index])
+        next += 1
+        i = at + size
+        from = i
+    }
+    out.push(text[from..text.len()])
+    std.text.replace(out, "%%", "%")
+}
+
+/// At most `places` decimals, as the fields show them.
+pub fn Words.number(w: Words, value: f64, places: u64) -> str {
+    let scale = if places == 1 { 10.0 } else { 100.0 }
+    let text = "${std.f64.round_ties_even(value * scale) / scale}"
+    if std.text.ends_with(text, ".0") { return text[0..text.len() - 2].clone() }
+    std.text.replace(text, ".", w.decimal)
+}
+
+@derive(Copy, Eq)
+pub struct SettingsPreferences {
+    /// Fine-tuning rows, folded by default on every card.
+    pub advanced: bool = false
+    /// Labels show the `mod` combination as ✧.
+    pub mod_symbol: bool = false
+    pub updates: bool = true
+    pub support: bool = true
+}
+
+/// What macOS says around the configuration.
+@derive(Eq)
+pub struct SettingsStatus {
+    pub access: Access = .Denied
+    /// macOS 27.3 has no prompt: the user adds Defi by hand, under another name.
+    pub manual_access: bool = false
+    pub capture: bool = false
+    /// As `Host.login_item`.
+    pub login: u64 = 0
+    /// Whether macOS takes horizontal and vertical swipes of three, then four fingers.
+    pub swipes: Vec<bool> = [false, false, false, false]
+    pub tiling: EdgeTiling = EdgeTiling { sides: false, top: false }
+    pub can_triage: bool = false
+    /// "" for a development build.
+    pub version: str = ""
+    pub build: str = ""
+    /// The first apps with a Dock icon, for the menu bar preview.
+    pub apps: Vec<i64> = []
+}
+
+/// The updater, for release builds.
+@derive(Eq)
+pub struct SettingsUpdates {
+    pub eligible: bool = false
+    pub available: Option<str> = .None
+    pub status: str = ""
+    pub busy: bool = false
+}
+
+@derive(Eq)
+pub struct SettingsDisplay { pub id: str, pub name: str, pub position: u64 }
+
+@derive(Eq)
+pub struct SettingsApp { pub id: str, pub name: str, pub path: str, pub windows: u64 = 0 }
+
+/// What Settings asks of the rest of Defi.
+@derive(Eq)
+pub enum SettingsRequest { Welcome, CheckUpdates, InstallUpdate, WindowOpened, WindowClosed, Quit }
+
+pub struct SettingsState {
+    pub path: str
+    pub config: Config
+    /// The bytes last read or written; none without a file.
+    written: Option<Vec<u8>> = .None
+    pub message: Option<str> = .None
+    pub unknown: Vec<str> = []
+    saved: bool = false
+    requests: Vec<SettingsRequest> = []
+    pub words: Words = Words {}
+    pub prefs: SettingsPreferences = SettingsPreferences {}
+    pub status: SettingsStatus = SettingsStatus {}
+    pub rivals: Vec<Rival> = []
+    pub triage_failure: str = ""
+    pub updates: SettingsUpdates = SettingsUpdates {}
+    /// Connected displays, named ones and those macOS can tell apart.
+    pub display_names: Vec<str> = []
+    pub displays: Vec<SettingsDisplay> = []
+    pub apps: Vec<SettingsApp> = []
+    /// The rules' apps a scan of every installed app was asked for, and those one answered for: a missing one is then
+    /// uninstalled.
+    asked: Option<str> = .None
+    pub scanned: Option<str> = .None
+    /// Set only when shortcuts are not working.
+    pub keyboard_message: Option<str> = .None
+    held: Vec<str> = []
+    layout: Option<KeyCaps> = .None
+    pub keys: ShortcutMap = ShortcutMap {}
+    pub labels: std.Map<str, str> = std.Map.new()
+    pub shortcuts: Vec<ShortcutRow> = []
+    /// Stable names for the rules, so a click on an old list never touches another rule.
+    pub rule_ids: Vec<u64> = []
+    next_id: u64 = 1
+    /// Border colors shown at once and saved at most every 0.2 s: the color panel sends one per pointer move.
+    pub colors: Vec<(str, str)> = []
+    color_wake: bool = false
+    /// The spacing editor's explicit choice; none links edges whose values match.
+    pub links_sides: Option<bool> = .None
+    pub links_ends: Option<bool> = .None
+    pub editor: SettingsEditor = .Nothing
+    pub editor_title: str = ""
+    editor_id: u64 = 0
+    /// Why the open rules were refused, until shown.
+    rule_error: str = ""
+    pub rule_search: str = ""
+    pub shortcut_filter: ShortcutFilter = .Query("")
+    /// The option, shortcut or workspace a search result points at.
+    pub reveal: SettingsTarget = .Page("general")
+    reveal_id: u64 = 0
+    query: str = ""
+    catalog: Vec<SettingsEntry> = []
+    catalog_stale: bool = true
+    keyboard_stale: bool = true
+    /// The app picker is open.
+    picking: bool = false
+    pub titles: std.Map<str, str> = std.Map.new()
+    home: str = ""
+    /// The pages the window holds and what it last got for each.
+    pushed: std.Map<str, str> = std.Map.new()
+    /// The menu bar preview and its data.
+    pub bar_marks: Option<Morph<Marks>> = .None
+    pub bar_data: str = ""
+    pub is_open: bool = false
+}
+
+pub fn SettingsState.new(path: str, home: str) -> SettingsState needs { Text } {
+    let titles: std.Map<str, str> = std.Map.new()
+    for (id, _, title, _) in settings_options() { titles.insert(id.clone(), title.clone()) }
+    SettingsState { path: path.clone(), home: home.clone(), config: Config.default(), labels: action_labels(), titles }
+}
+
+/// Reads the file and the translations. `last_valid` stands in for a file Defi refuses.
+pub fn SettingsState.start(mut s: SettingsState, last_valid: Option<Config>) needs { Text, Mac, SettingsWindow, std.sys.Fs } {
+    let rows = rows_in(taken(SettingsWindow.words()))
+    if !rows.is_empty() {
+        let first = rows[0].clone()
+        if first.len() >= 5 {
+            s.words.decimal = first[0].clone()
+            s.prefs = SettingsPreferences { advanced: first[1] == "1", mod_symbol: first[2] == "1", updates: first[3] == "1", support: first[4] == "1" }
+        }
+        rows.drop_front(1)
+    }
+    for r in rows {
+        if r.len() == 2 { s.words.table.insert(r[0].clone(), r[1].clone()) }
+    }
+    s.load(last_valid)
+}
+
+pub fn SettingsState.take_saved(mut s: SettingsState) -> Option<Config> {
+    if !s.saved { return .None }
+    s.saved = false
+    .Some(s.config.clone())
+}
+
+pub fn SettingsState.take_request(mut s: SettingsState) -> Option<SettingsRequest> {
+    if s.requests.is_empty() { return .None }
+    .Some(s.requests.remove(0) ?? { return .None })
+}
+
+/// Shows the window, on `page` or where it was.
+pub fn SettingsState.open(mut s: SettingsState, page: Option<str>) needs { Text, Mac, BarItems, SettingsWindow, std.sys.Fs } {
+    s.file_changed()
+    s.is_open = true
+    if page is .Some(p) {
+        s.query = ""
+        s.select(.Page(p.clone()))
+    }
+    SettingsWindow.read_status()
+    s.find_rule_apps(false)
+    let j = JsonWriter.new()
+    j.open("{")
+    j.text_field("what", .Some("open"))
+    j.text_field("page", .Some(s.reveal.page()))
+    j.flag_field("reset", page.is_some())
+    j.key("groups")
+    j.open("[")
+    for (title, pages) in settings_sidebar() {
+        j.open("{")
+        j.text_field("title", .Some(s.words.of(title)))
+        j.key("pages")
+        j.open("[")
+        for p in pages {
+            j.open("{")
+            j.text_field("id", .Some(p.id.clone()))
+            j.text_field("title", .Some(s.words.of(p.title)))
+            j.text_field("symbol", .Some(p.symbol.clone()))
+            j.text_field("color", .Some(p.color.clone()))
+            j.close("}")
+        }
+        j.close("]")
+        j.close("}")
+    }
+    j.close("]")
+    j.close("}")
+    SettingsWindow.push(j.finish())
+    s.refresh()
+}
+
+pub fn SettingsState.set_displays(mut s: SettingsState, displays: Vec<Display>) needs { Text, Mac, BarItems, SettingsWindow } {
+    s.display_names = [d.name.clone() ?? "" for d in displays]
+    s.displays = []
+    for i in 0..displays.len() {
+        if displays[i].stable_id is .Some(id) {
+            s.displays.push(SettingsDisplay { id: id.clone(), name: displays[i].name.clone() ?? "", position: i + 1 })
+        }
+    }
+    s.refresh()
+}
+
+pub fn SettingsState.set_keyboard(mut s: SettingsState, layout: Option<KeyCaps>, held: Vec<str>, message: Option<str>) needs { Text, Mac, BarItems, SettingsWindow } {
+    s.layout = layout.clone()
+    s.held = held.clone()
+    s.keyboard_message = message.clone()
+    s.resolve_shortcuts()
+    s.refresh()
+}
+
+pub fn SettingsState.set_updates(mut s: SettingsState, updates: SettingsUpdates) needs { Text, Mac, BarItems, SettingsWindow } {
+    s.updates = updates.clone()
+    s.refresh()
+}
+
+/// Everything that follows a new configuration.
+pub fn SettingsState.config_changed(mut s: SettingsState, next: Config) needs { Text } {
+    s.keep_rule_ids(next.rules)
+    s.config = next.clone()
+    s.shortcuts = s.shortcut_rows()
+    s.resolve_shortcuts()
+}
+
+pub fn SettingsState.resolve_shortcuts(mut s: SettingsState) needs { Text } {
+    s.keys = ShortcutMap.of(s.config, s.layout, s.held)
+    s.catalog_stale = true
+    s.keyboard_stale = true
+}
+
+pub fn SettingsState.say(mut s: SettingsState, key: str, args: Vec<str>) { s.message = .Some(s.words.fill(key, args)) }
+
+pub fn SettingsState.t(s: SettingsState, key: str) -> str { s.words.of(key) }
+
+// The file
+
+pub fn SettingsState.load(mut s: SettingsState, last_valid: Option<Config>) needs { Text, std.sys.Fs } {
+    let done = try {
+        s.written = config_bytes(s.path)?
+        parse_settings(s.written)?
+    }
+    if s.written is .Some(b) { s.unknown = unknown_keys(b.view_of()) }
+    match done {
+        .Ok(c) => s.config_changed(c)
+        .Err(f) => {
+            s.config_changed(last_valid.clone() ?? Config.default())
+            s.say("The configuration file is invalid. Defi keeps its last valid settings. %@", [f.message.clone()])
+        }
+    }
+}
+
+priv fn parse_settings(bytes: Option<Vec<u8>>) -> Config needs { Text } fails { Failure } {
+    let b = bytes ?? { return Config.default() }
+    match try parse_config(b.view_of()) {
+        .Ok(c) => c
+        .Err(e) => { fail failure("invalid-config", e.message()) }
+    }
+}
+
+/// Reads a file another program changed; the last valid configuration stays when it is refused.
+pub fn SettingsState.file_changed(mut s: SettingsState) needs { Text, Mac, BarItems, SettingsWindow, std.sys.Fs } {
+    let before = s.message.clone()
+    if s.read_changes() || s.message != before { s.refresh() }
+}
+
+pub fn SettingsState.read_changes(mut s: SettingsState) -> bool needs { Text, std.sys.Fs } {
+    let bytes = match try config_bytes(s.path) {
+        .Ok(b) => b.clone()
+        .Err(f) => {
+            s.say("The configuration file is invalid. Defi keeps its last valid settings. %@", [f.message.clone()])
+            return false
+        }
+    }
+    if bytes == s.written { return false }
+    s.took(bytes)
+    match try parse_settings(s.written) {
+        .Ok(c) => {
+            s.config_changed(c)
+            if s.written.is_some() { s.message = .None }
+            s.follow_rules()
+        }
+        .Err(f) => s.say("The configuration file changed and is invalid. Defi keeps the last valid settings. %@", [f.message.clone()])
+    }
+    true
+}
+
+pub fn SettingsState.took(mut s: SettingsState, bytes: Option<Vec<u8>>) {
+    s.unknown = if bytes is .Some(b) { unknown_keys(b.view_of()) } else { [] }
+    s.written = bytes.clone()
+}
+
+/// Edits the file as it is written, and only when nobody else changed it and Defi accepts the result.
+pub fn SettingsState.save(mut s: SettingsState, edit: |mut Document| -> ()) needs { Text, std.sys.Fs } {
+    let done: Result<(), Failure> = try {
+        let base = config_bytes(s.path)?
+        if base != s.written { s.changed_outside(); return }
+        let empty: Vec<u8> = []
+        let source = std.text.from_utf8_slice((base.clone() ?? empty).view_of()) ?? {
+            s.say("The configuration file is not valid UTF-8 and was left unchanged.", [])
+            return
+        }
+        let d = Document.of(source)
+        edit(mut d)
+        let updated = d.render()
+        let next = match try parse_config(updated) {
+            .Ok(c) => c
+            .Err(e) => { fail failure("invalid-config", e.message()) }
+        }
+        if updated != source {
+            if config_bytes(s.path)? != base { s.changed_outside(); return }
+            save_text(s.path, updated)?
+            s.took(.Some(bytes_of(updated)))
+            s.saved = true
+        }
+        s.config_changed(next)
+        s.message = .None
+    }
+    if done is .Err(f) { s.say("Settings could not be saved: %@", [f.message.clone()]) }
+}
+
+pub fn SettingsState.changed_outside(mut s: SettingsState) needs { Text, std.sys.Fs } {
+    let _ = s.read_changes()
+    s.say("The configuration changed outside Settings. Review the updated values and try again.", [])
+}
+
+pub fn SettingsState.set(mut s: SettingsState, table: str, key: str, value: Option<str>) needs { Text, std.sys.Fs } {
+    s.save({ mut d => d.set(table, key, value) })
+}
+
+priv fn bytes_of(text: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    out.push_str(text)
+    out
+}

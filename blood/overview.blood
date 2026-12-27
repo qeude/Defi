@@ -1,0 +1,481 @@
+namespace defi
+
+pub const OVERVIEW_ZOOM: f64 = 0.5
+pub const OVERVIEW_GAP: f64 = 28.0
+
+@derive(Copy, Eq)
+pub struct Point { pub x: f64, pub y: f64 }
+
+priv fn Rect.holds(r: Rect, p: Point) -> bool { p.x >= r.x && p.x <= r.right() && p.y >= r.y && p.y <= r.bottom() }
+
+priv fn Rect.meets(r: Rect, o: Rect) -> bool {
+    r.x < o.right() && r.right() > o.x && r.y < o.bottom() && r.bottom() > o.y
+}
+
+@derive(Eq)
+pub struct Monitor {
+    pub id: u64
+    pub workspaces: Vec<Workspace>
+    pub active: str
+    /// The workspace shown before the active one. It may be gone or live on another monitor.
+    pub previous: Option<str> = .None
+}
+
+/// A window as the Overview needs it: where it floats, and whether it can be dragged.
+@derive(Copy)
+pub struct OverviewWindow { pub id: u64, pub frame: Rect, pub transient: bool = false, pub fullscreen: bool = false }
+
+pub struct OverviewScene {
+    pub monitors: Vec<Monitor>
+    pub frames: Vec<MonitorFrame>
+    pub windows: Vec<OverviewWindow>
+}
+
+priv fn OverviewScene.window(s: OverviewScene, id: u64) -> Option<OverviewWindow> {
+    for w in s.windows {
+        if w.id == id { return .Some(w) }
+    }
+    .None
+}
+
+@derive(Copy, Eq)
+pub enum CardLayer {
+    Tiled { column: u64, row: u64 }
+    Floating
+}
+
+@derive(Eq)
+pub struct Card {
+    pub id: u64
+    pub frame: Rect
+    pub layer: CardLayer
+    pub fullscreen: bool = false
+    pub draggable: bool = true
+    /// Every tab of the tabbed column this card shows the selected tab of; empty otherwise.
+    pub tabs: Vec<u64> = []
+}
+
+@derive(Eq)
+pub struct Ribboned {
+    pub id: str
+    pub label: str
+    pub frame: Rect
+    /// The part the display shows.
+    pub shown: Rect
+    pub cards: Vec<Card>
+    pub hidden_before: u64 = 0
+    pub hidden_after: u64 = 0
+}
+
+@derive(Eq)
+pub struct Projection {
+    pub monitor: u64
+    pub workspaces: Vec<Ribboned>
+    /// A card moving between workspaces, drawn above them all.
+    pub overlay: Option<u64> = .None
+}
+
+pub struct ScrollOverride { pub workspace: str, pub offset: f64 }
+
+pub struct OverviewView {
+    pub bounds: Rect
+    pub workspace_offset: f64 = 0.0
+    pub scrolls: Vec<ScrollOverride> = []
+    /// Moves every ribbon sideways together, in display widths.
+    pub pan: f64 = 0.0
+    pub zoom: f64 = OVERVIEW_ZOOM
+    pub gap: f64 = OVERVIEW_GAP
+    pub offscreen: bool = false
+    /// The Overview's selection shows in its tabbed column.
+    pub shown_tab: Option<u64> = .None
+    pub dragged: Option<u64> = .None
+}
+
+pub fn overview_stride(height: f64, zoom: f64, gap: f64) -> f64 {
+    std.f64.max((height - gap * 2.0) * zoom, 1.0) + gap
+}
+
+/// Draws a monitor's workspaces as ribbons above each other, the active one in the middle. `s` holds
+/// every window and the monitor's own layout settings.
+pub fn project_overview(scene: OverviewScene, monitor_id: u64, view: OverviewView, windows: Vec<Window>, settings: Settings) -> Projection {
+    let out = Projection { monitor: monitor_id, workspaces: [] }
+    let .Some(mi) = scene.monitors.find_index({ m => m.id == monitor_id }) else { return out }
+    let .Some(display) = frame_of(scene.frames, monitor_id) else { return out }
+    let monitor: view Monitor = scene.monitors[mi]
+    if !(display.width > 0.0 && display.height > 0.0) { return out }
+    let .Some(active) = monitor.workspaces.find_index({ w => w.id == monitor.active }) else { return out }
+
+    let bounds = view.bounds
+    let stride = overview_stride(bounds.height, view.zoom, view.gap)
+    let height = stride - view.gap
+    let scale = height / display.height
+    let reach = Rect { y: bounds.y - stride, height: bounds.height + stride * 2.0, ..bounds }
+    let s = Screen {
+        viewport: Rect { x: 0.0, y: 0.0, width: display.width, height: display.height }
+        windows: windows.clone()
+        settings
+    }
+    for wi in 0..monitor.workspaces.len() {
+        let original: view Workspace = monitor.workspaces[wi]
+        let center = bounds.y + bounds.height / 2.0
+            + ((wi.to_i64() - active.to_i64()).to_f64() - view.workspace_offset) * stride
+        let frame = Rect { x: bounds.x, y: center - height / 2.0, width: bounds.width, height }
+        if !(view.offscreen || frame.meets(reach)) { continue }
+        let workspace = original.to_owned()
+        if view.shown_tab is .Some(tab) && workspace.column_of(tab) is .Some(c) && workspace.columns[c].tabbed {
+            workspace.columns[c].focused = workspace.columns[c].row_of(tab) ?? 0
+        }
+        // A dragged tab has left its column, as in Niri: the column shows the tab it keeps.
+        if view.dragged is .Some(tab) && workspace.column_of(tab) is .Some(c) {
+            if workspace.columns[c].tabbed && workspace.columns[c].rows.len() > 1 {
+                let _ = workspace.remove_window(tab, Screen.abstract(settings))
+            }
+        }
+        let scroll = original.scroll
+        for o in view.scrolls {
+            if o.workspace == original.id { scroll = o.offset }
+        }
+        let shown = Rect {
+            x: frame.x + (frame.width - display.width * scale) / 2.0 - view.pan * display.width * scale
+            y: frame.y
+            width: display.width * scale
+            height: frame.height
+        }
+        let ribbon = Ribboned {
+            id: original.id.clone()
+            label: if original.name is .Some(n) { n.clone() } else { "${wi + 1}" }
+            frame
+            shown
+            cards: []
+        }
+        let placements = compute_layout(workspace.columns, scroll, s)
+        let next: u64 = 0
+        for ci in 0..workspace.columns.len() {
+            let column: view Column = workspace.columns[ci]
+            for row in 0..column.rows.len() {
+                let f = placements[next].frame
+                next += 1
+                if column.tabbed && row != column.focused { continue }
+                let card = Rect {
+                    x: shown.x + f.x * scale
+                    y: shown.y + f.y * scale
+                    width: f.width * scale
+                    height: f.height * scale
+                }
+                if card.right() <= frame.x {
+                    ribbon.hidden_before += 1
+                    if !view.offscreen { continue }
+                }
+                if card.x >= frame.right() {
+                    ribbon.hidden_after += 1
+                    if !view.offscreen { continue }
+                }
+                if !(view.offscreen || card.meets(frame)) { continue }
+                let known = scene.window(column.rows[row].id)
+                let fullscreen = if known is .Some(w) { w.fullscreen } else { false }
+                let transient = if known is .Some(w) { w.transient } else { false }
+                ribbon.cards.push(Card {
+                    id: column.rows[row].id
+                    frame: card
+                    layer: .Tiled { column: ci, row }
+                    fullscreen
+                    draggable: !fullscreen && !transient
+                    tabs: if column.tabbed { [r.id for r in column.rows] } else { [] }
+                })
+            }
+        }
+        for id in original.floating {
+            let .Some(w) = scene.window(id) else { continue }
+            let card = Rect {
+                x: shown.x + (w.frame.x - display.x) * scale
+                y: shown.y + (w.frame.y - display.y) * scale
+                width: w.frame.width * scale
+                height: w.frame.height * scale
+            }
+            if !(view.offscreen || card.meets(frame)) { continue }
+            ribbon.cards.push(Card {
+                id, frame: card, layer: .Floating, fullscreen: w.fullscreen, draggable: !w.fullscreen && !w.transient
+            })
+        }
+        out.workspaces.push(move ribbon)
+    }
+    out
+}
+
+priv fn mixed(a: Rect, b: Rect, t: f64) -> Rect {
+    Rect {
+        x: a.x + (b.x - a.x) * t
+        y: a.y + (b.y - a.y) * t
+        width: a.width + (b.width - a.width) * t
+        height: a.height + (b.height - a.height) * t
+    }
+}
+
+priv fn Projection.workspace(p: Projection, id: str) -> Option<u64> { p.workspaces.find_index({ w => w.id == id }) }
+
+/// The place of a card: its workspace, then its place there.
+priv fn Projection.place(p: Projection, id: u64) -> Option<(u64, u64)> {
+    for wi in 0..p.workspaces.len() {
+        for ci in 0..p.workspaces[wi].cards.len() {
+            if p.workspaces[wi].cards[ci].id == id { return .Some((wi, ci)) }
+        }
+    }
+    .None
+}
+
+/// Whether a card changes workspace or layer, or a floating one moves within its workspace.
+pub fn reorders_cards(from: Projection, to: Projection) -> bool {
+    if from.monitor != to.monitor { return false }
+    for w in to.workspaces {
+        for card in w.cards {
+            let .Some(at) = from.place(card.id) else { continue }
+            let home: view Ribboned = from.workspaces[at.0]
+            let old: view Card = home.cards[at.1]
+            if home.id != w.id || old.layer != card.layer { return true }
+            if card.layer == .Floating {
+                let dx = (old.frame.x - home.frame.x) - (card.frame.x - w.frame.x)
+                let dy = (old.frame.y - home.frame.y) - (card.frame.y - w.frame.y)
+                if std.f64.abs(dx) >= 0.5 || std.f64.abs(dy) >= 0.5 { return true }
+            }
+        }
+    }
+    false
+}
+
+pub fn resizes_cards(from: Projection, to: Projection) -> bool {
+    if from.monitor != to.monitor { return false }
+    for w in to.workspaces {
+        for card in w.cards {
+            let .Some(at) = from.place(card.id) else { continue }
+            let old = from.workspaces[at.0].cards[at.1].frame
+            if old.width != card.frame.width || old.height != card.frame.height { return true }
+        }
+    }
+    false
+}
+
+/// A workspace `from` lacks opens from the gap between its neighbours there: its height, if any.
+priv fn opening_y(from: Projection, to: Projection, index: u64) -> Option<f64> {
+    let above: Option<u64> = if index > 0 { from.workspace(to.workspaces[index - 1].id) } else { .None }
+    let below: Option<u64> = if index + 1 < to.workspaces.len() { from.workspace(to.workspaces[index + 1].id) } else { .None }
+    match (above, below) {
+        (.Some(a), .Some(b)) => .Some((from.workspaces[a].frame.bottom() + from.workspaces[b].frame.y) / 2.0)
+        (.Some(a), .None) => .Some(from.workspaces[a].frame.bottom())
+        (.None, .Some(b)) => .Some(from.workspaces[b].frame.y)
+        (.None, .None) => .None
+    }
+}
+
+/// The projection `t` of the way from one to the other, with `foreground` drawn last.
+pub fn interpolated(from: Projection, to: Projection, t: f64, foreground: Option<u64>) -> Projection {
+    let out = to.clone()
+    if from.monitor != to.monitor { return out }
+    let progress = held(t, 0.0, 1.0)
+    out.overlay = .None
+    if foreground is .Some(id) {
+        let was: Option<str> = if from.place(id) is .Some(p) { .Some(from.workspaces[p.0].id.clone()) } else { .None }
+        let now: Option<str> = if to.place(id) is .Some(p) { .Some(to.workspaces[p.0].id.clone()) } else { .None }
+        if was != now { out.overlay = .Some(id) }
+    }
+    for wi in 0..out.workspaces.len() {
+        let target = to.workspaces[wi].frame
+        let shown = to.workspaces[wi].shown
+        let start = target
+        let start_shown = shown
+        if from.workspace(to.workspaces[wi].id) is .Some(i) {
+            start = from.workspaces[i].frame
+            start_shown = from.workspaces[i].shown
+        } else if opening_y(from, to, wi) is .Some(y) {
+            start = Rect { y, height: 0.0, ..target }
+            start_shown = Rect { y, height: 0.0, ..shown }
+        } else {
+            continue
+        }
+        out.workspaces[wi].frame = mixed(start, target, progress)
+        out.workspaces[wi].shown = mixed(start_shown, shown, progress)
+        for ci in 0..out.workspaces[wi].cards.len() {
+            if from.place(out.workspaces[wi].cards[ci].id) is .Some(p) {
+                let old = from.workspaces[p.0].cards[p.1].frame
+                out.workspaces[wi].cards[ci].frame = mixed(old, to.workspaces[wi].cards[ci].frame, progress)
+            }
+        }
+        if foreground is .Some(id) && out.workspaces[wi].cards.find_index({ c => c.id == id }) is .Some(at) {
+            for k in at + 1..out.workspaces[wi].cards.len() { out.workspaces[wi].cards.swap(k - 1, k) }
+        }
+    }
+    out
+}
+
+@derive(Eq)
+pub enum OverviewHit {
+    Card { id: u64, workspace: str }
+    Workspace(str)
+}
+
+pub fn Projection.hit(p: Projection, at: Point) -> Option<OverviewHit> {
+    if p.overlay is .Some(id) && p.place(id) is .Some(c) && p.workspaces[c.0].cards[c.1].frame.holds(at) {
+        return .Some(.Card { id, workspace: p.workspaces[c.0].id.clone() })
+    }
+    let wi = p.workspaces.len()
+    while wi > 0 {
+        wi -= 1
+        let w: view Ribboned = p.workspaces[wi]
+        if !w.frame.holds(at) { continue }
+        let ci = w.cards.len()
+        while ci > 0 {
+            ci -= 1
+            if w.cards[ci].frame.holds(at) { return .Some(.Card { id: w.cards[ci].id, workspace: w.id.clone() }) }
+        }
+        return .Some(.Workspace(w.id.clone()))
+    }
+    .None
+}
+
+/// This projection with `card` at `frame`, so an interpolation from it starts the card there. A card it
+/// lacks joins its first workspace, which interpolation reads but never draws.
+pub fn Projection.placing(p: Projection, card: Card, frame: Rect) -> Projection {
+    let out = p.clone()
+    let placed = card.clone()
+    placed.frame = frame
+    if p.place(card.id) is .Some(at) {
+        out.workspaces[at.0].cards[at.1] = move placed
+    } else if !out.workspaces.is_empty() {
+        out.workspaces[0].cards.push(move placed)
+    }
+    out
+}
+
+@derive(Eq)
+pub enum DropTarget {
+    NewColumn { workspace: str, column: u64 }
+    Stack { workspace: str, column: u64, row: u64 }
+    /// The frame counts in shares of the display.
+    Floating { workspace: str, frame: Rect }
+    /// A new ordinary workspace at this place of the monitor's stack.
+    NewWorkspace(u64)
+}
+
+pub fn drop_target(at: Point, source: u64, p: Projection, scene: OverviewScene) -> Option<DropTarget> {
+    let .Some(mi) = scene.monitors.find_index({ m => m.id == p.monitor }) else { return .None }
+    let monitor: view Monitor = scene.monitors[mi]
+    let hit: Option<u64> = .None
+    for i in 0..p.workspaces.len() {
+        if p.workspaces[i].frame.holds(at) { hit = .Some(i) }
+    }
+    let .Some(pi) = hit else { return new_workspace_target(at, p, monitor) }
+    let ribbon: view Ribboned = p.workspaces[pi]
+    let .Some(wi) = monitor.workspaces.find_index({ w => w.id == ribbon.id }) else { return .None }
+    let workspace: view Workspace = monitor.workspaces[wi]
+    let .Some(window) = scene.window(source) else { return .None }
+
+    if scene.monitors.any({ m => m.workspaces.any({ w => w.floating.contains(source) }) }) {
+        let .Some(display) = frame_of(scene.frames, p.monitor) else { return .None }
+        if !(ribbon.frame.width > 0.0 && ribbon.frame.height > 0.0) { return .None }
+        let scale = ribbon.frame.height / display.height
+        let width = std.f64.max(window.frame.width * scale, 1.0)
+        let height = std.f64.max(window.frame.height * scale, 1.0)
+        let share_x = std.f64.min(window.frame.width / display.width, 1.0)
+        let share_y = std.f64.min(window.frame.height / display.height, 1.0)
+        let room_x = std.f64.max(ribbon.shown.width - width, 1.0)
+        let room_y = std.f64.max(ribbon.shown.height - height, 1.0)
+        return .Some(.Floating {
+            workspace: ribbon.id.clone()
+            frame: Rect {
+                x: held((at.x - ribbon.shown.x - width / 2.0) / room_x, 0.0, 1.0) * (1.0 - share_x)
+                y: held((at.y - ribbon.shown.y - height / 2.0) / room_y, 0.0, 1.0) * (1.0 - share_y)
+                width: share_x
+                height: share_y
+            }
+        })
+    }
+
+    let any = false
+    for ci in 0..workspace.columns.len() {
+        let left = std.f64.INFINITY
+        let right = std.f64.NEG_INFINITY
+        let tops: Vec<Rect> = []
+        for card in ribbon.cards {
+            if card.layer is .Tiled { column, .. } && column == ci {
+                left = std.f64.min(left, card.frame.x)
+                right = std.f64.max(right, card.frame.right())
+                tops.push(card.frame)
+            }
+        }
+        if tops.is_empty() { continue }
+        any = true
+        let new_before: DropTarget = .NewColumn { workspace: ribbon.id.clone(), column: ci }
+        if at.x < left { return .Some(new_before) }
+        // As in the union of the cards' frames, whose width is a difference of edges.
+        let width = right - left
+        if at.x > left + width { continue }
+        let zone = width / 4.0
+        if at.x <= left + zone { return .Some(new_before) }
+        if at.x >= left + width - zone { return .Some(.NewColumn { workspace: ribbon.id.clone(), column: ci + 1 }) }
+        // A tabbed column shows one card: a drop on it adds the last tab.
+        let row = workspace.columns[ci].rows.len()
+        if !workspace.columns[ci].tabbed {
+            tops.sort_by { a, b => if a.y < b.y { Ordering.Less } else if a.y > b.y { Ordering.Greater } else { Ordering.Equal } }
+            row = tops.find_index({ f => at.y < f.y + f.height / 2.0 }) ?? tops.len()
+        }
+        return .Some(.Stack { workspace: ribbon.id.clone(), column: ci, row })
+    }
+    .Some(.NewColumn { workspace: ribbon.id.clone(), column: if any { workspace.columns.len() } else { 0 } })
+}
+
+/// Outside every strip, as in Niri: the space above a strip inserts a workspace before it, and the
+/// space below the last one inserts past the trailing one.
+priv fn new_workspace_target(at: Point, p: Projection, monitor: Monitor) -> Option<DropTarget> {
+    let first: Option<u64> = .None
+    let last: u64 = 0
+    for ribbon in p.workspaces {
+        let .Some(i) = monitor.workspaces.find_index({ w => w.id == ribbon.id }) else { continue }
+        if first is .None {
+            if at.x < ribbon.frame.x || at.x > ribbon.frame.right() { return .None }
+            first = .Some(i)
+        }
+        last = i
+        if at.y < ribbon.frame.y {
+            // A strip culled from the projection lies beyond the view, so no visible gap borders it.
+            if i > (first ?? i) || i == 0 { return .Some(.NewWorkspace(i)) }
+            return .None
+        }
+    }
+    if first is .None || last + 1 != monitor.workspaces.len() { return .None }
+    .Some(.NewWorkspace(monitor.workspaces.len()))
+}
+
+priv fn push_after(mut out: Vec<u64>, ids: Vec<u64>, index: u64) {
+    for i in index + 1..ids.len() { out.push(ids[i]) }
+    let i = index
+    while i > 0 {
+        i -= 1
+        out.push(ids[i])
+    }
+}
+
+priv fn push_column(mut out: Vec<u64>, c: Column) {
+    if c.focused_window() is .Some(id) { out.push(id) }
+    for r in c.rows { out.push(r.id) }
+}
+
+/// The card that takes a closed window's selection, as `remove_window` moves focus: the next window
+/// of its layer or column, else the previous one, else the column to the right, else to the left.
+pub fn overview_neighbor(id: u64, w: Workspace, remaining: Workspace) -> Option<u64> {
+    let candidates: Vec<u64> = []
+    if w.floating.find_index({ x => x == id }) is .Some(i) {
+        push_after(mut candidates, w.floating, i)
+        for c in w.columns { push_column(mut candidates, c) }
+    } else if w.column_of(id) is .Some(ci) {
+        push_after(mut candidates, [r.id for r in w.columns[ci].rows], w.columns[ci].row_of(id) ?? 0)
+        for i in ci + 1..w.columns.len() { push_column(mut candidates, w.columns[i]) }
+        let i = ci
+        while i > 0 {
+            i -= 1
+            push_column(mut candidates, w.columns[i])
+        }
+    }
+    for c in candidates {
+        if remaining.floating.contains(c) || remaining.column_of(c).is_some() { return .Some(c) }
+    }
+    .None
+}

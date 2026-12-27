@@ -1,0 +1,40 @@
+namespace defi
+
+// Questions about the rings and dims, in the form `eval_platform.blood` gives lists.
+
+fn placements_of(text: str) -> Vec<Placement> { [Placement { id: count(r[0]), frame: rect_at(r, 1) } for r in rows_of(text)] }
+
+/// The plan, the stack over the focused window, the raised dims, a card's ring and the audit, for one desktop.
+fn describe_borders(f: Vec<str>) -> str {
+    let c = std.text.split(f[1], ",")
+    let config = BordersConfig {
+        enabled: yes(c[0]), width: decimal(c[1]), color: c[2].clone(), floating_color: optional_field(c[3]), inactive_enabled: yes(c[4])
+        inactive_color: c[5].clone(), inactive_dim: decimal(c[6]), capture_enabled: yes(c[7]), placement: c[8].clone()
+    }
+    let style = border_style(config, yes(c[9]))
+    let scene = BorderScene {
+        frames: placements_of(f[2]), selected: maybe_id(f[3]), hidden: ids_of(f[4]), gone: ids_of(f[5]), floating: ids_of(f[6]), pinned: ids_of(f[7])
+        others: ids_of(f[8]), known: ids_of(f[9]), displays: [rect_at(r, 0) for r in rows_of(f[10])]
+    }
+    let entries = [StackEntry { id: count(r[0]), pid: count(r[1]), layer: std.text.parse_i64(r[2]) ?? 0, frame: rect_at(r, 3) } for r in rows_of(f[11])]
+    let out: Vec<str> = []
+    for floating in [false, true] {
+        for s in [style, style.ringing(floating)] {
+            out.push("style ${s.draws_rings()} ${s.draws()} ${fixed(s.width, 2)} ${s.focused(floating)} ${fixed(s.dim, 3)} ${s.captured} ${s.outside}")
+            for w in plan_borders(scene, s) { out.push("plan ${w.id} ${rect_text(w.frame)} ${w.ring} ${fixed(w.dim, 3)}") }
+        }
+    }
+    let stack = if border_stack(scene.selected ?? 0, 1, entries, scene) is .Some((upper, layer)) { "$upper $layer" } else { "-" }
+    out.push("stack $stack")
+    out.push("raised ${list_text(unique_ids(dims_to_raise(ids_of(f[12]), 1, entries, scene)))}")
+    let card = std.text.split(f[13], ",")
+    if overview_ring(style, yes(card[0]), yes(card[1]), decimal(card[2])) is .Some((color, width)) {
+        let (frame, radius) = overview_ring_frame(rect_at(card, 4), decimal(card[3]), width, style.outside)
+        out.push("card $color $width ${rect_text(frame)} $radius")
+    } else {
+        out.push("card -")
+    }
+    let audit = [std.text.join([r[0].clone(), rect_text(rect_at(r, 1)), rect_text(rect_at(r, 5))], FIELD) for r in rows_of(f[14])]
+    out.push(audit_report(std.text.join(audit, ROW)))
+    std.text.join(out, "\n")
+}

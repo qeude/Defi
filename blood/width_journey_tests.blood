@@ -1,0 +1,144 @@
+namespace defi
+
+/// A focused column whose app holds it at 700 points without having said so, with a neighbour on its right.
+struct HeldWide { window: u64, neighbour: u64, narrow: f64, gap: f64 }
+
+priv fn refused_width(mut s: Sim) -> HeldWide needs { Text, std.test.Asserts } {
+    let window = s.add()
+    let neighbour = s.add()
+    s.tell("focus-column left")
+    s.tell("set-column-width 30%")
+    let narrow = s.frame(window)
+    let gap = s.frame(neighbour).x - narrow.right()
+    if s.at(window) is .Some(i) {
+        s.windows[i].least = 700.0
+        s.windows[i].declares = false
+    }
+    s.tell("set-column-width 40%")
+    s.tell("set-column-width 30%")
+    s.run(3.0)
+    s.rest()
+    assert s.frame(window).width == 700.0
+    assert std.f64.abs(s.frame(neighbour).x - s.frame(window).right() - gap) <= 1.0
+    HeldWide { window, neighbour, narrow: narrow.width, gap }
+}
+
+priv fn Sim.allow(mut s: Sim, id: u64) { if s.at(id) is .Some(i) { s.windows[i].least = 0.0 } }
+
+test "a width command below a refused width narrows a window that now accepts it" {
+    provide { Text } {
+        let s = Sim.desk("")
+        let c = refused_width(mut s)
+        s.allow(c.window)
+        s.now += 5.0
+        assert s.tell("set-column-width 30%") == "ok"
+        assert s.frame(c.window).width == c.narrow
+        assert std.f64.abs(s.frame(c.neighbour).x - s.frame(c.window).right() - c.gap) <= 1.0
+    }
+}
+
+test "a window that still refuses moves nothing in the strip, however long the key is held" {
+    provide { Text } {
+        let s = Sim.desk("")
+        let c = refused_width(mut s)
+        s.run(3.0)
+        let before = s.moves.len()
+        s.tell("set-column-width 30%")
+        assert s.frame(c.window).width == 700.0
+        assert s.moves_of(c.neighbour, before) == 0
+        let held = s.moves.len()
+        for n in 0..20 {
+            let _ = n
+            s.key_press("set-column-width -10%")
+            s.run(0.03)
+        }
+        s.rest()
+        assert s.moves_of(c.neighbour, held) == 0
+        assert s.frame(c.window).width == 700.0
+        assert s.settled() == []
+    }
+}
+
+test "another width asked for while the app answers replaces the first" {
+    provide { Text } {
+        let s = Sim.desk("")
+        let c = refused_width(mut s)
+        s.allow(c.window)
+        s.slow.put(c.window + 500, 0.2)
+        s.now += 5.0
+        s.key_press("set-column-width 40%")
+        s.run(0.05)
+        s.key_press("set-column-width 30%")
+        s.rest()
+        assert s.frame(c.window).width == c.narrow
+        assert std.f64.abs(s.frame(c.neighbour).x - s.frame(c.window).right() - c.gap) <= 1.0
+    }
+}
+
+test "a move to the next column calls a width question off" {
+    provide { Text } {
+        let s = Sim.desk("")
+        let c = refused_width(mut s)
+        s.slow.put(c.window + 500, 0.2)
+        s.now += 5.0
+        s.key_press("set-column-width 30%")
+        s.run(0.05)
+        s.key_press("focus-column right")
+        s.rest()
+        assert s.d.selected() == .Some(c.neighbour)
+        assert s.key() == .Some(c.neighbour)
+        assert s.settled() == []
+    }
+}
+
+test "only a width command asks a window that refused again" {
+    provide { Text } {
+        let s = Sim.desk("")
+        let c = refused_width(mut s)
+        s.allow(c.window)
+        for line in ["focus-column right", "focus-column left", "focus-workspace down", "focus-workspace up", "center-column", "set-column-width 80%", "set-column-width 60%"] { s.press(line) }
+        assert s.frame(c.window).width > c.narrow
+        assert s.settled() == []
+    }
+}
+
+test "a width refused as a window opens moves its neighbours once at most" {
+    provide { Text } {
+        for accepts in [true, false] {
+            let s = Sim.desk("[layout]\ndefault_column_width = 0.3\ngaps = 8\n")
+            let left = s.add()
+            let w = SimWindow { least: 700.0, declares: false, ..s.next_window() }
+            let window = s.put(move w)
+            if accepts { s.allow(window) }
+            s.run(4.0)
+            s.rest()
+            let _ = left
+            let next = s.add()
+            assert s.frame(next).x >= s.frame(window).right()
+            assert s.settled() == []
+            assert s.leaks().is_empty()
+        }
+    }
+}
+
+test "sizes from list-windows restore a layout when passed back" {
+    provide { Text } {
+        let s = Sim.desk("[layout]\ngaps = 16\n[workspaces]\nnames = [\"a\"]\n")
+        s.tell("workspace a")
+        let _ = s.add()
+        let second = s.add()
+        s.tell("join-window left")
+        s.tell("set-column-width 600")
+        s.tell("set-window-height 40%")
+        let listed = s.tell("list-windows --json")
+        assert std.text.contains(listed, "\"columnWidth\":\"600\"")
+        assert std.text.contains(listed, "\"windowHeight\":\"40%\"")
+        let frame = s.frame(second)
+        s.tell("set-column-width 30%")
+        s.tell("reset-window-height")
+        assert s.frame(second) != frame
+        s.tell("on-window $second set-column-width 600")
+        s.tell("on-window $second set-window-height 40%")
+        assert s.frame(second) == frame
+    }
+}

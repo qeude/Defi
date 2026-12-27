@@ -1,0 +1,64 @@
+namespace defi
+
+// Questions about where the overlay moves windows, in the form `eval_platform.blood` gives lists.
+
+fn describe_overlay(f: Vec<str>) -> str {
+    let strip = placed_of(f[1])
+    let others = placed_of(f[2])
+    let before = placed_of(f[3])
+    let seen = placed_of(f[4])
+    let slide = maybe_decimal(f[5])
+    let settled: Table<Settle> = Table {}
+    for r in rows_of(f[6]) {
+        if Settle.of(rect_at(r, 1), rect_at(r, 5)) is .Some(s) { settled.put(count(r[0]), s) }
+    }
+    let dropped = maybe_id(f[7])
+    let opened = ids_of(f[8])
+    let sent: Table<f64> = Table {}
+    for r in rows_of(f[9]) { sent.put(count(r[0]), decimal(r[1])) }
+    let viewport = rect_of(f[10])
+    let skipped = ids_of(f[11])
+    let docked = ids_of(f[12])
+    let floating = ids_of(f[13])
+    let rails: Table<TabRail> = Table {}
+    for r in rows_of(f[14]) { rails.put(count(r[1 + count(r[0])]), TabRail { tabs: [count(r[i]) for i in 1..r.len()], selected: count(r[0]) }) }
+    let out: Vec<str> = []
+
+    let floats = moved_floats(others, floating, seen, before, viewport)
+    out.push("floats ${list_text(unique_ids(floats))}")
+    let moves = Moves {
+        strip: strip.clone(), others: others.clone(), before: before.clone(), seen: seen.clone(), slide, settled, dropped, opened: opened.clone()
+        floats: floats.clone(), sent, viewport: .Some(viewport)
+    }
+    let travels = moves.travels()
+    travels.sort_by_key({ t => t.id })
+    for t in travels { out.push("${t.id} ${rect_text(t.from)} ${rect_text(t.to)} ${docking_lean(docked.contains(t.id), t.from, t.to, viewport)}") }
+
+    let tucked = tucked_tabs(rails, strip, before)
+    for id in unique_ids(tucked.keys) { out.push("tucked $id ${rect_text(tucked.find(id) ?? viewport)}") }
+    let placements = [Placement { id: strip.keys[i], frame: strip.values[i] } for i in 0..strip.keys.len()]
+    out.push("deferred ${list_text(unique_ids(deferred_moves(placements, before, skipped)))}")
+
+    let displays = [MotionDisplay { id: count(r[0]), viewport, windows: [count(r[i]) for i in 2..r.len()], slide, laid_out: yes(r[1]) } for r in rows_of(f[15])]
+    let history = strip_history(placements, before, displays)
+    for id in unique_ids(history.keys) { out.push("history $id ${rect_text(history.find(id) ?? viewport)}") }
+    let touched = floats.clone()
+    for id in docked { add_id(mut touched, id) }
+    for d in displays {
+        let change = DisplayChange {
+            strip: strip.clone(), before: before.clone(), opened: opened.clone(), dropped, skipped: skipped.clone(), touched: touched.clone()
+        }
+        out.push("moves ${d.moves(change, displays.len())}")
+    }
+    let slot = rect_of(f[16])
+    let placed: Option<Rect> = if f[17] == "-" { .None } else { .Some(rect_of(f[17])) }
+    let (start, grows) = opening_start(slot, placed, yes(f[18]))
+    out.push("opening ${rect_text(start)} $grows")
+    let (from, to) = scratchpad_slide(yes(f[18]), slot, viewport)
+    out.push("scratchpad ${rect_text(from)} ${rect_text(to)}")
+    out.push("draws ${motion_cause(f[19]).draws(yes(f[20]), yes(f[21]), slide.is_some())}")
+    let surface = Surface { id: 1, pid: 1, owner: "", layer: count(f[22]).to_i64(), title: "", onscreen: true, frame: slot, alpha: decimal(f[23]) }
+    let traits: Option<SurfaceTraits> = if f[24] == "-" { .None } else { .Some(SurfaceTraits { tags: count(f[24]), parent: maybe_id(f[25]) }) }
+    out.push("column ${shown_window_opens_column(surface, traits)}")
+    std.text.join(out, "\n")
+}

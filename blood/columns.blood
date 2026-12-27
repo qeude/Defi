@@ -1,0 +1,327 @@
+namespace defi
+
+/// What a tabbed column keeps left of its windows for its indicator, and the part the rail takes.
+pub const TAB_RESERVE: f64 = 24.0
+pub const TAB_RAIL: f64 = 20.0
+
+/// Up to this many points off its request is an app snapping its size, never a width constraint: its
+/// column takes the real width and a neighbour absorbs the difference.
+pub const SNAP_LIMIT: f64 = 16.0
+
+/// The strip the columns tile, in which scroll offsets count. It reaches past the outer gaps by the
+/// inner gap, so fractions summing to one fill the screen exactly.
+pub fn strip_viewport(viewport: Rect, gaps: Gaps) -> Rect {
+    let inner = std.f64.max(gaps.inner_horizontal, 0.0)
+    let left = std.f64.max(gaps.left, 0.0) - inner
+    let right = std.f64.max(gaps.right, 0.0) - inner
+    Rect {
+        x: viewport.x + left
+        width: std.f64.max(viewport.width - left - right, 1.0)
+        ..viewport
+    }
+}
+
+/// The width a column keeps beside its windows.
+pub fn Column.gaps(c: Column, gaps: Gaps) -> f64 {
+    2.0 * std.f64.max(gaps.inner_horizontal, 0.0) + (if c.tabbed { TAB_RESERVE } else { 0.0 })
+}
+
+priv fn wider(a: Option<f64>, b: Option<f64>) -> Option<f64> {
+    match (a, b) {
+        (.Some(x), .Some(y)) => .Some(std.f64.max(x, y))
+        (.Some(x), .None) => .Some(x)
+        (.None, _) => b
+    }
+}
+
+priv fn plus(a: Option<f64>, b: f64) -> Option<f64> {
+    if a is .Some(x) { .Some(x + b) } else { .None }
+}
+
+priv fn widest_minimum(c: Column, s: Screen) -> Option<f64> {
+    let widest: Option<f64> = .None
+    for row in c.rows {
+        if s.window(row.id) is .Some(w) { widest = wider(widest, w.min_width) }
+    }
+    widest
+}
+
+/// A learned minimum width binds only beyond rounding: a window that merely rounds a request up must
+/// not widen its column past its share.
+pub fn binding_minimum(minimum: Option<f64>, requested: f64) -> f64 {
+    if minimum is .Some(m) && m > requested + SNAP_LIMIT { m } else { 0.0 }
+}
+
+/// The narrowest slot a column's windows accept, gaps included: a cap never goes below it.
+pub fn minimum_slot_width(c: Column, s: Screen) -> f64 {
+    plus(widest_minimum(c, s), c.gaps(s.settings.gaps)) ?? 0.0
+}
+
+/// The width a column asks for in a strip `strip_width` wide, gaps included.
+pub fn preferred_width(c: Column, strip_width: f64, s: Screen) -> f64 {
+    let gaps = c.gaps(s.settings.gaps)
+    let intrinsic: Option<f64> = .None
+    let minimum: Option<f64> = .None
+    let maximum: Option<f64> = .None
+    let capped: u64 = 0
+    for row in c.rows {
+        let .Some(w) = s.window(row.id) else { continue }
+        if w.intrinsic { intrinsic = wider(intrinsic, .Some(std.f64.max(w.frame.width, 1.0))) }
+        if w.max_width.is_some() { capped += 1 }
+        minimum = wider(minimum, w.min_width)
+        maximum = wider(maximum, w.max_width)
+    }
+    if intrinsic is .Some(width) { return width }
+    let requested = match c.width {
+        .Fraction(f) => strip_width * f
+        .Pixels(p) => p
+    }
+    let limit = if capped == c.rows.len() { plus(maximum, gaps) ?? requested } else { requested }
+    std.f64.max(std.f64.min(requested, limit), binding_minimum(plus(minimum, gaps), requested))
+}
+
+/// `slot` without the gaps around its window. A gap never takes more than half of the slot.
+pub fn without_gaps(slot: Rect, index: u64, count: u64, tabbed: bool, gaps: Gaps) -> Rect {
+    let inner = std.f64.max(gaps.inner_horizontal, 0.0)
+    let edges = row_gaps(index, count, gaps)
+    let max_x = std.f64.max((slot.width - 1.0) / 2.0, 0.0)
+    let max_y = std.f64.max((slot.height - 1.0) / 2.0, 0.0)
+    let left = std.f64.min(inner + (if tabbed { TAB_RESERVE } else { 0.0 }), max_x)
+    let right = std.f64.min(inner, max_x)
+    let top = std.f64.min(edges.0, max_y)
+    let bottom = std.f64.min(edges.1, max_y)
+    Rect {
+        x: slot.x + left
+        y: slot.y + top
+        width: std.f64.max(slot.width - left - right, 1.0)
+        height: std.f64.max(slot.height - top - bottom, 1.0)
+    }
+}
+
+/// Clamped gaps can leave a frame taller than its window's maximum; center it at that maximum.
+pub fn capped_height(frame: Rect, w: Window) -> Rect {
+    if !w.intrinsic && w.max_height is .Some(h) && frame.height > h {
+        Rect { y: frame.y + (frame.height - h) / 2.0, height: h, ..frame }
+    } else {
+        frame
+    }
+}
+
+pub fn window_slot_width(width: f64, w: Window, gaps: f64) -> f64 {
+    std.f64.max(
+        std.f64.min(width, plus(w.max_width, gaps) ?? width),
+        binding_minimum(plus(w.min_width, gaps), width),
+    )
+}
+
+/// The runs of rows a column lays out: all of them together, or each tab on its own.
+pub fn Column.stack_count(c: Column) -> u64 { if c.tabbed { c.rows.len() } else { 1 } }
+
+pub fn Column.stack_range(c: Column, stack: u64) -> (u64, u64) {
+    if c.tabbed { (stack, stack + 1) } else { (0, c.rows.len()) }
+}
+
+/// Whether an app settled a few points off its request, as when snapping to whole cells.
+pub fn Acceptance.is_snap(a: Acceptance) -> bool {
+    std.f64.abs(a.accepted.width - a.requested.width) <= SNAP_LIMIT
+        && std.f64.abs(a.accepted.height - a.requested.height) <= SNAP_LIMIT
+}
+
+/// Whether moving a window across a stack edge explains a height request changed by `delta`: it then
+/// gained or lost outer gaps, and the app's clamp still applies.
+priv fn is_edge_shift(delta: f64, gaps: Gaps) -> bool {
+    let inner = std.f64.max(gaps.inner_vertical, 0.0)
+    let top = std.f64.max(gaps.top, 0.0) - inner
+    let bottom = std.f64.max(gaps.bottom, 0.0) - inner
+    for shift in [0.0f64, top, bottom, top + bottom, top - bottom] {
+        if std.f64.abs(delta - shift) < 1.0 || std.f64.abs(delta + shift) < 1.0 { return true }
+    }
+    false
+}
+
+/// For each row, the size its app settled at for this very request; empty when no app settled.
+pub fn accepted_sizes(c: Column, preferred: f64, strip: Rect, s: Screen) -> Vec<Option<Acceptance>> {
+    let settled = c.rows.any({ row => if s.window(row.id) is .Some(w) { w.acceptance.is_some() } else { false } })
+    if !settled { return [] }
+    let out: Vec<Option<Acceptance>> = Vec.with_capacity(c.rows.len())
+    for stack in 0..c.stack_count() {
+        let range = c.stack_range(stack)
+        let rows = c.rows.view_of()[range.0..range.1]
+        let heights = slot_heights(rows, strip.height, s)
+        let y = strip.y
+        for i in 0..rows.len() {
+            let slot = Rect { x: 0.0, y, width: preferred, height: heights[i] }
+            y += heights[i]
+            out.push(accepted_size(rows[i].id, i, rows.len(), slot, c.gaps(s.settings.gaps), c.tabbed, s))
+        }
+    }
+    out
+}
+
+priv fn accepted_size(
+    id: u64, index: u64, count: u64, slot: Rect, gaps: f64, tabbed: bool, s: Screen,
+) -> Option<Acceptance> {
+    let .Some(w) = s.window(id) else { return .None }
+    let .Some(acceptance) = w.acceptance else { return .None }
+    if w.intrinsic || !(w.max_height.is_some() || acceptance.is_snap()) { return .None }
+    let width = window_slot_width(slot.width, w, gaps)
+    let framed = Rect {
+        x: (slot.width - width) / 2.0
+        y: slot.y
+        width
+        height: window_slot_height(slot.height, w, index, count, s.settings.gaps)
+    }
+    let requested = capped_height(without_gaps(framed, index, count, tabbed, s.settings.gaps), w)
+    if std.f64.abs(requested.width - acceptance.requested.width) < 1.0
+        && is_edge_shift(requested.height - acceptance.requested.height, s.settings.gaps) {
+        .Some(Acceptance { requested, accepted: acceptance.accepted })
+    } else {
+        .None
+    }
+}
+
+priv fn settled_width(c: Column, preferred: f64, strip: Rect, s: Screen) -> f64 {
+    let sizes = accepted_sizes(c, preferred, strip, s)
+    if sizes.is_empty() { return preferred }
+    let contraction = std.f64.INFINITY
+    for size in sizes {
+        let .Some(a) = size else { return preferred }
+        contraction = std.f64.min(contraction, a.requested.width - a.accepted.width)
+    }
+    let minimum = binding_minimum(plus(widest_minimum(c, s), c.gaps(s.settings.gaps)), preferred)
+    std.f64.max(preferred - contraction, minimum)
+}
+
+/// Whether a column can take another width without an app or a bound refusing it.
+priv fn is_flexible(c: Column, s: Screen) -> bool {
+    for row in c.rows {
+        let .Some(w) = s.window(row.id) else { continue }
+        if w.intrinsic || w.acceptance.is_some() || w.min_width.is_some() || w.max_width.is_some() {
+            return false
+        }
+    }
+    true
+}
+
+/// The widths of the columns at `picked`, gaps included. A column whose windows settled a few points
+/// off keeps its real width, and the next column, else the previous one, absorbs the difference.
+pub fn column_widths(columns: Vec<Column>, picked: [u64], s: Screen) -> Vec<f64> {
+    let strip = strip_viewport(s.viewport, s.settings.gaps)
+    let count = picked.len()
+    let preferred = [preferred_width(columns[i], strip.width, s) for i in picked]
+    let widths: Vec<f64> = Vec.with_capacity(count)
+    for i in 0..count { widths.push(settled_width(columns[picked[i]], preferred[i], strip, s)) }
+    let deviations: Vec<f64> = Vec.with_capacity(count)
+    for i in 0..count { deviations.push(widths[i] - preferred[i]) }
+    for i in 0..count {
+        let deviation = deviations[i]
+        if deviation == 0.0 || std.f64.abs(deviation) > SNAP_LIMIT { continue }
+        if i + 1 < count && deviations[i + 1] == 0.0 && is_flexible(columns[picked[i + 1]], s) {
+            widths[i + 1] -= deviation
+        } else if i > 0 && deviations[i - 1] == 0.0 && is_flexible(columns[picked[i - 1]], s) {
+            widths[i - 1] -= deviation
+        }
+    }
+    widths
+}
+
+/// The first column that claims each edge.
+@derive(Copy)
+pub struct Pins { pub left: Option<u64>, pub right: Option<u64> }
+
+pub fn Pins.of(columns: Vec<Column>) -> Pins {
+    let pins = Pins { left: .None, right: .None }
+    for i in 0..columns.len() {
+        if columns[i].pin is .Some(edge) {
+            if edge == .Left && pins.left is .None { pins.left = .Some(i) }
+            if edge == .Right && pins.right is .None { pins.right = .Some(i) }
+        }
+    }
+    pins
+}
+
+pub fn Pins.at(p: Pins, edge: Edge) -> Option<u64> { if edge == .Left { p.left } else { p.right } }
+
+pub fn Pins.holds(p: Pins, i: u64) -> bool {
+    (if p.left is .Some(l) { l == i } else { false }) || (if p.right is .Some(r) { r == i } else { false })
+}
+
+pub fn Pins.count(p: Pins) -> u64 {
+    (if p.left.is_some() { 1u64 } else { 0u64 }) + (if p.right.is_some() { 1u64 } else { 0u64 })
+}
+
+/// The widest a pinned column gets, in whole-strip widths, so the strip keeps room to scroll.
+pub fn Pins.largest_share(p: Pins) -> f64 { if p.count() > 1 { 1.0 / 3.0 } else { 0.5 } }
+
+/// Every column measured once: the rest of the engine reads it instead of measuring again.
+pub struct Measures {
+    pub pins: Pins
+    /// The strip between the outer gaps, and the part of it the unpinned columns scroll in.
+    pub whole: Rect
+    pub strip: Rect
+    /// Each column's slot width in points, gaps included.
+    pub widths: Vec<f64>
+}
+
+priv fn pinned_width(columns: Vec<Column>, pin: Option<u64>, limit: f64, s: Screen) -> f64 {
+    let .Some(i) = pin else { return 0.0 }
+    std.f64.min(
+        column_widths(columns, [i], s)[0],
+        std.f64.max(limit, minimum_slot_width(columns[i], s)),
+    )
+}
+
+pub fn Measures.of(columns: Vec<Column>, s: Screen) -> Measures {
+    let pins = Pins.of(columns)
+    let whole = strip_viewport(s.viewport, s.settings.gaps)
+    let scrolling = [i for i in 0..columns.len() if !pins.holds(i)]
+    let own = column_widths(columns, scrolling, s)
+    if pins.count() == 0 { return Measures { pins, whole, strip: whole, widths: own } }
+
+    let limit = whole.width * pins.largest_share()
+    let left = pinned_width(columns, pins.left, limit, s)
+    let right = pinned_width(columns, pins.right, limit, s)
+    let strip = strip_viewport(Rect {
+        x: s.viewport.x + left
+        width: std.f64.max(s.viewport.width - left - right, 1.0)
+        ..s.viewport
+    }, s.settings.gaps)
+    let widths = Vec.filled<f64>(columns.len(), 0.0)
+    if pins.left is .Some(i) { widths[i] = left }
+    if pins.right is .Some(i) { widths[i] = right }
+    for k in 0..scrolling.len() {
+        // No column grows past the room the pins leave.
+        let room = std.f64.max(strip.width, minimum_slot_width(columns[scrolling[k]], s))
+        widths[scrolling[k]] = std.f64.min(own[k], room)
+    }
+    Measures { pins, whole, strip, widths }
+}
+
+@derive(Copy)
+pub struct Slot { pub x: f64, pub width: f64 }
+
+/// Each column's slot with the strip scrolled by `scroll` strip widths: a pinned column at its edge,
+/// the others scrolling beside it.
+pub fn Measures.slots(m: Measures, scroll: f64) -> Vec<Slot> {
+    let x = m.strip.x - scroll * m.strip.width
+    let slots: Vec<Slot> = Vec.with_capacity(m.widths.len())
+    for i in 0..m.widths.len() {
+        let width = m.widths[i]
+        if (m.pins.left ?? std.u64.MAX) == i {
+            slots.push(Slot { x: m.whole.x, width })
+        } else if (m.pins.right ?? std.u64.MAX) == i {
+            slots.push(Slot { x: m.whole.x + m.whole.width - width, width })
+        } else {
+            slots.push(Slot { x, width })
+            x += width
+        }
+    }
+    slots
+}
+
+/// The widest slot a column gets beside pinned ones, gaps included. None without a pinned column.
+pub fn column_width_limit(index: u64, columns: Vec<Column>, m: Measures, s: Screen) -> Option<f64> {
+    if m.pins.count() == 0 { return .None }
+    let limit = if m.pins.holds(index) { m.whole.width * m.pins.largest_share() } else { m.strip.width }
+    .Some(std.f64.max(limit, minimum_slot_width(columns[index], s)))
+}

@@ -286,6 +286,7 @@ report '.source = $source | .swift = $swift' --argjson source "$(source_identity
 
 if [[ "$MODE" == local || "$MODE" == full ]]; then
   export DEFI_E2E=0
+  step blood "$SCRIPT/blood.sh" test
   step build "$SCRIPT/build_slot.sh" swift build --build-tests
   step tests "$SCRIPT/unit_tests.sh"
   report '.desktop = "not-run"'

@@ -1,0 +1,458 @@
+namespace defi
+
+/// What the classification reads of one window. A button is absent, or whether it is enabled.
+@derive(Eq)
+pub struct WindowTraits {
+    pub app_id: str
+    pub role: Option<str> = .None
+    pub subrole: Option<str> = .None
+    pub titled: bool = false
+    pub close: Option<bool> = .None
+    pub zoom: Option<bool> = .None
+    pub fullscreen: Option<bool> = .None
+    pub resizable: bool = false
+    pub fixed_height: bool = false
+    pub modal: bool = false
+}
+
+@derive(Copy, Eq)
+pub enum Disposition { Tiled, Floating, Ignored, Unavailable }
+
+pub fn Disposition.name(d: Disposition) -> str {
+    match d {
+        .Tiled => "tiled"
+        .Floating => "floating"
+        .Ignored => "ignored"
+        .Unavailable => "unavailable"
+    }
+}
+
+@derive(Eq)
+pub struct Classification { pub disposition: Disposition, pub reason: str }
+
+pub const APPLICATION_POLICY: str = "application-policy"
+pub const BELOW_MINIMUM: str = "frame-below-80x60"
+
+pub fn app_is_ignored(app_id: str) -> bool {
+    match app_id.lower() {
+        "com.apple.controlcenter" => true
+        "com.apple.dock" => true
+        "com.apple.notificationcenterui" => true
+        "com.apple.osduihelper" => true
+        "com.apple.pipagent" => true
+        "com.apple.screencaptureui" => true
+        "com.apple.spotlight" => true
+        "com.apple.systemuiserver" => true
+        "com.raycast.macos" => true
+        "com.runningwithcrayons.alfred" => true
+        _ => false
+    }
+}
+
+priv fn floats_by_subrole(subrole: str) -> bool {
+    subrole == "AXDialog" || subrole == "AXFloatingWindow" || subrole == "AXSystemDialog" || subrole == "AXSystemFloatingWindow"
+}
+
+/// App-drawn menus and palettes. A modal one is a real dialog.
+pub fn is_drawn_popup(subrole: Option<str>, modal: bool) -> bool {
+    !modal && (subrole == .Some("AXSystemDialog") || subrole == .Some("AXSystemFloatingWindow"))
+}
+
+/// Windows above the normal level are menus, panels, and overlays unless they float by nature or by rule.
+pub fn layer_is_eligible(layer: i64, role: Option<str>, subrole: Option<str>, by_rule: bool) -> bool {
+    let sheet = role == .Some("AXSheet") || subrole == .Some("AXSheet")
+    let floats = if subrole is .Some(s) { floats_by_subrole(s) } else { false }
+    layer == 0 || (layer > 0 && (by_rule || sheet || floats))
+}
+
+/// Whether the app's own limits keep a window from filling the height: a locked height, or a locked width
+/// with a capped height, such as Finder Get Info.
+pub fn limits_prevent_tiling(min_width: Option<f64>, max_width: Option<f64>, min_height: Option<f64>, max_height: Option<f64>) -> bool {
+    let high = max_height ?? { return false }
+    let locked = if max_width is .Some(w) && min_width is .Some(v) { w - v <= 1.0 } else { false }
+    locked || (if min_height is .Some(low) { high - low <= 1.0 } else { false })
+}
+
+priv fn outcome(disposition: Disposition, reason: str) -> Classification { Classification { disposition, reason: reason.clone() } }
+
+pub fn WindowTraits.classify(w: WindowTraits, rule: Option<RuleWindow>) -> Classification {
+    if rule is .Some(r) {
+        return if r == .ForceTiled { outcome(.Tiled, "rule:force-tiled") } else { outcome(.Floating, "rule:force-floating") }
+    }
+    // A dialog without a close button that is not modal is a text accessory, such as completion lists.
+    if w.subrole == .Some("AXDialog") && w.close.is_none() && !w.modal { return outcome(.Ignored, "text-accessory") }
+    if app_is_ignored(w.app_id) { return outcome(.Ignored, APPLICATION_POLICY) }
+    if w.role == .Some("AXSheet") || w.subrole == .Some("AXSheet") { return outcome(.Floating, "sheet") }
+    let role = w.role.clone() ?? { return outcome(.Unavailable, "role-unavailable") }
+    if role != "AXWindow" { return outcome(.Ignored, "unsupported-role:$role") }
+    let standard = w.subrole == .Some("AXStandardWindow")
+    if w.modal && (standard || is_drawn_popup(w.subrole, false)) { return outcome(.Floating, "modal") }
+    let app = w.app_id.lower()
+    if app == "com.apple.archiveutility" || app == "com.apple.quicklook.quicklookuiservice" {
+        return outcome(.Floating, "floating-application")
+    }
+    let subrole = w.subrole.clone() ?? { return outcome(.Unavailable, "subrole-unavailable") }
+    if is_drawn_popup(w.subrole, false) { return outcome(.Ignored, "app-drawn-popup") }
+    if standard {
+        if w.close.is_none() { return outcome(.Floating, "no-close-button") }
+        if !w.resizable { return outcome(.Floating, "fixed-size") }
+        if w.fixed_height { return outcome(.Floating, "fixed-height") }
+        // Without an enabled full-screen or zoom button, a window is not designed to be big, such as Finder copy progress.
+        if w.fullscreen != .Some(true) && w.zoom != .Some(true) { return outcome(.Floating, "cannot-grow") }
+        return outcome(.Tiled, "standard-window")
+    }
+    if floats_by_subrole(subrole) { return outcome(.Floating, "floating-subrole:$subrole") }
+    outcome(.Ignored, "unsupported-subrole:$subrole")
+}
+
+priv fn button_text(b: Option<bool>) -> str { if b is .Some(on) { if on { "enabled" } else { "disabled" } } else { "none" } }
+
+/// The line `defi trace` shows. It never holds the title, and lists title bar controls only where discovery reads them.
+pub fn WindowTraits.trace(w: WindowTraits, id: u64, ruled: bool, c: Classification) -> str {
+    let out = "window-classified id=$id app=${w.app_id} role=${w.role.clone() ?? "-"} subrole=${w.subrole.clone() ?? "-"} titled=${w.titled}"
+    if !ruled && w.role == .Some("AXWindow") && w.subrole == .Some("AXStandardWindow") {
+        out = "$out close=${button_text(w.close)} resizable=${w.resizable} modal=${w.modal}"
+        if w.fixed_height { out = "$out fixed-height=true" }
+        if w.close.is_some() && w.resizable && !w.fixed_height {
+            out = "$out fullscreen=${button_text(w.fullscreen)}"
+            if w.fullscreen != .Some(true) { out = "$out zoom=${button_text(w.zoom)}" }
+        }
+    }
+    "$out class=${c.disposition.name()} reason=${c.reason}"
+}
+
+/// Whether a tab bar's frame lies in the title bar of its window.
+pub fn is_in_title_bar(tabs: Rect, window: Rect) -> bool {
+    tabs.width > 0.0 && tabs.height > 0.0 && tabs.height <= 80.0 && tabs.width >= window.width * 0.5
+        && tabs.x >= window.x - 4.0 && tabs.right() <= window.right() + 4.0
+        && (std.f64.abs(tabs.x - window.x) <= 4.0 || std.f64.abs(tabs.right() - window.right()) <= 4.0)
+        && tabs.y >= window.y - 2.0 && tabs.bottom() <= window.y + 96.0
+}
+
+/// One process's native tabs between two reads. A tab group is one window: its visible member stands for it, and
+/// the hidden ones are remembered by number. Titles never decide, siblings often share them.
+pub struct TabReading {
+    /// Windows managed before, with their last frame.
+    pub before: Table<Rect>
+    /// Windows Accessibility lists now.
+    pub listed: Table<Rect>
+    /// Listed windows showing two tabs or more.
+    pub tabbed: Vec<u64>
+    /// WindowServer's records: a missing one is destroyed.
+    pub surfaces: Table<Surface>
+    /// Windows kept because their app stopped answering, which have not left.
+    pub retained: Vec<u64> = []
+}
+
+@derive(Eq)
+pub struct TabGroups {
+    /// The hidden members of each visible one.
+    pub hidden: Table<Vec<u64>> = Table {}
+}
+
+priv fn TabReading.shown(r: TabReading, id: u64) -> bool {
+    if r.surfaces.get(id) is .Some(s) { s.onscreen } else { false }
+}
+
+/// The visible members that changed, old to new, with `groups` brought up to date.
+pub fn TabReading.follow(r: TabReading, mut groups: TabGroups) -> Table<u64> {
+    let pairs: Vec<(u64, u64)> = []
+    for i in 0..r.before.keys.len() {
+        let id = r.before.keys[i]
+        let frame = if r.surfaces.get(id) is .Some(s) { s.frame } else { r.before.values[i] }
+        let left = (!r.listed.holds(id) && !r.retained.contains(id)) || !r.shown(id)
+        for j in 0..r.listed.keys.len() {
+            let new = r.listed.keys[j]
+            if r.before.holds(new) || frame_distance(frame, r.listed.values[j]) > 2.0 { continue }
+            let known = if groups.hidden.get(id) is .Some(h) { h.contains(new) } else { false }
+            // Only a new tab may claim a slot whose window is still listed: a known one waits for it to leave.
+            if left || (r.tabbed.contains(new) && !known) { pairs.push((id, new)) }
+        }
+    }
+    let out: Table<u64> = Table {}
+    let hidden: Table<Vec<u64>> = Table {}
+    for i in 0..groups.hidden.keys.len() {
+        if r.before.holds(groups.hidden.keys[i]) { hidden.put(groups.hidden.keys[i], groups.hidden.values[i].clone()) }
+    }
+    for p in pairs {
+        if pairs.any({ o => (o.0 == p.0) != (o.1 == p.1) }) { continue }
+        out.put(p.0, p.1)
+        let members = hidden.take(p.0) ?? []
+        add_id(mut members, p.0)
+        let _ = take_id(mut members, p.1)
+        hidden.put(p.1, move members)
+    }
+    // A destroyed member is gone, and one listed away from the group became an ordinary window.
+    let kept: Table<Vec<u64>> = Table {}
+    for i in 0..hidden.keys.len() {
+        let visible = hidden.keys[i]
+        let place = r.frame_of(visible)
+        let members: Vec<u64> = []
+        for m in hidden.values[i] {
+            if !r.surfaces.holds(m) { continue }
+            if r.listed.get(m) is .Some(f) {
+                let at = place ?? { continue }
+                if frame_distance(f, at) > 2.0 { continue }
+            }
+            add_id(mut members, m)
+        }
+        members.sort()
+        if !members.is_empty() { kept.put(visible, move members) }
+    }
+    groups.hidden = move kept
+    out
+}
+
+priv fn TabReading.frame_of(r: TabReading, id: u64) -> Option<Rect> {
+    if r.listed.get(id) is .Some(f) { return .Some(f.to_owned()) }
+    if r.surfaces.get(id) is .Some(s) { .Some(s.frame) } else { .None }
+}
+
+/// Accessibility and WindowServer still disagree about which member of a group shows.
+pub fn TabReading.is_settling(r: TabReading, groups: TabGroups) -> bool {
+    for i in 0..groups.hidden.keys.len() {
+        let visible = groups.hidden.keys[i]
+        if !r.listed.holds(visible) || !r.shown(visible) { return true }
+        if groups.hidden.values[i].any({ m => r.listed.holds(m) || r.shown(m) }) { return true }
+    }
+    false
+}
+
+/// Until when an app with tab groups is read again: briefly after each of its events, and at most a second
+/// while its groups stay unsettled.
+pub fn tab_deadline(before: Option<f64>, has_groups: bool, had_event: bool, settling: bool, now: f64) -> Option<f64> {
+    if !has_groups { return .None }
+    let deadline: Option<f64> = if settling { .Some(before ?? now + 1.0) } else { before }
+    if had_event { deadline = .Some(std.f64.max(deadline ?? now, now + 0.7)) }
+    if settling || (deadline ?? now) > now { deadline } else { .None }
+}
+
+/// How long the desktop may go without a full read when notifications work.
+pub const WATCHDOG: f64 = 30.0
+
+/// When a watchdog may run. With reliable notifications it only repairs a missed one, so it waits for a pause
+/// in the input, though never for more than two minutes.
+pub fn watchdog_ready_at(deadline: f64, interval: f64, latest_input: f64) -> f64 {
+    if interval < 1.0 { return deadline }
+    std.f64.min(std.f64.max(deadline, latest_input + 5.0), deadline + 120.0)
+}
+
+/// Spaces out the watchdog reads of a Mac nobody uses, until something happens again.
+@derive(Copy, Eq)
+pub struct WatchdogRest { quiet: u64 = 0, at: f64 = 0.0, events: u64 = 0 }
+
+pub fn WatchdogRest.record(mut w: WatchdogRest, now: f64, found: bool, events: u64, latest_input: f64) {
+    let nothing = !found && events == w.events && latest_input <= w.at
+    w.quiet = if nothing { w.quiet + 1 } else { 0 }
+    w.at = now
+    w.events = events
+}
+
+pub fn WatchdogRest.holds(w: WatchdogRest, now: f64, events: u64, latest_input: f64) -> bool {
+    if w.quiet < 2 || events != w.events || latest_input > w.at { return false }
+    let steps = std.num.min(w.quiet - 1, 4)
+    let wait = WATCHDOG
+    for _ in 0..steps { wait = wait * 2.0 }
+    now < w.at + std.f64.min(wait, 300.0)
+}
+
+/// How a window WindowServer lists relates to the ones Defi manages, in the order `defi status` counts them.
+@derive(Copy, Eq)
+pub enum Sorted { Tiled, Floating, Transient, Fullscreen, Minimized, Ignored, Unresolved }
+
+pub fn Sorted.name(s: Sorted) -> str {
+    match s {
+        .Tiled => "tiled"
+        .Floating => "floating"
+        .Transient => "transient"
+        .Fullscreen => "native-fullscreen"
+        .Minimized => "minimized"
+        .Ignored => "ignored"
+        .Unresolved => "unresolved"
+    }
+}
+
+/// A surface whose window has not been read yet.
+@derive(Eq)
+pub struct Retry {
+    pub id: u64
+    pub pid: u64
+    pub since: f64
+    pub attempts: u64 = 0
+    /// None once every try is spent: a new event or the watchdog takes over.
+    pub next: Option<f64> = .None
+    /// Its app was asked; the look that spends the try is not there yet.
+    pub asked_until: f64 = 0.0
+    pub outcome: str
+}
+
+@derive(Eq)
+pub struct Retries { pub entries: Vec<Retry> = [] }
+
+/// Seconds before the first, second and third try.
+pub fn retry_delay(attempt: u64) -> Option<f64> {
+    match attempt {
+        0 => .Some(0.1)
+        1 => .Some(0.2)
+        2 => .Some(0.4)
+        _ => .None
+    }
+}
+
+pub struct Unresolved { pub id: u64, pub pid: u64, pub outcome: str }
+
+priv fn outcome_of(list: Vec<Unresolved>, id: u64, pid: u64) -> Option<str> {
+    for u in list {
+        if u.id == id && u.pid == pid { return .Some(u.outcome.clone()) }
+    }
+    .None
+}
+
+pub fn Retries.observe(mut r: Retries, unresolved: Vec<Unresolved>, now: f64) {
+    r.entries = [e.clone() for e in r.entries if outcome_of(unresolved, e.id, e.pid).is_some()]
+    for u in unresolved {
+        if r.entries.any({ e => e.id == u.id && e.pid == u.pid }) { continue }
+        r.entries.push(Retry { id: u.id, pid: u.pid, since: now, next: .Some(now + 0.1), outcome: u.outcome.clone() })
+    }
+}
+
+pub fn Retries.due(r: Retries, now: f64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for e in r.entries {
+        if e.next is .Some(at) && at <= now { add_id(mut out, e.pid) }
+    }
+    out
+}
+
+/// The apps to ask now. A slow one is not asked at every turn until it answers.
+pub fn Retries.ask(mut r: Retries, now: f64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..r.entries.len() {
+        let e = r.entries[i].clone()
+        let at = e.next ?? { continue }
+        if at > now || e.asked_until > now { continue }
+        add_id(mut out, e.pid)
+        r.entries[i].asked_until = now + 0.1
+    }
+    out
+}
+
+pub fn Retries.next(r: Retries) -> Option<f64> {
+    let out: Option<f64> = .None
+    for e in r.entries {
+        if e.next is .Some(at) {
+            let wakes = std.f64.max(at, e.asked_until)
+            out = .Some(std.f64.min(out ?? wakes, wakes))
+        }
+    }
+    out
+}
+
+/// Windows still tried because their app could not be read, as at launch. One missing from a list that could
+/// be read has closed.
+pub fn Retries.pending(r: Retries) -> Vec<u64> {
+    [e.id for e in r.entries if e.next.is_some() && std.text.contains(e.outcome, "unavailable")]
+}
+
+/// Spends one try of each window due in `pids`. Without a list, WindowServer itself could not be read.
+pub fn Retries.complete(mut r: Retries, pids: Vec<u64>, now: f64, unresolved: Option<Vec<Unresolved>>) {
+    for i in 0..r.entries.len() {
+        let e = r.entries[i].clone()
+        let at = e.next ?? { continue }
+        if at > now || !pids.contains(e.pid) { continue }
+        let result: Option<str> = if unresolved is .Some(list) { outcome_of(list, e.id, e.pid) } else { .Some("CG-inventory-unavailable") }
+        let outcome = result ?? { continue }
+        let attempts = e.attempts + 1
+        let next: Option<f64> = if retry_delay(attempts) is .Some(d) { .Some(now + d) } else { .None }
+        r.entries[i] = Retry { attempts, outcome, next, asked_until: 0.0, ..e }
+    }
+}
+
+/// One line of the discovery report.
+@derive(Eq)
+pub struct Diagnosis {
+    pub id: u64
+    pub pid: u64
+    pub app: str
+    pub sorted: Sorted
+    pub reason: Option<str> = .None
+    pub retry: Option<Retry> = .None
+}
+
+pub fn Diagnosis.detail(d: Diagnosis, now: f64) -> str {
+    let out = "id=${d.id},pid=${d.pid},app=${d.app},class=${d.sorted.name()}"
+    if d.reason is .Some(r) { out = "$out,reason=$r" }
+    if d.sorted == .Unresolved && d.retry is .Some(r) {
+        out = "$out,age=${fixed(std.f64.max(now - r.since, 0.0), 2)}s,retry=${r.attempts}/3,outcome=${r.outcome}"
+    }
+    out
+}
+
+pub fn discovery_status(list: Vec<Diagnosis>, now: f64) -> str {
+    let kinds: Vec<Sorted> = [.Tiled, .Floating, .Transient, .Fullscreen, .Minimized, .Ignored, .Unresolved]
+    let counts: Vec<str> = []
+    for k in kinds {
+        let n: u64 = 0
+        for d in list {
+            if d.sorted == k { n += 1 }
+        }
+        counts.push("${k.name()}=$n")
+    }
+    let shown = std.num.min(list.len(), 8)
+    let details = [list[i].detail(now) for i in 0..shown]
+    "scope=layer0,pid>0,onscreen-or-managed ax=best-effort-not-one-to-one count=${list.len()}[${std.text.join(counts, ",")}] details=[${std.text.join(details, ";")}] omitted=${list.len() - shown}"
+}
+
+/// `x` with `decimals` digits, for reports.
+pub fn fixed(x: f64, decimals: u64) -> str {
+    let scale: u64 = 1
+    for _ in 0..decimals { scale = scale * 10 }
+    let n = std.f64.round_ties_even(std.f64.abs(x) * scale.to_f64()).to_u64()
+    let sign = if x < 0.0 && n > 0 { "-" } else { "" }
+    if decimals == 0 { return "$sign$n" }
+    let rest = "${n % scale}"
+    while rest.len() < decimals { rest = "0$rest" }
+    "$sign${n / scale}.$rest"
+}
+
+/// What discovery knows of a managed window.
+@derive(Copy, Eq)
+pub struct ManagedAs { pub pid: u64, pub floating: bool, pub transient: bool }
+
+/// How one surface is counted, with why it is left out.
+pub struct SurfaceFacts {
+    pub known: Option<ManagedAs> = .None
+    /// The window is in native fullscreen, or its app is and the surface fills a display.
+    pub fullscreen: bool = false
+    pub minimized: bool = false
+    pub ignored: Option<str> = .None
+    pub ignored_process: Option<str> = .None
+    pub app: str
+}
+
+pub fn Surface.sorted(s: Surface, f: SurfaceFacts) -> (Sorted, Option<str>) {
+    if f.fullscreen { return (.Fullscreen, .None) }
+    if f.known is .Some(k) && k.pid == s.pid {
+        return (if k.transient { .Transient } else if k.floating { .Floating } else { .Tiled }, .None)
+    }
+    if f.minimized { return (.Minimized, .None) }
+    if f.ignored is .Some(r) { return (if r == BELOW_MINIMUM { .Transient } else { .Ignored }, f.ignored.clone()) }
+    if f.ignored_process.is_some() { return (.Ignored, f.ignored_process.clone()) }
+    if app_is_ignored(f.app) { return (.Ignored, .Some(APPLICATION_POLICY.clone())) }
+    (.Unresolved, .None)
+}
+
+/// The search for the window a dialog belongs to is repeated ever more slowly, eight times.
+pub const OWNER_TRIES: u64 = 8
+
+pub fn owner_retry_at(attempt: u64, now: f64) -> Option<f64> {
+    if attempt >= OWNER_TRIES { return .None }
+    if attempt < 2 { return .Some(now) }
+    let delay: f64 = 1.0
+    for _ in 0..attempt - 2 { delay = delay * 2.0 }
+    .Some(now + std.f64.min(delay, 5.0))
+}
+
+pub fn owner_search_is_due(known: bool, attempts: u64, retry_at: Option<f64>, now: f64) -> bool {
+    (retry_at.is_some() || (!known && attempts < OWNER_TRIES)) && (retry_at ?? 0.0) <= now
+}

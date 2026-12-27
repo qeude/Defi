@@ -1,0 +1,40 @@
+namespace defi
+
+/// Whether a tiled window waits offscreen: a hidden one always, any other but a pinned one when it
+/// shows no more than a sliver of the viewport.
+pub fn is_parked(frame: Rect, viewport: Rect, pinned: bool, hidden: bool) -> bool {
+    let shown = std.f64.min(frame.right(), viewport.right()) - std.f64.max(frame.x, viewport.x)
+    hidden || (shown <= PARKED_SLIVER && !pinned)
+}
+
+/// The pinned windows that a visible window of the strip reaches under, and those windows: macOS has
+/// to keep the first above the second. `visible` leaves out parked windows.
+pub struct Overlaps { pub pinned: Vec<u64>, pub beneath: Vec<u64> }
+
+pub fn windows_under_pins(visible: Vec<Placement>, pinned: Vec<u64>) -> Overlaps {
+    let out = Overlaps { pinned: [], beneath: [] }
+    for pin in visible {
+        if !pinned.contains(pin.id) { continue }
+        for other in visible {
+            if pinned.contains(other.id) { continue }
+            let shared = std.f64.min(other.frame.right(), pin.frame.right())
+            if shared > std.f64.max(other.frame.x, pin.frame.x) + 0.5 {
+                if !out.pinned.contains(pin.id) { out.pinned.push(pin.id) }
+                if !out.beneath.contains(other.id) { out.beneath.push(other.id) }
+            }
+        }
+    }
+    out
+}
+
+/// The windows of tabbed columns other than their selected tab: they stay parked.
+pub fn inactive_tabs(columns: Vec<Column>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for c in columns {
+        if !c.tabbed { continue }
+        for i in 0..c.rows.len() {
+            if i != c.focused { out.push(c.rows[i].id) }
+        }
+    }
+    out
+}

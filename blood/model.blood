@@ -1,0 +1,187 @@
+namespace defi
+
+/// What an app settled at after a resize request it did not follow exactly.
+@derive(Copy, Eq)
+pub struct Acceptance {
+    pub requested: Rect
+    pub accepted: Rect
+}
+
+/// What the layout reads of a managed window. Bounds are the window's own, without gaps.
+@derive(Copy, Eq)
+pub struct Window {
+    pub id: u64
+    pub frame: Rect
+    pub intrinsic: bool = false
+    pub min_width: Option<f64> = .None
+    pub max_width: Option<f64> = .None
+    pub min_height: Option<f64> = .None
+    pub max_height: Option<f64> = .None
+    pub acceptance: Option<Acceptance> = .None
+}
+
+@derive(Copy, Eq, Show)
+pub enum ColumnWidth {
+    Fraction(f64)
+    Pixels(f64)
+}
+
+@derive(Copy, Eq, Show)
+pub enum Edge { Left, Right }
+
+@derive(Copy, Eq, Show)
+pub enum Direction { Left, Right, Up, Down, Next, Previous, First, Last }
+
+/// A window of a column, with its relative height once it was resized.
+@derive(Copy, Eq)
+pub struct Row {
+    pub id: u64
+    pub height: Option<f64> = .None
+}
+
+@derive(Eq)
+pub struct Column {
+    pub rows: Vec<Row>
+    pub focused: u64 = 0
+    pub width: ColumnWidth
+    /// The width a maximized column returns to.
+    pub restore_width: Option<ColumnWidth> = .None
+    /// The screen edge the column stays at while the rest of the strip scrolls.
+    pub pin: Option<Edge> = .None
+    /// One window shows at a time, at the full column height.
+    pub tabbed: bool = false
+}
+
+pub fn Column.of(id: u64, width: ColumnWidth, tabbed: bool) -> Column {
+    Column { rows: [Row { id }], width, tabbed }
+}
+
+pub fn Column.row_of(c: Column, id: u64) -> Option<u64> {
+    for i in 0..c.rows.len() {
+        if c.rows[i].id == id { return .Some(i) }
+    }
+    .None
+}
+
+pub fn Column.contains(c: Column, id: u64) -> bool { c.row_of(id).is_some() }
+
+pub fn Column.focused_window(c: Column) -> Option<u64> {
+    if c.focused < c.rows.len() { .Some(c.rows[c.focused].id) } else { .None }
+}
+
+/// The selected window a scroll target was last resolved for.
+@derive(Copy, Eq)
+pub struct ScrollFocus {
+    pub window: u64
+    /// It overflowed the screen together with the previous selection when it became selected.
+    pub overflowed: bool = false
+    /// Set by `center-column`, until selection leaves the column.
+    pub centered: bool = false
+    /// Set where an unsnapped swipe left the strip, until selection leaves the column.
+    pub free: bool = false
+    /// Where a centering command left the strip. It rests there while the selection is in view.
+    pub held: Option<f64> = .None
+}
+
+@derive(Copy, Eq)
+pub enum WorkspaceKind { Named, Ordinary, Trailing }
+
+@derive(Copy, Eq)
+pub enum Layer { Tiled, Floating }
+
+/// Closing `opened` before the selection leaves it selects `previous` again.
+@derive(Copy, Eq)
+pub struct FocusReturn { pub opened: u64, pub previous: u64 }
+
+@derive(Eq)
+pub struct Workspace {
+    pub id: str
+    pub kind: WorkspaceKind = .Named
+    pub name: Option<str> = .None
+    pub affinity: Option<u64> = .None
+    pub affinity_position: i64 = 0
+    pub columns: Vec<Column> = []
+    pub floating: Vec<u64> = []
+    pub focused_floating: u64 = 0
+    pub layer: Layer = .Tiled
+    pub focused: u64 = 0
+    /// Both offsets count in widths of the strip the columns scroll in.
+    pub scroll: f64 = 0.0
+    pub target_scroll: f64 = 0.0
+    pub scroll_focus: Option<ScrollFocus> = .None
+    pub focus_return: Option<FocusReturn> = .None
+    /// Scratchpad windows parked while the scratchpad is hidden; the shown ones are floating.
+    pub scratchpad: Vec<u64> = []
+}
+
+pub fn Workspace.is_empty(w: Workspace) -> bool { w.columns.is_empty() && w.floating.is_empty() }
+
+pub fn Workspace.focused_floating_window(w: Workspace) -> Option<u64> {
+    if w.focused_floating < w.floating.len() { .Some(w.floating[w.focused_floating]) } else { .None }
+}
+
+pub fn Workspace.focused_tiled_window(w: Workspace) -> Option<u64> {
+    if w.focused < w.columns.len() { w.columns[w.focused].focused_window() } else { .None }
+}
+
+/// A floating layer whose index no longer resolves falls back to the tiled selection.
+pub fn Workspace.selected_window(w: Workspace) -> Option<u64> {
+    if w.layer == .Floating && w.focused_floating_window() is .Some(id) { return .Some(id) }
+    w.focused_tiled_window()
+}
+
+pub fn Workspace.column_of(w: Workspace, id: u64) -> Option<u64> {
+    for i in 0..w.columns.len() {
+        if w.columns[i].contains(id) { return .Some(i) }
+    }
+    .None
+}
+
+@derive(Copy, Eq)
+pub struct Gaps {
+    pub inner_horizontal: f64 = 4.0
+    pub inner_vertical: f64 = 4.0
+    pub top: f64 = 8.0
+    pub right: f64 = 8.0
+    pub bottom: f64 = 8.0
+    pub left: f64 = 8.0
+}
+
+@derive(Copy, Eq)
+pub enum Centering { Never, Always, OnOverflow }
+
+/// How one display lays its columns out. Preset sizes stay with the commands that read them.
+@derive(Copy, Eq)
+pub struct Settings {
+    pub gaps: Gaps = Gaps {}
+    pub default_width: f64 = 0.8
+    pub centering: Centering = .Never
+    pub always_center_single: bool = false
+    /// New columns show their windows as tabs.
+    pub tabbed: bool = false
+}
+
+/// Everything the columns are laid out against.
+pub struct Screen {
+    pub viewport: Rect
+    pub windows: Vec<Window>
+    pub settings: Settings
+}
+
+/// A screen of no particular size, for scroll offsets of columns measured in fractions.
+pub fn Screen.abstract(settings: Settings) -> Screen {
+    Screen { viewport: Rect { x: 0.0, y: 0.0, width: 1000.0, height: 1.0 }, windows: [], settings }
+}
+
+pub fn Screen.window(s: Screen, id: u64) -> Option<view Window> {
+    for w in s.windows {
+        if w.id == id { return .Some(w) }
+    }
+    .None
+}
+
+@derive(Copy)
+pub struct Placement {
+    pub id: u64
+    pub frame: Rect
+}

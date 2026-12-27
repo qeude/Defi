@@ -1,0 +1,439 @@
+namespace defi
+
+// Carries out what the daemon ordered.
+
+/// Runs every order, then what must follow the writes: the rings, the rails and the cards of the latest layout.
+pub fn Brain.carry(mut b: Brain) needs { Machine } {
+    while b.running && !b.d.orders.is_empty() {
+        for o in std.mem.take(mut b.d.orders) { if b.running { b.obey(o) } }
+    }
+    for r in std.mem.take(mut b.d.replies) { b.answer(r.peer, r.response) }
+    if b.scene.is_some() { b.draw() }
+    if b.d.native != b.native {
+        b.native = b.d.native
+        run_borders(b.rings.focused(b.native))
+        b.touched = true
+    }
+    b.follow_modes()
+}
+
+pub fn Brain.answer(mut b: Brain, peer: u64, r: Response) needs { std.sys.Net, std.sys.Poll } {
+    b.waiting.retain({ w => w.peer != peer })
+    b.server.answer(peer, r, nanoseconds(b.d.now))
+}
+
+/// Answers whoever asked, if someone did. Without an answer yet, they wait for it.
+pub fn Brain.reply(mut b: Brain, peer: Option<u64>, r: Option<Response>, patience: f64) needs { std.sys.Net, std.sys.Poll } {
+    let p = peer ?? { return }
+    if r is .Some(v) { b.answer(p, v) } else { b.waiting.push(Waiting { peer: p, until: b.d.now + patience }) }
+}
+
+priv fn Brain.obey(mut b: Brain, o: Order) needs { Machine } {
+    let now = b.d.now
+    match o {
+        .Write(text) => {
+            Mac.write(std.bytes.of_str(text))
+            b.d.latency.submitted(Mac.now())
+        }
+        .DropWrites => Mac.drop_writes()
+        .Focus(text) => Mac.focus(std.bytes.of_str(text))
+        .CancelFocus(id) => Mac.cancel_focus(id)
+        .DropFocus(id) => Mac.drop_focus(id)
+        .Raise(text) => {
+            Mac.raise(std.bytes.of_str(text))
+            let ids: Vec<u64> = []
+            for pair in std.text.split(text, ",") {
+                let parts = std.text.split(pair, ":")
+                if parts.len() == 2 && b.d.desktop.id_of(digits(parts[1])) is .Some(id) { ids.push(id) }
+            }
+            Borders.raised(ids)
+            b.rings.restack(now)
+        }
+        .Stacked(ids) => {
+            Borders.raised(ids)
+            b.rings.restack(now)
+        }
+        .Read(pid) => Mac.read(pid)
+        .Forget(pid) => Mac.forget(pid)
+        .ReadFocus(front) => Mac.read_focus(front)
+        .Close { pid, token } => { let _ = Mac.close(pid, token) }
+        .Measure { ask } => Mac.measure(ask.pid, ask.token, if ask.why == .Parking { 0 } else { 1 })
+        .Bounds(id) => { if read_bounds([id]).find(id) is .Some(f) { b.d.sighted(id, f) } }
+        .ZoomSeen(id) => {
+            let frame = read_bounds([id]).find(id)
+            b.d.zoom_seen(frame)
+        }
+        .ReleaseHold => Overlays.release_hold(0)
+        .Sights(asks) => {
+            let frames = read_bounds([a.id for a in asks])
+            b.d.sights(asks, frames)
+        }
+        .WidthSeen(id) => {
+            let frame = read_bounds([id]).find(id)
+            b.d.width_answered(frame)
+        }
+        .TrackDrag => b.track_drag()
+        .ForgetKeys => Input.forget()
+        .Save => b.save(false)
+        .Stop => b.stop()
+        .Stopped => b.end("stopped; windows restored")
+        .Verb { verb, peer } => b.run_verb(verb, peer)
+        .Warp { frame, at } => Cursor.warp(frame.x, frame.y, frame.width, frame.height, at)
+        .EnterVideo { pid, video, card } => Mac.enter_video(pid, video, card)
+        .FocusCard(id) => FullscreenCards.focus(id, 0)
+        .ReturnToCard(id) => FullscreenCards.focus(id, 1)
+        .LeaveFullscreen { monitor, leaves } => FullscreenCards.leave(monitor, if leaves { 1 } else { 0 })
+        .Present { view, layout } => b.present(view, layout)
+        .Show(scene) => {
+            b.scene = .Some(scene.clone())
+            b.touched = true
+        }
+        .OpenSettings => b.open_settings(.None)
+        .Spawn { script, peer } => {
+            let failed = Program.spawn(std.bytes.of_str(script), std.bytes.of_str(spawn_search_path(std.sys.Env.var("PATH"), taken(Program.folder()))))
+            if failed == 0 { b.reply(peer, .Some(Response.success("ok")), 0.0) } else {
+                tell("spawn-sh failed: error $failed")
+                b.reply(peer, .Some(Response.failure("spawn-sh failed: error $failed")), 0.0)
+            }
+        }
+        .ReadFrames { ids, call } => {
+            let frames = read_bounds(ids)
+            for i in 0..frames.keys.len() {
+                if !b.d.stage.hidden.contains(frames.keys[i]) { b.d.floating.put(frames.keys[i], frames.values[i]) }
+            }
+            let r = b.d.run_line(call, b.outside(false))
+            b.reply(call.peer, r, ANSWER_SECONDS)
+        }
+        .BeginPan(p) => b.begin_pan(p)
+        .EndPan { velocity, vertical, blind } => {
+            Swipes.release()
+            if blind { Panels.close_pill() } else { b.overlay.end_pan(velocity, vertical) }
+        }
+        .CancelPan { blind } => {
+            Swipes.release()
+            if blind { Panels.close_pill() } else { b.overlay.cancel_pan() }
+        }
+        .Under { tag, x, y, at_cursor, fresh } => Cursor.look(tag, x, y, if at_cursor { 1 } else { 0 }, if fresh { 1 } else { 0 })
+        .FadeOverlay => Overlays.fade()
+        .ReleaseCarried => {
+            Overlays.end_drag()
+            b.follow_drag()
+        }
+        .Carry { window, stretches, grab } => b.carry_window(window, stretches, grab)
+        .Preview { frames, held, rejected, hint, shift, shifted } => {
+            b.overlay.preview(b.d.overlay_view(), Preview { frames: frames.clone(), held: held ?? 0, rejected, hint }, shifted, shift)
+        }
+        .EndPreview => b.overlay.end_preview()
+        .SlotHaptic => { if b.d.config.input.haptics { Program.tap() } }
+        .TilingNotice(p) => b.notice_tiling(p)
+        .Sheet { input, monitor } => b.sheet_input(input, monitor)
+        .Recent { action, call } => {
+            let scene = b.recent_scene(call.monitor)
+            let r = match b.recent.run(action, b.d.state, scene) {
+                .Done => Option.Some(Response.success("ok"))
+                .Refused(why) => Option.Some(Response.failure(why))
+                .Focus(id) => b.d.command(.FocusWindowId(id), call)
+            }
+            b.reply(call.peer, r, ANSWER_SECONDS)
+        }
+        .CloseRecent => b.recent.close()
+        .ToggleOverview => {
+            if !b.overview.open { b.read_surfaces() }
+            b.overview.toggle(b.d.overview_world(), b.d.overview_options(Program.captures() != 0), now)
+            b.carry_overview_out()
+        }
+        .CloseOverview => {
+            b.overview.close(now)
+            b.carry_overview_out()
+        }
+        .EditCard { command, call } => {
+            let r = if b.overview.command_target(command) is .Some(picked) { b.d.edit_card(command, picked) } else {
+                Option.Some(Response.failure("overview selection cannot apply this layout command"))
+            }
+            b.carry_overview_out()
+            b.reply(call.peer, r, ANSWER_SECONDS)
+        }
+        .RefreshPanels { dropped } => {
+            b.overview.refresh(b.d.overview_world(), b.d.overview_options(Program.captures() != 0), dropped, now)
+            b.carry_overview_out()
+            if b.recent.is_open() {
+                let scene = b.recent_scene(.None)
+                b.recent.refresh(b.d.state, scene)
+            }
+            b.touched = true
+        }
+        .OverviewLanded { session, landed } => {
+            b.overview.committed(session, landed, now)
+            b.carry_overview_out()
+        }
+        .Refused(id) => run_borders(b.rings.refuse(id, now))
+        .Noted { generation, line, input_at, monitor, idle } => {
+            let note = b.command_note(line, input_at, monitor)
+            if idle is .Some(why) {
+                let refusal: Option<str> = if why == "" { .None } else { .Some(why.clone()) }
+                b.recorder.refused(generation, note, (Mac.now() - input_at) * 1000.0, refusal, now)
+            } else { b.recorder.begin(generation, note) }
+        }
+        .HoldForAnswer(id) => b.overlay.hold_for_answer(b.d.overlay_view(), id)
+        .StartFrom { window, frame } => b.overlay.start_from(b.d.overlay_view(), window, frame)
+        .Answered(asked) => b.overlay.answered(asked)
+        .Trace(line) => {
+            b.note(line)
+            if std.text.starts_with(line, "desktop session ") || std.text.starts_with(line, "Accessibility permission ") { tell(line) }
+        }
+    }
+}
+
+/// How long a command may take to answer `defi`, whose socket gives up half a second later.
+pub const ANSWER_SECONDS: f64 = 1.5
+
+priv fn Brain.command_note(b: Brain, line: str, input_at: f64, monitor: Option<u64>) -> CommandNote needs { std.sys.Clock } {
+    let note = CommandNote { at: std.sys.Clock.wall(), input_at, command: line.clone(), monitor, queue_ms: .Some(std.f64.max(b.d.now - input_at, 0.0) * 1000.0) }
+    let m = monitor ?? { return note }
+    if b.d.state.monitor_index(m) is .Some(i) { note.workspace = .Some(b.d.state.monitors[i].active.clone()) }
+    note.window = b.d.state.selected_on(m)
+    if note.window is .Some(id) && b.d.state.windows.get(id) is .Some(w) {
+        note.app = .Some(w.subject.app_id.clone())
+        if w.process is .Some(pid) { note.pid = .Some(pid.to_u64()) }
+    }
+    note
+}
+
+// Motions.
+
+priv fn Brain.present(mut b: Brain, view: OverlayView, layout: MotionLayout) needs { Machine } {
+    let slides = [m.clone() for m in view.displays if m.slide.is_some()]
+    let ready = b.d.overlay_on && slides.all({ m => b.d.overlay_displays.contains(m.id) && !m.windows.any({ id => view.covering.contains(id) }) })
+    let others = b.selected_elsewhere()
+    b.overlay.style(b.d.config.animation, b.rings.style(), layout.floating, others, b.d.active_rails(), view.windows)
+    Overlays.dim_focus(view.selected ?? 0)
+    let drawn = b.overlay.begin(view, layout)
+    if drawn.is_none() && !slides.is_empty() && ready { b.d.slide_refused() }
+}
+
+/// What each other display has selected.
+priv fn Brain.selected_elsewhere(b: Brain) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for m in b.d.state.monitors {
+        if b.d.active != .Some(m.id) && b.d.state.selected_on(m.id) is .Some(id) { out.push(id) }
+    }
+    out
+}
+
+priv fn Brain.border_writes(b: Brain) -> BorderWrites {
+    let w = b.d.stage.writer
+    let live = [p.id for p in b.rings_scene_frames()]
+    BorderWrites {
+        busy: w.is_busy(), selected: if b.d.selected() is .Some(id) { w.is_pending(id) } else { false }, settling: borders_wait(live, b.d.stage.commits, b.d.now)
+    }
+}
+
+priv fn Brain.rings_scene_frames(b: Brain) -> Vec<Placement> {
+    let out: Vec<Placement> = []
+    for plan in b.d.plans { out.append_copy(plan.borders) }
+    out
+}
+
+/// An answer to a write came, or a commit settled.
+pub fn Brain.writes_settled(mut b: Brain) needs { Borders } {
+    let w = b.border_writes()
+    run_borders(b.rings.written(w))
+}
+
+priv fn Brain.draw(mut b: Brain) needs { Machine } {
+    let s = std.mem.take(mut b.scene) ?? { return }
+    if b.d.stopping || b.d.restoring { return }
+    let covering = b.d.desktop.shown_fullscreen.clone()
+    let gone = b.d.desktop.hidden.clone()
+    gone.append_copy(b.d.state.fullscreen)
+    let scene = BorderScene {
+        frames: s.borders.clone(), selected: s.ringed, hidden: s.hidden.clone(), gone: move gone, floating: s.floating.clone(), pinned: s.pinned.clone()
+        others: b.selected_elsewhere(), known: b.d.state.windows.keys.clone(), displays: [o.physical for o in b.d.desktop.displays]
+    }
+    let seen: Vec<Surface> = []
+    if Mac.now() - b.surfaces_at <= 0.05 && b.d.desktop.surfaces is .Some(list) { seen = list.clone() }
+    let writes = b.border_writes()
+    run_borders(b.rings.show(move scene, writes, seen))
+    Borders.suspend(b.d.state.behind_fullscreen(b.d.state.windows.keys, covering))
+    let rails: Vec<ShownRail> = if b.d.overview { [] } else { b.d.state.shown_rails(s.places, s.hidden, covering, s.selected) }
+    show_tab_rails(rails, mut b.rails)
+    show_cards(b.d.state, CardScene { cards: s.cards.clone(), places: s.places.clone(), hidden: s.hidden.clone(), selected: s.selected, covering, accent: b.rings.style().active })
+}
+
+// Drags.
+
+priv fn Brain.track_drag(mut b: Brain) needs { Machine } {
+    let drawn: Vec<f64> = [0.0, 0.0, 0.0]
+    let now = Mac.now()
+    if Overlays.pointer(mut drawn) != 0 && now - drawn[2] < 0.05 {
+        b.d.drag_frame(Point { x: drawn[0], y: drawn[1] }, drawn[2])
+        return
+    }
+    let at: Vec<f64> = [0.0, 0.0]
+    Program.pointer(mut at)
+    b.d.drag_frame(Point { x: at[0], y: at[1] }, now)
+}
+
+pub fn Brain.carry_window(mut b: Brain, id: u64, stretches: bool, grab: Option<Point>) needs { Machine } {
+    let _ = b.overlay.carry(b.d.overlay_view(), id, stretches, grab, b.d.carry_limits(id, b.d.drag.trackpad))
+    b.follow_drag()
+}
+
+pub fn Brain.follow_drag(mut b: Brain) needs { Overlays } {
+    b.d.carrying = Overlays.carrying() != 0
+    b.d.stretching = Overlays.stretching() != 0
+}
+
+/// Once ever, after a drop where macOS tiles too: it resized the window before Defi moved it, so the notice names the
+/// setting.
+priv fn Brain.notice_tiling(mut b: Brain, p: Point) needs { Machine } {
+    let key = std.bytes.of_str("macOSTilingNoticeShown")
+    if Program.packaged() == 0 || Prefs.flag(key, 0) != 0 { return }
+    for o in b.d.desktop.displays {
+        if !o.physical.contains_center(Rect { x: p.x, y: p.y, width: 0.0, height: 0.0 }) { continue }
+        if !macos_tiles_release(p, o.physical, o.frame, true, true) { return }
+        let t = edge_tiling()
+        if !macos_tiles_release(p, o.physical, o.frame, t.sides, t.top) { return }
+        Prefs.set_flag(key, 1)
+        b.note("macos-tiling-notice")
+        // After Defi has put the window back.
+        b.tiling_at = .Some(b.d.now + 1.5)
+        return
+    }
+}
+
+// Swipes.
+
+priv fn Brain.begin_pan(mut b: Brain, p: Panned) needs { Machine } {
+    let start: Option<f64> = .None
+    if p.pan.blind { Panels.pill(std.bytes.of_str(b.pill_rows(p)), p.pan.monitor) } else {
+        let returned = [id for id in b.d.state.fullscreen if !b.d.desktop.shown_fullscreen.contains(id)]
+        start = b.overlay.begin_pan(b.d.overlay_view(), OverlayPan {
+            swipe: p.pan.id, display: p.pan.monitor, vertical: p.pan.vertical, moving: p.moving.clone(), neighbours: p.neighbors.clone(), scale: p.pan.scale
+            low: p.pan.low, high: p.pan.high, dimension: p.pan.dimension, stiffness: p.pan.stiffness
+        }, returned)
+    }
+    b.d.pan_started(start)
+    if b.d.pan_detents() is .Some(d) { Swipes.follow(d, if b.d.config.input.haptics { 1 } else { 0 }) }
+}
+
+/// What lies one step back and one forward of a fullscreen window.
+priv fn Brain.pill_rows(b: Brain, p: Panned) -> str {
+    let back = b.pill_row(p.back, if p.pan.vertical { "up" } else { "left" })
+    let forward = b.pill_row(p.forward, if p.pan.vertical { "down" } else { "right" })
+    "$back$ROW$forward"
+}
+
+priv fn Brain.pill_row(b: Brain, to: Option<PanTarget>, way: str) -> str {
+    match to {
+        .None => "$FIELD$FIELD$FIELD"
+        .Some(.Window(id)) => {
+            let w = b.d.state.windows.get(id) ?? { return "$FIELD$FIELD$FIELD" }
+            let name = if w.subject.title == "" { w.subject.app_id.clone() } else { plain_field(w.subject.title) }
+            "$way$FIELD$name$FIELD${b.d.pid_of(id) ?? 0}$FIELD"
+        }
+        .Some(.Workspace { index, name }) => "$way$FIELD${plain_field(name ?? "")}${FIELD}0$FIELD${index + 1}"
+    }
+}
+
+// Panels.
+
+pub fn Brain.sheet_input(mut b: Brain, input: CheatsheetInput, monitor: Option<u64>) needs { Machine } {
+    if b.sheet_stale && !(input is .Dismiss) && !(input is .KeyDown { .. }) {
+        b.sheet_stale = false
+        b.write_sheet()
+    }
+    let scene = b.sheet_scene(monitor)
+    let shown = b.sheet.handle(input, scene)
+    b.sheet_turned(shown)
+    if shown.is_some() { b.touched = true }
+}
+
+/// The shortcuts that have a key on this keyboard, then the mouse's.
+priv fn Brain.write_sheet(b: Brain) needs { Machine } {
+    let c = b.d.config
+    let map = ShortcutMap.of(c, b.keys.caps(), [])
+    let keys: Vec<SheetKey> = []
+    for h in map.held() {
+        let (chord, binding) = (h.0, h.1.clone())
+        let parsed = parse_chord(binding.keys, c.mod_keys) ?? { continue }
+        keys.push(SheetKey { held: held_keys(chord.held), key: map.key_name(chord, parsed.key), command: binding.command })
+    }
+    for m in c.keys {
+        if !is_mouse_binding(m.keys, c.mod_keys) { continue }
+        let parsed = parse_chord(m.keys, c.mod_keys) ?? { continue }
+        keys.push(SheetKey { held: parsed.held.clone(), key: parsed.key.clone(), command: m.command.clone() })
+    }
+    let symbol = Prefs.flag(std.bytes.of_str("displayModSymbol"), 0) != 0
+    Panels.sheet(std.bytes.of_str(sheet_text(sheet_groups(keys, c.mod_keys, c.input.mod_drag_moves_windows, symbol))))
+}
+
+/// Draws the Overview, hands over what the user did there, and tells the keys and the rings when it opened or closed.
+pub fn Brain.carry_overview_out(mut b: Brain) needs { Machine } {
+    let was = b.d.overview
+    carry_overview(mut b.overview, mut b.d)
+    if b.d.overview == was { return }
+    let on: u64 = if b.d.overview { 1 } else { 0 }
+    Input.mode(IN_OVERVIEW, on)
+    run_borders(b.rings.suppress(b.d.overview))
+    TabRails.suppress(on)
+    if b.d.overview {
+        Panels.close_name()
+        Panels.close_pill()
+        show_tab_rails([], mut b.rails)
+    }
+    b.touched = true
+}
+
+/// Which keys go to a panel of Defi.
+priv fn Brain.follow_modes(mut b: Brain) needs { Machine } {
+    let typing = b.d.overview && Overviews.typing() != 0
+    if typing != b.typing {
+        b.typing = typing
+        Input.mode(OVERVIEW_TEXT, if typing { 1 } else { 0 })
+    }
+    let switching = b.recent.is_open()
+    if switching != b.switching {
+        b.switching = switching
+        Input.mode(SWITCHER_OPEN, if switching { 1 } else { 0 })
+    }
+}
+
+// The end.
+
+pub fn Brain.save(mut b: Brain, hands_off: bool) needs { Machine } {
+    if !save_in_folder(b.topology_path, b.d.session_text(b.session, hands_off)) { tell("workspace topology persistence failed: ${b.topology_path}") }
+}
+
+/// Puts the displays back as the user arranged them and lets the windows go, or leaves them for the next daemon.
+pub fn Brain.stop(mut b: Brain) needs { Machine } {
+    if b.d.stopping { return }
+    b.d.stopping = true
+    b.sheet_input(.Dismiss, .None)
+    b.recent.close()
+    if b.overview.open {
+        b.overview.close(b.d.now)
+        b.carry_overview_out()
+    }
+    b.d.latency.stop()
+    b.record_commands()
+    b.save(b.d.hands_off)
+    let records = b.recorder.due(std.f64.INFINITY)
+    if !records.is_empty() { let _ = try append_records(diagnostics_folder(home_dir()), records, LOG_LIMIT, LOG_FILES) }
+    Borders.clear()
+    Borders.edges(0)
+    show_tab_rails([], mut b.rails)
+    FullscreenCards.hide()
+    b.overlay.forget()
+    b.d.begin_restoring()
+    restore_displays(mut b.arrangement)
+    if b.d.hands_off { return b.end("stopped; windows left for the next daemon") }
+    // What CoreGraphics shows now: the known displays still have the staircase.
+    b.d.restore_windows(read_found_displays().frames())
+}
+
+priv fn Brain.end(mut b: Brain, line: str) needs { Machine } {
+    b.server.close()
+    tell(line)
+    b.running = false
+}

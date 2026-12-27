@@ -1,0 +1,246 @@
+namespace defi
+
+// Where every window of a display goes: on screen, or parked at its edge. Pure.
+
+/// A column showing one of its windows at a time, by the tab it shows.
+@derive(Eq)
+pub struct TabRail { pub tabs: Vec<u64>, pub selected: u64 }
+
+pub fn tab_rails(columns: Vec<Column>) -> Table<TabRail> {
+    let out: Table<TabRail> = Table {}
+    for c in columns {
+        if !c.tabbed { continue }
+        let shown = c.focused_window() ?? { continue }
+        out.put(shown, TabRail { tabs: c.ids(), selected: c.focused })
+    }
+    out
+}
+
+/// The layout of one display.
+pub struct Plan {
+    pub monitor: u64
+    /// Frames to write, hidden windows at their parking spot.
+    pub places: Vec<Placement> = []
+    /// Every frame a border follows, floating windows included.
+    pub borders: Vec<Placement> = []
+    /// The strip as the overlay moves it: no window parked, no hidden tab.
+    pub strip: Vec<Placement> = []
+    /// The cards standing for native fullscreen windows, those on screen and all of them.
+    pub cards: Vec<Placement> = []
+    pub strip_cards: Vec<Placement> = []
+    pub hidden: Vec<u64> = []
+    /// Hidden too, unless the workspace slides in: the slide carries them past the edge.
+    pub hidden_unless_slid: Vec<u64> = []
+    pub over: Overlaps
+}
+
+/// What the plan needs beside the state.
+pub struct Placing {
+    pub displays: Vec<Display>
+    pub viewports: Vec<MonitorFrame>
+    /// Where each floating window goes.
+    pub floating: Table<Rect>
+    /// The Overview draws the workspaces: every window is parked.
+    pub all_parked: bool = false
+    /// Resized while parked: they take the size of their column where they wait.
+    pub resized_parked: Vec<u64> = []
+    /// Floating windows whose frame is written even when nothing asks to move them.
+    pub floating_writes: Vec<u64> = []
+    /// The display whose workspaces slide.
+    pub sliding: Option<u64> = .None
+    /// The sizes apps kept instead of the ones asked.
+    pub refused: Table<Refused> = Table {}
+}
+
+/// The size a hidden tab takes: its app may keep another one than its column's, and asking again would never end.
+priv fn Placing.kept_size(p: Placing, l: Placement) -> Rect {
+    let r = p.refused.find(l.id) ?? { return l.frame }
+    if r.asked.differs(l.frame.size()) { l.frame } else { framed(l.frame.origin(), r.kept) }
+}
+
+priv fn Managed.keep_size(w: Managed, frame: Rect) -> Rect {
+    if !w.tile.intrinsic { return frame }
+    let own = w.tile.frame
+    Rect { x: frame.x + (frame.width - own.width) / 2.0, y: frame.y + (frame.height - own.height) / 2.0, width: own.width, height: own.height }
+}
+
+priv struct Parking { display: Rect, visible: Rect, others: Vec<Rect> }
+
+priv fn Parking.spot(p: Parking, frame: Rect) -> Rect { parked_frame(frame, p.display, p.visible, p.others) }
+
+/// Parking moves a window without resizing it, so its spot follows its real size: the size of its column would
+/// leave a lasting mismatch, taken for a size its app rounds.
+priv fn Parking.park(p: Parking, at: Placement, s: State, resized: Vec<u64>) -> Placement {
+    // macOS keeps 24 points of a window on screen when it resizes at the left edge, none at the right one.
+    if resized.contains(at.id) { return Placement { id: at.id, frame: p.spot(Rect { x: p.display.right(), ..at.frame }) } }
+    let own = if s.windows.get(at.id) is .Some(w) { w.tile.frame } else { at.frame }
+    Placement { id: at.id, frame: p.spot(Rect { width: own.width, height: own.height, ..at.frame }) }
+}
+
+/// The part of the viewport the unpinned columns scroll in.
+pub fn scrolling_viewport(columns: Vec<Column>, s: Screen) -> Rect {
+    let m = Measures.of(columns, s)
+    if m.pins.count() == 0 { return s.viewport }
+    let left = if m.pins.left is .Some(i) { m.widths[i] } else { 0.0 }
+    let right = if m.pins.right is .Some(i) { m.widths[i] } else { 0.0 }
+    Rect { x: s.viewport.x + left, width: std.f64.max(s.viewport.width - left - right, 1.0), ..s.viewport }
+}
+
+pub fn pinned_windows(columns: Vec<Column>) -> Vec<u64> {
+    let pins = Pins.of(columns)
+    let out: Vec<u64> = []
+    for i in 0..columns.len() {
+        if pins.holds(i) { out.append_copy(columns[i].ids()) }
+    }
+    out
+}
+
+pub fn display_of(displays: Vec<Display>, id: u64) -> Option<u64> { displays.find_index({ d => d.id == id }) }
+
+pub fn State.plan(s: State, monitor: u64, p: Placing) -> Option<Plan> {
+    let mi = s.monitor_index(monitor) ?? { return .None }
+    let di = display_of(p.displays, monitor) ?? { return .None }
+    let viewport = frame_of(p.viewports, monitor) ?? { return .None }
+    let display = p.displays[di].clone()
+    let parking = Parking { display: display.physical, visible: display.frame, others: [o.physical for o in p.displays if o.id != monitor] }
+    let settings = s.settings_on(monitor)
+    let out = Plan { monitor, over: Overlaps { pinned: [], beneath: [] } }
+    for w in s.monitors[mi].workspaces {
+        let screen = s.screen(w.columns, viewport, settings)
+        let laid = compute_layout(w.columns, w.scroll, screen)
+        let sized: Vec<Placement> = []
+        for l in laid {
+            if s.fullscreen.contains(l.id) { continue }
+            sized.push(Placement { id: l.id, frame: if s.windows.get(l.id) is .Some(k) { k.keep_size(l.frame) } else { l.frame } })
+        }
+        let floating: Vec<Placement> = []
+        for id in w.floating {
+            if p.floating.find(id) is .Some(frame) { floating.push(Placement { id, frame }) }
+        }
+        if w.id == s.monitors[mi].active && !p.all_parked {
+            let tabs = inactive_tabs(w.columns)
+            let pinned = pinned_windows(w.columns)
+            let scrolls = scrolling_viewport(w.columns, screen)
+            let visible: Vec<Placement> = []
+            let away: Vec<u64> = []
+            for l in sized {
+                let tab = tabs.contains(l.id)
+                if !tab { out.strip.push(l) }
+                if !is_parked(l.frame, scrolls, pinned.contains(l.id), tab) {
+                    visible.push(l)
+                    out.places.push(l)
+                    out.borders.push(l)
+                    continue
+                }
+                // A hidden tab waits at its column's size: shown, it only moves, with nothing to redraw.
+                let at = if tab { Placement { id: l.id, frame: parking.spot(p.kept_size(l)) } } else { parking.park(l, s, p.resized_parked) }
+                out.places.push(at)
+                out.borders.push(at)
+                away.push(l.id)
+            }
+            out.over = windows_under_pins(visible, pinned)
+            for id in tabs { add_id(mut out.hidden, id) }
+            for id in away {
+                if p.sliding == .Some(monitor) { add_id(mut out.hidden_unless_slid, id) } else { add_id(mut out.hidden, id) }
+            }
+            if !s.fullscreen.is_empty() {
+                for l in laid {
+                    if !s.fullscreen.contains(l.id) { continue }
+                    out.strip_cards.push(l)
+                    if !is_parked(l.frame, viewport, false, false) { out.cards.push(l) }
+                }
+            }
+            for f in floating {
+                out.borders.push(f)
+                if p.floating_writes.contains(f.id) { out.places.push(f) }
+            }
+        } else {
+            sized.append_copy(floating)
+            for l in sized { out.hide(parking.park(l, s, p.resized_parked)) }
+        }
+        for id in w.scratchpad {
+            if p.floating.find(id) is .Some(frame) { out.hide(parking.park(Placement { id, frame }, s, p.resized_parked)) }
+        }
+    }
+    .Some(out)
+}
+
+priv fn Plan.hide(mut p: Plan, at: Placement) {
+    add_id(mut p.hidden, at.id)
+    p.places.push(at)
+    p.borders.push(at)
+}
+
+/// The tab every tabbed column shows, on every workspace.
+pub fn State.shown_tabs(s: State) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for m in s.monitors {
+        for w in m.workspaces { out.append_copy(tab_rails(w.columns).keys) }
+    }
+    out
+}
+
+pub fn State.tabbed_windows(s: State) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for m in s.monitors {
+        for w in m.workspaces {
+            for c in w.columns {
+                if c.tabbed { out.append_copy(c.ids()) }
+            }
+        }
+    }
+    out
+}
+
+/// Which windows of the scratchpad to raise as it comes forward with the focus, the focused one last, and which are
+/// raised. Raised again while another window has the focus, they would swap places at every layout. A click already brought
+/// the focused window forward: `beneath` then holds those that would flash over it, which stay where they are, and the
+/// others land behind it.
+pub fn scratchpad_raise(shown: Vec<u64>, selected: Option<u64>, raised: Vec<u64>, beneath: Option<Vec<u64>>) -> (Vec<u64>, Vec<u64>) {
+    let top = selected ?? { return ([], []) }
+    if !shown.contains(top) { return ([], []) }
+    if !shown.any({ id => !raised.contains(id) }) { return ([], shown.clone()) }
+    let order = [id for id in shown if id != top]
+    if beneath is .Some(ids) { order.retain({ id => !ids.contains(id) }) } else { order.push(top) }
+    (move order, shown.clone())
+}
+
+/// Whether a strip window may have come above a pinned one since they were last raised.
+pub fn pins_need_raise(beneath: Vec<u64>, selected: Option<u64>, raised_over: Vec<u64>, raised_for: Option<u64>) -> bool {
+    !beneath.is_empty() && (selected != raised_for || beneath.any({ id => !raised_over.contains(id) }))
+}
+
+/// How far a switch of workspace slides, from the order they had before it.
+pub fn switch_travel(from: str, to: str, order: Vec<str>, height: f64) -> Option<f64> {
+    if from == to { return .None }
+    let start = order.find_index({ w => w == from }) ?? order.len()
+    // A workspace created since joins the end.
+    let end = order.find_index({ w => w == to }) ?? order.len()
+    .Some(if end > start { -height } else { height })
+}
+
+/// How far each window sent from a shown workspace to another of its display travels.
+pub fn sent_travel(before: State, after: State, displays: Vec<Display>) -> Table<f64> {
+    let out: Table<f64> = Table {}
+    for m in after.monitors {
+        let di = display_of(displays, m.id) ?? { continue }
+        let height = displays[di].physical.height
+        let active = m.active_index() ?? { continue }
+        let bi = before.monitor_index(m.id) ?? { continue }
+        let was = before.monitors[bi].index_of(m.active) ?? { continue }
+        for i in 0..m.workspaces.len() {
+            if i == active { continue }
+            for id in m.workspaces[i].ids() {
+                if !before.monitors[bi].workspaces[was].holds(id) { continue }
+                out.put(id, if i > active { height } else { -height })
+            }
+        }
+    }
+    out
+}
+
+/// Whether a workspace of this display can slide without crossing another one.
+pub fn slide_is_clear(own: Rect, others: Vec<Rect>) -> bool {
+    let swept = Rect { x: own.x, y: own.y - own.height, width: own.width, height: own.height * 3.0 }
+    !others.any({ o => swept.x < o.right() && o.x < swept.right() && swept.y < o.bottom() && o.y < swept.bottom() })
+}

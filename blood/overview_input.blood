@@ -1,0 +1,610 @@
+namespace defi
+
+// What keys, the pointer and the trackpad do to the open Overview. Pure. `input_keys.blood` names the keys.
+
+/// Pointer travel before a press becomes a drag.
+priv const CARD_DRAG: f64 = 5.0
+
+@derive(Copy, Eq)
+pub enum PanelEvent {
+    Moved, LeftDown, LeftDragged, LeftUp, RightDragged, Scrolled
+    /// An arrow over a strip's hidden cards: `a` is the workspace's place, `b` the way.
+    Badge
+    /// A frame is about to draw; `a` is its length.
+    Frame
+}
+
+/// Something that happened on a panel, in global points, y down.
+@derive(Copy, Eq)
+pub struct PanelInput {
+    pub event: PanelEvent
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+    pub a: f64 = 0.0
+    pub b: f64 = 0.0
+    /// The tab icon under a click.
+    pub window: u64 = 0
+    pub precise: bool = false
+    pub command: bool = false
+    pub starts: bool = false
+    pub ends: bool = false
+    pub momentum: bool = false
+    pub at: f64 = 0.0
+}
+
+/// A press on a panel, until it is a click or a drag.
+struct PanelPress { at: Point, window: Option<u64>, drags: bool = false }
+
+pub fn Overview.key(mut o: Overview, k: OverviewKey, now: f64) needs { Text } {
+    if !o.open || (o.committing && !(k is .Cancel | .Escape)) { return }
+    match k {
+        .Cancel => o.close(now)
+        .Escape => if o.query == "" || o.committing { o.close(now) } else { o.set_filter("", now) }
+        .Typed(text) => o.edit_filter(.Add(text.clone()), now)
+        .DeleteBackward => o.edit_filter(.DeleteBackward, now)
+        .DeleteWord => o.edit_filter(.DeleteWord, now)
+        .NextMatch | .PreviousMatch => o.cycle(k is .NextMatch, now)
+        .Select => o.commit(now)
+        .MoveUp | .MoveDown => o.move_vertically(k is .MoveUp, now)
+        .MoveToMonitor(d) => o.move_to_monitor(d, now)
+        .Layout(c) => if o.command_target(c) is .Some(pick) { o.asks.push(.Edit { command: c.clone(), pick }) }
+        _ => {
+            let from = if o.selection.is_some() { o.selection.clone() } else { o.world.initial() }
+            let to = o.step(from ?? { return }, k)
+            if o.selection != Option<Chosen>.Some(to.clone()) { o.follow(to, now) }
+        }
+    }
+}
+
+/// Selects a card and glides to it.
+fn Overview.follow(mut o: Overview, c: Chosen, now: f64) needs { Text } {
+    o.select(c)
+    o.leads = true
+    if o.board_of(c.monitor) is .Some(i) && o.boards[i].strip(c.workspace) is .Some(k) {
+        let to = o.boards[i].wanted()
+        to.row = k.to_f64() - o.room(i).active.to_f64()
+        to.pan = 0.0
+        if c.window is .Some(id) && o.world.workspace(c.monitor, c.workspace) is .Some(w) && w.column_of(id) is .Some(column)
+            && o.world.screen(c.monitor) is .Some(screen)
+        {
+            to.strips[k] = focused_left_offset(Workspace { focused: column, ..w.to_owned() }, screen)
+        }
+        o.glide(i, to, now)
+    }
+    o.push(now)
+}
+
+/// The workspace a display's view centres on.
+priv fn Overview.centred(o: Overview, monitor: u64) -> Option<Workspace> {
+    let m = o.world.monitor(monitor) ?? { return .None }
+    let i = o.board_of(monitor) ?? { return .None }
+    let r = o.room(i)
+    let at = held(r.active.to_f64() + std.f64.round(o.boards[i].wanted().row), 0.0, r.count.to_f64() - 1.0)
+    .Some(m.workspaces[at.to_u64()].clone())
+}
+
+priv fn Overview.last_choice(o: Overview, w: Workspace, monitor: u64, needs_window: bool) -> Chosen {
+    for c in o.remembered {
+        if c.workspace == w.id && o.world.holds(c) && (if needs_window { c.window.is_some() } else { c.monitor == monitor }) { return c.clone() }
+    }
+    first_choice(w, monitor)
+}
+
+priv fn Chosen.at_window(c: Chosen, id: u64) -> Chosen { Chosen { window: .Some(id), ..c.clone() } }
+
+priv fn Overview.step(o: Overview, from: Chosen, k: OverviewKey) -> Chosen {
+    let stay = from.clone()
+    let m = o.world.monitor(from.monitor) ?? { return o.world.initial() ?? stay }
+    let wi = m.index_of(from.workspace) ?? { return o.world.initial() ?? stay }
+    let w = m.workspaces[wi]
+    let column: Option<u64> = if from.window is .Some(id) { w.column_of(id) } else { .None }
+    match k {
+        .Workspace(.Named(name)) => {
+            for host in o.world.scene.monitors {
+                if host.index_of(name) is .Some(i) { return o.last_choice(host.workspaces[i], host.id, true) }
+            }
+            stay
+        }
+        .Workspace(.Position(n)) => if n == 0 { stay } else { o.last_choice(m.workspaces[std.num.min(n, m.workspaces.len()) - 1], m.id, true) }
+        .Workspace(.LastActive) => {
+            let i = m.index_of(m.previous ?? { return stay }) ?? { return stay }
+            o.last_choice(m.workspaces[i], m.id, true)
+        }
+        .Monitor(d) => {
+            let to = spatial_monitor(m.id, d, o.world.routing) ?? { return stay }
+            o.last_choice(o.centred(to) ?? { return stay }, to, false)
+        }
+        .Left | .Right => {
+            let ci = column ?? {
+                let first = first_choice(w, m.id)
+                return if first.window.is_some() { first } else { stay }
+            }
+            if (k is .Left && ci == 0) || (k is .Right && ci + 1 >= w.columns.len()) { return stay }
+            let next = w.columns[if k is .Left { ci - 1 } else { ci + 1 }]
+            if next.rows.is_empty() { return stay }
+            let row = if next.tabbed { next.focused } else { w.columns[ci].row_of(from.window ?? 0) ?? 0 }
+            from.at_window(next.rows[std.num.min(row, next.rows.len() - 1)].id)
+        }
+        .FirstColumn | .LastColumn => {
+            if w.columns.is_empty() { return stay }
+            let c = w.columns[if k is .FirstColumn { 0 } else { w.columns.len() - 1 }]
+            from.at_window(c.focused_window() ?? { return stay })
+        }
+        .Up | .Down | .WorkspaceUp | .WorkspaceDown => {
+            let up = k is .Up | .WorkspaceUp
+            if k is .Up | .Down && column is .Some(ci) && w.columns[ci].row_of(from.window ?? 0) is .Some(row) {
+                if up && row > 0 { return from.at_window(w.columns[ci].rows[row - 1].id) }
+                if !up && row + 1 < w.columns[ci].rows.len() { return from.at_window(w.columns[ci].rows[row + 1].id) }
+            }
+            if (up && wi == 0) || (!up && wi + 1 >= m.workspaces.len()) { return stay }
+            o.last_choice(m.workspaces[if up { wi - 1 } else { wi + 1 }], m.id, false)
+        }
+        _ => stay
+    }
+}
+
+/// The selected window, when it can change places.
+priv fn Overview.movable(o: Overview) -> Option<(u64, Chosen)> {
+    let c = o.selection.clone() ?? { return .None }
+    let id = c.window ?? { return .None }
+    let w = o.world.infos.get(id) ?? { return .None }
+    if w.transient || w.fullscreen || !o.world.holds(c) { return .None }
+    .Some((id, c))
+}
+
+priv fn Overview.move_vertically(mut o: Overview, up: bool, now: f64) needs { Text } {
+    let (id, c) = o.movable() ?? { return }
+    let m = (o.world.monitor(c.monitor) ?? { return }).to_owned()
+    let wi = m.index_of(c.workspace) ?? { return }
+    let column = m.workspaces[wi].column_of(id)
+    if column is .Some(ci) {
+        let rows = m.workspaces[wi].columns[ci].rows.len()
+        let row = m.workspaces[wi].columns[ci].row_of(id) ?? 0
+        if (up && row > 0) || (!up && row + 1 < rows) {
+            return o.drop_card(o.pick(id, c), c.monitor, .Stack { workspace: c.workspace.clone(), column: ci, row: if up { row - 1 } else { row + 2 } }, now)
+        }
+    }
+    if (up && wi == 0) || (!up && wi + 1 >= m.workspaces.len()) { return }
+    let to = m.workspaces[if up { wi - 1 } else { wi + 1 }]
+    o.transfer(id, c, c.monitor, to, std.num.min(column ?? 0, to.columns.len()), now)
+}
+
+priv fn Overview.move_to_monitor(mut o: Overview, d: Direction, now: f64) needs { Text } {
+    let (id, c) = o.movable() ?? { return }
+    let to = spatial_monitor(c.monitor, d, o.world.routing) ?? { return }
+    let w = o.centred(to) ?? { return }
+    o.transfer(id, c, to, w, if w.columns.is_empty() { 0 } else { w.focused + 1 }, now)
+}
+
+/// A tiled window opens a column; a floating one keeps its place on the display.
+priv fn Overview.transfer(mut o: Overview, id: u64, c: Chosen, monitor: u64, to: Workspace, column: u64, now: f64) needs { Text } {
+    let from = o.world.workspace(c.monitor, c.workspace) ?? { return }
+    let target: DropTarget = .NewColumn { workspace: to.id.clone(), column }
+    if from.column_of(id).is_none() {
+        let display = frame_of(o.world.scene.frames, c.monitor) ?? { return }
+        let i = o.world.scene.windows.find_index({ w => w.id == id }) ?? { return }
+        let f = o.world.scene.windows[i].frame
+        if !(display.width > 0.0 && display.height > 0.0) { return }
+        target = .Floating { workspace: to.id.clone(), frame: Rect {
+            x: (f.x - display.x) / display.width, y: (f.y - display.y) / display.height, width: f.width / display.width, height: f.height / display.height
+        } }
+    }
+    o.drop_card(o.pick(id, c), monitor, target, now)
+}
+
+priv fn Overview.drop_card(mut o: Overview, pick: Picked, monitor: u64, target: DropTarget, now: f64) needs { Text } {
+    // A new workspace has no name yet: its selection comes from the focused window, at the answer.
+    o.selection = match target {
+        .NewColumn { workspace, .. } | .Stack { workspace, .. } | .Floating { workspace, .. } =>
+            .Some(Chosen { window: .Some(pick.window), monitor, workspace: workspace.clone() })
+        .NewWorkspace(_) => .None
+    }
+    o.aligns = true
+    o.activate(monitor)
+    o.asks.push(.Drop { pick: pick.clone(), monitor, target: target.clone() })
+    o.push(now)
+}
+
+// The filter.
+
+pub fn Overview.edit_filter(mut o: Overview, e: FilterEdit, now: f64) needs { Text } {
+    if o.open && !o.committing { o.set_filter(edited_filter(o.query, e), now) }
+}
+
+priv fn Overview.set_filter(mut o: Overview, query: str, now: f64) needs { Text } {
+    if query == o.query { return }
+    if o.query == "" { o.filter_monitor = if o.selection is .Some(c) { c.monitor } else { o.world.active ?? 0 } }
+    o.query = query.clone()
+    o.find_matches()
+    let window = o.chosen_window()
+    if !o.matches.is_empty() && !o.matches.any({ m => m.window == window }) { return o.follow(o.matches[0].clone(), now) }
+    o.push(now)
+}
+
+priv fn Overview.cycle(mut o: Overview, next: bool, now: f64) needs { Text } {
+    let n = o.matches.len()
+    if n == 0 { return }
+    let window = o.chosen_window()
+    let i: u64 = if next { 0 } else { n - 1 }
+    if o.matches.find_index({ m => m.window == window }) is .Some(at) { i = if next { (at + 1) % n } else { (at + n - 1) % n } }
+    let to = o.matches[i].clone()
+    if o.selection != Option<Chosen>.Some(to.clone()) { o.follow(to, now) }
+}
+
+/// macOS named an app: a filter may now find it.
+pub fn Overview.name_app(mut o: Overview, a: AppNames, now: f64) needs { Text } {
+    o.names.retain({ n => n.app != a.app })
+    o.names.push(a.clone())
+    if !o.open || o.query == "" { return }
+    o.find_matches()
+    o.push(now)
+}
+
+/// The matching cards, best first, then in reading order from the active display.
+fn Overview.find_matches(mut o: Overview) needs { Text } {
+    o.matches = []
+    if o.query == "" { return }
+    let found: Vec<(i64, Chosen)> = []
+    for pass in 0..2 {
+        for m in o.world.scene.monitors {
+            if (o.world.active == .Some(m.id)) != (pass == 0) { continue }
+            for w in m.workspaces {
+                let ids = w.tiled_ids()
+                ids.append_copy(w.floating)
+                for id in ids {
+                    let info = o.world.infos.get(id) ?? { continue }
+                    let known = o.names.find_index({ n => n.app == info.app })
+                    let score = filter_score(o.query, FilterDocument {
+                        title: info.title.clone(), app: info.app.clone(), workspace: w.name.clone()
+                        app_names: if known is .Some(k) { o.names[k].names.clone() } else { [] }
+                        keywords: if known is .Some(k) { o.names[k].keywords.clone() } else { [] }
+                    }) ?? { continue }
+                    // Equal scores keep the reading order.
+                    let at = found.find_index({ f => f.0 < score }) ?? found.len()
+                    insert_at(mut found, at, (score, Chosen { window: .Some(id), monitor: m.id, workspace: w.id.clone() }))
+                }
+            }
+        }
+    }
+    o.matches = [f.1.clone() for f in found]
+}
+
+/// The query, how many cards match, the display that says so, and the windows left out.
+fn Overview.filter_text(o: Overview) -> str {
+    if o.query == "" { return std.text.join(["", "0", "${o.filter_monitor}", ""], FIELD) }
+    let out = ["$id" for id in o.world.infos.keys if !o.matches.any({ m => m.window == .Some(id) })]
+    std.text.join([o.query.clone(), "${o.matches.len()}", "${o.filter_monitor}", std.text.join(out, ",")], FIELD)
+}
+
+// The pointer.
+
+fn Overview.board_at(o: Overview, p: Point) -> Option<u64> { o.boards.find_index({ b => b.holds(p) }) }
+
+pub fn Overview.input(mut o: Overview, e: PanelInput) needs { Text } {
+    if !o.open || o.committing { return }
+    let p = Point { x: e.x, y: e.y }
+    let now = e.at
+    match e.event {
+        .Moved => {
+            if o.drag.is_some() || o.swipe.is_some() { return }
+            let i = o.board_at(p) ?? { return }
+            if o.hit(i, p, now) is .Some(.Card { id, workspace }) && o.world.infos.holds(id) {
+                let c = Chosen { window: .Some(id), monitor: o.boards[i].id, workspace }
+                if o.selection == Option<Chosen>.Some(c.clone()) { return }
+                o.select(c)
+                o.leads = true
+                o.push(now)
+            }
+        }
+        .LeftDown => {
+            let i = o.board_at(p) ?? { return }
+            let window: Option<u64> = if o.hit(i, p, now) is .Some(.Card { id, .. }) { .Some(id) } else { .None }
+            o.press = .Some(PanelPress { at: p, window })
+        }
+        .LeftDragged => {
+            let press = o.press.clone() ?? { return }
+            if press.drags { return o.drag_to(p, now) }
+            let dx = p.x - press.at.x
+            let dy = p.y - press.at.y
+            let id = press.window ?? { return }
+            if (dx * dx + dy * dy).sqrt() < CARD_DRAG { return }
+            o.press = .Some(PanelPress { drags: true, ..press })
+            o.begin_drag(id, press.at, p, now)
+        }
+        .LeftUp => {
+            let press = o.press.clone() ?? { return }
+            o.press = .None
+            if press.drags { o.let_go(p, now) } else { o.click(p, e.window, now) }
+        }
+        .RightDragged => {
+            let i = o.board_at(p) ?? { return }
+            let strip = o.boards[i].strip(o.workspace_under(i, p, now) ?? { return }) ?? { return }
+            o.activate(o.boards[i].id)
+            o.boards[i].halt(now)
+            o.place(i, o.room(i).scrolled(o.boards[i].look, Scrolled { x: e.a, y: 0.0, precise: true }, .Some(strip), o.boards[i].ends, false), now)
+        }
+        .Scrolled => {
+            if e.starts {
+                o.strip_scroll = e.command
+                o.springs_back = false
+            }
+            // A view springing back from past the windows drops the fling, as a bounce would.
+            if o.springs_back && e.momentum { return }
+            let i = o.board_at(p) ?? { return }
+            o.scroll(i, Scrolled { x: e.a, y: e.b, precise: e.precise }, p, o.strip_scroll, now)
+            if e.ends {
+                let back = o.spring_back(i, now)
+                if !e.momentum { o.springs_back = back }
+            }
+        }
+        .Badge => o.page(p, e.a.to_u64(), e.b, now)
+        .Frame => {
+            o.pull_edge(now)
+            o.advance_pinch(e.a, now)
+        }
+    }
+}
+
+priv fn Overview.hit(o: Overview, i: u64, p: Point, now: f64) -> Option<OverviewHit> { o.displayed(i, now, false).hit(o.boards[i].local(p)) }
+
+priv fn Overview.workspace_under(o: Overview, i: u64, p: Point, now: f64) -> Option<str> {
+    match o.hit(i, p, now) ?? { return .None } {
+        .Card { workspace, .. } => .Some(workspace)
+        .Workspace(id) => .Some(id)
+    }
+}
+
+priv fn Overview.click(mut o: Overview, p: Point, tab: u64, now: f64) needs { Text } {
+    let i = o.board_at(p) ?? { return }
+    let monitor = o.boards[i].id
+    let c = match o.hit(i, p, now) ?? { return } {
+        .Card { id, workspace } => {
+            if !o.world.infos.holds(id) { return }
+            Chosen { window: .Some(if tab != 0 && o.world.infos.holds(tab) { tab } else { id }), monitor, workspace }
+        }
+        .Workspace(workspace) => Chosen { window: .None, monitor, workspace }
+    }
+    o.choose(c, now)
+}
+
+/// A card pressed through Accessibility.
+pub fn Overview.pressed(mut o: Overview, window: u64, now: f64) needs { Text } {
+    if !o.open || o.committing { return }
+    let (monitor, workspace) = o.world.home_of(window) ?? { return }
+    o.choose(Chosen { window: .Some(window), monitor, workspace }, now)
+}
+
+priv fn Overview.choose(mut o: Overview, c: Chosen, now: f64) needs { Text } {
+    o.select(c)
+    o.push(now)
+    o.commit(now)
+}
+
+priv fn Overview.scroll(mut o: Overview, i: u64, s: Scrolled, p: Point, keeps_strip: bool, now: f64) needs { Text } {
+    // Fingers landing send a still event: it must not freeze a motion.
+    if s.x == 0.0 && s.y == 0.0 { return }
+    let free = o.options.overview.free_scroll && !keeps_strip
+    o.activate(o.boards[i].id)
+    let strip: Option<u64> = .None
+    if s.is_sideways() && !free && o.workspace_under(i, p, now) is .Some(w) { strip = o.boards[i].strip(w) }
+    let from = if s.precise { o.boards[i].at(now) } else { o.boards[i].wanted() }
+    let to = o.room(i).scrolled(from, s, strip, o.boards[i].ends, free)
+    // The fingers take over a running motion; a wheel sends it further.
+    if s.precise { o.place(i, to, now) } else { o.glide(i, to, now) }
+}
+
+/// Fingers may leave the windows behind: the view then comes back to them. True when it does.
+priv fn Overview.spring_back(mut o: Overview, i: u64, now: f64) -> bool {
+    if !o.options.overview.free_scroll { return false }
+    let area = o.boards[i].area
+    if o.displayed(i, now, false).workspaces.any({ w => w.cards.any({ c => c.frame.intersection_area(area) > 0.0 }) }) { return false }
+    let to = o.boards[i].at(now)
+    let (low, high) = o.room(i).pan_range(to, o.boards[i].ends)
+    let pan = held(to.pan, low, high)
+    if pan == to.pan { return false }
+    to.pan = pan
+    o.glide(i, to, now)
+    true
+}
+
+priv fn Overview.page(mut o: Overview, p: Point, strip: u64, way: f64, now: f64) {
+    let i = o.board_at(p) ?? { return }
+    if strip >= o.boards[i].ends.len() { return }
+    o.activate(o.boards[i].id)
+    let to = o.boards[i].wanted()
+    // Past a free scroll, the arrow first brings the windows back.
+    if to.pan != 0.0 { to.pan = 0.0 } else { to.strips[strip] = kept_offset(to.strips[strip] + way, to.strips[strip], o.boards[i].ends[strip]) }
+    o.glide(i, to, now)
+}
+
+// Cards on the pointer.
+
+priv fn Overview.begin_drag(mut o: Overview, id: u64, start: Point, p: Point, now: f64) needs { Text } {
+    let i = o.board_at(start) ?? { return }
+    let (monitor, workspace) = o.world.home_of(id) ?? { return }
+    let card: Option<Rect> = .None
+    for w in o.displayed(i, now, false).workspaces {
+        for c in w.cards { if c.id == id && c.draggable { card = .Some(c.frame) } }
+    }
+    let f = card ?? { return }
+    let place = Chosen { window: .Some(id), monitor, workspace }
+    o.boards[i].halt(now)
+    o.push_motion(i, now)
+    o.drag = .Some(CardDrag { pick: o.pick(id, place), width: f.width, height: f.height, at: p })
+    o.orders.push(.Carry { window: id, width: f.width, height: f.height })
+    o.drag_to(p, now)
+}
+
+priv fn Overview.drag_to(mut o: Overview, p: Point, now: f64) needs { Text } {
+    let d = o.drag.clone() ?? { return }
+    d.at = p
+    d.over = o.board_at(p)
+    o.drag = .Some(d.clone())
+    for i in 0..o.boards.len() {
+        if d.over != .Some(i) && o.boards[i].pull.is_some() {
+            o.boards[i].pull = .None
+            o.orders.push(.Ticks { monitor: o.boards[i].id, on: false })
+        }
+    }
+    if d.over is .Some(i) {
+        let b = o.boards[i]
+        let pull = EdgePull.at(b.local(p), b.panel, b.area.y, b.pull, now)
+        if pull.is_some() != b.pull.is_some() { o.orders.push(.Ticks { monitor: b.id, on: pull.is_some() }) }
+        o.boards[i].pull = pull
+    }
+    o.aim(now)
+    o.push(now)
+}
+
+/// Finds where the card would land: the cards may move under a still pointer.
+priv fn Overview.aim(mut o: Overview, now: f64) {
+    let d = o.drag.clone() ?? { return }
+    d.target = if d.over is .Some(i) { drop_target(o.boards[i].local(d.at), d.pick.window, o.displayed(i, now, false), o.world.scene) } else { .None }
+    o.drag = .Some(d)
+}
+
+priv fn Overview.let_go(mut o: Overview, p: Point, now: f64) needs { Text } {
+    o.drag_to(p, now)
+    let d = o.drag.clone() ?? { return }
+    let target = d.target.clone() ?? {
+        o.end_drag()
+        return o.push(now)
+    }
+    o.stop_pulls()
+    o.drag = .None
+    let monitor = o.boards[d.over ?? { return }].id
+    o.released = .Some(CardDrag { target: .None, ..d.clone() })
+    o.drop_card(d.pick, monitor, target, now)
+}
+
+priv fn Overview.stop_pulls(mut o: Overview) {
+    for i in 0..o.boards.len() {
+        if o.boards[i].pull.is_none() { continue }
+        o.boards[i].pull = .None
+        o.orders.push(.Ticks { monitor: o.boards[i].id, on: false })
+    }
+}
+
+fn Overview.end_drag(mut o: Overview) {
+    o.stop_pulls()
+    if o.carried().is_some() { o.orders.push(.Carry { window: 0, width: 0.0, height: 0.0 }) }
+    o.drag = .None
+    o.released = .None
+}
+
+/// Where the card would land: the display, what to draw, and the places of the workspace, the column and the row.
+fn Overview.push_hint(mut o: Overview) {
+    let hint: Vec<f64> = []
+    if o.drag.clone() is .Some(d) && d.over is .Some(i) && d.target is .Some(target) {
+        let b = o.boards[i]
+        match target {
+            .NewColumn { workspace, column } => hint = [b.id.to_f64(), 1.0, (b.strip(workspace) ?? 0).to_f64(), column.to_f64(), 0.0]
+            .Stack { workspace, column, row } => hint = [b.id.to_f64(), 2.0, (b.strip(workspace) ?? 0).to_f64(), column.to_f64(), row.to_f64()]
+            .NewWorkspace(at) => hint = [b.id.to_f64(), 3.0, at.to_f64(), 0.0, 0.0]
+            .Floating { .. } => {}
+        }
+    }
+    if hint == o.told_hint { return }
+    o.told_hint = hint.clone()
+    o.orders.push(.Hint(hint))
+}
+
+priv fn Overview.pull_edge(mut o: Overview, now: f64) needs { Text } {
+    let d = o.drag.clone() ?? { return }
+    let i = d.over ?? { return }
+    let pull = o.boards[i].pull ?? { return }
+    let strip: Option<u64> = .None
+    let p = o.boards[i].local(d.at)
+    for w in o.displayed(i, now, false).workspaces {
+        if p.y >= w.frame.y && p.y <= w.frame.bottom() { strip = o.boards[i].strip(w.id) }
+    }
+    let to = pull.advance(o.room(i), o.boards[i].at(now), strip, o.boards[i].ends, o.options.overview.free_scroll, now)
+    o.boards[i].pull = .Some(pull)
+    o.place(i, to, now)
+    o.aim(now)
+    o.push(now)
+}
+
+// The trackpad.
+
+/// A pinch, as `NSEvent.magnification` counts it, with the pointer at `p`.
+pub fn Overview.magnify(mut o: Overview, by: f64, p: Point, now: f64) {
+    if !o.open || o.committing || o.drag.is_some() { return }
+    let i = o.board_at(p) ?? { return }
+    let zoom = pinched_zoom(if o.pinch is .Some(k) { k.zoom } else { o.zoom() }, by)
+    if zoom == o.zoom() && o.pinch.is_none() { return }
+    o.activate(o.boards[i].id)
+    if o.pinch.is_none() {
+        for k in 0..o.boards.len() {
+            o.boards[k].halt(now)
+            o.push_motion(k, now)
+        }
+        o.orders.push(.Ticks { monitor: o.boards[i].id, on: true })
+    }
+    o.pinch = .Some(Pinch { board: i, zoom, anchor: o.boards[i].local(p) })
+}
+
+/// Eases the zoom toward the fingers at every frame. One zoom for every display; the point under the fingers stays.
+priv fn Overview.advance_pinch(mut o: Overview, interval: f64, now: f64) {
+    let k = o.pinch ?? { return }
+    let i = k.board
+    let zoom = eased_zoom(o.zoom(), k.zoom, interval)
+    if zoom == k.zoom {
+        o.pinch = .None
+        o.orders.push(.Ticks { monitor: o.boards[i].id, on: false })
+    }
+    let display = frame_of(o.world.scene.frames, o.boards[i].id) ?? { return }
+    let to = o.room(i).zoomed(o.boards[i].at(now), zoom, k.anchor, display)
+    o.pinched = .Some(zoom)
+    // Nothing springs back after a pinch: a window stays in view.
+    let (low, high) = o.room(i).pan_range(to, o.boards[i].ends)
+    to.pan = held(to.pan, low, high)
+    o.boards[i].look = to
+    for b in 0..o.boards.len() { o.push_motion(b, now) }
+}
+
+/// The strip's swipe while the Overview is open, in the trackpad's points.
+pub fn Overview.swipe_scrolled(mut o: Overview, dx: f64, dy: f64, p: Point, now: f64) needs { Text } {
+    if !o.open || o.committing { return }
+    let i = o.board_at(p) ?? { return }
+    o.scroll(i, o.room(i).swiped(dx, dy), p, true, now)
+}
+
+/// Fingers chose the way that opens or closes it. An opening swipe also runs `toggle`.
+pub fn Overview.swipe_began(mut o: Overview, opening: bool, now: f64) {
+    o.swipe = .Some(OverviewSwiping { opening, follows: opening })
+    if opening || !o.open || o.committing { return }
+    // Over the focused window it closes as usual; another selection waits for the fingers to lift.
+    if o.options.takes_hovered && o.selection.clone() is .Some(c) && c.window != o.opened_on {
+        o.swipe = .Some(OverviewSwiping { opening, choice: .Some(c) })
+        return
+    }
+    if !(o.zooms_back && o.options.moves()) { return }
+    o.swipe = .Some(OverviewSwiping { opening, follows: true })
+    o.orders.push(.Lift(o.closing_text(true, 0.0, 1.0)))
+}
+
+/// How far the fingers took it, from 0 to 1.
+pub fn Overview.swipe_moved(mut o: Overview, progress: f64) {
+    let s = o.swipe.clone() ?? { return }
+    o.swipe = .Some(OverviewSwiping { progress, ..s })
+    if o.open && s.follows { o.orders.push(.Hold(if s.opening { progress } else { 1.0 - progress })) }
+}
+
+/// The fingers lifted; `velocity` is their speed toward the end, in progress a second.
+pub fn Overview.swipe_ended(mut o: Overview, commit: bool, velocity: f64, now: f64) needs { Text } {
+    let s = o.swipe.clone() ?? { return }
+    o.swipe = .None
+    let speed = if commit { velocity } else { -velocity }
+    let left = if commit { 1.0 - s.progress } else { s.progress }
+    if s.opening && commit {
+        if o.open { o.orders.push(.Release { velocity: speed, left }) }
+    } else if s.opening {
+        // The opening it asked for may still be on its way.
+        if o.open { o.close_at(speed, left, now) } else { o.skips_until = now + TAKEN_BACK }
+    } else if commit {
+        if s.choice.clone() is .Some(c) && o.world.infos.holds(c.window ?? 0) { o.choose(c, now) } else { o.close_at(speed, left, now) }
+    } else if o.open && s.follows {
+        o.orders.push(.Restore { velocity: speed, left })
+    }
+}

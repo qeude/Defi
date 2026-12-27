@@ -1,0 +1,189 @@
+namespace defi
+
+// The Overview's panels, drawn by `native/overview.m`, and what ties the Overview to the daemon.
+//
+// The program keeps one `Overview` beside its `Daemon`. After every call that may change either, it calls
+// `carry_overview`, which draws and which tells the daemon what the user asked for. It calls
+//   for `.ToggleOverview`    `o.toggle(d.overview_world(), d.overview_options(granted), d.now)`
+//   for `.CloseOverview`     `o.close(d.now)`
+//   for `.RefreshPanels`     `o.refresh(d.overview_world(), d.overview_options(granted), dropped, d.now)`, open or not
+//   for `.OverviewLanded`    `o.committed(session, landed, d.now)`
+//   for `.EditCard`          `o.command_target(command)`, then `d.edit_card`
+//   for each text `read_event` does not know    `overview_event`, then `o.hear`
+//   for `Told.Overview`      `o.key`
+//   for the trackpad         `o.swipe_began`, `swipe_moved`, `swipe_ended`, `swipe_scrolled` and `magnify`
+//   at `o.due()`             `o.tick(d.now)`
+// While `Overviews.typing()` is 1 the filter field has the keyboard: the taps leave it every key but the shortcuts.
+// `overview_report()` is what `status` says of the panels.
+
+/// Orders wait for `commit`, which carries them all out in one frame.
+pub shareable extern service Overviews {
+    fn ask_capture() = "defi_overview_ask_capture"
+    fn prepare(rows: [u8]) = "defi_overview_prepare"
+    fn windows(rows: [u8]) = "defi_overview_windows"
+    fn style(fields: [u8]) = "defi_overview_style"
+    fn board(rows: [u8]) = "defi_overview_board"
+    fn motion(numbers: [f64]) = "defi_overview_motion"
+    fn select(window: u64, monitor: u64) = "defi_overview_select"
+    fn filter(fields: [u8]) = "defi_overview_filter"
+    fn carry(window: u64, width: f64, height: f64) = "defi_overview_carry"
+    fn hint(numbers: [f64]) = "defi_overview_hint"
+    fn ticks(monitor: u64, on: u64) = "defi_overview_ticks"
+    fn open(session: u64, held: u64) = "defi_overview_open"
+    fn lift(rows: [u8]) = "defi_overview_lift"
+    fn hold(progress: f64) = "defi_overview_hold"
+    fn release(velocity: f64, left: f64) = "defi_overview_release"
+    fn restore(velocity: f64, left: f64) = "defi_overview_restore"
+    fn fade_out() = "defi_overview_fade_out"
+    fn choose() = "defi_overview_choose"
+    fn close(rows: [u8]) = "defi_overview_close"
+    fn commit() = "defi_overview_commit"
+    /// What the pointer did since the last call, eight numbers each; returns how many.
+    fn inputs(mut out: [f64]) -> u64 = "defi_overview_inputs"
+    fn typing() -> u64 = "defi_overview_typing"
+    fn report() -> u64 = "defi_overview_report"
+}
+
+pub enum OverviewEvent {
+    /// The pointer moved, pressed or scrolled: `Overviews.inputs` says how.
+    Input
+    Key(OverviewKey)
+    /// A text editing command put a whole new query there.
+    Query(str)
+    /// Every display is covered by the panels of this session.
+    Covered(u64)
+    /// A card pressed through Accessibility.
+    Pressed(u64)
+    Named(AppNames)
+}
+
+pub fn overview_event(text: str) -> Option<OverviewEvent> {
+    if !text.starts_with("overview-") { return .None }
+    let rows = rows_in(text)
+    let f = rows[0].clone()
+    match f[0] {
+        "overview-input" => .Some(.Input)
+        "overview-key" => .Some(.Key(match f[1] {
+            "left" => .Left
+            "right" => .Right
+            "up" => .Up
+            "down" => .Down
+            "select" => .Select
+            "escape" => .Escape
+            "next" => .NextMatch
+            "previous" => .PreviousMatch
+            "delete" => .DeleteBackward
+            "delete-word" => .DeleteWord
+            _ => { return .None }
+        }))
+        "overview-text" => .Some(.Key(.Typed(f[1].clone())))
+        "overview-set" => .Some(.Query(f[1].clone()))
+        "overview-covered" => .Some(.Covered(digits(f[1])))
+        "overview-press" => .Some(.Pressed(digits(f[1])))
+        "overview-names" => {
+            if rows.len() != 3 { return .None }
+            .Some(.Named(AppNames { app: f[1].clone(), names: said_names(rows[1]), keywords: said_names(rows[2]) }))
+        }
+        _ => .None
+    }
+}
+
+priv fn said_names(row: Vec<str>) -> Vec<str> { [n.clone() for n in row if n != ""] }
+
+priv const INPUTS: u64 = 256
+
+pub fn Overview.hear(mut o: Overview, e: OverviewEvent, now: f64) needs { Overviews, Text } {
+    match e {
+        .Input => {
+            let n = Vec.filled<f64>(INPUTS * 8, 0.0)
+            let count = Overviews.inputs(mut n)
+            for i in 0..count { o.input(panel_input(n, i * 8)) }
+        }
+        .Key(k) => o.key(k, now)
+        .Query(text) => o.edit_filter(.Set(text.clone()), now)
+        .Covered(session) => if o.open && session == o.session { o.asks.push(.Covered) }
+        .Pressed(window) => o.pressed(window, now)
+        .Named(a) => o.name_app(a, now)
+    }
+}
+
+/// Eight numbers of the shim: what, where, two numbers, a window, flags, when.
+fn panel_input(n: Vec<f64>, at: u64) -> PanelInput {
+    let events: [PanelEvent; 8] = [.Moved, .LeftDown, .LeftDragged, .LeftUp, .RightDragged, .Scrolled, .Badge, .Frame]
+    let flags = n[at + 6].to_u64()
+    PanelInput {
+        event: events[n[at].to_u64()], x: n[at + 1], y: n[at + 2], a: n[at + 3], b: n[at + 4], window: n[at + 5].to_u64()
+        precise: flags & 1 != 0, command: flags & 2 != 0, starts: flags & 4 != 0, ends: flags & 8 != 0, momentum: flags & 16 != 0, at: n[at + 7]
+    }
+}
+
+/// Draws what the Overview ordered, and gives the daemon what the user asked for.
+pub fn carry_overview(mut o: Overview, mut d: Daemon) needs { Overviews, Text } {
+    let draws = !o.orders.is_empty()
+    for order in std.mem.take(mut o.orders) {
+        match order {
+            .AskCapture => Overviews.ask_capture()
+            .Prepare(rows) => Overviews.prepare(rows)
+            .Windows(rows) => Overviews.windows(rows)
+            .Style(fields) => Overviews.style(fields)
+            .Open { session, held } => Overviews.open(session, if held { 1 } else { 0 })
+            .Board(rows) => Overviews.board(rows)
+            .Motion(numbers) => Overviews.motion(numbers)
+            .Select { window, monitor } => Overviews.select(window, monitor)
+            .Filter(fields) => Overviews.filter(fields)
+            .Carry { window, width, height } => Overviews.carry(window, width, height)
+            .Hint(numbers) => Overviews.hint(numbers)
+            .Ticks { monitor, on } => Overviews.ticks(monitor, if on { 1 } else { 0 })
+            .Lift(rows) => Overviews.lift(rows)
+            .Hold(progress) => Overviews.hold(progress)
+            .Release { velocity, left } => Overviews.release(velocity, left)
+            .Restore { velocity, left } => Overviews.restore(velocity, left)
+            .FadeOut => Overviews.fade_out()
+            .Commit => Overviews.choose()
+            .Close(rows) => Overviews.close(rows)
+        }
+    }
+    if draws { Overviews.commit() }
+    for a in std.mem.take(mut o.asks) {
+        match a {
+            .Opened { parks } => d.overview_opened(parks)
+            .Covered => d.overview_covered()
+            .Closed { parks } => d.overview_closed(parks)
+            .Focus { pick, offsets, session } => d.overview_chose(.Some(pick.clone()), pick.monitor, pick.workspace, offsets, session)
+            .ShowWorkspace { monitor, workspace, offsets, session } => d.overview_chose(.None, monitor, workspace, offsets, session)
+            .Drop { pick, monitor, target } => d.overview_dropped(pick, monitor, target)
+            .Edit { command, pick } => { let _ = d.edit_card(command, pick) }
+            .Activate(monitor) => d.active = .Some(monitor)
+            .Commit(offsets) => d.overview_scrolled(offsets)
+        }
+    }
+}
+
+pub fn overview_report() -> str needs { Mac, Overviews } { taken(Overviews.report()) }
+
+/// What the Overview shows of the desktop.
+pub fn Daemon.overview_world(d: Daemon) -> World {
+    let w = World {
+        displays: d.desktop.displays.clone(), scene: OverviewScene { monitors: d.state.monitors.clone(), frames: d.viewports(), windows: [] }
+        routing: d.arranged(), active: d.active
+    }
+    for m in d.state.monitors { w.settings.put(m.id, d.state.settings_on(m.id)) }
+    for i in 0..d.state.windows.keys.len() {
+        let id = d.state.windows.keys[i]
+        let k = d.state.windows.values[i]
+        let transient = k.owner.is_some() || k.modal
+        let fullscreen = d.state.fullscreen.contains(id)
+        w.tiles.push(k.tile)
+        w.scene.windows.push(OverviewWindow { id, frame: d.floating.find(id) ?? k.tile.frame, transient, fullscreen })
+        w.infos.put(id, OverviewInfo { pid: d.pid_of(id) ?? 0, app: k.subject.app_id.clone(), title: k.subject.title.clone(), floating: k.floating, transient, fullscreen })
+    }
+    if d.desktop.surfaces is .Some(surfaces) { w.onscreen = [s.id for s in surfaces if s.onscreen] }
+    w
+}
+
+pub fn Daemon.overview_options(d: Daemon, can_capture: bool) -> OverviewOptions {
+    OverviewOptions {
+        overview: d.config.overview, borders: d.config.borders.clone(), animation: d.config.animation, can_capture, reduce_motion: d.reduce_motion
+        takes_hovered: d.config.input.overview_gesture_focuses_hovered
+    }
+}

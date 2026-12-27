@@ -1,0 +1,58 @@
+namespace defi
+
+pub enum CheatsheetInput {
+    ModifiersChanged { matches: bool, released: bool }
+    KeyDown { modifiers_held: bool }
+    HoldElapsed
+    Toggle
+    Dismiss
+}
+
+/// When the cheatsheet shows: toggled by its shortcut, or while the modifiers are held.
+@derive(Copy, Eq)
+pub struct Cheatsheet {
+    pub visible: bool = false
+    /// The modifiers are down alone, waiting for the hold to last.
+    pub hold_pending: bool = false
+    opened_by_hold: bool = false
+    blocked_until_release: bool = false
+    modifiers_held: bool = false
+}
+
+pub fn Cheatsheet.handle(mut c: Cheatsheet, input: CheatsheetInput, hold_enabled: bool) {
+    match input {
+        .ModifiersChanged { matches, released } => {
+            c.modifiers_held = !released
+            if released { c.blocked_until_release = false }
+            if !matches {
+                c.hold_pending = false
+                if c.opened_by_hold {
+                    c.visible = false
+                    c.opened_by_hold = false
+                }
+            } else if hold_enabled && !c.blocked_until_release && !c.visible {
+                c.hold_pending = true
+            }
+        }
+        .KeyDown { modifiers_held } => {
+            c.modifiers_held = modifiers_held
+            c.hold_pending = false
+            c.blocked_until_release = modifiers_held
+        }
+        .HoldElapsed => {
+            if !c.hold_pending || !hold_enabled { return }
+            c.hold_pending = false
+            c.visible = true
+            c.opened_by_hold = true
+        }
+        .Toggle => c.settle(!c.visible)
+        .Dismiss => c.settle(false)
+    }
+}
+
+priv fn Cheatsheet.settle(mut c: Cheatsheet, visible: bool) {
+    c.hold_pending = false
+    c.blocked_until_release = c.modifiers_held
+    c.visible = visible
+    c.opened_by_hold = false
+}

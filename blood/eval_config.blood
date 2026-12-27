@@ -1,0 +1,110 @@
+namespace defi
+
+/// Parity-only: every field of a configuration, one per line, in the order `ConfigEval.swift` writes them.
+fn describe_config(c: Config) -> str needs { Text } {
+    let i = c.input.clone()
+    let l = c.layout.clone()
+    let b = c.borders.clone()
+    let o = c.overview
+    let m = c.menu_bar
+    let centering = match l.centering {
+        .Never => "never"
+        .Always => "always"
+        .OnOverflow => "on-overflow"
+    }
+    let out: Vec<str> = [
+        "input ${i.focus_follows_mouse} ${i.focus_follows_mouse_max_scroll} ${i.focus_follows_mouse_delay_ms} ${i.mouse_follows_focus} ${i.mod_drag_moves_windows}",
+        "scroll ${i.scroll_gestures} ${c.scroll_modifier()} ${i.scroll_gesture_fingers} ${i.scroll_gesture_speed} ${i.scroll_gesture_snap} ${i.haptics}",
+        "gesture ${i.overview_gesture} ${i.overview_gesture_fingers} ${i.overview_gesture_focuses_hovered} ${i.overview_swipes_move_strip()} ${i.overview_gesture_active()}",
+        "widths ${l.default_column_width} ${numbers_text(l.preset_column_widths)} ${numbers_text(l.preset_window_heights)}",
+        "strip $centering ${l.always_center_single_column} ${l.tabbed} ${l.gaps} ${outer_text(l.outer)} ${l.reserved_top} ${l.reserved_bottom} ${l.hide_parked_edges}",
+        "animation ${c.animation.enabled} ${c.animation.stiffness} ${c.animation.damping_ratio}",
+        "overview ${o.zoom} ${o.window_previews} ${o.window_corner_radius} ${o.search_bar} ${o.free_scroll} ${o.pinch_zoom}",
+        "borders ${b.enabled} ${b.width} ${b.color} ${b.floating_color ?? "-"} ${b.inactive_enabled} ${b.inactive_color} ${b.inactive_dim} ${b.capture_enabled} ${b.placement}",
+        "menu ${m.enabled} ${m.workspace_style} ${m.indicator} ${m.inactive_style} ${m.equal_width} ${m.show} ${m.columns} ${m.columns_style} ${m.columns_app_colors} ${m.columns_width}",
+        "workspaces ${c.workspaces.default_name.clone() ?? "-"} ${c.workspaces.show_name_on_switch}",
+        "keys ${c.mod_keys} ${c.cheatsheet_on_hold} ${std.text.join(c.disabled_keys, ",")}",
+    ]
+    for d in l.monitors {
+        let presets = if d.preset_column_widths is .Some(p) { numbers_text(p) } else { "-" }
+        out.push("display ${d.name} ${maybe_number(d.default_column_width)} $presets ${outer_text(d.outer)}")
+    }
+    for w in c.workspaces.named {
+        out.push("workspace ${w.name} ${w.icon.clone() ?? "-"} ${w.monitor ?? 0} ${std.text.join(w.monitor_ids, ",")}")
+    }
+    for k in c.keys { out.push("key ${k.keys} = ${k.command} ${is_mouse_binding(k.keys, c.mod_keys)}") }
+    std.text.join(out, "\n")
+}
+
+priv fn numbers_text(v: Vec<f64>) -> str { std.text.join(["$x" for x in v], ",") }
+
+priv fn maybe_number(x: Option<f64>) -> str { if x is .Some(v) { "$v" } else { "-" } }
+
+priv fn outer_text(g: OuterGaps) -> str { "${maybe_number(g.top)} ${maybe_number(g.right)} ${maybe_number(g.bottom)} ${maybe_number(g.left)}" }
+
+fn describe_decision(d: Decision) -> str {
+    let focused = if d.open_focused is .Some(b) { "$b" } else { "-" }
+    let pin = match d.pin {
+        .Some(.Left) => "left"
+        .Some(.Right) => "right"
+        .None => "-"
+    }
+    "${d.workspace.clone() ?? "-"} ${d.monitor.clone() ?? "-"} ${d.display.clone() ?? "-"} ${d.follow_focus} $focused ${d.floating} ${d.force_tiling} ${d.intrinsic_size} ${maybe_number(d.initial_width)} ${d.cycle_initial_width} $pin"
+}
+
+/// `edits` holds one edit per line, its fields split by a tab.
+fn describe_edits(source: str, edits: str, c: Config) -> str {
+    let d = Document.of(source)
+    let log: Vec<str> = []
+    for line in std.text.split(edits, "\n") {
+        let f = std.text.split(line, "\t")
+        let pairs: Vec<(str, str)> = []
+        let some: Option<str> = if f.len() > 3 && f[3] != "-" { .Some(f[3].clone()) } else { .None }
+        match f[0] {
+            "set" => d.set_entry(f[1], f[2], some, index_in(f, 4))
+            "value" => log.push(d.value(f[1], f[2], index_in(f, 3)) ?? "-")
+            "defines" => log.push("${d.defines(f[1], f[2])}")
+            "map" => {
+                let i: u64 = 3
+                while i + 1 < f.len() {
+                    pairs.push((f[i].clone(), f[i + 1].clone()))
+                    i += 2
+                }
+                d.set_map(f[1], f[2], pairs)
+            }
+            "append" => d.append_entry(f[1], [("app_id", f[2].clone())])
+            "drop" => d.remove_table(f[1])
+            "remove" => d.remove_entry(f[1], index_in(f, 2))
+            "move" => d.move_entry(f[1], index_in(f, 2), index_in(f, 3))
+            "add" => log.push(match try d.add_workspace(f[1], c) {
+                .Ok(n) => n.clone()
+                .Err(e) => edit_refusal(e)
+            })
+            "rename" => log.push(match try d.rename_workspace(f[1], f[2], c) {
+                .Ok(n) => n.clone()
+                .Err(e) => edit_refusal(e)
+            })
+            "delete" => log.push(match try d.remove_workspace(f[1], c, f[2] == "true") {
+                .Ok(_) => "ok"
+                .Err(e) => edit_refusal(e)
+            })
+            _ => {}
+        }
+        log.push("${d.entry_count("rules")}")
+    }
+    "${std.text.join(log, "\n")}\n${d.render()}"
+}
+
+priv fn edit_refusal(e: WorkspaceEditError) -> str {
+    match e {
+        .Unknown(n) => "unknown $n"
+        .Exists(n) => "exists $n"
+        .Invalid(n) => "invalid $n"
+        .InRules(r) => "rules ${std.text.join(["$i" for i in r], ",")}"
+        .InShortcuts(s) => "shortcuts ${std.text.join(s, ",")}"
+    }
+}
+
+priv fn index_in(fields: Vec<str>, i: u64) -> u64 { std.num.parse_u64(fields[i]) ?? 0 }
+
+fn optional_field(s: str) -> Option<str> { if s == "-" { .None } else { .Some(s.clone()) } }

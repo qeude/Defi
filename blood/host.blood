@@ -1,0 +1,100 @@
+namespace defi
+
+/// The machine, the app and its processes, as macOS knows them. Implemented in `native/host.m`.
+pub shareable extern service Host {
+    fn temp_dir(mut out: [u8]) -> u64 = "defi_host_temp_dir"
+    fn version(app: [u8], mut out: [u8]) -> u64 = "defi_host_version"
+    fn user() -> u64 = "defi_host_user"
+    fn process() -> u64 = "defi_host_process"
+    fn absolute(path: [u8], mut out: [u8]) -> u64 = "defi_host_absolute"
+    fn system(mut out: [u8]) -> u64 = "defi_host_system"
+    fn system_at_least(major: u64, minor: u64) -> u64 = "defi_host_system_at_least"
+    fn date(mut out: [u8]) -> u64 = "defi_host_date"
+    fn process_count(name: [u8]) -> u64 = "defi_host_process_count"
+    fn can_run(path: [u8]) -> u64 = "defi_host_can_run"
+    fn run(args: [u8], silent: u64) -> i64 = "defi_host_run"
+    fn become(args: [u8], directory: [u8], first: [u8]) -> i64 = "defi_host_become"
+    fn login_item() -> u64 = "defi_host_login_item"
+    fn set_login_item(on: u64, mut out: [u8]) -> u64 = "defi_host_set_login_item"
+    fn open_login_items() = "defi_host_open_login_items"
+}
+
+/// What `fill` wrote, as text.
+pub fn text_from(room: u64, fill: |mut [u8]| -> u64) -> str {
+    let bytes = Vec.filled<u8>(room, 0)
+    let n = fill(mut bytes)
+    std.text.from_utf8_lossy(bytes[0..n])
+}
+
+/// Runs a program to its end; its exit status, or -1 when it did not start.
+pub fn run_program(args: Vec<str>, silent: bool) -> i64 needs { Host } {
+    Host.run(std.text.join(args, "\0"), if silent { 1 } else { 0 })
+}
+
+priv fn in_temp_dir(suffix: str) -> str needs { Host } {
+    std.path.join(text_from(1024) { mut out => Host.temp_dir(mut out) }, "defi-${Host.user()}.$suffix")
+}
+
+pub fn default_socket() -> str needs { Host } { in_temp_dir("sock") }
+
+/// The running daemon holds a lock on this file.
+pub fn default_lock() -> str needs { Host } { in_temp_dir("lock") }
+
+pub fn home_dir() -> str needs { std.sys.Env } { std.sys.Env.var("HOME") ?? "/" }
+
+pub fn default_config_path() -> str needs { std.sys.Env } { std.path.join(home_dir(), ".config/defi/config.toml") }
+
+/// Bumped when a client needs to know a daemon understands new verbs or fields.
+pub const PROTOCOL: u64 = 2
+
+@derive(Eq)
+pub struct VersionInfo { pub version: str, pub build: Option<str> = .None, pub commit: Option<str> = .None, pub protocol: u64 = PROTOCOL }
+
+/// The version of the app at `app`, or of the running one for an empty path.
+pub fn version_of(app: str) -> VersionInfo needs { Host } {
+    let lines = std.text.split(text_from(1024) { mut out => Host.version(app, mut out) }, "\n")
+    let known: Vec<Option<str>> = [if l == "" { .None } else { .Some(l.clone()) } for l in lines]
+    VersionInfo { version: known[0].clone() ?? "development", build: known[1].clone(), commit: known[2].clone() }
+}
+
+pub fn VersionInfo.text(v: VersionInfo) -> str {
+    let out = v.version.clone()
+    if v.build is .Some(b) { out = "$out+$b" }
+    if v.commit is .Some(c) { out = "$out ($c)" }
+    out
+}
+
+pub fn VersionInfo.write(v: VersionInfo, mut j: JsonWriter) {
+    j.open("{")
+    j.text_field("build", v.build)
+    j.text_field("commit", v.commit)
+    j.id_field("protocolVersion", .Some(v.protocol))
+    j.text_field("version", .Some(v.version.clone()))
+    j.close("}")
+}
+
+pub fn VersionInfo.json(v: VersionInfo) -> str {
+    let j = JsonWriter.new()
+    v.write(mut j)
+    j.finish()
+}
+
+pub fn read_version(text: str) -> VersionInfo fails { JsonError } {
+    let doc = match try std.json.Doc.parse(text) {
+        .Ok(d) => d
+        .Err(_) => { fail .Wrong("JSON") }
+    }
+    let n = JsonNode { n: doc.root() }
+    VersionInfo { version: n.need_text("version")?, build: n.maybe_text("build")?, commit: n.maybe_text("commit")?, protocol: n.need_id("protocolVersion")? }
+}
+
+/// The app bundle around the program at `path`, if it runs from one.
+pub fn app_around(path: str) -> Option<str> {
+    let parts = std.text.split(path, "/")
+    let n = parts.len()
+    if n < 5 || parts[n - 2] != "MacOS" || parts[n - 3] != "Contents" || !std.text.ends_with(parts[n - 4], ".app") { return .None }
+    .Some(std.text.join([parts[i].clone() for i in 0..n - 3], "/"))
+}
+
+/// A path the user typed, from the root.
+pub fn absolute_path(path: str) -> str needs { Host } { text_from(4096) { mut out => Host.absolute(path, mut out) } }

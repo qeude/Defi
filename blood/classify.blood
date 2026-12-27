@@ -1,0 +1,133 @@
+namespace defi
+
+/// Moves a dialog or a palette to the workspace of its owner. Returns whether it moved.
+pub fn State.follow_owner(mut s: State, id: u64, viewports: Vec<MonitorFrame>) -> bool {
+    let window = s.windows.find(id) ?? { return false }
+    let from = s.spot_of(id) ?? { return false }
+    let to = s.owner_spot(window) ?? { return false }
+    if from == to { return false }
+    let source = s.monitors[from.monitor].id
+    let target = s.monitors[to.monitor].id
+    let workspace = s.workspace_at(to).id.clone()
+    let selected = s.selected_on(source) == .Some(id)
+    let scale = s.width_scale(source, target, frame_of(viewports, source), frame_of(viewports, target))
+    let settings = s.settings_on(target)
+    let column = Column.of(id, .Fraction(settings.default_width), false)
+    if s.workspace_at(from).column_of(id) is .Some(ci) {
+        column.width = s.workspace_at(from).columns[ci].width
+        column.restore_width = s.workspace_at(from).columns[ci].restore_width
+        scale.apply(mut column)
+    }
+    s.unplace(id, [])
+    if window.floats() {
+        s.monitors[to.monitor].workspaces[to.workspace].floating.push(id)
+        if selected { s.monitors[to.monitor].workspaces[to.workspace].select(.Some(id)) }
+    } else {
+        s.monitors[to.monitor].workspaces[to.workspace].insert_window(id, column.width, selected, settings)
+        if s.workspace_at(to).column_of(id) is .Some(ci) {
+            s.monitors[to.monitor].workspaces[to.workspace].columns[ci].restore_width = column.restore_width
+        }
+        if selected { s.monitors[to.monitor].workspaces[to.workspace].layer = .Tiled }
+    }
+    if selected { s.monitors[to.monitor].show(workspace) }
+    s.suspended.send_to(id, target, workspace, scale)
+    s.set_monitor(id, target)
+    true
+}
+
+/// Selects a window of the strip without giving the strip the focus.
+priv fn Workspace.reselect_tiled(mut w: Workspace, id: u64, target: f64) {
+    let ci = w.column_of(id) ?? { return }
+    w.focused = ci
+    w.columns[ci].focused = w.columns[ci].row_of(id) ?? 0
+    w.target_scroll = target
+}
+
+/// Takes a tiled window that turned out to be a dialog off the strip, and remembers its place.
+pub fn State.lift_automatic(mut s: State, id: u64) {
+    let at = s.spot_of(id) ?? { return }
+    let monitor = s.monitors[at.monitor].id
+    let w = s.workspace_at(at).to_owned()
+    let ci = w.column_of(id) ?? { return }
+    let row = w.columns[ci].row_of(id) ?? 0
+    let place = SavedPlace { monitor, workspace: w.id.clone(), column_index: ci, row, column: w.columns[ci].clone() }
+    // Columns every window of which is lifted are missing from the strip, before or after this one.
+    let missing: Vec<u64> = []
+    let prior: Option<u64> = .None
+    for i in 0..s.suspended.values.len() {
+        let p = s.suspended.values[i]
+        if p.monitor != monitor || p.workspace != w.id { continue }
+        if prior.is_none() && p.column.contains(id) { prior = .Some(i) }
+        if !p.column.rows.any({ r => w.column_of(r.id).is_some() }) { add_id(mut missing, p.column_index) }
+    }
+    if prior is .Some(i) {
+        let saved = s.suspended.values[i].clone()
+        place = SavedPlace { row: saved.column.row_of(id) ?? row, ..saved }
+    } else {
+        missing.sort()
+        for m in missing {
+            if m <= place.column_index { place.column_index += 1 }
+        }
+    }
+    s.suspended.put(id, move place)
+    let selected = w.focused_tiled_window()
+    let focused = w.layer == .Tiled && selected == .Some(id)
+    let target = w.target_scroll
+    let _ = w.remove_window(id, Screen.abstract(s.settings_on(monitor)))
+    w.floating.push(id)
+    if focused { w.select(.Some(id)) } else if selected is .Some(other) { w.reselect_tiled(other, target) }
+    s.monitors[at.monitor].workspaces[at.workspace] = w
+}
+
+/// The window its stack selected once `id` left it.
+priv fn SavedPlace.selected_without(p: SavedPlace, id: u64) -> Option<u64> {
+    let staying = [r.id for r in p.column.rows if r.id != id]
+    if staying.is_empty() { return .None }
+    let saved = p.column.focused_window() ?? { return .Some(staying[0]) }
+    if saved != id { return .Some(saved) }
+    .Some(staying[std.num.min(p.column.focused, staying.len() - 1)])
+}
+
+/// Puts a window that no longer looks like a dialog back on the strip, where it was.
+pub fn State.settle_automatic(mut s: State, id: u64, floating: bool) {
+    if floating { return }
+    let at = s.spot_of(id) ?? { return }
+    let monitor = s.monitors[at.monitor].id
+    let settings = s.settings_on(monitor)
+    let w = s.workspace_at(at).to_owned()
+    let focused = w.layer == .Floating && w.focused_floating_window() == .Some(id)
+    let selected = w.focused_tiled_window()
+    let target = w.target_scroll
+    let _ = w.remove_window(id, Screen.abstract(settings))
+    let saved = s.suspended.take(id)
+    if saved is .Some(p) && p.monitor == monitor && p.workspace == w.id {
+        w.put_back(id, p)
+    } else {
+        w.insert_window(id, .Fraction(settings.default_width), true, settings)
+    }
+    if focused {
+        w.layer = .Tiled
+        w.reselect_tiled(id, w.target_scroll)
+    } else if selected is .Some(other) {
+        w.reselect_tiled(other, target)
+    }
+    s.monitors[at.monitor].workspaces[at.workspace] = w
+}
+
+priv fn Workspace.put_back(mut w: Workspace, id: u64, p: SavedPlace) {
+    let ci = w.columns.find_index({ c => c.rows.any({ r => r.id != id && p.column.contains(r.id) }) }) ?? {
+        let row = Row { id, height: if p.column.row_of(id) is .Some(i) { p.column.rows[i].height } else { .None } }
+        insert_at(mut w.columns, std.num.min(p.column_index, w.columns.len()), Column { rows: [row], focused: 0, ..p.column.clone() })
+        return
+    }
+    let wanted = p.column.focused_window()
+    let current = w.columns[ci].focused_window()
+    let row = w.columns[ci].rows.find_index({ r => (p.column.row_of(r.id) ?? 0) > p.row }) ?? w.columns[ci].rows.len()
+    let height: Option<f64> = if p.column.row_of(id) is .Some(i) && w.columns[ci].rows.any({ r => r.height.is_some() }) { p.column.rows[i].height } else { .None }
+    insert_at(mut w.columns[ci].rows, row, Row { id, height })
+    // The stack selects what it did before, unless the user selected another window since.
+    let kept = if current.is_none() || current == p.selected_without(id) { wanted } else { current }
+    let shown: Option<u64> = if kept is .Some(k) { w.columns[ci].row_of(k) } else { .None }
+    if shown.is_none() && current is .Some(k) { shown = w.columns[ci].row_of(k) }
+    w.columns[ci].focused = shown ?? w.columns[ci].focused
+}

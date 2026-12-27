@@ -1,0 +1,93 @@
+namespace defi
+
+/// What only the daemon's process does, in `native/program.m`. It posts `config` when the watched file rests after a
+/// change, and `stop` when the process is asked to end.
+pub shareable extern service Program {
+    /// Holds the lock at a path for as long as the process lives. 35 when another daemon does.
+    fn claim(path: [u8]) -> i32 = "defi_program_claim"
+    /// The name of the login session, for `taken`.
+    fn session() -> u64 = "defi_program_session"
+    fn exiting(pid: u64) -> u64 = "defi_program_exiting"
+    fn signals() = "defi_program_signals"
+    fn watch(path: [u8]) -> u64 = "defi_program_watch"
+    fn spawn(script: [u8], path: [u8]) -> i32 = "defi_program_spawn"
+    fn tap() = "defi_program_tap"
+    fn pointer(mut out: [f64]) = "defi_program_pointer"
+    fn folder() -> u64 = "defi_program_folder"
+    fn packaged() -> u64 = "defi_program_packaged"
+    /// Whether macOS lets Defi read pixels.
+    fn captures() -> u64 = "defi_program_captures"
+    fn exit(code: u64) = "defi_program_exit"
+}
+
+pub const TAKEN_LOCK: i32 = 35
+pub const DAEMON_USAGE: str = "usage: defi-daemon [--config <path>] [--socket <path>]"
+
+pub enum DaemonStart { Run { config: Option<str>, socket: Option<str> }, Help, Usage }
+
+pub fn read_daemon_options(args: Vec<str>) -> DaemonStart {
+    let config: Option<str> = .None
+    let socket: Option<str> = .None
+    let i = 0u64
+    while i < args.len() {
+        match args[i] {
+            "--config" | "--socket" => {
+                if i + 1 >= args.len() { return .Usage }
+                if args[i] == "--config" { config = .Some(args[i + 1].clone()) } else { socket = .Some(args[i + 1].clone()) }
+                i += 2
+            }
+            "--help" | "-h" => return .Help
+            _ => return .Usage
+        }
+    }
+    .Run { config, socket }
+}
+
+/// Where scripts find programs: launchd starts agents with a bare PATH, without `defi` nor Homebrew.
+pub fn spawn_search_path(inherited: Option<str>, folder: str) -> str {
+    let out: Vec<str> = [folder.clone(), "/opt/homebrew/bin", "/usr/local/bin"]
+    for entry in std.text.split(inherited ?? "/usr/bin:/bin:/usr/sbin:/sbin", ":") {
+        if entry != "" && !out.contains(entry) { out.push(entry.clone()) }
+    }
+    std.text.join(out, ":")
+}
+
+/// The last things Defi did, for `defi trace` and the diagnostics.
+pub struct TraceRing { lines: Vec<str> = [], oldest: u64 = 0 }
+
+priv const TRACE_LINES: u64 = 512
+
+pub fn TraceRing.add(mut t: TraceRing, now: f64, line: str) {
+    let entry = "${fixed(now, 6)} $line"
+    if t.lines.len() < TRACE_LINES {
+        t.lines.push(move entry)
+        return
+    }
+    t.lines[t.oldest] = move entry
+    t.oldest = (t.oldest + 1) % TRACE_LINES
+}
+
+pub fn TraceRing.text(t: TraceRing) -> str {
+    let n = t.lines.len()
+    std.text.join([t.lines[(t.oldest + i) % n].clone() for i in 0..n], "\n")
+}
+
+/// Lines the diagnostics log keeps without being asked.
+pub fn is_anomaly(line: str) -> bool {
+    ["command-focus-exhausted ", "focus-recovery ", "initial-repair ", "parking-repair ", "parking-unverified ", "slow ", "slow-lane ", "stale-completion "]
+        .any({ p => std.text.starts_with(line, p) })
+}
+
+test "a script finds defi and Homebrew before what launchd gives" {
+    std.test.assert_eq("inherited", spawn_search_path(.Some("/bin:/usr/local/bin:/x"), "/app"), "/app:/opt/homebrew/bin:/usr/local/bin:/bin:/x")
+    std.test.assert_eq("bare", spawn_search_path(.None, "/app"), "/app:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin")
+}
+
+test "the trace keeps the last lines in order" {
+    let t = TraceRing {}
+    for i in 0u64..514 { t.add(1.0, "$i") }
+    let lines = std.text.split(t.text(), "\n")
+    std.test.assert_eq("count", lines.len(), 512)
+    std.test.assert_eq("first", lines[0], "1.000000 2")
+    std.test.assert_eq("last", lines[511], "1.000000 513")
+}

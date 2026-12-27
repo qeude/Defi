@@ -1,0 +1,343 @@
+namespace defi
+
+// Where every window is asked to be, was last seen, and must still be proven to be. Pure.
+
+/// A layout to put on screen.
+pub struct Apply {
+    pub places: Vec<Placement>
+    pub hidden: Vec<u64> = []
+    /// Left alone for now.
+    pub skipped: Vec<u64> = []
+    /// The strip only scrolls, so an app's own vertical clamp is kept.
+    pub horizontal: bool = false
+    pub positions_only: bool = false
+    /// With a slide: the windows it draws. The others land at once with their size.
+    pub drawn: Option<Vec<u64>> = .None
+    /// The windows that come on screen are written before those that leave.
+    pub staged: bool = false
+    pub timeout: f64 = 0.016
+    pub updates_hidden: bool = true
+    pub button_down: bool = false
+    /// The command it answers, for its latency.
+    pub command: Option<u64> = .None
+}
+
+/// What a layout writes.
+pub struct Applied {
+    pub writes: Vec<Sent> = []
+    pub staged: bool = false
+    /// Written without their size.
+    pub moved_only: Vec<u64> = []
+    /// The windows on screen the layout moves.
+    pub expected: Vec<u64> = []
+}
+
+/// What a frame read says of the last write.
+@derive(Copy, Eq, Show)
+pub enum Proof {
+    /// Read before the write, or by an app still answering: it proves nothing.
+    Unclear
+    Landed
+    Away
+}
+
+@derive(Copy, Eq, Show)
+pub enum Readiness { Ready, Look, Waiting }
+
+pub struct Stage {
+    pub writer: Writer = Writer {}
+    pub targets: Table<Rect> = Table {}
+    pub hidden: Vec<u64> = []
+    pub seen: Table<Rect> = Table {}
+    pub seen_at: Table<f64> = Table {}
+    written_at: Table<f64> = Table {}
+    /// Seen away from their target, so written from there next time.
+    corrections: Table<Rect> = Table {}
+    pub commits: Table<Commit> = Table {}
+    pub debts: Vec<u64> = []
+    /// Until when a new window is held in place.
+    pub settle_by: Table<f64> = Table {}
+    /// Skipped although their place changed, or although they are away from it.
+    pub held_back: Vec<u64> = []
+    /// Moved without their new size, which the next layout writes.
+    unsized: Vec<u64> = []
+    /// First seen by the last look.
+    pub opened: Vec<u64> = []
+    /// Visible frames of the displays.
+    pub displays: Vec<Rect> = []
+    pub late: u64 = 0
+    pub settled: u64 = 0
+    pub slowest_ms: f64 = 0.0
+}
+
+/// Compares a layout to what is known and keeps only the writes that change something.
+pub fn Stage.apply(mut s: Stage, a: Apply, d: Desktop, now: f64) -> Applied {
+    let hidden = hidden_after(s.hidden, a.hidden, a.skipped)
+    s.held_back = [p.id for p in a.places if a.skipped.contains(p.id) && (s.corrections.holds(p.id) || s.targets.find(p.id) != .Some(p.frame) || hidden.contains(p.id) != a.hidden.contains(p.id))]
+    let unwritten = s.writer.pending()
+    let out = Applied { staged: a.staged }
+    let writes: Vec<Sent> = []
+    let parked: Vec<Sent> = []
+    let settling: Vec<Sent> = []
+    let known = s.targets.clone()
+    s.targets = targets_after(known, a.places, a.skipped)
+    for p in a.places {
+        if a.skipped.contains(p.id) { continue }
+        let i = d.windows.at(p.id) ?? { continue }
+        let w = d.windows.values[i].clone()
+        let before = known.find(p.id)
+        let horizontal = a.horizontal && share_display(before ?? p.frame, p.frame, s.displays)
+        let only = a.positions_only && (if a.drawn is .Some(ids) { ids.contains(p.id) } else { true })
+        if only { out.moved_only.push(p.id) }
+        let kept = unwritten.contains(p.id) && before == .Some(p.frame)
+        let reference = Reference {
+            correction: s.corrections.find(p.id), completed: s.writer.completed.find(p.id), target: before
+            // A slow app can take a write after it timed out: what it completed is then stale.
+            prefers_completed: horizontal && s.writer.landed.find(p.id) != .Some(false)
+            unwritten: kept, unconfirmed: s.writer.unconfirmed_at(p.id), native: .Some(s.seen.find(p.id) ?? w.managed.tile.frame)
+        }
+        let intent = WriteIntent { moves: false, resizes: false }
+        let start = p.frame
+        // A parked window keeps its own size.
+        let parks = a.hidden.contains(p.id)
+        if reference.frame() is .Some(known_at) {
+            // A motion moved it first: its size is still the old one, even a point or two away.
+            let from = if s.unsized.contains(p.id) && !only && !parks && s.seen.find(p.id) is .Some(f) { framed(known_at.origin(), f.size()) } else { known_at }
+            intent = write_intent(from, p.frame, only, horizontal)
+            if !only || parks { let _ = take_id(mut s.unsized, p.id) } else if from.size().differs(p.frame.size()) { add_id(mut s.unsized, p.id) }
+            if intent.resizes && s.writer.gave_up(p.id, p.frame.size(), from.size()) { intent = WriteIntent { resizes: false, ..intent } }
+            if intent.moves || intent.resizes { start = s.writer.started_from(p.id, from) }
+        }
+        let is_hidden = a.hidden.contains(p.id)
+        // The write under way already does it: sending it again at every look would never end for a window that stays.
+        if kept && s.writer.is_sending(p.id, p.frame, intent) { intent = WriteIntent { moves: false, resizes: false } }
+        let changes = intent.moves || intent.resizes
+        let sliver = shows_only_a_sliver(p.frame, s.displays)
+        if changes && !is_hidden {
+            if s.opened.contains(p.id) && before.is_none() && !sliver { s.settle_by.put(p.id, now + FIRST_SETTLEMENT) }
+            out.expected.push(p.id)
+        }
+        let settles = if s.settle_by.find(p.id) is .Some(t) { t > now } else { false }
+        if changes && !is_hidden {
+            let deadline = now + quarantine(settles)
+            // The command that first asked for this frame still waits for it.
+            let command = a.command
+            if command.is_none() && s.commits.find(p.id) is .Some(c) && c.deadline > now && c.target.is_near(p.frame) { command = c.command }
+            s.commits.put(p.id, Commit {
+                id: s.writer.next_generation(), from: start, target: p.frame, issued: now, deadline, command, verify_at: .Some(std.f64.min(now + 0.1, deadline))
+            })
+        }
+        let enhanced = if d.apps.get(w.pid) is .Some(app) { app.enhanced == .Some(true) } else { false }
+        let write = Sent {
+            id: p.id, token: w.token, pid: w.pid, from: start, to: framed(written_spot(p.frame.origin(), start.origin(), horizontal), p.frame.size())
+            moves: intent.moves, resizes: intent.resizes, parked: is_hidden, offscreen: sliver, enhanced, timeout: a.timeout
+        }
+        if is_hidden || sliver { parked.push(write) } else if settles { settling.push(write) }
+        if changes {
+            writes.push(write)
+            s.written_at.put(p.id, now)
+        }
+        s.corrections.drop(p.id)
+    }
+    s.writer.follow(parked, settling, s.settle_by, a.button_down, now)
+    // A replaced write is owed until its window is seen in place: the next layout may find nothing to change.
+    for id in unwritten { add_id(mut s.debts, id) }
+    out.writes = s.writer.submit(writes)
+    if a.updates_hidden { s.hidden = move hidden }
+    out
+}
+
+/// The windows still owed a move. A size an app refuses is no reason to wait.
+pub fn Stage.owed(s: Stage) -> Vec<u64> { owed_moves(s.writer.pending(), s.debts, s.targets, s.seen) }
+
+pub fn Stage.is_moving(s: Stage, id: u64) -> bool {
+    let target = s.targets.find(id) ?? { return false }
+    if s.seen.find(id) is .Some(f) { !f.is_near(target) } else { true }
+}
+
+/// Whether a window is where it must get the keyboard. `Look` asks for one more look at its frame.
+pub fn Stage.readiness(s: Stage, id: u64) -> Readiness {
+    if !s.owed().contains(id) { return .Ready }
+    let target = s.targets.find(id) ?? { return .Waiting }
+    if s.hidden.contains(id) || s.corrections.holds(id) || s.writer.is_pending(id) || s.writer.unconfirmed_at(id).is_some()
+        || s.writer.landed.find(id) == .Some(false) || s.writer.parked.holds(id) { return .Waiting }
+    let at = s.writer.completed.find(id) ?? { return .Waiting }
+    if at.distance(target.origin()) > 1.0 { return .Waiting }
+    let sampled = s.seen_at.find(id) ?? 0.0
+    let written = s.written_at.find(id) ?? 0.0
+    if sampled > written && s.seen.find(id) is .Some(f) && f.origin().distance(at) <= 1.0 { .Ready } else { .Look }
+}
+
+pub fn Stage.sight(mut s: Stage, id: u64, frame: Rect, sampled: f64) {
+    if sampled < (s.seen_at.find(id) ?? 0.0) { return }
+    s.seen.put(id, frame)
+    s.seen_at.put(id, sampled)
+}
+
+/// Judges a frame read at `sampled` against the last write of its window.
+pub fn Stage.prove(mut s: Stage, id: u64, actual: Rect, sampled: f64, now: f64, gesture: bool) -> Proof {
+    let c = s.commits.find(id) ?? { return .Away }
+    if sampled < c.issued { return .Unclear }
+    if s.writer.is_pending(id) {
+        s.late += 1
+        return .Unclear
+    }
+    if sampled >= c.deadline {
+        s.commits.drop(id)
+        if actual.is_near(c.target) {
+            if c.observed_at.is_none() { s.note_landing(now - c.issued) }
+            return .Landed
+        }
+        s.corrections.put(id, actual)
+        add_id(mut s.debts, id)
+        return .Away
+    }
+    if actual.is_near(c.target) {
+        if c.observed_at.is_none() {
+            s.note_landing(now - c.issued)
+            s.commits.put(id, Commit { observed_at: .Some(now), ..c })
+        }
+        return .Landed
+    }
+    if now >= c.deadline || c.explains(actual, c.target, now, gesture) {
+        s.late += 1
+        return .Unclear
+    }
+    s.commits.drop(id)
+    .Away
+}
+
+priv fn Stage.note_landing(mut s: Stage, seconds: f64) {
+    s.settled += 1
+    s.slowest_ms = std.f64.max(s.slowest_ms, std.f64.max(seconds, 0.0) * 1000.0)
+}
+
+/// The windows whose frame must be read again to prove their write, and when the next one is due.
+pub fn Stage.unproven(mut s: Stage, now: f64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..s.commits.keys.len() {
+        let c = s.commits.values[i]
+        let at = c.verify_at ?? { continue }
+        if at > now { continue }
+        out.push(s.commits.keys[i])
+        // An early read costs no attempt: the one at the deadline still catches a late drift.
+        let next: Option<f64> = if now < c.deadline { .Some(c.deadline) } else { retry_after(c.attempts, now) }
+        s.commits.values[i] = Commit { verify_at: next, attempts: if now < c.deadline { c.attempts } else { c.attempts + 1 }, ..c }
+    }
+    out
+}
+
+/// Past three attempts the watchdog takes over.
+priv fn retry_after(attempts: u64, now: f64) -> Option<f64> {
+    if attempts == 0 { .Some(now + 0.2) } else if attempts == 1 { .Some(now + 0.4) } else { .None }
+}
+
+pub fn Stage.next_proof(s: Stage) -> Option<f64> {
+    let next: Option<f64> = .None
+    for c in s.commits.values {
+        if c.verify_at is .Some(at) { next = sooner(at, next) }
+    }
+    next
+}
+
+/// What a look at the desktop says of the frames.
+pub struct Judged {
+    /// Moved by someone else.
+    pub changed: Table<Rect> = Table {}
+    /// Read too early to say anything.
+    pub unclear: Vec<u64> = []
+}
+
+/// Takes the frames just read. `moved` holds the windows macOS said moved, `held` the one the pointer resizes.
+pub fn Stage.judge(mut s: Stage, frames: Table<Rect>, sampled: f64, now: f64, moved: Vec<u64>, held: Option<u64>, gesture: bool) -> Judged {
+    let out = Judged {}
+    let away: Table<Rect> = Table {}
+    for i in 0..frames.keys.len() {
+        let id = frames.keys[i]
+        let actual = frames.values[i]
+        s.sight(id, actual, sampled)
+        if s.prove(id, actual, sampled, now, gesture) == .Unclear {
+            add_id(mut out.unclear, id)
+            continue
+        }
+        let target = s.targets.find(id) ?? { continue }
+        if actual.is_near(target) || (s.hidden.contains(id) && parked_in_place(actual, target)) { continue }
+        if !s.displays.any({ o => target.x < o.right() && target.right() > o.x && target.y < o.bottom() && target.bottom() > o.y }) { continue }
+        away.put(id, actual)
+        if held == .Some(id) || (moved.contains(id) && !s.writer.explains(id, actual, now)) { out.changed.put(id, actual) }
+    }
+    for id in s.debts {
+        if !away.holds(id) && s.corrections.find(id) is .Some(f) { away.put(id, f) }
+    }
+    s.corrections = move away
+    out
+}
+
+priv fn parked_in_place(actual: Rect, target: Rect) -> bool {
+    std.f64.abs(actual.width - target.width) < 1.0 && std.f64.abs(actual.height - target.height) < 1.0 && parked_holds(actual.origin(), target.origin())
+}
+
+/// Takes a frame as the wanted one: nothing is owed to that window any more.
+pub fn Stage.accept(mut s: Stage, id: u64, frame: Rect, now: f64) {
+    s.targets.drop(id)
+    s.corrections.drop(id)
+    s.commits.drop(id)
+    s.seen.put(id, frame)
+    s.seen_at.put(id, now)
+}
+
+/// The next layout writes the place and the size of a window in full.
+pub fn Stage.distrust(mut s: Stage, id: u64) { s.corrections.put(id, Rect { x: -100000.0, y: -100000.0, width: 0.0, height: 0.0 }) }
+
+pub fn Stage.rename(mut s: Stage, from: u64, to: u64) {
+    s.writer.rename(from, to)
+    s.targets.rename(from, to)
+    s.seen.rename(from, to)
+    s.seen_at.rename(from, to)
+    s.written_at.rename(from, to)
+    s.corrections.rename(from, to)
+    s.commits.rename(from, to)
+    s.settle_by.rename(from, to)
+    rename_id(mut s.hidden, from, to)
+    rename_id(mut s.debts, from, to)
+    rename_id(mut s.unsized, from, to)
+    rename_id(mut s.held_back, from, to)
+}
+
+/// Forgets the windows that left.
+pub fn Stage.keep(mut s: Stage, windows: Vec<u64>, apps: Vec<u64>, now: f64) {
+    s.writer.keep(windows, apps)
+    s.targets.keep(windows)
+    s.seen.keep(windows)
+    s.seen_at.keep(windows)
+    s.written_at.keep(windows)
+    s.corrections.keep(windows)
+    s.commits.keep(windows)
+    s.settle_by.keep([id for id in windows if (s.settle_by.find(id) ?? 0.0) > now])
+    s.hidden.retain({ id => windows.contains(id) })
+    s.unsized.retain({ id => windows.contains(id) })
+    s.debts = pruned_debts(s.debts, windows, s.targets, s.seen)
+}
+
+/// The displays changed: every place asked before is void.
+pub fn Stage.reset(mut s: Stage, displays: Vec<Rect>) {
+    s.writer.reset()
+    s.writer.displays = displays.clone()
+    s.displays = displays.clone()
+    s.targets = Table {}
+    s.corrections = Table {}
+    s.commits = Table {}
+    s.debts = []
+    s.unsized = []
+    s.held_back = []
+}
+
+/// The windows seen away from where they were asked to be.
+pub fn Stage.mismatches(s: Stage) -> Vec<Mismatch> {
+    let out: Vec<Mismatch> = []
+    for i in 0..s.corrections.keys.len() {
+        let id = s.corrections.keys[i]
+        if s.targets.find(id) is .Some(target) { out.push(Mismatch { id, actual: s.corrections.values[i], target }) }
+    }
+    out
+}

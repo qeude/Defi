@@ -1,0 +1,720 @@
+namespace defi
+
+// The daemon's own state and how it lays windows out. Pure: it never calls macOS. What it wants done is an `Order`,
+// carried out by `programs/daemon.blood`, so the whole daemon runs in tests against a simulated desktop.
+
+pub enum Order {
+    /// Messages for the calls of the same names in `Mac`.
+    Write(str)
+    DropWrites
+    Focus(str)
+    CancelFocus(u64)
+    DropFocus(u64)
+    Raise(str)
+    Read(u64)
+    /// Forgets the Accessibility elements of an app.
+    Forget(u64)
+    ReadFocus(u64)
+    Close { pid: u64, token: u64 }
+    Measure { ask: Ask }
+    /// Reads where WindowServer shows a window; answered with `Daemon.sighted`.
+    Bounds(u64)
+    /// Reads where WindowServer shows these windows; answered with `Daemon.sights`.
+    Sights(Vec<Ask>)
+    /// The same for a window whose app was asked for a width; answered with `Daemon.width_answered`.
+    WidthSeen(u64)
+    /// Asks where the pointer is; answered with `Daemon.drag_frame`.
+    TrackDrag
+    /// The keys held before a sleep are no longer.
+    ForgetKeys
+    /// Writes the workspaces down for the next daemon.
+    Save
+    /// Puts the displays back as the user arranged them, then lets the windows go; answered with `Daemon.restore_windows`.
+    Stop
+    /// Nothing is left to do.
+    Stopped
+    /// A verb the program carries out itself.
+    Verb { verb: DaemonVerb, peer: Option<u64> }
+    /// Brings the cursor to a frame, unless the pointer moved after `at`.
+    Warp { frame: Rect, at: f64 }
+    /// Opens the Space of a fullscreen video, or selects its card when macOS does not show the way.
+    EnterVideo { pid: u64, video: u64, card: u64 }
+    /// macOS restacked its windows: these pinned ones came forward.
+    Stacked(Vec<u64>)
+    /// Selects the card that stands for a fullscreen window, and gives it the keyboard.
+    FocusCard(u64)
+    /// Tells the overlay of a layout about to be written, which it draws when it moves something.
+    Present { view: OverlayView, layout: MotionLayout }
+    /// Draws a layout.
+    Show(Scene)
+    OpenSettings
+    Spawn { script: str, peer: Option<u64> }
+    /// Reads where these windows are, then runs the call again.
+    ReadFrames { ids: Vec<u64>, call: Call }
+    /// Leaves a fullscreen window for its card.
+    ReturnToCard(u64)
+    /// The strip follows the fingers from now on. The program answers with `Daemon.pan_started`, then takes `pan_detents`.
+    BeginPan(Panned)
+    /// The content glides on at `velocity`, into the next layout.
+    EndPan { velocity: f64, vertical: bool, blind: bool }
+    /// The windows show where they are.
+    CancelPan { blind: bool }
+    /// Asks which windows lie under a point; answered with `Daemon.under_pointer`. `at_cursor` asks where the cursor is instead.
+    Under { tag: u64, x: f64, y: f64, at_cursor: bool, fresh: bool }
+    /// A workspace switch on a display that may show a fullscreen Space.
+    LeaveFullscreen { monitor: u64, leaves: bool }
+    // A drag.
+    FadeOverlay
+    ReleaseCarried
+    /// The overlay draws the window under the pointer.
+    Carry { window: u64, stretches: bool, grab: Option<Point> }
+    Preview { frames: Table<Rect>, held: Option<u64>, rejected: Option<Rect>, hint: Option<Rect>, shift: f64, shifted: Vec<u64> }
+    EndPreview
+    SlotHaptic
+    /// macOS tiled a window released at a screen edge.
+    TilingNotice(Point)
+    // Panels.
+    Sheet { input: CheatsheetInput, monitor: Option<u64> }
+    Recent { action: RecentAction, call: Call }
+    CloseRecent
+    ToggleOverview
+    CloseOverview
+    /// Runs a layout command on the card selected in the Overview.
+    EditCard { command: Command, call: Call }
+    RefreshPanels { dropped: Option<u64> }
+    OverviewLanded { session: u64, landed: bool }
+    /// Says that a window kept its size.
+    Refused(u64)
+    /// A command the diagnostics log keeps: one under way, or one that changed nothing in `ms`, and why it was refused.
+    Noted { generation: u64, line: str, input_at: f64, monitor: Option<u64>, idle: Option<str> }
+    /// An app chooses a width: the screen holds until its answer moves the neighbours too.
+    HoldForAnswer(u64)
+    /// It took a width: the layout that follows starts from there.
+    StartFrom { window: u64, frame: Rect }
+    /// Reads where WindowServer shows a window that may be zooming; answered with `Daemon.zoom_seen`.
+    ZoomSeen(u64)
+    /// Shows the displays drawn still again, unless a layout took them over.
+    ReleaseHold
+    /// The question asked at this time is over.
+    Answered(f64)
+    Trace(str)
+}
+
+/// What happens later unless something calls it off.
+@derive(Copy, Eq)
+pub enum Alarm {
+    WidthLook
+    LeaveOver(u64)
+    WidthRetry
+    OpeningWidths
+    OpeningWait { window: u64, refused: f64 }
+    ReturnOver(f64)
+    ReadApp(u64)
+    /// The same, while it has shown no window.
+    ReadNew(u64)
+    FocusAgain(u64)
+    Display
+    Save
+    Look
+    PointerRest
+    /// Looks again whether a window that was asked to close is gone.
+    CloseCheck { pid: u64, at: f64, window: Option<u64>, count: u64 }
+    ZoomLook(f64)
+    ZoomRelease(f64)
+}
+
+@derive(Copy, Eq)
+pub struct Later { pub at: f64, pub what: Alarm }
+
+/// A workspace sliding out for another of its display.
+@derive(Eq)
+pub struct Slide { pub monitor: u64, pub from: str, pub to: str, pub down: bool }
+
+/// One layout, and how it reaches the screen.
+pub struct Pass {
+    /// The displays it lays out again; none for all.
+    pub monitors: Option<Vec<u64>> = .None
+    pub skipped: Vec<u64> = []
+    pub animated: bool = false
+    pub positions_only: bool = false
+    /// Visible windows land before the others are parked.
+    pub staged: bool = false
+    /// A focus follows it, which raises the pinned windows itself.
+    pub focus_follows: bool = false
+    pub all_floating: bool = false
+    pub floating: Vec<u64> = []
+    pub slide: Option<Slide> = .None
+    pub command: Option<u64> = .None
+    pub source: str = "layout"
+}
+
+/// What the screen shows once a layout is applied: for the overlay, the borders, the tabs and the cards.
+pub struct Scene {
+    pub source: str
+    pub animated: bool
+    pub places: Vec<Placement>
+    pub strip: Vec<Placement>
+    pub borders: Vec<Placement>
+    pub cards: Vec<Placement>
+    pub strip_cards: Vec<Placement>
+    pub hidden: Vec<u64>
+    pub skipped: Vec<u64>
+    pub selected: Option<u64>
+    pub ringed: Option<u64>
+    pub live: Option<u64>
+    pub floating: Vec<u64>
+    pub pinned: Vec<u64>
+    /// The window released by a drag, or zoomed by macOS, which glides into its place.
+    pub dropped: Option<u64>
+    pub zoomed: Option<u64>
+    /// How far each window sent to another workspace of its display travels.
+    pub sent: Table<f64>
+    /// How far each display's workspaces travel.
+    pub shifts: Table<f64>
+    /// The displays this layout computed again.
+    pub laid_out: Vec<u64>
+}
+
+/// The app a Dock click brought back, until macOS shows its window.
+@derive(Copy, Eq)
+pub struct Return { pub pid: u64, pub at: f64, pub until: f64 }
+
+pub struct Daemon {
+    pub config: Config
+    pub state: State
+    pub desktop: Desktop = Desktop {}
+    pub stage: Stage = Stage {}
+    pub focuser: Focuser = Focuser {}
+    pub focus: Focus = Focus {}
+    pub intents: Intents = Intents {}
+    pub orders: Vec<Order> = []
+    pub alarms: Vec<Later> = []
+    pub now: f64 = 0.0
+    /// Defi's own process.
+    pub own: u64 = 0
+    /// The display the commands go to.
+    pub active: Option<u64> = .None
+    /// The desk the user arranged, when Defi's staircase replaces it.
+    pub desk: Vec<MonitorFrame> = []
+    pub arrangement: str = "native"
+    pub plans: Vec<Plan> = []
+    pub floating: Table<Rect> = Table {}
+    /// Floating windows sent to another display as they opened, until the move lands.
+    pub display_moved: Vec<u64> = []
+    pub resized_parked: Vec<u64> = []
+    laid_tabs: Vec<u64> = []
+    raised_scratchpad: Vec<u64> = []
+    raised_over: Vec<u64> = []
+    raised_for: Option<u64> = .None
+    /// Each display's workspace and their order at the last layout.
+    shown_workspaces: Table<str> = Table {}
+    workspace_orders: Table<Vec<str>> = Table {}
+    sent: Table<f64> = Table {}
+    pub dropped: Option<u64> = .None
+
+    pub overview: bool = false
+    pub overview_since: Option<f64> = .None
+    /// The Overview parks every window while it covers the displays.
+    pub overview_parks: bool = false
+    pub overview_floating: Vec<u64> = []
+    pub overview_edited: Vec<u64> = []
+
+    pub session_active: bool = true
+    pub managing: bool = false
+    pub restoring: bool = false
+    pub stopping: bool = false
+    pub reduce_motion: bool = false
+    /// Screen Recording allows the overlay, and these displays have one ready.
+    pub overlay_on: bool = false
+    pub overlay_displays: Vec<u64> = []
+    pub button_down: bool = false
+    /// The overlay draws a motion, or carries a window.
+    pub moving: bool = false
+    pub carrying: bool = false
+    pub needs_look: bool = true
+    pub synchronized: bool = false
+
+    /// Counts the commands that changed something.
+    pub generation: u64 = 0
+    pub latest_command: f64 = 0.0
+    pub command_ms: f64 = 0.0
+    pub quiet_until: f64 = 0.0
+    pub returning: Option<Return> = .None
+    pub command_slot: FocusSlot = FocusSlot {}
+    pub workspace_slot: FocusSlot = FocusSlot {}
+    pub recovery_slot: FocusSlot = FocusSlot {}
+    pub pointer_slot: FocusSlot = FocusSlot {}
+    /// The cursor joins this window once its frame landed.
+    pub warp: Option<(u64, f64)> = .None
+    /// The window a drag resized, which macOS left without the keyboard.
+    pub resized: Option<(u64, f64)> = .None
+    pub raise_next: Option<u64> = .None
+    pub enter_fullscreen: Option<u64> = .None
+
+    pub pointed: Option<Pointed> = .None
+    pub rested: Option<Rested> = .None
+    /// The window the last motion named, and whether it changed since the last question.
+    pub raw_pointer: Option<u64> = .None
+    pub raw_changed: bool = false
+    pub looks: Vec<PointerLook> = []
+    look_tags: u64 = 0
+    /// The strip follows the fingers, and the focus they interrupted.
+    pub pan: Option<Panned> = .None
+    pub interrupted: Option<CommandFocus> = .None
+    look_again: f64 = 0.0
+
+    pub native: Option<u64> = .None
+    pub popup: bool = false
+    pub read: FocusRead = FocusRead { at: 0.0 }
+    pub focus_event: FocusEvent = FocusEvent {}
+    pub released_window: Option<u64> = .None
+    pub gesture_seen: bool = false
+    pub click: Option<ClickIntent> = .None
+    pub click_consumed: f64 = 0.0
+    pub guard: Option<RemovalGuard> = .None
+    pub unfocused: Table<f64> = Table {}
+    pub removed_at: Option<f64> = .None
+
+    pub drag: Drag = Drag {}
+    pub zoom: Option<TitleZoom> = .None
+    pub mismatches: Mismatches = Mismatches {}
+    pub widths: Widths = Widths {}
+    pub fullscreen_slide_until: f64 = 0.0
+    pub closed_while_stopped: Vec<u64> = []
+    pub keyed_card: Option<u64> = .None
+    pub display_checks: Vec<f64> = []
+    pub saved: bool = true
+    pub counts: Counts = Counts {}
+    pub latency: Latency = Latency {}
+    /// Answers to commands that had to wait.
+    pub replies: Vec<Reply> = []
+    /// Windows macOS said moved since the last look.
+    pub moved: Vec<u64> = []
+    pub leaving: Option<Leaving> = .None
+    /// The overlay stretches the strip with an edge the user drags.
+    pub stretching: bool = false
+    /// A window opened or closed since the last look.
+    pub lifecycle: bool = false
+    looked_once: bool = false
+    pub config_error: Option<str> = .None
+    pub unknown_keys: Vec<str> = []
+    pub onboarding: bool = false
+    pub presence: Presence = Presence {}
+    /// When the first look stops waiting for the apps; none until macOS has named them.
+    pub first_by: Option<f64> = .None
+    /// They must be read again.
+    pub displays_stale: bool = true
+    /// The staircase must be computed again.
+    pub arrangement_stale: bool = true
+    pub watchdog_at: f64 = 0.0
+    watchdog: WatchdogRest = WatchdogRest {}
+    /// A look since the last watchdog found something new.
+    found_since: bool = false
+    pub idle_waits: Vec<IdleWait> = []
+    told_idle: Option<bool> = .None
+    /// The welcome window is open for the first time: Defi waits for it to close.
+    pub welcoming: bool = false
+    pub hands_off: bool = false
+    restored_by: Option<f64> = .None
+}
+
+@derive(Copy)
+pub struct Counts {
+    pub events: u64 = 0
+    pub hotkeys: u64 = 0
+    pub redundant_focus: u64 = 0
+    pub preserved_focus: u64 = 0
+    pub displays: u64 = 0
+    pub pointer_seen: u64 = 0
+    pub pointer_applied: u64 = 0
+    pub pointer_ignored: u64 = 0
+}
+
+/// Focus events of apps, until one names the window that has the keyboard.
+pub struct FocusEvent {
+    pub count: u64 = 0
+    pub pending: bool = false
+    pub at: f64 = 0.0
+    pub pids: Vec<u64> = []
+    pub unknown: bool = false
+}
+
+pub fn Daemon.trace(mut d: Daemon, line: str) { d.orders.push(.Trace(line.clone())) }
+
+pub fn Daemon.after(mut d: Daemon, delay: f64, what: Alarm) {
+    let at = d.now + delay
+    // One look serves everyone who asked for one at about the same time.
+    if what is .Look && d.alarms.any({ a => a.what is .Look && a.at >= at && a.at < at + 0.01 }) { return }
+    d.alarms.push(Later { at, what })
+}
+
+/// When the daemon must run again even if nothing happens.
+pub fn Daemon.next_due(d: Daemon) -> Option<f64> {
+    let out: Option<f64> = if d.managing && d.session_active { .Some(watchdog_ready_at(d.watchdog_at, WATCHDOG, d.intents.latest)) } else { .None }
+    for a in d.alarms { out = sooner(a.at, out) }
+    let desk = d.desktop.next_due(d.now)
+    for t in [d.restored_by, d.next_idle_look(), desk, d.stage.next_proof(), d.stage.writer.next_check(), d.drag.next_check()] {
+        if t is .Some(at) { out = sooner(at, out) }
+    }
+    out
+}
+
+pub fn Daemon.is_open(d: Daemon) -> bool { d.managing && d.session_active && !d.stopping && !d.restoring }
+
+pub fn Daemon.animates(d: Daemon) -> bool { d.config.animation.enabled && !d.reduce_motion }
+
+pub fn Daemon.reserved_on(d: Daemon, monitor: u64) -> ReservedEdges {
+    d.state.reserved.find(monitor) ?? ReservedEdges { top: d.config.layout.reserved_top, bottom: d.config.layout.reserved_bottom }
+}
+
+/// The part of each display the windows fill.
+pub fn Daemon.viewports(d: Daemon) -> Vec<MonitorFrame> {
+    let out: Vec<MonitorFrame> = []
+    for o in d.desktop.displays {
+        let e = d.reserved_on(o.id)
+        out.push(MonitorFrame { id: o.id, frame: without_reserved_edges(o.frame, e.top, e.bottom) })
+    }
+    out
+}
+
+pub fn Daemon.physical(d: Daemon) -> Vec<MonitorFrame> { [MonitorFrame { id: o.id, frame: o.physical } for o in d.desktop.displays] }
+
+/// The displays as the user arranged them, which commands and pointer crossings follow.
+pub fn Daemon.arranged(d: Daemon) -> Vec<MonitorFrame> {
+    [MonitorFrame { id: o.id, frame: frame_of(d.desk, o.id) ?? o.physical } for o in d.desktop.displays]
+}
+
+pub fn Daemon.command_desk(d: Daemon) -> Desk { Desk { frames: d.arranged(), viewports: d.viewports(), displays: d.physical() } }
+
+pub fn Daemon.selected(d: Daemon) -> Option<u64> { if d.active is .Some(m) { d.state.selected_on(m) } else { .None } }
+
+/// The display of a number `defi --monitor` takes, or the one commands go to.
+pub fn Daemon.monitor_numbered(d: Daemon, index: Option<i64>) -> Option<u64> {
+    let n = index ?? {
+        if d.active.is_some() { return d.active }
+        return if d.state.monitors.is_empty() { .None } else { .Some(d.state.monitors[0].id) }
+    }
+    if n < 1 || n.to_u64() > d.desktop.displays.len() { return .None }
+    .Some(d.desktop.displays[n.to_u64() - 1].id)
+}
+
+pub fn Daemon.pid_of(d: Daemon, id: u64) -> Option<u64> { if d.desktop.windows.at(id) is .Some(i) { .Some(d.desktop.windows.values[i].pid) } else { .None } }
+
+pub fn Daemon.floats(d: Daemon, id: u64) -> bool { if d.state.windows.get(id) is .Some(w) { w.floating } else { false } }
+
+pub fn Daemon.shows_fullscreen(d: Daemon) -> Vec<u64> { d.desktop.shown_fullscreen.clone() }
+
+/// The displays whose fullscreen Space shows.
+pub fn Daemon.fullscreen_monitors(d: Daemon) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for id in d.desktop.shown_fullscreen {
+        if d.state.monitor_of(id) is .Some(m) { add_id(mut out, m) }
+    }
+    out
+}
+
+/// A floating window's frame, held inside its display the first time it is needed.
+priv fn Daemon.settle_floating_frames(mut d: Daemon) {
+    let viewports = d.viewports()
+    for m in d.state.monitors {
+        for w in m.workspaces {
+            let ids = w.floating.clone()
+            ids.append_copy(w.scratchpad)
+            for id in ids {
+                if d.floating.holds(id) { continue }
+                let window = d.state.windows.get(id) ?? { continue }
+                let own = window.tile.frame
+                d.floating.put(id, if frame_of(viewports, m.id) is .Some(v) { constrained_floating_frame(own, v) } else { own })
+            }
+        }
+    }
+}
+
+/// How far the workspaces of each display travel since the last layout, whichever path switched them.
+priv fn Daemon.take_shifts(mut d: Daemon, source: str) -> Table<f64> {
+    let out: Table<f64> = Table {}
+    for m in d.state.monitors {
+        let order = [w.id.clone() for w in m.workspaces]
+        // The order as it was: the workspace left may since be gone.
+        let known = d.workspace_orders.find(m.id) ?? order.clone()
+        let was = d.shown_workspaces.find(m.id)
+        d.workspace_orders.put(m.id, order)
+        d.shown_workspaces.put(m.id, m.active.clone())
+        if std.text.starts_with(source, "overview") || !d.animates() { continue }
+        let from = was ?? { continue }
+        let i = display_of(d.desktop.displays, m.id) ?? { continue }
+        if switch_travel(from, m.active, known, d.desktop.displays[i].physical.height) is .Some(t) { out.put(m.id, t) }
+    }
+    out
+}
+
+/// The floating windows this layout writes though nothing else asks to move them.
+priv fn Daemon.floating_writes(d: Daemon, p: Pass) -> Vec<u64> {
+    let out = p.floating.clone()
+    for id in d.floating.keys {
+        if p.all_floating || d.stage.hidden.contains(id) || d.stage.is_moving(id) { add_id(mut out, id) }
+    }
+    out
+}
+
+/// Computes the layout and sends what changed. Returns the windows written.
+pub fn Daemon.lay_out(mut d: Daemon, p: Pass) {
+    if d.restoring || d.stopping { return }
+    d.settle_floating_frames()
+    let placing = Placing {
+        displays: d.desktop.displays.clone(), viewports: d.viewports(), floating: d.floating.clone(), all_parked: d.overview && d.overview_parks
+        resized_parked: d.resized_parked.clone(), floating_writes: d.floating_writes(p)
+        sliding: if p.slide is .Some(s) { .Some(s.monitor) } else { .None }, refused: d.stage.writer.refused.clone()
+    }
+    let skipped = p.skipped.clone()
+    let laid_out: Vec<u64> = []
+    let plans: Vec<Plan> = []
+    for m in d.state.monitors {
+        let wanted = if p.monitors is .Some(ids) { ids.contains(m.id) } else { true }
+        if !wanted && d.plans.find_index({ k => k.monitor == m.id }) is .Some(i) {
+            for l in d.plans[i].places { add_id(mut skipped, l.id) }
+            plans.push(d.plans[i].clone())
+            continue
+        }
+        let plan = d.state.plan(m.id, placing) ?? { continue }
+        if !wanted { for l in plan.places { add_id(mut skipped, l.id) } }
+        laid_out.push(m.id)
+        plans.push(move plan)
+    }
+    d.plans = move plans
+    for id in d.state.fullscreen { add_id(mut skipped, id) }
+    let followed = d.followed()
+    if d.drag.resizing is .Some(id) && followed.is_none() { add_id(mut skipped, id) }
+    if followed is .Some(f) { let _ = take_id(mut skipped, f.id) }
+    // Its app is choosing a width: writing the column's back would undo the answer.
+    if d.widths.asked is .Some(a) { add_id(mut skipped, a.retry.window) }
+
+    let scene = d.scene(p, skipped, laid_out)
+    // Only what this layout writes counts: a tab skipped here, as on another display, waits for its own.
+    let shown = [id for id in d.state.shown_tabs() if !skipped.contains(id)]
+    let switches = shown.any({ id => !d.laid_tabs.contains(id) })
+    let tabbed = d.state.tabbed_windows()
+    let kept = [id for id in d.laid_tabs if tabbed.contains(id) && skipped.contains(id)]
+    for id in shown { add_id(mut kept, id) }
+    d.laid_tabs = kept
+    d.raise_layers(p.focus_follows)
+
+    let slid: Vec<u64> = []
+    for plan in d.plans { for id in plan.hidden_unless_slid { add_id(mut slid, id) } }
+    let ready = d.present(scene)
+    let drawn: Option<Vec<u64>> = if scene.animated { ready } else { .None }
+    d.orders.push(.Show(scene.clone()))
+    let refused = drawn.is_none()
+    let hidden = scene.hidden.clone()
+    if refused { for id in slid { if if followed is .Some(f) { f.id != id } else { true } { add_id(mut hidden, id) } } }
+    let applied = d.stage.apply(Apply {
+        places: scene.places.clone(), hidden, skipped: skipped.clone(), horizontal: p.source == "command-animation" && p.positions_only && !scene.strip.is_empty()
+        positions_only: p.positions_only, drawn: .Some(drawn ?? []), staged: p.staged || switches || (refused && p.slide.is_some())
+        timeout: 0.05, button_down: d.button_down, command: p.command
+    }, d.desktop, d.now)
+    if !applied.writes.is_empty() {
+        d.orders.push(.Write(write_message(applied.writes, applied.staged, [o.physical for o in d.desktop.displays])))
+    }
+    if p.command is .Some(g) { d.latency.plans(g, applied.expected, !applied.writes.is_empty()) }
+    d.trace("frame-submit source=${p.source} writes=${applied.writes.len()} cg=${p.command ?? 0}")
+}
+
+priv fn Daemon.scene(mut d: Daemon, p: Pass, skipped: Vec<u64>, laid_out: Vec<u64>) -> Scene {
+    let selected = d.selected()
+    let out = Scene {
+        source: p.source.clone(), animated: p.animated && d.animates(), places: [], strip: [], borders: [], cards: [], strip_cards: [], hidden: []
+        skipped: skipped.clone(), selected, ringed: if d.awaits_return() { .None } else { selected }, live: d.drag.resizing
+        floating: [id for id in d.state.windows.keys if d.floats(id)], pinned: d.pinned()
+        dropped: if p.source == "mouse-drop-animation" || p.source == "command-layout-animation" { d.dropped } else { .None }
+        zoomed: if p.source == "command-layout-animation" { d.dropped } else { .None }, sent: d.sent.clone(), shifts: d.take_shifts(p.source)
+        laid_out: laid_out.clone()
+    }
+    d.dropped = .None
+    d.sent = Table {}
+    for plan in d.plans {
+        for l in plan.places { out.places.push(Placement { id: l.id, frame: Rect { x: std.f64.round(l.frame.x), y: std.f64.round(l.frame.y), ..l.frame } }) }
+        out.strip.append_copy(plan.strip)
+        out.borders.append_copy(plan.borders)
+        out.cards.append_copy(plan.cards)
+        out.strip_cards.append_copy(plan.strip_cards)
+        for id in plan.hidden { add_id(mut out.hidden, id) }
+    }
+    if d.followed() is .Some(f) {
+        out.places.retain({ l => l.id != f.id })
+        out.places.push(Placement { id: f.id, frame: Rect { x: std.f64.round(f.frame.x), y: std.f64.round(f.frame.y), ..f.frame } })
+        out.borders.retain({ l => l.id != f.id })
+        out.borders.push(f)
+        let _ = take_id(mut out.hidden, f.id)
+    }
+    out
+}
+
+/// The windows of the pinned columns that show.
+pub fn Daemon.pinned(d: Daemon) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for m in d.state.monitors {
+        if m.active_index() is .Some(i) { out.append_copy(pinned_windows(m.workspaces[i].columns)) }
+    }
+    out
+}
+
+/// macOS raises only the window it focuses: the rest of a scratchpad brought forward would stay behind the strip,
+/// and a strip window could cover a pinned one it passes under.
+priv fn Daemon.raise_layers(mut d: Daemon, focus_follows: bool) {
+    let selected = d.selected()
+    let shown = [id for id in d.state.scratchpad if d.is_shown_floating(id)]
+    let beneath_clicked: Option<Vec<u64>> = .None
+    if selected is .Some(id) && d.has_keyboard(id) && d.state.windows.get(id) is .Some(front) {
+        // macOS puts a raised window above its app's other windows.
+        let ids: Vec<u64> = []
+        for x in shown {
+            if d.shares_app(x, id) && d.state.windows.get(x) is .Some(w) && w.tile.frame.intersection_area(front.tile.frame) > 0.0 { ids.push(x) }
+        }
+        beneath_clicked = .Some(move ids)
+    }
+    let (order, raised) = scratchpad_raise(shown, selected, d.raised_scratchpad, beneath_clicked)
+    d.raised_scratchpad = raised
+    d.raise(order)
+    let beneath: Vec<u64> = []
+    for plan in d.plans { for id in plan.over.beneath { add_id(mut beneath, id) } }
+    let needed = !focus_follows && pins_need_raise(beneath, selected, d.raised_over, d.raised_for)
+    d.raised_over = beneath
+    d.raised_for = selected
+    if needed { d.raise_pinned(selected) }
+}
+
+priv fn Daemon.shares_app(d: Daemon, a: u64, b: u64) -> bool {
+    let w = d.state.windows.get(a) ?? { return false }
+    let o = d.state.windows.get(b) ?? { return false }
+    w.process == o.process
+}
+
+priv fn Daemon.is_shown_floating(d: Daemon, id: u64) -> bool {
+    d.state.monitors.any({ m => if m.active_index() is .Some(i) { m.workspaces[i].floating.contains(id) } else { false } })
+}
+
+/// The pinned windows a strip window passes under.
+pub fn Daemon.pinned_over(d: Daemon) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for plan in d.plans { for id in plan.over.pinned { add_id(mut out, id) } }
+    out
+}
+
+/// Brings windows forward in order, the last on top, without activating their apps.
+pub fn Daemon.raise(mut d: Daemon, ids: Vec<u64>) {
+    let list = d.addresses(ids)
+    if !list.is_empty() { d.orders.push(.Raise(std.text.join(["${o.0}:${o.1}" for o in list], ","))) }
+}
+
+/// Brings the pinned windows back over the strip, and the floating ones over them.
+pub fn Daemon.raise_pinned(mut d: Daemon, selected: Option<u64>) {
+    let pinned = d.pinned_over()
+    if pinned.is_empty() { return }
+    d.raise(if selected is .Some(id) { d.windows_above(id) } else { pinned })
+}
+
+/// The app and token of each window that can be addressed.
+pub fn Daemon.addresses(d: Daemon, ids: Vec<u64>) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    for id in ids {
+        if d.desktop.windows.at(id) is .Some(i) { out.push((d.desktop.windows.values[i].pid, d.desktop.windows.values[i].token)) }
+    }
+    out
+}
+
+/// Where a window is headed: one moving to another display is raised on that one.
+priv fn Daemon.headed(d: Daemon, id: u64) -> Option<Rect> {
+    if d.stage.targets.find(id) is .Some(r) { return .Some(r) }
+    if d.stage.seen.find(id) is .Some(r) { return .Some(r) }
+    if d.state.windows.get(id) is .Some(w) { .Some(w.tile.frame) } else { .None }
+}
+
+pub fn Daemon.display_under(d: Daemon, id: u64) -> Option<Rect> {
+    let frame = d.headed(id) ?? { return .None }
+    for o in d.desktop.displays { if o.frame.intersection_area(frame) > 0.0 { return .Some(o.frame) } }
+    .None
+}
+
+/// What stays above the strip once a window has the focus.
+pub fn Daemon.windows_above(d: Daemon, id: u64) -> Vec<u64> {
+    let pinned = d.pinned_over()
+    let floating = [x for x in d.state.windows.keys if d.floats(x)]
+    let here: Vec<u64> = []
+    let order: Vec<u64> = []
+    if d.display_under(id) is .Some(display) {
+        for x in floating {
+            if d.stage.hidden.contains(x) { continue }
+            // A scratchpad stays in front only while it has the focus: raised with a window of its app, it would flash over the
+            // one just focused.
+            if d.state.scratchpad.contains(x) && d.shares_app(x, id) { continue }
+            if d.headed(x) is .Some(f) && display.intersection_area(f) > 0.0 { here.push(x) }
+        }
+        if d.desktop.surfaces is .Some(list) { for s in list { order.push(s.id) } }
+    }
+    windows_over(id, pinned, floating, here, order)
+}
+
+/// Every strip rests where it was headed. True when a visible one travels there with an animation.
+pub fn Daemon.settle_scroll(mut d: Daemon) -> bool {
+    let travels = false
+    for mi in 0..d.state.monitors.len() {
+        for wi in 0..d.state.monitors[mi].workspaces.len() {
+            let w = d.state.monitors[mi].workspaces[wi].clone()
+            if w.id == d.state.monitors[mi].active && std.f64.abs(w.scroll - w.target_scroll) >= 0.0001 { travels = true }
+            d.state.monitors[mi].workspaces[wi].scroll = w.target_scroll
+        }
+    }
+    travels && d.animates()
+}
+
+pub fn Daemon.show_scroll(mut d: Daemon, move monitors: Option<Vec<u64>>, move floating: Vec<u64>, command: Option<u64>) {
+    d.lay_out(Pass { monitors, animated: true, positions_only: true, floating, command, source: "command-animation" })
+    d.needs_look = true
+}
+
+/// Draws a change of the layout itself. False without animations.
+pub fn Daemon.show_reflow(mut d: Daemon, move monitors: Option<Vec<u64>>, move floating: Vec<u64>, command: Option<u64>) -> bool {
+    if !d.animates() { return false }
+    let _ = d.settle_scroll()
+    d.lay_out(Pass { monitors, animated: true, floating, command, source: "command-layout-animation" })
+    d.needs_look = true
+    true
+}
+
+/// The slide a switch to this workspace makes, from the state before it.
+pub fn State.slide_to(s: State, workspace: Option<str>) -> Option<Slide> {
+    let to = workspace ?? { return .None }
+    let at = s.workspace_named(to) ?? { return .None }
+    let m = s.monitors[at.monitor]
+    let from = m.active_index() ?? { return .None }
+    if from == at.workspace { return .None }
+    .Some(Slide { monitor: m.id, from: m.active.clone(), to: m.workspaces[at.workspace].id.clone(), down: at.workspace > from })
+}
+
+/// Whether the overlay may slide it: every window can be moved, and nothing crosses another display.
+pub fn Daemon.safe_slide(d: Daemon, slide: Option<Slide>) -> Option<Slide> {
+    let s = slide.clone() ?? { return .None }
+    if !d.animates() || !d.display_checks.is_empty() || d.desktop.displays.len() != d.state.monitors.len() { return .None }
+    let mi = d.state.monitor_index(s.monitor) ?? { return .None }
+    let m = d.state.monitors[mi]
+    let from = m.index_of(s.from) ?? { return .None }
+    let to = m.index_of(s.to) ?? { return .None }
+    let ids = m.workspaces[from].ids()
+    ids.append_copy(m.workspaces[to].ids())
+    if ids.is_empty() || ids.any({ id => !d.desktop.windows.holds(id) || d.state.fullscreen.contains(id) }) { return .None }
+    let i = display_of(d.desktop.displays, s.monitor) ?? { return .None }
+    if !slide_is_clear(d.desktop.displays[i].physical, [o.physical for o in d.desktop.displays if o.id != s.monitor]) { return .None }
+    .Some(s)
+}
+
+/// Whether the keyboard is with an app whose window macOS has yet to show: no window wears the ring meanwhile.
+pub fn Daemon.awaits_return(mut d: Daemon) -> bool {
+    let r = d.returning ?? { return false }
+    let newer = if d.intents.activation is .Some(a) { a.at > r.at } else { false }
+    let waits = d.now < r.until && r.at > d.last_command() && !newer
+        && !d.state.windows.values.any({ w => w.process == .Some(r.pid.to_i64()) })
+    if !waits { d.returning = .None }
+    waits
+}
+
+pub fn Daemon.last_command(d: Daemon) -> f64 { std.f64.max(d.latest_command, d.intents.latest_command) }

@@ -1,0 +1,180 @@
+namespace defi
+
+/// Follows the windows macOS shows in native fullscreen. Each stands alone in its slot of the strip, at
+/// the width it returns to, and rejoins its stack when it leaves.
+pub fn State.set_fullscreen(mut s: State, next: Vec<u64>) {
+    let exiting = [id for id in s.fullscreen if !next.contains(id)]
+    exiting.sort_by_key({ id => exit_order(s.fullscreen_places, id) })
+    for id in exiting {
+        add_id(mut s.stale_widths, id)
+        let _ = take_id(mut s.fullscreen, id)
+        s.leave_fullscreen(id)
+    }
+    let entering = [id for id in next if !s.fullscreen.contains(id)]
+    entering.sort_by_key({ id => s.entry_order(id) })
+    for id in entering {
+        let _ = take_id(mut s.stale_widths, id)
+        s.enter_fullscreen(id)
+        add_id(mut s.fullscreen, id)
+    }
+    s.fullscreen = [id for id in next if s.windows.holds(id)]
+    s.fullscreen.sort()
+    s.isolate_fullscreen()
+}
+
+const LAST: u64 = 18446744073709551615
+
+priv fn exit_order(places: Table<SavedPlace>, id: u64) -> (u64, u64, u64) {
+    if places.get(id) is .Some(p) { (p.column_index, p.row, id) } else { (LAST, LAST, id) }
+}
+
+priv fn State.entry_order(s: State, id: u64) -> (u64, u64, u64, u64) {
+    for mi in 0..s.monitors.len() {
+        for wi in 0..s.monitors[mi].workspaces.len() {
+            let w = s.monitors[mi].workspaces[wi]
+            if w.column_of(id) is .Some(ci) { return (mi, wi, ci, w.columns[ci].row_of(id) ?? 0) }
+        }
+    }
+    (LAST, LAST, LAST, id)
+}
+
+priv fn State.enter_fullscreen(mut s: State, id: u64) {
+    let at = s.spot_of(id) ?? { return }
+    let monitor = s.monitors[at.monitor].id
+    let w = s.workspace_at(at).to_owned()
+    let selected = w.selected_window()
+    let target = w.target_scroll
+    if w.floating.contains(id) {
+        let settings = s.settings_on(monitor)
+        let column = Column.of(id, .Fraction(settings.default_width), false)
+        if s.suspended.get(id) is .Some(saved) {
+            column.width = saved.column.width
+            column.restore_width = saved.column.restore_width
+        }
+        let _ = w.remove_window(id, Screen.abstract(settings))
+        w.columns.push(move column)
+        add_id(mut s.fullscreen_floating, id)
+    } else {
+        let ci = w.column_of(id) ?? { return }
+        let row = w.columns[ci].row_of(id) ?? 0
+        let place = SavedPlace {
+            monitor
+            workspace: w.id.clone()
+            column_index: ci
+            row
+            column: w.columns[ci].clone()
+            scroll: .Some(target)
+        }
+        // A sibling already in fullscreen saved the whole stack.
+        for other in s.fullscreen {
+            if s.fullscreen_places.find(other) is .Some(prior) && prior.column.contains(id) {
+                place = SavedPlace { monitor, workspace: w.id.clone(), row: prior.column.row_of(id) ?? row, ..prior }
+                break
+            }
+        }
+        s.fullscreen_places.put(id, move place)
+    }
+    add_id(mut s.fullscreen, id)
+    w.isolate(s.fullscreen, s.fullscreen_places)
+    w.select(selected)
+    w.target_scroll = target
+    s.monitors[at.monitor].workspaces[at.workspace] = w
+}
+
+priv fn State.leave_fullscreen(mut s: State, id: u64) {
+    if take_id(mut s.fullscreen_floating, id) {
+        let floats = if s.windows.get(id) is .Some(window) { window.floating } else { false }
+        if !floats { return }
+        let at = s.spot_of(id) ?? { return }
+        let settings = s.settings_on(s.monitors[at.monitor].id)
+        let w = s.workspace_at(at).to_owned()
+        let selected = w.selected_window()
+        let target = w.target_scroll
+        let _ = w.remove_window(id, Screen.abstract(settings))
+        w.floating.push(id)
+        w.select(selected)
+        w.target_scroll = target
+        s.monitors[at.monitor].workspaces[at.workspace] = w
+        return
+    }
+    let place = s.fullscreen_places.take(id) ?? { return }
+    // The window can change workspace while fullscreen: its pinned column rides the one shown.
+    if s.spot_of(id) is .Some(now) && s.workspace_at(now).id != place.workspace {
+        place.monitor = s.monitors[now.monitor].id
+        place.workspace = s.workspace_at(now).id.clone()
+        place.scroll = .None
+    }
+    let mi = s.monitor_index(place.monitor) ?? { return }
+    let wi = s.monitors[mi].index_of(place.workspace) ?? { return }
+    let w = s.monitors[mi].workspaces[wi].clone()
+    let selected = w.selected_window()
+    let scroll = (w.scroll, w.target_scroll, w.scroll_focus)
+    let count = w.columns.len()
+    let slot = w.column_of(id)
+    let _ = w.remove_window(id, Screen.abstract(s.settings_on(place.monitor)))
+    w.isolate(s.fullscreen, s.fullscreen_places)
+    let siblings = [r for r in place.column.rows if r.id != id && !s.fullscreen.contains(r.id)]
+    if w.columns.find_index({ c => c.rows.any({ r => siblings.any({ x => x.id == r.id }) }) }) is .Some(ci) {
+        // The stack still has the shares it had, so the window takes its own back.
+        let untouched = w.columns[ci].rows.all({ r =>
+            if siblings.find_index({ x => x.id == r.id }) is .Some(i) { siblings[i].height == r.height } else { true }
+        })
+        let height: Option<f64> = if untouched { place.column.rows[place.column.row_of(id) ?? place.row].height } else { .None }
+        let row = w.columns[ci].rows.find_index({ r => (place.column.row_of(r.id) ?? 0) > place.row }) ?? w.columns[ci].rows.len()
+        insert_at(mut w.columns[ci].rows, row, Row { id, height })
+        w.columns[ci].width = place.column.width
+        w.columns[ci].restore_width = place.column.restore_width
+    } else {
+        let column = Column {
+            restore_width: place.column.restore_width
+            ..Column.of(id, place.column.width, place.column.tabbed)
+        }
+        // A pinned window pins again unless another column took its edge since.
+        if place.column.pin is .Some(edge) && Pins.of(w.columns).at(edge).is_none() { column.pin = .Some(edge) }
+        insert_at(mut w.columns, std.num.min(slot ?? w.columns.len(), w.columns.len()), move column)
+    }
+    w.isolate(s.fullscreen, s.fullscreen_places)
+    w.select(selected)
+    // Back in its own slot, the window undoes the shift its removal made; rejoining siblings keeps it.
+    if w.columns.len() == count {
+        w.scroll = scroll.0
+        w.target_scroll = scroll.1
+        w.scroll_focus = scroll.2
+    }
+    // macOS puts the window back on the desk it left; the strip returns there too.
+    if selected == .Some(id) && place.scroll is .Some(offset) { w.target_scroll = offset }
+    s.monitors[mi].workspaces[wi] = w
+}
+
+/// Gives every fullscreen window a column of its own.
+pub fn State.isolate_fullscreen(mut s: State) {
+    if s.fullscreen.is_empty() { return }
+    for mi in 0..s.monitors.len() {
+        for wi in 0..s.monitors[mi].workspaces.len() {
+            if !s.monitors[mi].workspaces[wi].columns.any({ c => c.rows.any({ r => s.fullscreen.contains(r.id) }) }) { continue }
+            s.monitors[mi].workspaces[wi].isolate(s.fullscreen, s.fullscreen_places)
+        }
+    }
+}
+
+priv fn Workspace.isolate(mut w: Workspace, fullscreen: Vec<u64>, places: Table<SavedPlace>) {
+    let selected = w.selected_window()
+    let columns: Vec<Column> = []
+    for c in w.columns {
+        let visible = [r for r in c.rows if !fullscreen.contains(r.id)]
+        let shown = visible.len()
+        if shown > 0 {
+            let focused = std.num.min(c.focused, shown - 1)
+            columns.push(Column { rows: visible, focused, ..c.clone() })
+        }
+        for r in c.rows {
+            if !fullscreen.contains(r.id) { continue }
+            // The placeholder holds the window's slot, beside its stacked siblings.
+            let holder = if shown == 0 && c.rows.len() == 1 { c.clone() } else { Column.of(r.id, c.width, false) }
+            if places.get(r.id) is .Some(p) { holder.width = p.column.width }
+            columns.push(move holder)
+        }
+    }
+    w.columns = columns
+    w.select(selected)
+}

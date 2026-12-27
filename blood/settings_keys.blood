@@ -1,0 +1,378 @@
+namespace defi
+
+// The keys shortcuts sit on with the current keyboard layout, and how Settings writes them.
+
+/// What each key prints on one layout, lowercased and without dead keys: by layer (1 Shift, 2 Option,
+/// 4 Command), then by key code. "" for a key that prints nothing.
+@derive(Eq)
+pub struct KeyCaps { pub layers: Vec<Vec<str>> }
+
+priv const HELD_CTRL: u64 = 1
+priv const HELD_ALT: u64 = 2
+priv const HELD_SHIFT: u64 = 4
+priv const HELD_CMD: u64 = 8
+
+/// Main-block typing keys, including the two JIS-only ones. Excludes the keypad, Return, Tab and Space.
+priv fn scanned_keys() -> Vec<u64> {
+    let out = [c for c in 0u64..48 if c != 36]
+    out.append_copy([50, 93, 94])
+    out
+}
+
+priv fn KeyCaps.at(k: KeyCaps, layer: u64, code: u64) -> str {
+    if layer < k.layers.len() && code < k.layers[layer].len() { k.layers[layer][code].clone() } else { "" }
+}
+
+/// Base, Shift, Option, then Option-Shift; the lowest scanned key code within a layer.
+priv fn KeyCaps.position(k: KeyCaps, character: str, command: bool) -> Option<(u64, u64)> {
+    let from: u64 = if command { 4 } else { 0 }
+    for layer in [from, from + 1, from + 2, from + 3] {
+        if layer >= k.layers.len() { continue }
+        for code in scanned_keys() {
+            if code < k.layers[layer].len() && k.layers[layer][code] == character { return .Some((code, layer - from)) }
+        }
+    }
+    .None
+}
+
+/// A key and what must be held: bits 0-3 for Control, Option, Shift and Command, 4-7 for their left
+/// keys, 8-11 for their right ones.
+@derive(Copy, Eq)
+pub struct KeyChord { pub code: u64, pub held: u64 }
+
+priv fn KeyChord.id(c: KeyChord) -> u64 { c.code * 4096 + c.held }
+
+priv fn modifiers() -> Vec<Modifier> { [.Ctrl, .Alt, .Shift, .Cmd] }
+
+priv fn held_bits(held: Vec<HeldKey>) -> u64 {
+    let out: u64 = 0
+    for h in held {
+        let bit: u64 = match h.modifier {
+            .Ctrl => HELD_CTRL
+            .Alt => HELD_ALT
+            .Shift => HELD_SHIFT
+            .Cmd => HELD_CMD
+        }
+        out = out | bit
+        match h.side {
+            .Either => {}
+            .Left => out = out | bit * 16
+            .Right => out = out | bit * 256
+        }
+    }
+    out
+}
+
+pub fn held_keys(bits: u64) -> Vec<HeldKey> {
+    let out: Vec<HeldKey> = []
+    let bit: u64 = 1
+    for modifier in modifiers() {
+        if bits & bit * 16 != 0 { out.push(HeldKey { modifier, side: .Left }) }
+        if bits & bit * 256 != 0 { out.push(HeldKey { modifier, side: .Right }) }
+        if bits & bit != 0 && bits & bit * 272 == 0 { out.push(HeldKey { modifier }) }
+        bit *= 2
+    }
+    out
+}
+
+@derive(Eq)
+pub enum KeyInactivity {
+    AbsentFromLayout
+    /// Another shortcut of the configuration has the key.
+    HeldBy(str)
+    /// Registered elsewhere, so macOS refused the chord.
+    HeldByAnotherApp
+}
+
+/// Why a shortcut does nothing in a password field.
+@derive(Copy, Eq)
+pub enum PasswordPause { NamesSide, TypesText }
+
+/// The chord each shortcut holds on one layout, or why it holds none.
+pub struct ShortcutMap {
+    pub layout: Option<KeyCaps> = .None
+    pub mod_keys: str = "ctrl+alt"
+    /// By canonical spelling.
+    chords: std.Map<str, KeyChord> = std.Map.new()
+    reasons: std.Map<str, KeyInactivity> = std.Map.new()
+    holders: std.Map<u64, Binding> = std.Map.new()
+}
+
+struct KeyClaim {
+    rank: u64
+    /// Its shortcut, by index.
+    of: u64
+    keys: str
+    held: u64
+    /// None takes the first free key.
+    code: Option<u64>
+    added: bool = false
+    follows: Option<str> = .None
+    user_first: bool = false
+}
+
+priv fn KeyClaim.cmp(a: KeyClaim, b: KeyClaim) -> Ordering {
+    b.user_first.cmp(a.user_first).then(a.rank.cmp(b.rank)).then(std.text.cmp(a.keys, b.keys))
+}
+
+priv struct ParsedShortcut { binding: Binding, held: u64, name: str, canonical: str }
+
+pub fn ShortcutMap.of(c: Config, layout: Option<KeyCaps>, held: Vec<str>) -> ShortcutMap needs { Text } {
+    ShortcutMap.resolve(c.keys, c.mod_keys, layout, [b.keys.clone() for b in c.key_overrides], held)
+}
+
+/// Each binding offers chords in rank order; sorted by rank, then accelerator, the first free one wins.
+/// 0 digits and arrows, always physical. 1 the character on the base layer. 2 the physical key of a
+/// bracket pair that cannot sit on its characters. 3 the character on Shift or Option, with that
+/// modifier added. 4 the physical key. 5 the free key that is not a letter or digit on the layout, then
+/// a letter, then a digit, so a table name always holds a chord. `grave` only has its physical key (6)
+/// and then a free one (7), so it moves no other default. Literal names (`é`) use ranks 1 and 3 only.
+/// Without a layout, keys are physical. A character or digit claim of a binding the user wrote sorts
+/// ahead of every generated claim; fallbacks never do. A written-Shift symbol first tries its unshifted
+/// sibling's key, once the sibling is placed.
+pub fn ShortcutMap.resolve(bindings: Vec<Binding>, mod_keys: str, layout: Option<KeyCaps>, written: Vec<str>, held_elsewhere: Vec<str>) -> ShortcutMap needs { Text } {
+    let out = ShortcutMap { layout: layout.clone(), mod_keys: mod_keys.clone() }
+    let parsed: Vec<ParsedShortcut> = []
+    for b in bindings {
+        let chord = parse_chord(b.keys, mod_keys) ?? { return ShortcutMap { layout: layout.clone(), mod_keys: mod_keys.clone() } }
+        if mouse_button(chord.key).is_some() { continue }
+        parsed.push(ParsedShortcut { binding: b.clone(), held: held_bits(chord.held), name: chord.key.clone(), canonical: chord.name() })
+    }
+    // The brackets move together: when either cannot sit on its character without added modifiers, both
+    // take their physical keys, so the pair never splits across the keyboard.
+    let paired = [false for _ in parsed]
+    for i in 0..parsed.len() {
+        if parsed[i].name != "leftbracket" { continue }
+        for j in 0..parsed.len() {
+            if parsed[j].name != "rightbracket" || parsed[j].held != parsed[i].held { continue }
+            let plain = [i, j].all({ at => if key_position(layout, parsed[at].name, parsed[at].held) is .Some(p) { p.1 == 0 } else { false } })
+            if !plain { paired[i] = true; paired[j] = true }
+        }
+    }
+    let claims: Vec<KeyClaim> = []
+    for i in 0..parsed.len() {
+        let p = parsed[i]
+        let keys = p.binding.keys.clone()
+        let by_user = written.contains(keys)
+        let sibling: Option<u64> = if key_symbol(p.name).is_some() && p.held & HELD_SHIFT != 0 {
+            parsed.find_index({ o => o.name == p.name && o.held == p.held - HELD_SHIFT })
+        } else { .None }
+        let moved = if sibling is .Some(s) { paired[s] } else { false }
+        // A written chord competes for its own key instead of waiting for its sibling, unless a bracket pair moved it.
+        let follows: Option<str> = if sibling is .Some(s) && (!by_user || moved) { .Some(parsed[s].binding.keys.clone()) } else { .None }
+        let base = KeyClaim { rank: 0, of: i, keys: keys.clone(), held: p.held, code: .None, follows: follows.clone() }
+        let physical: Option<u64> = if key_code(p.name) is .Some(c) { .Some(c.to_u64()) } else { .None }
+        let digit = p.name.len() == 1 && p.name.byte(0) >= 48 && p.name.byte(0) <= 57
+        if physical is .Some(c) && (layout.is_none() || digit || key_keeps_name(key_code(p.name) ?? 0)) {
+            claims.push(KeyClaim { code: physical, user_first: by_user, ..base.clone() })
+            continue
+        }
+        let caps = layout ?? { continue }
+        // A physical key, as macOS uses for its own app window shortcut, where the keyboard has it. It gives
+        // way to every other shortcut.
+        if p.name == "grave" {
+            if !caps.at(if p.held & HELD_CMD != 0 { 4 } else { 0 }, 50).is_empty() { claims.push(KeyClaim { rank: 6, code: physical, ..base.clone() }) }
+            claims.push(KeyClaim { rank: 7, ..base.clone() })
+            continue
+        }
+        if paired[i] { claims.push(KeyClaim { rank: 2, code: physical, ..base.clone() }) }
+        if key_position(layout, p.name, p.held) is .Some(hit) {
+            let added = (if hit.1 & 1 != 0 { HELD_SHIFT } else { 0 }) | (if hit.1 & 2 != 0 { HELD_ALT } else { 0 })
+            let letter = physical.is_some() && key_symbol(p.name).is_none()
+            if added == 0 {
+                claims.push(KeyClaim { rank: if paired[i] { 3 } else { 1 }, code: .Some(hit.0), user_first: by_user, ..base.clone() })
+            } else if !letter {
+                claims.push(KeyClaim { rank: 3, held: p.held | added, code: .Some(hit.0), added: true, user_first: by_user, ..base.clone() })
+            }
+        }
+        if physical.is_some() {
+            claims.push(KeyClaim { rank: 4, code: physical, ..base.clone() })
+            claims.push(KeyClaim { rank: 5, ..base.clone() })
+        }
+    }
+    let placed: Vec<Option<(u64, bool)>> = [.None for _ in parsed]
+    let blockers: Vec<Option<str>> = [.None for _ in parsed]
+    place_claims(parsed, layout, [c.clone() for c in claims if c.follows.is_none() && c.rank < 6], mut placed, mut blockers, mut out.holders)
+    let followers = [c.clone() for c in claims if c.follows.is_some()]
+    let done: Vec<u64> = []
+    for c in claims {
+        let sibling = c.follows ?? { continue }
+        if done.contains(c.of) { continue }
+        let at = parsed.find_index({ p => p.binding.keys == sibling }) ?? { continue }
+        let (id, added) = placed[at] ?? { continue }
+        if added { continue }
+        done.push(c.of)
+        followers.push(KeyClaim { rank: 0, of: c.of, keys: c.keys.clone(), held: parsed[c.of].held, code: .Some(id / 4096), user_first: written.contains(c.keys) })
+    }
+    place_claims(parsed, layout, followers, mut placed, mut blockers, mut out.holders)
+    place_claims(parsed, layout, [c.clone() for c in claims if c.rank >= 6], mut placed, mut blockers, mut out.holders)
+    for i in 0..parsed.len() {
+        let p = parsed[i]
+        match placed[i] {
+            .Some(at) => if held_elsewhere.contains(p.binding.keys) {
+                let _ = out.holders.remove(at.0)
+                out.reasons.insert(p.canonical.clone(), .HeldByAnotherApp)
+            } else {
+                out.chords.insert(p.canonical.clone(), KeyChord { code: at.0 / 4096, held: at.0 % 4096 })
+            }
+            .None => out.reasons.insert(p.canonical.clone(), if blockers[i] is .Some(b) { .HeldBy(b.clone()) } else { .AbsentFromLayout })
+        }
+    }
+    out
+}
+
+priv fn key_position(layout: Option<KeyCaps>, name: str, held: u64) -> Option<(u64, u64)> {
+    let caps = layout ?? { return .None }
+    caps.position(key_symbol(name) ?? name.clone(), held & HELD_CMD != 0)
+}
+
+priv fn place_claims(parsed: Vec<ParsedShortcut>, layout: Option<KeyCaps>, claims: Vec<KeyClaim>, mut placed: Vec<Option<(u64, bool)>>, mut blockers: Vec<Option<str>>, mut holders: std.Map<u64, Binding>) {
+    let orders = [free_order(layout, false), free_order(layout, true)]
+    let list = claims.clone()
+    list.sort_by({ a, b => a.cmp(b) })
+    for c in list {
+        if placed[c.of].is_some() { continue }
+        let free: Option<u64> = .None
+        if c.code.is_none() {
+            let which: u64 = if c.held & HELD_CMD != 0 { 1 } else { 0 }
+            for code in orders[which] {
+                if !holders.contains(KeyChord { code, held: c.held }.id()) { free = .Some(code); break }
+            }
+        }
+        let code = c.code ?? free ?? { continue }
+        let id = KeyChord { code, held: c.held }.id()
+        if holders.get_view(id) is .Some(h) {
+            blockers[c.of] = .Some(h.keys.clone())
+        } else {
+            holders.insert(id, parsed[c.of].binding.clone())
+            placed[c.of] = .Some((id, c.added))
+        }
+    }
+}
+
+priv fn key_group(layout: Option<KeyCaps>, command: bool, code: u64) -> u64 {
+    let printed = if layout is .Some(k) { k.at(if command { 4 } else { 0 }, code) } else { "" }
+    let chars = printed.chars()
+    let first = chars.next() ?? { return 3 }
+    if std.text.is_alphabetic(first) { 1 } else if first >= 48 && first <= 57 { 2 } else { 0 }
+}
+
+/// The scanned keys: symbols, then letters, then digits, then those that print nothing.
+priv fn free_order(layout: Option<KeyCaps>, command: bool) -> Vec<u64> {
+    let out = scanned_keys()
+    out.sort_by({ a, b => key_group(layout, command, a).cmp(key_group(layout, command, b)).then(a.cmp(b)) })
+    out
+}
+
+pub fn ShortcutMap.key(m: ShortcutMap, canonical: str) -> Option<KeyChord> { m.chords.get_cloned_str(canonical) }
+
+pub fn ShortcutMap.holder(m: ShortcutMap, chord: KeyChord) -> Option<Binding> { m.holders.get_cloned(chord.id()) }
+
+/// Every chord with what it runs.
+pub fn ShortcutMap.held(m: ShortcutMap) -> Vec<(KeyChord, Binding)> {
+    let ids = m.holders.keys()
+    ids.sort_by({ a, b => a.cmp(b) })
+    [(KeyChord { code: i / 4096, held: i % 4096 }, m.holders.get_cloned(i) ?? { continue }) for i in ids]
+}
+
+/// The map to read a shortcut in: its own when the configuration does not know it.
+pub fn ShortcutMap.alone(m: ShortcutMap, keys: str) -> ShortcutMap needs { Text } {
+    ShortcutMap.resolve([Binding { keys: keys.clone(), command: "" }], m.mod_keys, m.layout, [], [])
+}
+
+pub fn ShortcutMap.knows(m: ShortcutMap, canonical: str) -> bool { m.chords.contains_str(canonical) || m.reasons.contains_str(canonical) }
+
+/// Event taps are blind in a password field, and macOS holds back a hot key that types text without Control
+/// or Command.
+pub fn ShortcutMap.password_pause(m: ShortcutMap, keys: str) -> Option<PasswordPause> needs { Text } {
+    let canonical = canonical_keys(keys, m.mod_keys) ?? { return .None }
+    if !m.knows(canonical) {
+        let own = m.alone(keys)
+        return if own.knows(canonical) { own.password_pause(keys) } else { .None }
+    }
+    let chord = m.key(canonical) ?? { return .None }
+    if chord.held >= 16 { return .Some(.NamesSide) }
+    for id in m.holders.keys() {
+        if id / 4096 == chord.code && id % 4096 >= 16 && id % 16 == chord.held { return .Some(.NamesSide) }
+    }
+    if chord.held & (HELD_CTRL | HELD_CMD) != 0 { return .None }
+    let types = if m.layout is .Some(k) {
+        let printed = k.at(if chord.held & HELD_SHIFT != 0 { 1 } else { 0 }, chord.code)
+        !printed.is_empty() && !has_space(printed)
+    } else { scanned_keys().contains(chord.code) }
+    if types { .Some(.TypesText) } else { .None }
+}
+
+/// Digits and navigation keys keep their name; any other key is named for the keycap at its resolved code.
+pub fn ShortcutMap.key_name(m: ShortcutMap, chord: KeyChord, name: str) -> str {
+    let caps = m.layout ?? { return name.clone() }
+    if name.len() == 1 && name.byte(0) >= 48 && name.byte(0) <= 57 || key_keeps_name(key_code(name) ?? 0) { return name.clone() }
+    let printed = caps.at(if chord.held & HELD_CMD != 0 { 4 } else { 0 }, chord.code)
+    if printed.is_empty() { name.clone() } else { key_name(printed) }
+}
+
+/// The shortcut a recorder heard: the first name that resolves back to the pressed chord on this layout, a
+/// digit or arrow by name, else the key's character, else its table name. `held` has the side of each key.
+/// A modifier `mod` wants on one side keeps the side pressed, so it meets the `mod` shortcuts it would replace.
+pub fn ShortcutMap.recorded(m: ShortcutMap, code: u64, held: u64) -> Option<str> needs { Text } {
+    if held & (HELD_CTRL | HELD_ALT | HELD_CMD) == 0 { return .None }
+    let physical: Option<str> = .None
+    for name in key_table() {
+        if key_code(name) is .Some(c) && c.to_u64() == code { physical = .Some(name.clone()); break }
+    }
+    let names: Vec<str> = []
+    if physical is .Some(name) { names.push(name.clone()) }
+    if m.layout is .Some(k) {
+        let pinned = if physical is .Some(name) { name.byte(0) >= 48 && name.byte(0) <= 57 || code >= 36 && key_keeps_name(code.to_u16()) } else { false }
+        let printed = k.at(if held & HELD_CMD != 0 { 4 } else { 0 }, code)
+        if !pinned && !printed.is_empty() { insert_at(mut names, 0, key_name(printed)) }
+    }
+    let parts = [h.name() for h in m.sided(held)]
+    for name in names {
+        let spelled = parts.clone()
+        spelled.push(name.clone())
+        let keys = canonical_keys(std.text.join(spelled, "-"), "") ?? { continue }
+        if m.layout.is_none() { return .Some(keys) }
+        let alone = m.alone(keys)
+        if alone.key(keys) is .Some(chord) && chord.code == code && chord.held == held_bits(m.sided(held)) { return .Some(keys) }
+    }
+    .None
+}
+
+/// Held keys as a recording spells them.
+priv fn ShortcutMap.sided(m: ShortcutMap, held: u64) -> Vec<HeldKey> needs { Text } {
+    let mod_held = mod_modifiers(m.mod_keys)
+    let out: Vec<HeldKey> = []
+    for h in held_keys(held) {
+        let keeps = mod_held.any({ o => o.modifier == h.modifier && o.side != .Either })
+        let kept = HeldKey { modifier: h.modifier, side: if keeps { h.side } else { .Either } }
+        if !out.contains(kept) { out.push(kept) }
+    }
+    out
+}
+
+/// A middle or additional button, numbered from 0 as macOS does.
+pub fn ShortcutMap.recorded_button(m: ShortcutMap, button: u64, held: u64) -> Option<str> needs { Text } {
+    let name = mouse_button_name(button + 1) ?? { return .None }
+    let parts = [h.name() for h in m.sided(held)]
+    parts.push(name)
+    canonical_keys(std.text.join(parts, "-"), "")
+}
+
+/// Every name `key_code` knows.
+priv fn key_table() -> Vec<str> {
+    let out: Vec<str> = []
+    for c in "abcdefghijklmnopqrstuvwxyz0123456789".chars() { out.push(std.text.from_scalar(c)) }
+    for n in [
+        "equal", "minus", "rightbracket", "leftbracket", "return", "quote", "semicolon", "backslash", "comma", "slash", "period"
+        "tab", "space", "grave", "home", "pageup", "end", "pagedown", "left", "right", "down", "up"
+    ] { out.push(n.clone()) }
+    out
+}
+
+/// What `mod` stands for.
+pub fn mod_modifiers(mod_keys: str) -> Vec<HeldKey> needs { Text } {
+    let chord = parse_chord("mod-a", mod_keys) ?? { return [] }
+    chord.held.clone()
+}
+

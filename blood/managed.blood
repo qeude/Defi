@@ -1,0 +1,135 @@
+namespace defi
+
+/// Who decided that a window floats.
+@derive(Copy, Eq)
+pub enum FloatingOrigin { Automatic, Configured, User }
+
+/// The last width a command asked of a floating window, and the one its app settled at when it kept
+/// another. It says nothing once the window has yet another width. `center_x` is where the window was
+/// centred, kept whatever width the app chooses.
+@derive(Copy, Eq)
+pub struct WidthRequest { pub requested: f64, pub center_x: f64, pub accepted: Option<f64> = .None }
+
+/// A window Defi manages.
+@derive(Eq)
+pub struct Managed {
+    /// What the layout reads of it.
+    pub tile: Window
+    pub subject: Subject
+    pub process: Option<i64> = .None
+    /// The window it belongs to, for a dialog or a palette.
+    pub owner: Option<u64> = .None
+    pub modal: bool = false
+    pub monitor: Option<u64> = .None
+    pub floating: bool = false
+    pub origin: Option<FloatingOrigin> = .None
+    pub force_tiling: bool = false
+    /// The part of `tile.min_width` the app declares; the rest was learned from a refusal.
+    pub declared_min_width: Option<f64> = .None
+    pub width_request: Option<WidthRequest> = .None
+}
+
+pub fn Managed.floats(w: Managed) -> bool { w.floating && !w.force_tiling }
+
+/// Where a tiled window was, so it can come back there.
+@derive(Eq)
+pub struct SavedPlace {
+    pub monitor: u64
+    pub workspace: str
+    pub column_index: u64
+    pub row: u64
+    pub column: Column
+    /// The strip's scroll before a native fullscreen entry, so the exit lands on the same desk.
+    pub scroll: Option<f64> = .None
+}
+
+/// The narrowest a column in points gets.
+pub const NARROWEST_COLUMN: f64 = 80.0
+
+priv fn usable(factor: f64) -> bool { std.f64.is_finite(factor) && factor > 0.0 }
+
+priv fn changes(factor: f64) -> bool { std.f64.abs(factor - 1.0) >= 0.001 }
+
+/// How the columns of a display change as they move to another one: widths in points follow the
+/// viewport, and every width keeps its size relative to each display's default width, so a column at
+/// one display's default arrives at the other's.
+@derive(Copy)
+pub struct WidthScale { pub viewport: Option<f64> = .None, pub default_width: f64 = 1.0 }
+
+priv fn WidthScale.of(w: WidthScale, width: ColumnWidth) -> ColumnWidth {
+    let ratio = if usable(w.default_width) { w.default_width } else { 1.0 }
+    match width {
+        .Fraction(f) => {
+            if !changes(ratio) { return width }
+            // Rounded so a round trip lands back on the presets `cycle-width` matches exactly.
+            .Fraction(std.f64.min(std.f64.round(f * ratio * 1000000.0) / 1000000.0, 1.0))
+        }
+        .Pixels(p) => {
+            let viewport = w.viewport ?? 1.0
+            // Both factors before the floor, so a narrow column comes back at its own width.
+            let factor = ratio * (if usable(viewport) { viewport } else { 1.0 })
+            if !changes(factor) { return width }
+            .Pixels(std.f64.max(p * factor, NARROWEST_COLUMN))
+        }
+    }
+}
+
+pub fn WidthScale.apply(w: WidthScale, mut c: Column) {
+    if c.restore_width is .Some(previous) {
+        c.restore_width = .Some(w.of(previous))
+        // A maximized column stays maximized and scales the width it returns to.
+        if c.width is .Fraction(_) { return }
+    }
+    c.width = w.of(c.width)
+}
+
+pub fn WidthScale.apply_all(w: WidthScale, mut columns: Vec<Column>) {
+    for i in 0..columns.len() { w.apply(mut columns[i]) }
+}
+
+priv fn scaled_points(width: ColumnWidth, factor: f64) -> ColumnWidth {
+    if width is .Pixels(p) { .Pixels(std.f64.max(p * factor, NARROWEST_COLUMN)) } else { width }
+}
+
+/// Follows a display whose viewport changed width by `factor`.
+pub fn Column.scale_points(mut c: Column, factor: f64) {
+    if !usable(factor) || !changes(factor) { return }
+    c.width = scaled_points(c.width, factor)
+    if c.restore_width is .Some(old) { c.restore_width = .Some(scaled_points(old, factor)) }
+}
+
+pub fn Column.ids(c: Column) -> Vec<u64> { [r.id for r in c.rows] }
+
+/// The tiled windows, in column order.
+pub fn Workspace.tiled_ids(w: Workspace) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for c in w.columns {
+        for r in c.rows { out.push(r.id) }
+    }
+    out
+}
+
+/// Every window on the workspace but the parked scratchpad ones.
+pub fn Workspace.ids(w: Workspace) -> Vec<u64> {
+    let out = w.tiled_ids()
+    out.append_copy(w.floating)
+    out
+}
+
+pub fn Workspace.holds(w: Workspace, id: u64) -> bool {
+    w.column_of(id).is_some() || w.floating.contains(id) || w.scratchpad.contains(id)
+}
+
+/// Selects a window that is still there, without moving the strip.
+pub fn Workspace.select(mut w: Workspace, id: Option<u64>) {
+    let wanted = id ?? { return }
+    if w.floating.find_index({ x => x == wanted }) is .Some(i) {
+        w.focused_floating = i
+        w.layer = .Floating
+        return
+    }
+    let column = w.column_of(wanted) ?? { return }
+    w.focused = column
+    w.columns[column].focused = w.columns[column].row_of(wanted) ?? 0
+    w.layer = .Tiled
+}

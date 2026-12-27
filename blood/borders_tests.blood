@@ -1,0 +1,228 @@
+namespace defi
+
+priv fn tile(id: u64, x: f64) -> Placement { Placement { id, frame: Rect { x, y: 0.0, width: 100.0, height: 100.0 } } }
+
+priv fn stacked_at(id: u64, pid: u64, layer: i64, x: f64) -> StackEntry { StackEntry { id, pid, layer, frame: tile(id, x).frame } }
+
+/// Three tiles in a row on one display, the first selected.
+priv fn row_of_tiles() -> BorderScene {
+    BorderScene {
+        frames: [tile(3, 200.0), tile(1, 0.0), tile(2, 100.0)], selected: .Some(1), known: [1, 2, 3]
+        displays: [Rect { x: 0.0, y: 0.0, width: 1000.0, height: 800.0 }]
+    }
+}
+
+priv fn dimming(dim: f64) -> Config { Config { borders: BordersConfig { inactive_dim: dim } } }
+
+priv fn is_ask(s: BorderStep) -> bool { s is .Ask { request: _, target: _, all: _ } }
+
+priv fn reveals(steps: Vec<BorderStep>) -> bool { steps.any({ s => s is .Reveal(_) }) }
+
+/// The rows of the plan sent, if one was, and whether it draws at once.
+priv fn plan_sent(steps: Vec<BorderStep>) -> Option<(Vec<BorderRow>, bool)> {
+    for s in steps {
+        if s is .Show { plan, ready } { return .Some((plan.rows.clone(), ready)) }
+    }
+    .None
+}
+
+test "Increase Contrast makes a visible ring opaque and deepens a dim" {
+    let c = BordersConfig { color: "#807FC8FF", floating_color: .Some("#00112233"), inactive_dim: 0.1 }
+    let plain = border_style(c, false)
+    assert plain.active == 0x807fc8ff && plain.dim == 0.1
+    let strong = border_style(c, true)
+    assert strong.active == 0xff7fc8ff && strong.floating == 0x00112233 && strong.dim == 0.3 && strong.width == plain.width
+    assert border_style(BordersConfig {}, true).dim == 0.0
+}
+
+test "a refused resize rings a window without a border inside it" {
+    let off = border_style(BordersConfig { enabled: false, inactive_enabled: true, inactive_dim: 0.2 }, false).ringing(false)
+    assert off.draws_rings() && off.active == 0x01ffffff && !off.outside && !off.inactive_enabled && off.dim == 0.2
+    let on = border_style(BordersConfig {}, false)
+    assert on.ringing(false) == on
+}
+
+test "only windows on screen get a border, and floating ones only the focus ring" {
+    let style = border_style(BordersConfig { inactive_enabled: true, inactive_dim: 0.2 }, false)
+    let s = row_of_tiles()
+    s.frames.push(tile(4, 300.0))
+    s.frames.push(tile(5, 4000.0))
+    s.frames.push(tile(6, 400.0))
+    s.floating = [4]
+    s.hidden = [6]
+    s.others = [3]
+    let rows = plan_borders(s, style)
+    assert [r.id for r in rows] == [1u64, 2, 3, 4]
+    assert [r.ring for r in rows] == [style.active, style.inactive, style.inactive, 0u32]
+    assert [r.dim for r in rows] == [0.0, 0.2, 0.0, 0.0]
+    s.selected = .Some(4)
+    assert plan_borders(s, style)[3].ring == style.floating
+    assert plan_borders(s, border_style(BordersConfig { enabled: false }, false)).is_empty()
+}
+
+test "an Overview ring keeps its stroke on the side of the card it is placed on" {
+    let card = Rect { x: 10.0, y: 20.0, width: 200.0, height: 100.0 }
+    assert overview_ring_frame(card, 8.0, 2.0, false) == (Rect { x: 11.0, y: 21.0, width: 198.0, height: 98.0 }, 7.0)
+    assert overview_ring_frame(card, 8.0, 2.0, true) == (Rect { x: 9.0, y: 19.0, width: 202.0, height: 102.0 }, 9.0)
+    let style = border_style(BordersConfig { color: "#00000000" }, false)
+    assert overview_ring(style, true, false, 0.5).is_none()
+    assert overview_ring(BorderStyle { inactive_enabled: true, ..style }, true, false, 0.5) == .Some((style.inactive, 2.0))
+}
+
+test "the ring goes under the floating window nearest to its own" {
+    let s = row_of_tiles()
+    // Defi's surface, a floating window, one above floating windows, then the target.
+    let entries: Vec<StackEntry> = [stacked_at(90, 7, 0, 0.0), stacked_at(91, 5, 3, 0.0), stacked_at(92, 5, 8, 0.0), stacked_at(1, 10, 0, 0.0)]
+    assert border_stack(1, 7, entries, s) == .Some((91u64, 3i64))
+    assert border_stack(1, 7, [stacked_at(1, 10, 0, 0.0)], s) == .Some((0u64, 0i64))
+    assert border_stack(1, 7, [], s).is_none()
+}
+
+test "only a window over the focused one covers its ring" {
+    let s = row_of_tiles()
+    let target = stacked_at(1, 10, 0, 0.0)
+    assert border_stack(1, 7, [stacked_at(50, 11, 0, 50.0), target], s).is_none()
+    assert border_stack(1, 7, [stacked_at(50, 11, 0, 150.0), target], s).is_some()
+    // A helper of its app is no cover; a dialog Defi knows is.
+    assert border_stack(1, 7, [stacked_at(50, 10, 0, 50.0), target], s).is_some()
+    assert border_stack(1, 7, [stacked_at(2, 10, 0, 50.0), target], s).is_none()
+    let small = StackEntry { frame: Rect { x: 0.0, y: 0.0, width: 40.0, height: 40.0 }, ..stacked_at(50, 11, 0, 0.0) }
+    assert border_stack(1, 7, [small, target], s).is_some()
+}
+
+test "a dim rises only over a window nothing overlaps" {
+    let s = row_of_tiles()
+    s.pinned = [3]
+    let entries: Vec<StackEntry> = [stacked_at(3, 10, 0, 200.0), stacked_at(2, 10, 0, 110.0), stacked_at(1, 10, 0, 50.0), stacked_at(8, 7, 0, 200.0)]
+    // 2 lies over 1 and under 3, which is pinned: only what covers 3 counts.
+    assert dims_to_raise([1, 2, 3], 7, entries, s) == [3u64]
+    s.hidden = [1, 2]
+    assert dims_to_raise([3], 7, entries, s) == [3u64]
+    assert dims_to_raise([2], 7, [stacked_at(2, 10, 0, 100.0), stacked_at(9, 11, 1, 120.0)], s) == []
+}
+
+test "a ring lights once its window has the keyboard and its stack is known" {
+    let r = Rings {}
+    let first = r.show(row_of_tiles(), BorderWrites {}, [])
+    let (rows, ready) = plan_sent(first) ?? { assert false; return }
+    assert rows.len() == 3 && ready && !reveals(first)
+    assert first.any({ s => s == .Ask { request: 1, target: 1, all: false } })
+    assert !reveals(r.focused(.Some(1)))
+    assert !reveals(r.heard(.Stacked { request: 0, entries: [stacked_at(1, 10, 0, 0.0)] }))
+    let told = r.heard(.Stacked { request: 1, entries: [stacked_at(1, 10, 0, 0.0)] })
+    assert told == [.Stack { request: 1, target: 1, level: 3, upper: 0, raised: [] }, .Reveal(1)]
+    let next = r.select(.Some(2), [])
+    assert plan_sent(next).is_some() && !reveals(next)
+}
+
+test "the same layout sends nothing but a look at the stack" {
+    let r = Rings {}
+    let _ = r.show(row_of_tiles(), BorderWrites {}, [])
+    let again = r.show(row_of_tiles(), BorderWrites {}, [])
+    assert again.len() == 1 && is_ask(again[0])
+    let seen: Vec<Surface> = [Surface { id: 1, pid: 10, owner: "", layer: 0, title: "", frame: tile(1, 0.0).frame, onscreen: true }]
+    assert !r.show(row_of_tiles(), BorderWrites {}, seen).any({ s => is_ask(s) })
+}
+
+test "the plan waits for the writes, and the stack for the selected window's" {
+    let r = Rings {}
+    let first = r.show(row_of_tiles(), BorderWrites { busy: true, selected: true }, [])
+    let (_, ready) = plan_sent(first) ?? { assert false; return }
+    assert !ready && first.len() == 1
+    let landed = r.written(BorderWrites { busy: true })
+    assert landed.len() == 1 && is_ask(landed[0])
+    assert r.written(BorderWrites { settling: true }).is_empty()
+    assert r.written(BorderWrites {}) == [.Ready]
+    assert r.written(BorderWrites {}).is_empty()
+}
+
+test "a restack is looked at three times, and a newer one starts over" {
+    let r = Rings {}
+    let _ = r.show(row_of_tiles(), BorderWrites {}, [])
+    r.restack(1.0)
+    assert r.next_at() == .Some(1.016)
+    assert r.tick(1.016).len() == 1 && r.next_at() == .Some(1.04)
+    r.restack(1.03)
+    assert r.tick(1.046).len() == 1 && r.tick(1.07).len() == 1 && r.tick(1.2).len() == 1
+    assert r.next_at().is_none()
+}
+
+test "a refusal rings a window without a border for a moment" {
+    let r = Rings {}
+    let _ = r.configure(Config { borders: BordersConfig { enabled: false } })
+    let _ = r.show(row_of_tiles(), BorderWrites {}, [])
+    let steps = r.refuse(1, 1.0)
+    let (rows, _) = plan_sent(steps) ?? { assert false; return }
+    assert rows[0].ring == 0x01ffffff && steps[steps.len() - 1] == .Pulse(1)
+    assert r.next_at() == .Some(1.8)
+    let (left, _) = plan_sent(r.tick(1.8)) ?? { assert false; return }
+    assert left.is_empty() && r.next_at().is_none()
+    assert r.refuse(2, 2.0).is_empty()
+}
+
+test "a refusal only flashes the ring already there" {
+    let r = Rings {}
+    let _ = r.show(row_of_tiles(), BorderWrites {}, [])
+    assert r.refuse(1, 1.0) == [.Pulse(1)]
+    assert r.next_at().is_none()
+}
+
+test "the Overview and a revoked grant take every ring away and give them back" {
+    let r = Rings {}
+    let _ = r.show(row_of_tiles(), BorderWrites {}, [])
+    assert r.suppress(true) == [.Suppress(true)]
+    assert r.show(row_of_tiles(), BorderWrites {}, []).is_empty()
+    let back = r.suppress(false)
+    assert back[0] == .Suppress(false) && plan_sent(back).is_some()
+    assert r.heard(.Trust(false)) == [.Clear]
+    assert r.select(.Some(2), []).is_empty()
+    assert plan_sent(r.heard(.Trust(true))).is_some()
+}
+
+test "between floating windows the ring moves at once, and waits for macOS to raise the new one" {
+    let r = Rings {}
+    let s = row_of_tiles()
+    s.floating = [1, 2]
+    let _ = r.show(move s, BorderWrites {}, [])
+    let _ = r.heard(.Stacked { request: r.request, entries: [stacked_at(1, 10, 0, 0.0), stacked_at(2, 10, 0, 50.0)] })
+    assert r.focused(.Some(1)) == [.Reveal(1)]
+    r.clock = 5.0
+    let steps = r.select(.Some(2), [])
+    assert steps.any({ s => if s is .Show { plan, .. } { plan.active == 2 && plan.options & RAISES != 0 } else { false } })
+    // The old window still covers the new one: the ring stays in front, and Defi looks again.
+    let covered: Vec<StackEntry> = [stacked_at(1, 10, 0, 0.0), stacked_at(2, 10, 0, 50.0)]
+    assert r.heard(.Stacked { request: r.request, entries: covered.clone() }).is_empty()
+    assert (r.next_at() ?? 0.0) > 5.0
+    // Back at once: it was lit already.
+    let back = r.select(.Some(1), [])
+    assert back.any({ s => if s is .Show { plan, .. } { plan.active == 1 && plan.options & RAISES != 0 } else { false } })
+    let _ = r.select(.Some(2), [])
+    // A window that never comes forward is read as it is once the wait ends.
+    r.clock = 5.2
+    let settled = r.heard(.Stacked { request: r.request, entries: covered })
+    assert settled.any({ s => if s is .Stack { target, level, .. } { target == 2 && level == 0 } else { false } })
+    // A tile's ring still waits for its window.
+    let to_tile = r.select(.Some(3), [])
+    assert !to_tile.any({ s => if s is .Show { plan, .. } { plan.options & RAISES != 0 } else { false } })
+}
+
+test "a dimmed plan asks for the whole stack" {
+    let r = Rings {}
+    let _ = r.configure(dimming(0.2))
+    let steps = r.show(row_of_tiles(), BorderWrites {}, [])
+    assert steps.any({ s => s == .Ask { request: 1, target: 1, all: true } })
+    let told = r.heard(.Stacked { request: 1, entries: [stacked_at(1, 10, 0, 0.0), stacked_at(2, 10, 0, 100.0), stacked_at(3, 10, 0, 200.0)] })
+    assert told == [.Stack { request: 1, target: 1, level: 3, upper: 0, raised: [1, 2, 3] }]
+}
+
+test "the shim's stack is read back" {
+    let e = borders_event("borders-stack\u{1f}4\u{1e}12\u{1f}34\u{1f}-1\u{1f}1,2,3,4") ?? { assert false; return }
+    assert(e is .Stacked { request, entries } && request == 4 && entries == [StackEntry { id: 12, pid: 34, layer: -1, frame: Rect { x: 1.0, y: 2.0, width: 3.0, height: 4.0 } }])
+    assert borders_event("screens").is_none()
+}
+
+test "the audit names the ring furthest from its window" {
+    assert audit_report("") == "backend=appkit no-comparable-borders"
+    let rows = "7\u{1f}0,0,10,10\u{1f}0,1,10,10\u{1e}8\u{1f}0,0,10,10\u{1f}5,0,10,10\u{1e}8\u{1f}0,0,10,10\u{1f}0,0,10,10"
+    assert audit_report(rows) == "backend=appkit compared=2 mismatches>2pt=1 worst=5.00pt wid=8"
+}

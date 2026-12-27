@@ -1,0 +1,70 @@
+/// Development only: what Defi finds on this Mac, without touching any window.
+namespace defi.look
+
+fn watch(seconds: f64, path: str) needs { defi.Mac, defi.Text, defi.Host, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+    let config = defi.config_at_path(path) ?? defi.Config {}
+    let desktop = defi.Desktop { displays: defi.read_displays(), surfaces: defi.read_surfaces() }
+    let started = defi.Mac.now()
+    let reads: u64 = 0
+    let slowest = 0.0
+    let ready_at: Option<f64> = .None
+    while defi.Mac.now() < started + seconds {
+        let readings: Vec<defi.AppReading> = []
+        while defi.next_event() is .Some(e) {
+            match e {
+                .App { change, app, .. } => { if desktop.follow_app(app, change) { defi.Mac.read(app.pid) } }
+                .Read(r) => { readings.push(r) }
+                .Focus(f) => { std.sys.Stdio.eprintln("focus app=${f.app ?? 0} window=${desktop.id_of(f.token ?? 0) ?? 0}") }
+                .Unknown(t) => { std.sys.Stdio.eprintln("unknown $t") }
+                _ => {}
+            }
+        }
+        if !readings.is_empty() {
+            desktop.surfaces = defi.read_surfaces()
+            for r in readings {
+                reads += 1
+                slowest = std.f64.max(slowest, r.took_ms)
+                desktop.absorb(r, defi.read_traits(desktop.numbers_of(r.pid)), config, defi.Mac.now())
+            }
+            for pid in desktop.unnamed(defi.Host.process()) { defi.Mac.identify(pid) }
+            let look = desktop.look(defi.read_fullscreen_windows(desktop.space_candidates()), defi.read_fullscreen_displays(), [], defi.Host.process(), defi.Mac.now())
+            for t in desktop.traces { std.sys.Stdio.eprintln(t) }
+            desktop.traces = []
+            std.sys.Stdio.eprintln("look windows=${look.seen.windows.len()} fresh=${look.fresh.len()} pending=${look.seen.pending} gone=${look.gone} at=${defi.fixed(defi.Mac.now() - started, 3)}")
+        }
+        let due = desktop.reads_due(defi.Mac.now())
+        for pid in due {
+            if desktop.apps.at(pid) is .Some(i) { desktop.apps.values[i].again = .None }
+            defi.Mac.read(pid)
+        }
+        std.sys.Clock.sleep(std.time.millis(5))
+    }
+    defi.Mac.read_focus(0)
+    std.sys.Clock.sleep(std.time.millis(100))
+    while defi.next_event() is .Some(e) {
+        if e is .Focus(f) { std.sys.Stdio.eprintln("focus app=${f.app ?? 0} window=${desktop.id_of(f.token ?? 0) ?? 0}") }
+    }
+    std.sys.Stdio.eprintln("reads=$reads slowest_ms=${defi.fixed(slowest, 1)}")
+    for i in 0..desktop.windows.keys.len() {
+        let k = desktop.windows.values[i].clone()
+        let f = k.managed.tile.frame
+        std.sys.Stdio.eprintln("window id=${desktop.windows.keys[i]} pid=${k.pid} floating=${k.managed.floating} frame=${f.x},${f.y},${f.width},${f.height} min=${k.managed.tile.min_width ?? 0.0}")
+    }
+    std.sys.Stdio.eprintln(defi.discovery_status(desktop.report, defi.Mac.now()))
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Clock } {
+    provide { defi.Host, defi.Text, defi.Mac, std.sys.SystemFs, std.tasks.PoolTasks } {
+        let _ = defi.Mac.open()
+        let path = defi.default_config_path()
+        scope {
+            let t = fork {
+                watch(2.0, path)
+                defi.Mac.quit()
+            }
+            defi.Mac.run()
+            std.tasks.Task.join_ok(move t)
+        }
+    }
+    0
+}

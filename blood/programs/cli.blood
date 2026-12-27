@@ -1,0 +1,33 @@
+/// The `defi` command.
+namespace defi.cli
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process } {
+    provide { defi.Host, defi.Text, std.sys.SystemFs, std.sys.Unix.Live, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live } {
+        std.sys.Process.ignore_sigpipe()
+        let args = std.os.args()
+        let json = args.contains("--json")
+        let done: Result<str, defi.Failure> = try {
+            let o = defi.read_options(args, std.sys.Env.var("DEFI_SOCKET") ?? defi.default_socket())?
+            json = o.json
+            defi.run_client(o)?
+        }
+        match done {
+            .Ok(text) => {
+                if text != "" { let _ = try std.sys.Stdio.write_out("$text\n") }
+                0
+            }
+            .Err(f) => {
+                if f.message != "" {
+                    if json {
+                        let _ = try std.sys.Stdio.write_out("${f.json()}\n")
+                    } else if f.remedy.is_none() && f.message == defi.HELP {
+                        let _ = try std.sys.Stdio.write_out("${defi.HELP}\n")
+                    } else {
+                        std.sys.Stdio.eprintln(f.text())
+                    }
+                }
+                f.exit_code()
+            }
+        }
+    }
+}

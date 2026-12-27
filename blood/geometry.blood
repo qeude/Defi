@@ -1,0 +1,49 @@
+namespace defi
+
+@derive(Copy, Eq, Show)
+pub struct Rect {
+    pub x: f64
+    pub y: f64
+    pub width: f64
+    pub height: f64
+}
+
+pub fn Rect.right(r: Rect) -> f64 { r.x + r.width }
+
+pub fn Rect.bottom(r: Rect) -> f64 { r.y + r.height }
+
+pub fn Rect.contains_center(r: Rect, frame: Rect) -> bool {
+    let x = frame.x + frame.width / 2.0
+    let y = frame.y + frame.height / 2.0
+    x >= r.x && x < r.right() && y >= r.y && y < r.bottom()
+}
+
+pub fn Rect.horizontal_overlap(r: Rect, other: Rect) -> f64 {
+    std.f64.max(std.f64.min(r.right(), other.right()) - std.f64.max(r.x, other.x), 0.0)
+}
+
+pub fn Rect.intersection_area(r: Rect, other: Rect) -> f64 {
+    let height = std.f64.min(r.bottom(), other.bottom()) - std.f64.max(r.y, other.y)
+    r.horizontal_overlap(other) * std.f64.max(height, 0.0)
+}
+
+/// `x` kept at or above `lo`, then at or below `hi`: `hi` wins when the bounds cross.
+pub fn held(x: f64, lo: f64, hi: f64) -> f64 { std.f64.min(std.f64.max(x, lo), hi) }
+
+pub fn animated_scalar(from: f64, to: f64, elapsed: f64, duration: f64) -> f64 {
+    if !(duration > 0.0) { return to }
+    let inverse = 1.0 - held(elapsed / duration, 0.0, 1.0)
+    let eased = 1.0 - inverse * inverse * inverse
+    from + (to - from) * eased
+}
+
+/// `viewport` without the bands reserved at its top and bottom.
+pub fn without_reserved_edges(viewport: Rect, top: f64, bottom: f64) -> Rect {
+    let taken = held(top, 0.0, viewport.height)
+    let remaining = std.f64.max(viewport.height - taken, 0.0)
+    Rect {
+        y: viewport.y + taken
+        height: remaining - held(bottom, 0.0, remaining)
+        ..viewport
+    }
+}

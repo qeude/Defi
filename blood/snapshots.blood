@@ -1,0 +1,519 @@
+namespace defi
+
+// What scripts read of the desk: `list-windows`, `list-workspaces` and `subscribe`. Positions count
+// from 1. Keys come out sorted, and a value that is absent leaves its key out.
+
+/// Where the snapshots come from.
+pub struct Reported {
+    pub state: State
+    /// The displays in AppKit order.
+    pub displays: Vec<u64>
+    pub focused_monitor: Option<u64> = .None
+    pub overview_open: bool = false
+    /// The names of running apps, by process.
+    pub app_names: Vec<(i64, str)> = []
+}
+
+/// Display names and frames, which only `list-workspaces --json` adds.
+pub struct DisplayFacts {
+    pub names: Table<str>
+    pub frames: Vec<MonitorFrame>
+    /// The area columns fill: the frame less the menu bar, Dock and reserved edges.
+    pub visible: Vec<MonitorFrame>
+}
+
+/// Window frames, which only `list-windows --json` adds.
+pub struct WindowFacts {
+    /// Where Defi lays each window out.
+    pub targets: Table<Rect>
+    /// The frame macOS last reported; it converges to the target once moves land.
+    pub observed: Table<Rect>
+    pub parked: Vec<u64>
+}
+
+@derive(Eq)
+pub struct WorkspaceRef { pub id: str, pub name: Option<str>, pub position: u64 }
+
+/// What a window's column adds to its entry.
+@derive(Eq)
+struct Look {
+    /// In a tabbed column: `shown` for the tab on screen, `hidden` for the others.
+    tab: Option<str> = .None
+    /// As `set-column-width` takes it; none for a floating window.
+    width: Option<str> = .None
+    /// The share of a stacked column the window asks for, as `set-window-height` takes it.
+    height: Option<str> = .None
+    /// As `pin-column` takes it.
+    edge: Option<str> = .None
+}
+
+@derive(Eq)
+struct Seat { id: u64, column: Option<u64> = .None, row: Option<u64> = .None, look: Look = Look {} }
+
+@derive(Eq)
+pub struct WindowEntry {
+    pub id: u64
+    pub process: Option<i64>
+    pub app_id: str
+    pub app_name: Option<str>
+    pub title: str
+    pub workspace: WorkspaceRef
+    pub monitor: u64
+    pub display: u64
+    seat: Seat
+    pub scratchpad: bool
+    pub fullscreen: bool
+    pub focused: bool
+}
+
+@derive(Eq)
+struct WorkspaceWindow { app_id: str, seat: Seat, scratchpad: bool, selected: bool, fullscreen: bool }
+
+@derive(Eq)
+struct ColumnEntry { ids: Vec<u64>, fraction: Option<f64>, points: Option<f64>, focused_row: u64, tabbed: bool, edge: Option<str> }
+
+@derive(Eq)
+struct WorkspaceEntry {
+    place: WorkspaceRef
+    icon: Option<str>
+    kind: WorkspaceKind
+    active: bool
+    window_count: u64
+    applications: Vec<str>
+    focused_application: Option<str>
+    selected: Option<u64>
+    windows: Vec<WorkspaceWindow>
+    columns: Vec<ColumnEntry>
+    scroll: f64
+}
+
+@derive(Eq)
+struct MonitorEntry {
+    id: u64
+    display: u64
+    focused: bool
+    active: str
+    workspaces: Vec<WorkspaceEntry>
+    /// The active workspace shows at least one scratchpad window.
+    scratchpad_shown: bool
+}
+
+@derive(Eq)
+pub struct WorkspaceReport {
+    pub focused_monitor: Option<u64>
+    pub overview_open: bool
+    monitors: Vec<MonitorEntry>
+}
+
+/// `55`, not `55.00000000000001`.
+priv fn without_noise(v: f64) -> f64 { std.f64.round(v * 10000.0) / 10000.0 }
+
+/// Digits a size command parses back.
+fn command_number(v: f64) -> str {
+    let rounded = without_noise(v)
+    let text = "$rounded"
+    if rounded == std.f64.round(rounded) && std.text.ends_with(text, ".0") { text[0..text.len() - 2].clone() } else { text }
+}
+
+/// The window width `set-column-width` takes; a stored width in points includes the column's gaps.
+priv fn Column.window_points(c: Column, stored: f64, gaps: Gaps) -> f64 { without_noise(stored - c.gaps(gaps)) }
+
+priv fn edge_name(e: Option<Edge>) -> Option<str> {
+    let edge = e ?? { return .None }
+    .Some(if edge == .Left { "left" } else { "right" })
+}
+
+/// The windows of a workspace, by column and row, then the floating and parked ones.
+priv fn State.seats(s: State, w: Workspace, settings: Settings) -> Vec<Seat> {
+    let out: Vec<Seat> = []
+    for ci in 0..w.columns.len() {
+        let c = w.columns[ci]
+        let width = match c.width {
+            .Fraction(f) => "${command_number(f * 100.0)}%"
+            .Pixels(p) => command_number(c.window_points(p, settings.gaps))
+        }
+        // The windows height commands act on: a tab or a lone window fills the column.
+        let stack: Vec<Row> = if c.tabbed { [] } else { [r for r in c.rows if !s.fullscreen.contains(r.id)] }
+        let shares: Vec<f64> = if stack.len() > 1 { stack_shares(stack, .None, Screen.abstract(settings)) } else { [] }
+        for ri in 0..c.rows.len() {
+            let id = c.rows[ri].id
+            if !s.windows.holds(id) { continue }
+            let look = Look { width: .Some(width.clone()), edge: edge_name(c.pin) }
+            if c.tabbed { look.tab = .Some(if ri == c.focused { "shown" } else { "hidden" }) }
+            if stack.find_index({ r => r.id == id }) is .Some(i) && i < shares.len() {
+                look.height = .Some("${command_number(shares[i] * 100.0)}%")
+            }
+            out.push(Seat { id, column: .Some(ci + 1), row: .Some(ri + 1), look })
+        }
+    }
+    for id in w.floating { if s.windows.holds(id) { out.push(Seat { id }) } }
+    for id in w.scratchpad { if s.windows.holds(id) { out.push(Seat { id }) } }
+    out
+}
+
+/// Monitor indices in AppKit display order, then those AppKit does not list.
+priv fn Reported.order(r: Reported) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for id in r.displays {
+        if r.state.monitor_index(id) is .Some(i) { out.push(i) }
+    }
+    for i in 0..r.state.monitors.len() {
+        if !out.contains(i) { out.push(i) }
+    }
+    out
+}
+
+pub fn Reported.workspaces(r: Reported) -> WorkspaceReport {
+    let s = r.state
+    let monitors: Vec<MonitorEntry> = []
+    for mi in r.order() {
+        let m = s.monitors[mi]
+        let settings = s.settings_on(m.id)
+        let workspaces: Vec<WorkspaceEntry> = []
+        let shown = false
+        for wi in 0..m.workspaces.len() {
+            let w = m.workspaces[wi]
+            let active = w.id == m.active
+            if active { shown = w.floating.any({ id => s.scratchpad.contains(id) }) }
+            let selected: Option<u64> = if active { w.selected_window() } else { .None }
+            if selected is .Some(id) && !s.windows.holds(id) { selected = .None }
+            let windows: Vec<WorkspaceWindow> = []
+            let applications: Vec<str> = []
+            let count: u64 = 0
+            let focused_application: Option<str> = .None
+            for seat in s.seats(w, settings) {
+                let window = s.windows.get(seat.id) ?? { continue }
+                let app_id = window.subject.app_id.clone()
+                let scratchpad = s.scratchpad.contains(seat.id)
+                if selected == .Some(seat.id) { focused_application = .Some(app_id.clone()) }
+                // The pinned column and the scratchpad ride every workspace, so they occupy none.
+                if seat.look.edge.is_none() && !scratchpad {
+                    count += 1
+                    if !applications.contains(app_id) { applications.push(app_id.clone()) }
+                }
+                windows.push(WorkspaceWindow {
+                    app_id, seat: seat.clone(), scratchpad, selected: selected == .Some(seat.id), fullscreen: s.fullscreen.contains(seat.id)
+                })
+            }
+            applications.sort()
+            let columns: Vec<ColumnEntry> = []
+            for c in w.columns {
+                let fraction: Option<f64> = .None
+                let points: Option<f64> = .None
+                match c.width {
+                    .Fraction(f) => { fraction = .Some(f) }
+                    .Pixels(p) => { points = .Some(c.window_points(p, settings.gaps)) }
+                }
+                columns.push(ColumnEntry { ids: c.ids(), fraction, points, focused_row: c.focused + 1, tabbed: c.tabbed, edge: edge_name(c.pin) })
+            }
+            let icon: Option<str> = .None
+            if w.name is .Some(name) && s.workspaces.index_of(name) is .Some(i) { icon = s.workspaces.named[i].icon.clone() }
+            workspaces.push(WorkspaceEntry {
+                place: WorkspaceRef { id: w.id.clone(), name: w.name.clone(), position: wi + 1 }
+                icon, kind: w.kind, active, window_count: count, applications, focused_application, selected, windows, columns
+                scroll: w.target_scroll
+            })
+        }
+        monitors.push(MonitorEntry {
+            id: m.id, display: monitors.len() + 1, focused: r.focused_monitor == .Some(m.id), active: m.active.clone(), workspaces
+            scratchpad_shown: shown
+        })
+    }
+    WorkspaceReport { focused_monitor: r.focused_monitor, overview_open: r.overview_open, monitors }
+}
+
+/// Every managed window in display, workspace, column and row order, then the floating ones.
+pub fn Reported.windows(r: Reported) -> Vec<WindowEntry> {
+    let s = r.state
+    let out: Vec<WindowEntry> = []
+    let display: u64 = 0
+    for mi in r.order() {
+        display += 1
+        let m = s.monitors[mi]
+        for wi in 0..m.workspaces.len() {
+            let w = m.workspaces[wi]
+            let focused: Option<u64> = if r.focused_monitor == .Some(m.id) && w.id == m.active { w.selected_window() } else { .None }
+            for seat in s.seats(w, s.settings_on(m.id)) {
+                let window = s.windows.get(seat.id) ?? { continue }
+                let app_name: Option<str> = .None
+                if window.process is .Some(p) && r.app_names.find_index({ n => n.0 == p }) is .Some(i) { app_name = .Some(r.app_names[i].1.clone()) }
+                out.push(WindowEntry {
+                    id: seat.id
+                    process: window.process
+                    app_id: window.subject.app_id.clone()
+                    app_name
+                    title: window.subject.title.clone()
+                    workspace: WorkspaceRef { id: w.id.clone(), name: w.name.clone(), position: wi + 1 }
+                    monitor: m.id
+                    display
+                    seat: seat.clone()
+                    scratchpad: s.scratchpad.contains(seat.id)
+                    fullscreen: s.fullscreen.contains(seat.id)
+                    focused: focused == .Some(seat.id)
+                })
+            }
+        }
+    }
+    out
+}
+
+/// `list-workspaces` for people: a line per display.
+pub fn WorkspaceReport.lines(r: WorkspaceReport) -> str {
+    std.text.join([
+        "${m.display}: ${std.text.join([w.place.name.clone() ?? "${w.place.position}" for w in m.workspaces], " ")}" for m in r.monitors
+    ], "\n")
+}
+
+/// `list-windows` for people: id, app and title, split by tabs.
+pub fn window_lines(windows: Vec<WindowEntry>) -> str {
+    std.text.join(["${w.id}\t${w.app_name.clone() ?? w.app_id.clone()}\t${w.title}" for w in windows], "\n")
+}
+
+priv fn JsonWriter.place_ref(mut j: JsonWriter, w: WorkspaceRef) {
+    j.open("{")
+    j.text_field("id", .Some(w.id.clone()))
+    j.text_field("name", w.name)
+    j.id_field("position", .Some(w.position))
+    j.close("}")
+}
+
+pub fn WindowEntry.write(w: WindowEntry, mut j: JsonWriter, facts: Option<view WindowFacts>) {
+    j.open("{")
+    j.text_field("appID", .Some(w.app_id.clone()))
+    j.text_field("appName", w.app_name)
+    j.id_field("column", w.seat.column)
+    j.text_field("columnWidth", w.seat.look.width)
+    j.id_field("display", .Some(w.display))
+    j.flag_field("floating", w.seat.column.is_none())
+    j.flag_field("focused", w.focused)
+    if facts is .Some(f) { j.rect_field("frame", f.targets.find(w.id)) }
+    j.id_field("id", .Some(w.id))
+    j.id_field("monitorID", .Some(w.monitor))
+    j.flag_field("nativeFullscreen", w.fullscreen)
+    if facts is .Some(f) { j.rect_field("observedFrame", f.observed.find(w.id)) }
+    j.int_field("pid", w.process)
+    j.text_field("pinEdge", w.seat.look.edge)
+    j.flag_field("pinned", w.seat.look.edge.is_some())
+    j.id_field("row", w.seat.row)
+    j.flag_field("scratchpad", w.scratchpad)
+    j.text_field("tab", w.seat.look.tab)
+    j.text_field("title", .Some(w.title.clone()))
+    if facts is .Some(f) { j.flag_field("visible", !f.parked.contains(w.id)) }
+    j.text_field("windowHeight", w.seat.look.height)
+    j.key("workspace")
+    j.place_ref(w.workspace)
+    j.close("}")
+}
+
+pub fn window_list_json(windows: Vec<WindowEntry>, facts: WindowFacts) -> str {
+    let j = JsonWriter.new()
+    j.open("{")
+    j.id_field("version", .Some(1))
+    j.key("windows")
+    j.open("[")
+    for w in windows { w.write(mut j, .Some(facts)) }
+    j.close("]")
+    j.close("}")
+    j.finish()
+}
+
+priv fn WorkspaceEntry.write(w: WorkspaceEntry, mut j: JsonWriter, scrolls: bool) {
+    j.open("{")
+    j.flag_field("active", w.active)
+    j.key("applications")
+    j.texts(w.applications)
+    j.key("columns")
+    j.open("[")
+    for i in 0..w.columns.len() {
+        let c = w.columns[i]
+        j.open("{")
+        j.id_field("focusedRow", .Some(c.focused_row))
+        j.id_field("index", .Some(i + 1))
+        j.text_field("pinned", c.edge)
+        j.flag_field("tabbed", c.tabbed)
+        j.real_field("widthFraction", c.fraction)
+        j.real_field("widthPoints", c.points)
+        j.ids_field("windows", c.ids)
+        j.close("}")
+    }
+    j.close("]")
+    j.text_field("focusedApplication", w.focused_application)
+    j.text_field("icon", w.icon)
+    j.text_field("id", .Some(w.place.id.clone()))
+    j.text_field("kind", .Some(match w.kind {
+        .Named => "named"
+        .Ordinary => "ordinary"
+        .Trailing => "trailing"
+    }))
+    j.text_field("name", w.place.name)
+    j.flag_field("occupied", w.window_count > 0)
+    j.id_field("position", .Some(w.place.position))
+    if scrolls { j.real_field("scrollOffset", .Some(w.scroll)) }
+    j.id_field("selectedWindowID", w.selected)
+    j.id_field("windowCount", .Some(w.window_count))
+    j.key("windows")
+    j.open("[")
+    for x in w.windows {
+        let look = x.seat.look
+        j.open("{")
+        j.text_field("appID", .Some(x.app_id.clone()))
+        j.id_field("column", x.seat.column)
+        j.text_field("columnWidth", look.width)
+        j.flag_field("floating", x.seat.column.is_none())
+        j.id_field("id", .Some(x.seat.id))
+        j.flag_field("nativeFullscreen", x.fullscreen)
+        j.text_field("pinEdge", look.edge)
+        j.flag_field("pinned", look.edge.is_some())
+        j.id_field("row", x.seat.row)
+        j.flag_field("scratchpad", x.scratchpad)
+        j.flag_field("selected", x.selected)
+        j.text_field("tab", look.tab)
+        j.text_field("windowHeight", look.height)
+        j.close("}")
+    }
+    j.close("]")
+    j.close("}")
+}
+
+pub fn WorkspaceReport.write(r: WorkspaceReport, mut j: JsonWriter, facts: Option<view DisplayFacts>) {
+    j.open("{")
+    j.id_field("focusedMonitorID", r.focused_monitor)
+    j.key("monitors")
+    j.open("[")
+    for m in r.monitors {
+        j.open("{")
+        j.text_field("activeWorkspace", .Some(m.active.clone()))
+        j.id_field("display", .Some(m.display))
+        j.flag_field("focused", m.focused)
+        if facts is .Some(f) { j.rect_field("frame", frame_of(f.frames, m.id)) }
+        j.id_field("id", .Some(m.id))
+        if facts is .Some(f) { j.text_field("name", f.names.find(m.id)) }
+        j.flag_field("scratchpadShown", m.scratchpad_shown)
+        if facts is .Some(f) { j.rect_field("visibleFrame", frame_of(f.visible, m.id)) }
+        j.key("workspaces")
+        j.open("[")
+        for w in m.workspaces { w.write(mut j, facts.is_some()) }
+        j.close("]")
+        j.close("}")
+    }
+    j.close("]")
+    j.flag_field("overviewOpen", r.overview_open)
+    j.id_field("version", .Some(2))
+    j.close("}")
+}
+
+pub fn WorkspaceReport.json(r: WorkspaceReport, facts: Option<view DisplayFacts>) -> str {
+    let j = JsonWriter.new()
+    r.write(mut j, facts)
+    j.finish()
+}
+
+/// Everything the event stream reports, captured at one instant.
+pub struct StreamState { pub workspaces: WorkspaceReport, pub windows: Vec<WindowEntry> }
+
+pub fn Reported.stream(r: Reported) -> StreamState { StreamState { workspaces: r.workspaces(), windows: r.windows() } }
+
+/// Whether a subscriber sees no difference. It never sees a strip's scroll.
+priv fn WorkspaceReport.looks_like(r: WorkspaceReport, other: WorkspaceReport) -> bool {
+    if r.focused_monitor != other.focused_monitor || r.overview_open != other.overview_open { return false }
+    r.json(.None) == other.json(.None)
+}
+
+priv fn event_line(name: str, body: str) -> str { "{\"event\":\"$name\",\"version\":1$body}\n" }
+
+priv fn WorkspaceReport.event(r: WorkspaceReport, name: str) -> str { event_line(name, ",\"workspaces\":${r.json(.None)}") }
+
+/// A subscriber's first line.
+pub fn StreamState.snapshot(s: StreamState) -> str {
+    let j = JsonWriter.new()
+    j.open("{")
+    j.text_field("event", .Some("snapshot"))
+    j.id_field("version", .Some(1))
+    j.key("windows")
+    j.open("[")
+    for w in s.windows { w.write(mut j, .None) }
+    j.close("]")
+    j.key("workspaces")
+    s.workspaces.write(mut j, .None)
+    j.close("}")
+    "${j.finish()}\n"
+}
+
+/// The lines that turn `old` into `s`, coarse state first, focus last.
+pub fn StreamState.since(s: StreamState, old: StreamState) -> str {
+    let out = std.text.Builder.new()
+    let before = old.workspaces
+    let now = s.workspaces
+    if [(m.id, m.display) for m in before.monitors] != [(m.id, m.display) for m in now.monitors] { out.push_str(now.event("monitors-changed")) }
+    if !now.looks_like(before) { out.push_str(now.event("workspaces-changed")) }
+    if before.overview_open != now.overview_open { out.push_str(event_line(if now.overview_open { "overview-opened" } else { "overview-closed" }, "")) }
+    for m in now.monitors {
+        if before.monitors.any({ x => x.id == m.id && x.active == m.active }) { continue }
+        let i = m.workspaces.find_index({ w => w.place.id == m.active }) ?? { continue }
+        let j = JsonWriter.new()
+        j.open("{")
+        j.id_field("display", .Some(m.display))
+        j.text_field("event", .Some("workspace-activated"))
+        j.id_field("monitorID", .Some(m.id))
+        j.id_field("version", .Some(1))
+        j.key("workspace")
+        j.place_ref(m.workspaces[i].place)
+        j.close("}")
+        out.push_line(j.finish())
+    }
+    for w in old.windows {
+        if s.windows.any({ x => x.id == w.id }) { continue }
+        out.push_line("{\"event\":\"window-closed\",\"version\":1,\"windowID\":${w.id}}")
+    }
+    for w in s.windows {
+        let name = if old.windows.find_index({ x => x.id == w.id }) is .Some(i) {
+            let was = old.windows[i]
+            let moved = was.workspace != w.workspace || was.monitor != w.monitor || was.display != w.display
+                || was.seat.column != w.seat.column || was.seat.row != w.seat.row
+            let changed = was.title != w.title || was.app_name != w.app_name || was.process != w.process
+                || was.scratchpad != w.scratchpad || was.fullscreen != w.fullscreen || was.seat.look != w.seat.look
+            if moved { "window-moved" } else if changed { "window-changed" } else { "" }
+        } else {
+            "window-opened"
+        }
+        if name == "" { continue }
+        let j = JsonWriter.new()
+        j.open("{")
+        j.text_field("event", .Some(name))
+        j.id_field("version", .Some(1))
+        j.key("window")
+        w.write(mut j, .None)
+        j.close("}")
+        out.push_line(j.finish())
+    }
+    let focused = s.windows.find_index({ w => w.focused })
+    let id: Option<u64> = if focused is .Some(i) { .Some(s.windows[i].id) } else { .None }
+    let was: Option<u64> = if old.windows.find_index({ w => w.focused }) is .Some(i) { .Some(old.windows[i].id) } else { .None }
+    if id != was || before.focused_monitor != now.focused_monitor {
+        let j = JsonWriter.new()
+        j.open("{")
+        j.text_field("event", .Some("focus-changed"))
+        j.id_field("monitorID", now.focused_monitor)
+        j.id_field("version", .Some(1))
+        if focused is .Some(i) {
+            j.key("window")
+            s.windows[i].write(mut j, .None)
+        }
+        j.id_field("windowID", id)
+        j.close("}")
+        out.push_line(j.finish())
+    }
+    out.finish()
+}
+
+/// An event that is no change of the desk, such as a configuration reload.
+pub fn notice(name: str, ok: Option<bool>, message: Option<str>) -> str {
+    let j = JsonWriter.new()
+    j.open("{")
+    j.text_field("event", .Some(name.clone()))
+    j.text_field("message", message)
+    if ok is .Some(v) { j.flag_field("ok", v) }
+    j.id_field("version", .Some(1))
+    j.close("}")
+    "${j.finish()}\n"
+}

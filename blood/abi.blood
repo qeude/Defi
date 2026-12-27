@@ -1,0 +1,109 @@
+namespace defi
+
+/// Numbers the C caller packs, read in order. An absent number is a NaN.
+pub struct Reader { data: Vec<f64>, at: u64 }
+
+pub fn Reader.next(mut r: Reader) -> f64 {
+    let v = r.data[r.at]
+    r.at += 1
+    v
+}
+
+pub fn Reader.count(mut r: Reader) -> u64 { r.next().to_u64() }
+
+pub fn Reader.option(mut r: Reader) -> Option<f64> {
+    let v = r.next()
+    if std.f64.is_nan(v) { .None } else { .Some(v) }
+}
+
+pub fn Reader.rect(mut r: Reader) -> Rect {
+    let x = r.next()
+    let y = r.next()
+    let width = r.next()
+    let height = r.next()
+    Rect { x, y, width, height }
+}
+
+pub fn Reader.gaps(mut r: Reader) -> Gaps {
+    let inner_horizontal = r.next()
+    let inner_vertical = r.next()
+    let top = r.next()
+    let right = r.next()
+    let bottom = r.next()
+    let left = r.next()
+    Gaps { inner_horizontal, inner_vertical, top, right, bottom, left }
+}
+
+pub fn Reader.window(mut r: Reader, ids: [u64]) -> Window {
+    let id = ids[r.count()]
+    let frame = r.rect()
+    let intrinsic = r.next() == 1.0
+    let min_width = r.option()
+    let max_width = r.option()
+    let min_height = r.option()
+    let max_height = r.option()
+    let has_acceptance = r.next() == 1.0
+    let requested = r.rect()
+    let accepted = r.rect()
+    let acceptance: Option<Acceptance> = if has_acceptance { .Some(Acceptance { requested, accepted }) } else { .None }
+    Window { id, frame, intrinsic, min_width, max_width, min_height, max_height, acceptance }
+}
+
+pub fn Reader.column(mut r: Reader, ids: [u64]) -> Column {
+    let in_pixels = r.next() == 1.0
+    let amount = r.next()
+    let edge = r.next()
+    let tabbed = r.next() == 1.0
+    let count = r.count()
+    let rows: Vec<Row> = []
+    for _ in 0..count {
+        let id = ids[r.count()]
+        let height = r.option()
+        rows.push(Row { id, height })
+    }
+    let width: ColumnWidth = if in_pixels { .Pixels(amount) } else { .Fraction(amount) }
+    let pin: Option<Edge> = if edge == 1.0 { .Some(.Left) } else if edge == 2.0 { .Some(.Right) } else { .None }
+    Column { rows, width, pin, tabbed }
+}
+
+priv fn put(mut out: [f64], at: u64, r: Rect) {
+    out[at] = r.x
+    out[at + 1] = r.y
+    out[at + 2] = r.width
+    out[at + 3] = r.height
+}
+
+/// Lays out one workspace. `input` holds the viewport, the scroll offset, the six gaps, the window
+/// and column counts, then the windows and the columns, which name windows by their place in `ids`.
+/// Writes four numbers per row to `out` and returns the rows written; 0 for an empty workspace, or
+/// after a trap, which `blood_last_trap_code` tells apart.
+@export("defi_layout")
+pub fn defi_layout(ids: [u64], input: [f64], mut out: [f64]) -> u64 {
+    let r = Reader { data: [v for v in input], at: 0 }
+    let viewport = r.rect()
+    let scroll = r.next()
+    let gaps = r.gaps()
+    let window_count = r.count()
+    let column_count = r.count()
+    let windows: Vec<Window> = []
+    for _ in 0..window_count { windows.push(r.window(ids)) }
+    let columns: Vec<Column> = []
+    for _ in 0..column_count { columns.push(r.column(ids)) }
+    let placements = compute_layout(columns, scroll, Screen { viewport, windows, settings: Settings { gaps } })
+    for i in 0..placements.len() { put(mut out, i * 4, placements[i].frame) }
+    placements.len()
+}
+
+/// Where a hidden window waits. `input` holds the window's frame, its display, that display's
+/// visible frame, then every other display.
+@export("defi_park")
+pub fn defi_park(input: [f64], mut out: [f64]) -> u64 {
+    let r = Reader { data: [v for v in input], at: 0 }
+    let frame = r.rect()
+    let display = r.rect()
+    let visible = r.rect()
+    let others: Vec<Rect> = []
+    while r.at < input.len() { others.push(r.rect()) }
+    put(mut out, 0, parked_frame(frame, display, visible, others))
+    1
+}

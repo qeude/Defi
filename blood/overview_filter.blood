@@ -1,0 +1,118 @@
+namespace defi
+
+/// What the Overview's type-to-filter query searches of a window.
+@derive(Eq)
+pub struct FilterDocument {
+    pub title: str = ""
+    pub app_names: Vec<str> = []
+    pub app: str = ""
+    pub keywords: Vec<str> = []
+    pub workspace: Option<str> = .None
+}
+
+/// What a match is worth, by how a term meets a field.
+priv struct FilterWorth { exact: i64, prefix: i64, word: i64, part: i64, acronym: i64 = 0 }
+
+priv struct FilterField { text: str, words: Vec<str>, initials: str }
+
+priv fn is_upper_char(c: std.text.Char) -> bool { std.text.lower_char(c) != c }
+
+priv fn is_lower_char(c: std.text.Char) -> bool { std.text.upper_char(c) != c && !is_upper_char(c) }
+
+/// Words end at anything but a letter or a digit, and before the capital that starts a new one: `openURLNow`
+/// holds `open`, `URL` and `Now`.
+fn filter_words(text: str) -> Vec<str> {
+    let chars: Vec<std.text.Char> = [c for c in text.chars()]
+    let out: Vec<str> = []
+    let word = ""
+    for i in 0..chars.len() {
+        if !std.text.is_alphanumeric(chars[i]) {
+            if word != "" { out.push(std.mem.take(mut word)) }
+            continue
+        }
+        if word != "" {
+            let before = chars[i - 1]
+            let humps = is_upper_char(chars[i]) && (is_lower_char(before)
+                || (is_upper_char(before) && i + 1 < chars.len() && is_lower_char(chars[i + 1])))
+            if humps { out.push(std.mem.take(mut word)) }
+        }
+        word.push_char(chars[i])
+    }
+    if word != "" { out.push(move word) }
+    out
+}
+
+priv fn FilterField.of(raw: str) -> FilterField needs { Text } {
+    let words = [folded(w) for w in filter_words(composed(raw))]
+    let initials = ""
+    for w in words {
+        for c in w.chars() {
+            initials.push_char(c)
+            break
+        }
+    }
+    FilterField { text: folded(raw), words: move words, initials }
+}
+
+/// 0 when the term is not there.
+priv fn FilterField.score(f: FilterField, term: str, w: FilterWorth) -> i64 {
+    if f.text == "" { return 0 }
+    if f.text == term { return w.exact }
+    if f.text.starts_with(term) { return w.prefix }
+    if f.words.any({ x => x.starts_with(term) }) { return w.word }
+    if f.text.contains(term) { return w.part }
+    if std.text.grapheme_count(term) >= 2 && f.words.len() >= 2 && f.initials.starts_with(term) { return w.acronym }
+    0
+}
+
+/// How well `document` answers `query`: higher is better, none when a word of the query is nowhere in it.
+pub fn filter_score(query: str, document: FilterDocument) -> Option<i64> needs { Text } {
+    let terms = [folded(t) for t in std.text.split_whitespace(query)]
+    if terms.is_empty() { return .Some(0) }
+    let fields: Vec<(FilterField, FilterWorth)> = []
+    for n in document.app_names { fields.push((FilterField.of(n), FilterWorth { exact: 100, prefix: 90, word: 80, part: 65, acronym: 50 })) }
+    fields.push((FilterField.of(document.title), FilterWorth { exact: 95, prefix: 85, word: 75, part: 60 }))
+    for k in document.keywords { fields.push((FilterField.of(k), FilterWorth { exact: 75, prefix: 70, word: 70, part: 55 })) }
+    if document.workspace is .Some(w) { fields.push((FilterField.of(w), FilterWorth { exact: 65, prefix: 65, word: 60, part: 50 })) }
+    fields.push((FilterField.of(document.app), FilterWorth { exact: 55, prefix: 55, word: 55, part: 40 }))
+    let total: i64 = 0
+    for term in terms {
+        let best: i64 = 0
+        for f in fields { best = std.num.max(best, f.0.score(term, f.1)) }
+        if best == 0 { return .None }
+        total += best
+    }
+    .Some(total)
+}
+
+/// What typing does to the query.
+@derive(Eq)
+pub enum FilterEdit {
+    Add(str)
+    Set(str)
+    DeleteBackward
+    DeleteWord
+}
+
+priv fn only_spaces(s: str) -> bool { s.trim() == "" }
+
+/// `query` without the spaces, or the other characters, it ends with.
+priv fn without_last(query: str, spaces: bool) -> str {
+    let end = query.len()
+    while end > 0 {
+        let at = std.text.prev_grapheme(query, end)
+        if only_spaces(query[at..end]) != spaces { break }
+        end = at
+    }
+    query[0..end].clone()
+}
+
+pub fn edited_filter(query: str, e: FilterEdit) -> str {
+    match e {
+        // Leading spaces filter nothing.
+        .Add(text) => if query == "" && only_spaces(text) { "" } else { "$query$text" }
+        .Set(text) => if only_spaces(text) { "" } else { text.clone() }
+        .DeleteBackward => if query == "" { "" } else { query[0..std.text.prev_grapheme(query, query.len())].clone() }
+        .DeleteWord => without_last(without_last(query, true), false)
+    }
+}

@@ -1,0 +1,392 @@
+namespace defi
+
+/// Why a layout command changed nothing.
+@derive(Copy, Eq)
+pub enum Refusal {
+    EmptyWorkspace
+    UnsupportedDirection
+    FocusOutOfBounds
+    /// The windows' minimum heights do not fit one column.
+    Overfull(Overfull)
+}
+
+/// Adds a window in a new column after the focused one, never past a column pinned to the right.
+pub fn Workspace.insert_window(mut w: Workspace, id: u64, width: ColumnWidth, focus: bool, settings: Settings) {
+    let column = Column.of(id, width, settings.tabbed)
+    if w.columns.is_empty() {
+        w.columns.push(move column)
+        w.focused = 0
+        return
+    }
+    let focused = w.focused
+    let at_right_pin = focused < w.columns.len() && (if w.columns[focused].pin is .Some(e) { e == .Right } else { false })
+    let index = if at_right_pin { focused } else { std.num.min(focused + 1, w.columns.len()) }
+    insert_at(mut w.columns, index, move column)
+    if !focus {
+        if index <= focused { w.focused += 1 }
+        return
+    }
+    w.focused = index
+    w.repair_scroll(settings)
+}
+
+pub fn Workspace.focus_column(mut w: Workspace, direction: Direction, s: Screen) fails { Refusal } {
+    if w.columns.is_empty() { fail .EmptyWorkspace }
+    let last = w.columns.len() - 1
+    let pins = Pins.of(w.columns)
+    // Leaving a pinned column enters the strip where it shows, not at its far end.
+    if direction == .Right && pins.left is .Some(l) && l == w.focused {
+        w.focused = if visible_columns(w, s) is .Some(v) { v.0 } else { std.num.min(w.focused + 1, last) }
+    } else if direction == .Left && pins.right is .Some(r) && r == w.focused {
+        w.focused = if visible_columns(w, s) is .Some(v) { v.1 } else { w.focused.saturating_sub(1) }
+    } else {
+        w.focused = match direction {
+            .Left | .Previous => w.focused.saturating_sub(1)
+            .Right | .Next => std.num.min(w.focused + 1, last)
+            .First => 0
+            .Last => last
+            .Up | .Down => fail .UnsupportedDirection
+        }
+    }
+    w.repair_scroll(s.settings)
+}
+
+/// Moves the focused column along the strip, or its focused window within its stack.
+pub fn Workspace.move_focused(mut w: Workspace, direction: Direction, settings: Settings) fails { Refusal } {
+    if w.columns.is_empty() { fail .EmptyWorkspace }
+    let source = w.focused
+    if source >= w.columns.len() { fail .FocusOutOfBounds }
+    if direction == .Up || direction == .Down {
+        let count = w.columns[source].rows.len()
+        if count == 0 { fail .EmptyWorkspace }
+        let from = w.columns[source].focused
+        let to = if direction == .Up { from.saturating_sub(1) } else { std.num.min(from + 1, count - 1) }
+        w.columns[source].rows.swap(from, to)
+        w.columns[source].focused = to
+        return
+    }
+    // Pinned columns keep their edge, and the strip moves between them.
+    let pins = Pins.of(w.columns)
+    if pins.holds(source) { return }
+    let first = source
+    let last = source
+    for i in 0..w.columns.len() {
+        if pins.holds(i) { continue }
+        first = std.num.min(first, i)
+        last = std.num.max(last, i)
+    }
+    let target = match direction {
+        .Left | .Previous => std.num.max(source.saturating_sub(1), first)
+        .Right | .Next => std.num.min(source + 1, last)
+        .First => first
+        .Last => last
+        .Up | .Down => source
+    }
+    if source == target { return }
+    if direction == .First || direction == .Last {
+        while source > target {
+            w.columns.swap(source, source - 1)
+            source -= 1
+        }
+        while source < target {
+            w.columns.swap(source, source + 1)
+            source += 1
+        }
+    } else {
+        w.columns.swap(source, target)
+    }
+    w.focused = target
+    w.repair_scroll(settings)
+}
+
+pub fn Workspace.focus_window(mut w: Workspace, direction: Direction) fails { Refusal } {
+    if w.focused >= w.columns.len() || w.columns[w.focused].rows.is_empty() { fail .EmptyWorkspace }
+    let row = w.columns[w.focused].focused
+    let last = w.columns[w.focused].rows.len() - 1
+    w.columns[w.focused].focused = match direction {
+        .Up | .Previous => row.saturating_sub(1)
+        .Down | .Next => std.num.min(row + 1, last)
+        .First => 0
+        .Last => last
+        .Left | .Right => fail .UnsupportedDirection
+    }
+}
+
+/// Forgets a window. `s` only measures the column it leaves.
+pub fn Workspace.remove_window(mut w: Workspace, id: u64, s: Screen) -> bool {
+    if w.scratchpad.find_index({ x => x == id }) is .Some(i) {
+        let _ = w.scratchpad.try_remove(i)
+        return true
+    }
+    if w.floating.find_index({ x => x == id }) is .Some(i) {
+        let _ = w.floating.try_remove(i)
+        if i < w.focused_floating { w.focused_floating -= 1 }
+        if w.floating.is_empty() {
+            w.focused_floating = 0
+            w.layer = .Tiled
+        } else {
+            w.focused_floating = std.num.min(w.focused_floating, w.floating.len() - 1)
+        }
+        return true
+    }
+    let .Some(ci) = w.column_of(id) else { return false }
+    let row = w.columns[ci].row_of(id) ?? 0
+    if w.columns[ci].rows.len() == 1 {
+        // A column leaving before the selected one leaves the columns in view where they show.
+        let shift = if ci < w.focused { Ribbon.of(w.columns, s).widths[ci] } else { 0.0 }
+        w.scroll -= shift
+        w.target_scroll -= shift
+        if w.scroll_focus is .Some(f) && f.held is .Some(offset) {
+            w.scroll_focus = .Some(ScrollFocus { held: .Some(offset - shift), ..f })
+        }
+        let _ = w.columns.try_remove(ci)
+        if ci < w.focused { w.focused -= 1 }
+        w.focused = std.num.min(w.focused, w.columns.len().saturating_sub(1))
+    } else {
+        w.columns[ci].drop_row(row)
+    }
+    w.repair_scroll(s.settings)
+    true
+}
+
+/// Removes a row of a stack, keeping the focused window when it stays.
+priv fn Column.drop_row(mut c: Column, row: u64) {
+    let _ = c.rows.try_remove(row)
+    if row < c.focused { c.focused -= 1 }
+    c.focused = std.num.min(c.focused, c.rows.len().saturating_sub(1))
+}
+
+/// The bounds a column's windows put on its width, in strip widths.
+@derive(Copy)
+pub struct WidthBounds { pub minimum: Option<f64> = .None, pub maximum: Option<f64> = .None }
+
+priv fn WidthBounds.apply(b: WidthBounds, width: f64) -> f64 {
+    std.f64.max(std.f64.min(width, b.maximum ?? width), b.minimum ?? 0.0)
+}
+
+priv fn same(a: f64, b: f64) -> bool { std.f64.abs(a - b) < std.f64.EPSILON }
+
+/// Steps to the next preset width that shows a difference within `bounds`.
+pub fn Column.cycle_width(mut c: Column, direction: Direction, presets: [f64], bounds: WidthBounds, viewport: Option<f64>) {
+    let count = presets.len()
+    if count == 0 { return }
+    let picked = next_preset(c, direction, presets, bounds, viewport)
+    if picked is .Some(width) {
+        c.width = .Fraction(width)
+        c.restore_width = .None
+    }
+}
+
+priv fn next_preset(
+    c: Column, direction: Direction, presets: [f64], bounds: WidthBounds, viewport: Option<f64>,
+) -> Option<f64> {
+    let count = presets.len()
+    let grows = direction == .Next || direction == .Right
+    let shrinks = direction == .Previous || direction == .Left
+    let steps = grows || shrinks || direction == .First || direction == .Last
+    if c.restore_width.is_some() {
+        if !steps { return .None }
+        // A maximized column steps to the outermost preset that looks different from full width.
+        let found: Option<f64> = .None
+        for p in presets {
+            if same(p, 1.0) || same(bounds.apply(p), bounds.apply(1.0)) { continue }
+            if found is .None || shrinks || direction == .Last { found = .Some(p) }
+        }
+        return found
+    }
+    let current = match c.width {
+        .Fraction(f) => f
+        .Pixels(p) => if viewport is .Some(v) && v > 0.0 { p / v } else { return .Some(presets[0]) }
+    }
+    if direction == .First { return .Some(presets[0]) }
+    if direction == .Last { return .Some(presets[count - 1]) }
+    if !steps { return .None }
+
+    let shown = bounds.apply(current)
+    let at: Option<u64> = .None
+    for i in 0..count {
+        if at is .None && same(presets[i], current) { at = .Some(i) }
+    }
+    let .Some(start) = at else {
+        // A width off the presets steps to the nearest one in the requested direction, or wraps.
+        let slack = if viewport is .Some(v) && v > 0.0 { 1.0 / v } else { std.f64.EPSILON }
+        let wider_least: Option<f64> = .None
+        let wider_most: Option<f64> = .None
+        let narrower_least: Option<f64> = .None
+        let narrower_most: Option<f64> = .None
+        for p in presets {
+            if bounds.apply(p) > shown + slack {
+                wider_least = .Some(std.f64.min(wider_least ?? p, p))
+                wider_most = .Some(std.f64.max(wider_most ?? p, p))
+            } else if bounds.apply(p) < shown - slack {
+                narrower_least = .Some(std.f64.min(narrower_least ?? p, p))
+                narrower_most = .Some(std.f64.max(narrower_most ?? p, p))
+            }
+        }
+        if grows { return if wider_least.is_some() { wider_least } else { narrower_least } }
+        return if narrower_most.is_some() { narrower_most } else { wider_most }
+    }
+    let step = if grows { 1u64 } else { count - 1 }
+    let next = (start + step) % count
+    for _ in 0..count {
+        if !same(bounds.apply(presets[next]), shown) { return .Some(presets[next]) }
+        next = (next + step) % count
+    }
+    .None
+}
+
+/// `Pixels` counts the window's own width, without the gaps its column adds.
+@derive(Copy, Eq, Show)
+pub enum WidthChange {
+    Set(ColumnWidth)
+    Adjust(ColumnWidth)
+}
+
+@derive(Copy, Eq)
+pub enum WidthBound { Lower, Upper }
+
+/// The narrowest width configuration accepts, in strip widths.
+const NARROWEST: f64 = 0.05
+
+/// Applies a width request within the strip and the windows' bounds, ending a maximized state. A
+/// percentage stays a fraction and a point width stays in points. Returns the bound that clamped it.
+pub fn Column.set_width(mut c: Column, change: WidthChange, strip: f64, gaps: f64, bounds: WidthBounds) -> Option<WidthBound> {
+    if !(strip > 0.0) { return .None }
+    let upper = std.f64.min(bounds.maximum ?? 1.0, 1.0)
+    let lower = std.f64.max(bounds.minimum ?? 0.0, NARROWEST)
+    let stored = match c.width {
+        .Fraction(f) => f
+        .Pixels(p) => p / strip
+    }
+    // Adjust from the width the layout draws, not a stored width the bounds override.
+    let current = std.f64.max(std.f64.min(stored, upper), lower)
+    let request = match change {
+        .Set(.Fraction(f)) => (f, false)
+        .Set(.Pixels(p)) => ((p + gaps) / strip, true)
+        .Adjust(.Fraction(d)) => (current + d, false)
+        .Adjust(.Pixels(d)) => (current + d / strip, true)
+    }
+    let fraction = std.f64.max(std.f64.min(request.0, upper), lower)
+    c.width = if request.1 { .Pixels(fraction * strip) } else { .Fraction(fraction) }
+    c.restore_width = .None
+    if request.0 > upper { .Some(.Upper) } else if request.0 < lower { .Some(.Lower) } else { .None }
+}
+
+pub fn Column.toggle_maximized(mut c: Column, default_width: f64) {
+    if c.width is .Fraction(f) && same(f, 1.0) {
+        c.width = c.restore_width ?? ColumnWidth.Fraction(default_width)
+        c.restore_width = .None
+    } else {
+        c.restore_width = .Some(c.width)
+        c.width = .Fraction(1.0)
+    }
+}
+
+/// The column beside `index` a window may cross to: windows leave or enter a pinned column only
+/// through pin commands.
+priv fn Workspace.neighbor(w: Workspace, index: u64, direction: Direction) -> Option<u64> fails { Refusal } {
+    let next = match direction {
+        .Left | .Previous => if index == 0 { return .None } else { index - 1 }
+        .Right | .Next => index + 1
+        _ => fail .UnsupportedDirection
+    }
+    if next >= w.columns.len() || w.columns[index].pin.is_some() || w.columns[next].pin.is_some() { return .None }
+    .Some(next)
+}
+
+/// Moves the focused window to the end of the neighbouring column. `screen` refuses a stack its
+/// windows' minimum heights do not fit; without one, any stack is accepted.
+pub fn Workspace.join_window(mut w: Workspace, direction: Direction, screen: Option<Screen>, settings: Settings) fails { Refusal } {
+    let source = w.focused
+    if source >= w.columns.len() { fail .EmptyWorkspace }
+    let .Some(target) = w.neighbor(source, direction)? else { return }
+    let row = w.columns[source].focused
+    if row >= w.columns[source].rows.len() { fail .EmptyWorkspace }
+    let id = w.columns[source].rows[row].id
+    if !w.columns[target].tabbed && screen is .Some(s) {
+        let joined = w.columns[target].rows.clone()
+        joined.push(Row { id })
+        if stack_overflow(joined, s) is .Some(o) { fail .Overfull(o) }
+    }
+    w.columns[target].rows.push(Row { id })
+    w.columns[target].focused = w.columns[target].rows.len() - 1
+    let _ = w.columns[source].rows.try_remove(row)
+    w.focused = target
+    if w.columns[source].rows.is_empty() {
+        let _ = w.columns.try_remove(source)
+        if source < target { w.focused -= 1 }
+    } else {
+        w.columns[source].focused = std.num.min(row, w.columns[source].rows.len() - 1)
+    }
+    w.repair_scroll(settings)
+}
+
+/// The column a window gets when it leaves `c`: the same width, and the same width to return to.
+pub fn Column.splitting_off(c: Column, id: u64, settings: Settings) -> Column {
+    Column {
+        rows: [Row { id }]
+        width: c.width
+        restore_width: c.restore_width
+        tabbed: if c.rows.len() == 1 { c.tabbed } else { settings.tabbed }
+    }
+}
+
+/// Gives the focused window of a stack its own column on that side. One leaving a pinned stack joins
+/// the strip beside it, never past its edge.
+pub fn Workspace.unjoin_window(mut w: Workspace, direction: Direction, settings: Settings) fails { Refusal } {
+    let index = w.focused
+    if index >= w.columns.len() { fail .EmptyWorkspace }
+    let at = match direction {
+        .Left | .Previous => index
+        .Right | .Next => index + 1
+        _ => fail .UnsupportedDirection
+    }
+    if w.columns[index].pin is .Some(edge) { at = if edge == .Left { index + 1 } else { index } }
+    if w.columns[index].rows.len() <= 1 { return }
+    let row = w.columns[index].focused
+    if row >= w.columns[index].rows.len() { fail .EmptyWorkspace }
+    let column = w.columns[index].splitting_off(w.columns[index].rows[row].id, settings)
+    w.columns[index].drop_row(row)
+    insert_at(mut w.columns, at, move column)
+    w.focused = at
+    w.repair_scroll(settings)
+}
+
+/// Joins a lone window into the neighbouring stack, or expels a stacked window to that side.
+pub fn Workspace.consume_or_expel(mut w: Workspace, direction: Direction, screen: Option<Screen>, settings: Settings) fails { Refusal } {
+    if w.focused >= w.columns.len() { fail .EmptyWorkspace }
+    if w.columns[w.focused].rows.len() > 1 {
+        w.unjoin_window(direction, settings)?
+    } else {
+        w.join_window(direction, screen, settings)?
+    }
+}
+
+/// Swaps the focused window with the one at the same row of the neighbouring column, or its last one.
+/// Columns keep their widths, rows their height shares, and focus follows the moved window.
+pub fn Workspace.swap_window(mut w: Workspace, direction: Direction, screen: Option<Screen>, settings: Settings) fails { Refusal } {
+    let source = w.focused
+    if source >= w.columns.len() { fail .EmptyWorkspace }
+    let .Some(target) = w.neighbor(source, direction)? else { return }
+    if w.columns[target].rows.is_empty() { return }
+    let row = w.columns[source].focused
+    if row >= w.columns[source].rows.len() { fail .EmptyWorkspace }
+    // Into a tabbed column, the window trades places with the tab on screen.
+    let wanted = if w.columns[target].tabbed { w.columns[target].focused } else { row }
+    let other = std.num.min(wanted, w.columns[target].rows.len() - 1)
+    let outgoing = w.columns[source].rows[row].id
+    let incoming = w.columns[target].rows[other].id
+    if screen is .Some(s) {
+        for change in [(source, row, incoming), (target, other, outgoing)] {
+            if w.columns[change.0].tabbed { continue }
+            let rows = w.columns[change.0].rows.clone()
+            rows[change.1].id = change.2
+            if stack_overflow(rows, s) is .Some(o) { fail .Overfull(o) }
+        }
+    }
+    w.columns[source].rows[row].id = incoming
+    w.columns[target].rows[other].id = outgoing
+    w.columns[target].focused = other
+    w.focused = target
+    w.repair_scroll(settings)
+}

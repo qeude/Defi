@@ -1,0 +1,41 @@
+namespace defi
+
+priv fn scored(query: str, d: FilterDocument) -> Option<i64> needs { Text } { filter_score(query, d) }
+
+test "every word of a filter must match, in any field, case or accent" {
+    provide { Text } {
+    let d = FilterDocument { title: "Résumé – Notes", app_names: ["TextEdit"], app: "com.apple.TextEdit", workspace: .Some("Écriture") }
+    assert scored("resume", d) == .Some(85)
+    assert scored("RESUME textedit", d) == .Some(185)
+    assert scored("ecriture", d) == .Some(65)
+    assert scored("resume chrome", d) is .None
+    assert scored("  ", d) == .Some(0)
+    }
+}
+
+test "a filter prefers the app's name to a title, and the start of a word to its middle" {
+    provide { Text } {
+    let named = FilterDocument { app_names: ["Visual Studio Code"] }
+    assert scored("visual studio code", named) == .Some(90 + 80 + 80)
+    assert scored("vsc", named) == .Some(50)
+    assert scored("tudio", named) == .Some(65)
+    assert scored("safari", FilterDocument { app_names: ["Safari"] }) == .Some(100)
+    assert scored("safari", FilterDocument { title: "Safari" }) == .Some(95)
+    assert scored("browser", FilterDocument { keywords: ["web browser"] }) == .Some(70)
+    assert scored("apple", FilterDocument { app: "com.apple.Safari" }) == .Some(55)
+    }
+}
+
+test "words split at capitals" {
+    assert filter_words("openURLNow v2-beta") == ["open", "URL", "Now", "v2", "beta"]
+    assert filter_words("  ").is_empty()
+}
+
+test "typing edits the filter by characters and words" {
+    assert edited_filter("", .Add(" ")) == ""
+    assert edited_filter("a", .Add(" b")) == "a b"
+    assert edited_filter("né👩‍💻", .DeleteBackward) == "né"
+    assert edited_filter("", .DeleteBackward) == ""
+    assert edited_filter("two words  ", .DeleteWord) == "two "
+    assert edited_filter("x", .Set("  ")) == ""
+}

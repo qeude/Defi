@@ -1,0 +1,92 @@
+namespace defi
+
+// The rails beside tabbed columns, one icon a tab. The shim draws them, names the tab under the pointer and opens the
+// list of a switch.
+//
+// After each layout the daemon calls `show_tab_rails` with `State.shown_rails`, or `[]` while the Overview is open. It
+// gives each text `read_event` does not know to `tab_rail_event`; a picked tab runs `focus-window-id`.
+// `TabRails.suppress` follows the Overview, with `Rings.suppress`.
+
+pub shareable extern service TabRails {
+    fn show(text: [u8]) = "defi_tabs_show"
+    fn suppress(on: u64) = "defi_tabs_suppress"
+}
+
+@derive(Eq)
+pub struct RailTab { pub id: u64, pub pid: u64, pub title: str }
+
+@derive(Eq)
+pub struct ShownRail {
+    /// Of the shown tab, beside which the rail stands.
+    pub frame: Rect
+    pub tabs: Vec<RailTab>
+    /// The place of the shown tab.
+    pub selected: u64
+    pub focused: bool
+}
+
+/// The windows on the displays that show a native fullscreen Space, `covering` being the fullscreen windows there: their
+/// borders and rails wait on the desktop Space.
+pub fn State.behind_fullscreen(s: State, ids: Vec<u64>, covering: Vec<u64>) -> Vec<u64> {
+    let displays: Vec<u64> = []
+    for id in covering {
+        if s.monitor_of(id) is .Some(m) { add_id(mut displays, m) }
+    }
+    if displays.is_empty() { return [] }
+    [id for id in ids if s.monitor_of(id) is .Some(m) && displays.contains(m)]
+}
+
+/// The rails of the workspaces that show, from left to right. `places` are the frames of the layout.
+pub fn State.shown_rails(s: State, places: Vec<Placement>, hidden: Vec<u64>, covering: Vec<u64>, selected: Option<u64>) -> Vec<ShownRail> {
+    let behind = s.behind_fullscreen([p.id for p in places], covering)
+    let out: Vec<ShownRail> = []
+    for m in s.monitors {
+        let i = m.active_index() ?? { continue }
+        let rails = tab_rails(m.workspaces[i].columns)
+        for k in 0..rails.keys.len() {
+            let shown = rails.keys[k]
+            if hidden.contains(shown) || behind.contains(shown) || s.fullscreen.contains(shown) { continue }
+            let at = places.find_index({ p => p.id == shown }) ?? { continue }
+            let tabs: Vec<RailTab> = []
+            for id in rails.values[k].tabs {
+                let (pid, title) = if s.windows.get(id) is .Some(w) { ((w.process ?? 0).to_u64(), w.subject.title.clone()) } else { (0u64, "") }
+                tabs.push(RailTab { id, pid, title })
+            }
+            out.push(ShownRail { frame: places[at].frame, tabs: move tabs, selected: rails.values[k].selected, focused: selected == .Some(shown) })
+        }
+    }
+    out.sort_by { a, b => if a.frame.x < b.frame.x { Ordering.Less } else if a.frame.x > b.frame.x { Ordering.Greater } else { Ordering.Equal } }
+    out
+}
+
+/// A title may hold any character: the two that split messages become spaces.
+fn plain_field(s: str) -> str { std.text.replace(std.text.replace(s, FIELD, " "), ROW, " ") }
+
+fn rails_text(rails: Vec<ShownRail>) -> str {
+    let rows: Vec<str> = []
+    for r in rails {
+        let f: Vec<str> = [rect_field(r.frame), bit(r.focused), "${r.selected}"]
+        for t in r.tabs { for v in ["${t.id}", "${t.pid}", plain_field(t.title)] { f.push(v.clone()) } }
+        rows.push(std.text.join(f, FIELD))
+    }
+    std.text.join(rows, ROW)
+}
+
+/// Shows these rails and no other; `last` is what the daemon keeps to send nothing twice.
+pub fn show_tab_rails(rails: Vec<ShownRail>, mut last: str) needs { TabRails } {
+    let text = rails_text(rails)
+    if text == last { return }
+    last = text.clone()
+    TabRails.show(text)
+}
+
+@derive(Copy, Eq)
+pub enum TabRailEvent {
+    /// A click on another tab.
+    Picked(u64)
+}
+
+pub fn tab_rail_event(text: str) -> Option<TabRailEvent> {
+    let f = std.text.split(text, FIELD)
+    if f[0] == "tab-picked" { .Some(.Picked(digits(f[1]))) } else { .None }
+}

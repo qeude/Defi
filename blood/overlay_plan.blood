@@ -1,0 +1,287 @@
+namespace defi
+
+// Where every window travels when a display moves, from what is on screen to where the layout sends it. Pure.
+
+/// How an app adjusted a window asked to a size (its own clamp, cell grid or least size), learned at each landing.
+@derive(Copy, Eq)
+pub struct Settle { pub size: Size, pub delta: Rect }
+
+pub fn Settle.of(target: Rect, native: Rect) -> Option<Settle> {
+    let d = Rect { x: native.x - target.x, y: native.y - target.y, width: native.width - target.width, height: native.height - target.height }
+    let sides = [std.f64.abs(d.x), std.f64.abs(d.y), std.f64.abs(d.width), std.f64.abs(d.height)]
+    if sides.any({ s => !(s < 40.0) }) || !sides.any({ s => s >= 0.5 }) { return .None }
+    .Some(Settle { size: target.size(), delta: d })
+}
+
+/// A reflow rounding a column a point narrower keeps the app's placement.
+pub fn Settle.matches(s: Settle, target: Rect) -> bool {
+    std.f64.abs(target.width - s.size.width) < 3.0 && std.f64.abs(target.height - s.size.height) < 3.0
+}
+
+/// The place always shifts; the size changes only at the learned size.
+pub fn Settle.apply(s: Settle, frame: Rect) -> Rect {
+    let sized = s.matches(frame)
+    Rect {
+        x: frame.x + s.delta.x, y: frame.y + s.delta.y
+        width: frame.width + (if sized { s.delta.width } else { 0.0 }), height: frame.height + (if sized { s.delta.height } else { 0.0 })
+    }
+}
+
+/// Points of width in view, for a frame that shares some of the area's rows.
+pub fn Rect.shown_width(r: Rect, area: Rect) -> f64 {
+    if r.y >= area.bottom() || area.y >= r.bottom() { 0.0 } else { r.horizontal_overlap(area) }
+}
+
+@derive(Copy, Eq)
+pub struct Travel { pub id: u64, pub from: Rect, pub to: Rect }
+
+pub struct Moves {
+    /// Where the strip sends its windows, and where the layout writes the others.
+    pub strip: Table<Rect>
+    pub others: Table<Rect> = Table {}
+    /// The strip of the last layout.
+    pub before: Table<Rect> = Table {}
+    pub seen: Table<Rect>
+    /// How far the workspaces slide.
+    pub slide: Option<f64> = .None
+    pub settled: Table<Settle> = Table {}
+    pub dropped: Option<u64> = .None
+    pub zoomed: Option<u64> = .None
+    pub opened: Vec<u64> = []
+    /// Floating windows a command moves in view.
+    pub floats: Vec<u64> = []
+    /// How far a window sent to another workspace travels.
+    pub sent: Table<f64> = Table {}
+    pub viewport: Option<Rect> = .None
+}
+
+priv fn Moves.change(m: Moves, id: u64, to: Rect) -> Option<Point> {
+    let was = m.before.find(id) ?? { return .None }
+    .Some(Point { x: to.x - was.x, y: to.y - was.y })
+}
+
+/// The pointer, not the app, placed the dropped window: it settles where its neighbours do, as a notched display
+/// clamps them all alike.
+priv fn Moves.sibling_clamp(m: Moves) -> f64 {
+    if m.dropped.is_none() { return 0.0 }
+    let clamps: Vec<f64> = []
+    for i in 0..m.strip.keys.len() {
+        let id = m.strip.keys[i]
+        if m.dropped == .Some(id) { continue }
+        let native = m.seen.find(id) ?? { continue }
+        let was = m.before.find(id) ?? { continue }
+        if std.f64.abs(native.height - m.strip.values[i].height) < 40.0 && std.f64.abs(native.y - was.y) < 40.0 { clamps.push(std.f64.round(native.y - was.y)) }
+    }
+    let best: f64 = 0.0
+    let most: u64 = 0
+    for c in clamps {
+        let n = clamps.count({ o => o == c })
+        let nearer = std.f64.abs(c) < std.f64.abs(best) || (std.f64.abs(c) == std.f64.abs(best) && c > best)
+        if n > most || (n == most && nearer) {
+            best = c
+            most = n
+        }
+    }
+    best
+}
+
+/// A window entering the strip rides the scroll of the column on its left: those on its right also made room for it.
+priv fn Moves.rides(m: Moves, target: Rect, shared: Point) -> Point {
+    if m.slide.is_some() { return shared }
+    let left: Option<u64> = .None
+    for i in 0..m.strip.keys.len() {
+        if m.strip.values[i].right() > target.x + 1.0 || !m.before.holds(m.strip.keys[i]) { continue }
+        if left is .Some(l) {
+            let (a, b) = (m.strip.values[l].x, m.strip.values[i].x)
+            if a > b || (a == b && m.strip.keys[l] > m.strip.keys[i]) { continue }
+        }
+        left = .Some(i)
+    }
+    let i = left ?? { return shared }
+    m.change(m.strip.keys[i], m.strip.values[i]) ?? shared
+}
+
+/// Each window's travel. One without a known start, which enters from its parking spot, moves with the others.
+pub fn Moves.travels(m: Moves) -> Vec<Travel> {
+    let targets = m.others.clone()
+    for i in 0..m.strip.keys.len() { targets.put(m.strip.keys[i], m.strip.values[i]) }
+    let shared = Point { x: 0.0, y: 0.0 }
+    if m.slide is .Some(y) {
+        shared = Point { x: 0.0, y }
+    } else {
+        for i in 0..targets.keys.len() {
+            if m.sent.holds(targets.keys[i]) { continue }
+            shared = m.change(targets.keys[i], targets.values[i]) ?? { continue }
+            break
+        }
+    }
+    let sibling = m.sibling_clamp()
+    let out: Vec<Travel> = []
+    for i in 0..targets.keys.len() {
+        let id = targets.keys[i]
+        let target = targets.values[i]
+        let native = m.seen.find(id) ?? { continue }
+        let settle = m.settled.find(id)
+        if m.floats.contains(id) {
+            let to = if settle is .Some(s) && s.matches(target) { s.apply(target) } else { target }
+            out.push(Travel { id, from: native, to })
+            continue
+        }
+        let on_strip = m.strip.holds(id)
+        let was = m.before.find(id)
+        // A floating window in view arrives with the slide; sent off with the others, the landing waited for one that
+        // never left.
+        let arrives = m.slide.is_some() && !on_strip && (if m.viewport is .Some(v) { target.shown_width(v) > 2.0 } else { false })
+        let leaves: Option<f64> = if on_strip || arrives { .None } else if m.slide.is_some() { m.slide } else { m.sent.find(id) }
+        let asked = target
+        let start: Rect = target
+        if leaves is .Some(dy) {
+            // It slides off from its place, wherever its native window parks.
+            start = was ?? native
+            asked = Rect { y: start.y + dy, ..start }
+        } else if !arrives && was is .Some(place) {
+            start = place
+        } else {
+            // Off the strip without a past, another workspace's window stays put: shifted, it crossed the screen.
+            let shift = if !on_strip && !arrives { Point { x: 0.0, y: 0.0 } } else { m.rides(target, shared) }
+            start = Rect { x: target.x - shift.x, y: target.y - shift.y, ..target }
+        }
+        // A window just opened is as tall as macOS made it, which says nothing of its app's own clamp, a few points.
+        let opened = m.opened.contains(id)
+        // Nor does the height macOS zoomed a window to: it must not be carried to the landing.
+        let clamped = !opened && m.zoomed != .Some(id) && std.f64.abs(native.height - asked.height) < 40.0
+        let offset = if m.dropped == .Some(id) { sibling } else if was is .Some(w) { native.y - w.y } else { 0.0 }
+        let clamp = if clamped && std.f64.abs(offset) < 40.0 { offset } else { 0.0 }
+        // From the real place even when the height changes, so the first frame does not jump.
+        let exact = !opened && m.dropped != .Some(id) && was.is_some() && std.f64.abs(native.height - start.height) < 40.0 && std.f64.abs(native.y - start.y) < 40.0
+        let from = if exact {
+            Rect { y: native.y, height: native.height, ..start }
+        } else {
+            Rect { y: start.y + clamp, height: if clamped { native.height } else { start.height }, ..start }
+        }
+        // Where the app really put it last time at this size: the picture lands on the window itself.
+        if settle is .Some(s) && s.matches(asked) {
+            out.push(Travel { id, from: if s.matches(start) { s.apply(start) } else { from }, to: s.apply(asked) })
+            continue
+        }
+        out.push(Travel { id, from, to: Rect { y: asked.y + clamp, height: if clamped { native.height } else { asked.height }, ..asked } })
+    }
+    out
+}
+
+/// Tabs sent behind the shown one stay under it while the motion runs: sent to its spot, one flew across the screen.
+pub fn tucked_tabs(rails: Table<TabRail>, strip: Table<Rect>, before: Table<Rect>) -> Table<Rect> {
+    let out: Table<Rect> = Table {}
+    for i in 0..rails.keys.len() {
+        let shown = strip.find(rails.keys[i]) ?? { continue }
+        for id in rails.values[i].tabs {
+            if id != rails.keys[i] && before.holds(id) && !out.holds(id) { out.put(id, shown) }
+        }
+    }
+    out
+}
+
+priv fn Rect.is_away(a: Rect, b: Rect) -> bool { !a.is_near(b) }
+
+/// Windows whose place on the strip changed but that this layout skips.
+pub fn deferred_moves(strip: Vec<Placement>, before: Table<Rect>, skipped: Vec<u64>) -> Vec<u64> {
+    [p.id for p in strip if skipped.contains(p.id) && (if before.find(p.id) is .Some(was) { was.is_away(p.frame) } else { false })]
+}
+
+/// One display of a layout.
+@derive(Eq)
+pub struct MotionDisplay {
+    pub id: u64
+    pub viewport: Rect
+    /// Every window of its workspaces.
+    pub windows: Vec<u64>
+    /// How far its workspaces slide when it switched.
+    pub slide: Option<f64> = .None
+    /// False when this layout left it out.
+    pub laid_out: bool = true
+}
+
+/// Where the next layout moves from. A display left out keeps its own: read as empty, every window would enter.
+pub fn strip_history(strip: Vec<Placement>, before: Table<Rect>, displays: Vec<MotionDisplay>) -> Table<Rect> {
+    let out: Table<Rect> = Table {}
+    for p in strip { out.put(p.id, p.frame) }
+    for d in displays {
+        if d.laid_out { continue }
+        for id in d.windows {
+            if before.find(id) is .Some(was) { out.put(id, was) } else { out.drop(id) }
+        }
+    }
+    out
+}
+
+/// What a layout changes on one display.
+pub struct DisplayChange {
+    pub strip: Table<Rect>
+    pub before: Table<Rect>
+    pub opened: Vec<u64> = []
+    pub dropped: Option<u64> = .None
+    pub skipped: Vec<u64> = []
+    /// Floating windows moved by a command, and windows just pinned or unpinned.
+    pub touched: Vec<u64> = []
+}
+
+/// Whether a layout moves anything on `d`: the display a command leaves alone keeps its borders and windows.
+pub fn MotionDisplay.moves(d: MotionDisplay, c: DisplayChange, displays: u64) -> bool {
+    let reflows = d.windows.any({ id => c.touched.contains(id) })
+    for i in 0..c.strip.keys.len() {
+        if if c.before.find(c.strip.keys[i]) is .Some(was) { was.is_away(c.strip.values[i]) } else { true } { reflows = true }
+    }
+    if c.before.keys.any({ id => d.windows.contains(id) && !c.strip.holds(id) && !c.skipped.contains(id) }) { reflows = true }
+    // A floating window opens where macOS placed it: the overlay would only cover it with an empty card.
+    let opens = d.windows.any({ id => c.opened.contains(id) })
+    if !reflows && opens && d.slide.is_none() && c.dropped.is_none() { return false }
+    let takes = if c.dropped is .Some(id) { d.windows.contains(id) } else { false }
+    displays == 1 || d.slide.is_some() || opens || takes || reflows
+}
+
+/// Floating windows a command moves or resizes in view. One that leaves the strip or its parking spot has its own motion.
+pub fn moved_floats(targets: Table<Rect>, floating: Vec<u64>, seen: Table<Rect>, before: Table<Rect>, viewport: Rect) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..targets.keys.len() {
+        let id = targets.keys[i]
+        let native = seen.find(id) ?? { continue }
+        if floating.contains(id) && !before.holds(id) && native.is_away(targets.values[i]) && native.shown_width(viewport) > 2.0
+            && targets.values[i].shown_width(viewport) > 2.0 { out.push(id) }
+    }
+    out
+}
+
+/// A new window grows in its slot. One macOS already showed elsewhere, before any hold, travels from there: vanishing
+/// first would blink. True when it grows.
+pub fn opening_start(slot: Rect, placed: Option<Rect>, covered: bool) -> (Rect, bool) {
+    if placed is .Some(p) && !covered { (p, false) } else { (slot, true) }
+}
+
+/// How far a column leans as it presses into place: towards its edge when pinned, back from it when unpinned. One that
+/// travels only presses.
+pub fn docking_lean(pinned: bool, from: Rect, to: Rect, viewport: Rect) -> f64 {
+    if std.f64.abs(to.x - from.x) >= 1.0 { return 0.0 }
+    let edge: f64 = if to.x + to.width / 2.0 < viewport.x + viewport.width / 2.0 { -10.0 } else { 10.0 }
+    if pinned { edge } else { -edge }
+}
+
+/// A scratchpad drops in from above the screen, clear of the menu bar over the overlay, and parks back up there.
+pub fn scratchpad_slide(shows: bool, shown: Rect, viewport: Rect) -> (Rect, Rect) {
+    let above = Rect { y: viewport.y - shown.height - 50.0, ..shown }
+    if shows { (above, shown) } else { (shown, above) }
+}
+
+/// What a layout answers, which decides whether its display moves on the overlay.
+@derive(Copy, Eq, Show)
+pub enum MotionCause { Sync, Lifecycle, Drop, Command, CommandLayout, Workspace, Focus }
+
+/// Every switch of workspace slides; the others move when they asked for it.
+pub fn MotionCause.draws(c: MotionCause, animated: bool, strip: bool, slides: bool) -> bool { slides || (c != .Sync && animated && strip) }
+
+/// A document window (bit 0) macOS can tile (bits 56 and 57). A popover, a sheet or a child window has a parent; panels,
+/// dialogs and windows of fixed size lack the bits.
+pub fn shown_window_opens_column(s: Surface, t: Option<SurfaceTraits>) -> bool {
+    let column: u64 = 216172782113783809
+    let traits = t ?? { return false }
+    s.layer == 0 && s.alpha > 0.0 && s.frame.width > 100.0 && s.frame.height > 100.0 && (traits.tags & column) == column && traits.parent.is_none()
+}

@@ -1,0 +1,45 @@
+namespace defi
+
+/// What macOS knows about text and Blood does not: the user's language, ICU patterns and
+/// Unicode normalization. Implemented in `native/text.m`.
+pub shareable extern service Text {
+    fn contains(text: [u8], part: [u8]) -> u64 = "defi_text_contains"
+    fn same(a: [u8], b: [u8]) -> u64 = "defi_text_same"
+    fn pattern_valid(pattern: [u8]) -> u64 = "defi_text_pattern_valid"
+    fn matches(pattern: [u8], text: [u8]) -> u64 = "defi_text_matches"
+    fn composed(text: [u8], mut out: [u8]) -> u64 = "defi_text_composed"
+    fn folded(text: [u8], mut out: [u8]) -> u64 = "defi_text_folded"
+}
+
+/// Equal names in any case, as display names are compared.
+pub fn same_name(a: str, b: str) -> bool needs { Text } { a == b || Text.same(a, b) == 1 }
+
+priv fn is_ascii(s: str) -> bool {
+    for i in 0..s.len {
+        if s.byte(i) >= 128 { return false }
+    }
+    true
+}
+
+/// `s` with each accented letter as one character, so both spellings of a key are one binding.
+pub fn composed(s: str) -> str needs { Text } {
+    if is_ascii(s) { return s.clone() }
+    let out = Vec.filled<u8>(s.len * 3, 0)
+    let n = Text.composed(s, mut out)
+    std.text.from_utf8_lossy(out[0..n])
+}
+
+/// `s` without case, accents or width, for searches.
+pub fn folded(s: str) -> str needs { Text } {
+    if is_ascii(s) { return std.text.ascii_lower_str(s) }
+    let out = Vec.filled<u8>(s.len * 4 + 16, 0)
+    let n = Text.folded(s, mut out)
+    std.text.from_utf8_lossy(out[0..n])
+}
+
+pub fn has_space(s: str) -> bool {
+    for c in s.chars() {
+        if std.text.is_whitespace(c) { return true }
+    }
+    false
+}

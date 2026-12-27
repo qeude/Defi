@@ -1,0 +1,691 @@
+namespace defi
+
+/// What the topology file keeps across a restart within one login session. A dictionary keyed by ids is
+/// an array of keys and values in turn, as Swift's `Codable` wrote it: an update keeps the desk it finds.
+pub struct Session {
+    pub state: State
+    /// The displays the configuration of that run gave its workspaces.
+    hosts: Option<Vec<(str, Vec<str>)>> = .None
+    host_places: Option<Vec<(str, i64)>> = .None
+    /// Written only by a restart's handoff: parked floating windows keep their frames across it.
+    pub floating_frames: Table<Rect> = Table {}
+    /// Written only by a restart's handoff: the fullscreen placeholder that held the keyboard.
+    pub keyed_fullscreen: Option<u64> = .None
+}
+
+priv fn JsonWriter.width(mut j: JsonWriter, w: ColumnWidth) {
+    j.open("{")
+    j.key(if w is .Fraction(_) { "fraction" } else { "pixels" })
+    j.open("{")
+    j.key("_0")
+    j.real(match w {
+        .Fraction(f) => f
+        .Pixels(p) => p
+    })
+    j.close("}")
+    j.close("}")
+}
+
+priv fn JsonWriter.width_field(mut j: JsonWriter, name: str, w: Option<ColumnWidth>) {
+    if w is .Some(v) {
+        j.key(name)
+        j.width(v)
+    }
+}
+
+priv fn JsonWriter.edge_field(mut j: JsonWriter, name: str, e: Option<Edge>) {
+    if e is .Some(v) { j.text_field(name, .Some(if v == .Left { "left" } else { "right" })) }
+}
+
+priv fn JsonWriter.column(mut j: JsonWriter, c: Column) {
+    j.open("{")
+    if c.tabbed { j.text_field("display", .Some("tabbed")) }
+    j.id_field("focusedWindow", .Some(c.focused))
+    j.edge_field("pin", c.pin)
+    j.width_field("preMaximizedWidth", c.restore_width)
+    j.width_field("width", .Some(c.width))
+    if c.rows.any({ r => r.height.is_some() }) {
+        j.key("windowHeights")
+        j.open("[")
+        for r in c.rows {
+            if r.height is .Some(h) {
+                j.id(r.id)
+                j.real(h)
+            }
+        }
+        j.close("]")
+    }
+    j.ids_field("windows", c.ids())
+    j.close("}")
+}
+
+priv fn JsonWriter.workspace(mut j: JsonWriter, w: Workspace) {
+    j.open("{")
+    j.id_field("affinity", w.affinity)
+    j.int_field("affinityPosition", .Some(w.affinity_position))
+    j.key("columns")
+    j.open("[")
+    for c in w.columns { j.column(c) }
+    j.close("]")
+    j.ids_field("floatingWindows", w.floating)
+    if w.focus_return is .Some(r) {
+        j.key("focusReturn")
+        j.open("{")
+        j.id_field("opened", .Some(r.opened))
+        j.id_field("previous", .Some(r.previous))
+        j.close("}")
+    }
+    j.id_field("focusedColumn", .Some(w.focused))
+    j.id_field("focusedFloatingWindow", .Some(w.focused_floating))
+    j.text_field("focusedLayer", .Some(if w.layer == .Tiled { "tiled" } else { "floating" }))
+    j.text_field("id", .Some(w.id.clone()))
+    j.text_field("kind", .Some(match w.kind {
+        .Named => "named"
+        .Ordinary => "ordinary"
+        .Trailing => "trailing"
+    }))
+    j.text_field("name", w.name)
+    if !w.scratchpad.is_empty() { j.ids_field("scratchpadWindows", w.scratchpad) }
+    if w.scroll_focus is .Some(f) {
+        j.key("scrollFocus")
+        j.open("{")
+        j.flag_field("centered", f.overflowed)
+        if f.free { j.flag_field("free", true) }
+        j.real_field("heldOffset", f.held)
+        if f.centered { j.flag_field("pinned", true) }
+        j.id_field("windowID", .Some(f.window))
+        j.close("}")
+    }
+    j.real_field("scrollOffset", .Some(w.scroll))
+    j.real_field("targetScrollOffset", .Some(w.target_scroll))
+    j.close("}")
+}
+
+priv fn JsonWriter.managed(mut j: JsonWriter, w: Managed) {
+    let t = w.tile
+    j.open("{")
+    j.text_field("appID", .Some(w.subject.app_id.clone()))
+    j.real_field("declaredMinimumTiledWidth", w.declared_min_width)
+    j.flag_field("floating", w.floating)
+    if w.origin is .Some(o) {
+        j.text_field("floatingOrigin", .Some(match o {
+            .Automatic => "automatic"
+            .Configured => "configured"
+            .User => "user"
+        }))
+    }
+    if w.width_request is .Some(r) {
+        j.key("floatingWidthRequest")
+        j.open("{")
+        j.real_field("accepted", r.accepted)
+        j.real_field("centerX", .Some(r.center_x))
+        j.real_field("requested", .Some(r.requested))
+        j.close("}")
+    }
+    j.flag_field("forceTiling", w.force_tiling)
+    j.rect_field("frame", .Some(t.frame))
+    j.id_field("id", .Some(t.id))
+    j.flag_field("intrinsicSize", t.intrinsic)
+    j.flag_field("isModal", w.modal)
+    j.real_field("maximumTiledHeight", t.max_height)
+    j.real_field("maximumTiledWidth", t.max_width)
+    j.real_field("minimumTiledHeight", t.min_height)
+    j.real_field("minimumTiledWidth", t.min_width)
+    j.id_field("monitorID", w.monitor)
+    j.int_field("processID", w.process)
+    j.text_field("role", w.subject.role)
+    j.text_field("subrole", w.subject.subrole)
+    if t.acceptance is .Some(a) {
+        j.key("tiledSizeAcceptance")
+        j.open("{")
+        j.rect_field("accepted", .Some(a.accepted))
+        j.rect_field("requested", .Some(a.requested))
+        j.close("}")
+    }
+    j.text_field("title", .Some(w.subject.title.clone()))
+    j.id_field("transientOwnerID", w.owner)
+    j.close("}")
+}
+
+priv fn JsonWriter.place(mut j: JsonWriter, p: SavedPlace) {
+    j.open("{")
+    j.key("column")
+    j.column(p.column)
+    j.id_field("columnIndex", .Some(p.column_index))
+    j.id_field("monitorID", .Some(p.monitor))
+    j.real_field("scrollOffset", p.scroll)
+    j.id_field("windowIndex", .Some(p.row))
+    j.text_field("workspaceID", .Some(p.workspace.clone()))
+    j.close("}")
+}
+
+priv fn JsonWriter.places_field(mut j: JsonWriter, name: str, t: Table<SavedPlace>) {
+    j.key(name)
+    j.open("[")
+    for i in 0..t.keys.len() {
+        j.id(t.keys[i])
+        j.place(t.values[i])
+    }
+    j.close("]")
+}
+
+priv fn JsonWriter.names_field(mut j: JsonWriter, name: str, t: Table<str>) {
+    j.key(name)
+    j.open("[")
+    for i in 0..t.keys.len() {
+        j.id(t.keys[i])
+        j.text(t.values[i])
+    }
+    j.close("]")
+}
+
+pub fn JsonWriter.rects_field(mut j: JsonWriter, name: str, t: Table<Rect>) {
+    j.key(name)
+    j.open("[")
+    for i in 0..t.keys.len() {
+        j.id(t.keys[i])
+        j.rect(t.values[i])
+    }
+    j.close("]")
+}
+
+priv fn JsonWriter.standing_field(mut j: JsonWriter, name: str, s: Option<Standing>) {
+    if s is .Some(v) {
+        j.key(name)
+        j.open("{")
+        j.edge_field("pin", v.pin)
+        j.width_field("width", v.width)
+        j.text_field("workspaceID", .Some(v.workspace.clone()))
+        j.close("}")
+    }
+}
+
+priv fn JsonWriter.memory(mut j: JsonWriter, m: RuleMemory) {
+    j.open("{")
+    j.standing_field("before", m.before)
+    j.text_field("display", m.display)
+    j.key("manual")
+    j.open("{")
+    for b in m.by_hand {
+        j.key(b.display)
+        j.open("{")
+        j.flag_field("changedPin", b.changed_pin)
+        j.flag_field("moved", b.moved)
+        j.edge_field("pin", b.pin)
+        j.width_field("width", b.width)
+        j.text_field("workspaceID", b.workspace)
+        j.close("}")
+    }
+    j.close("}")
+    j.standing_field("ruled", m.ruled)
+    j.text_field("ruledWorkspaceID", m.ruled_workspace)
+    j.close("}")
+}
+
+priv fn JsonWriter.hidden(mut j: JsonWriter, h: HiddenWindow) {
+    j.open("{")
+    if h.column is .Some(c) {
+        j.key("column")
+        j.column(c)
+    }
+    j.key("columnOrder")
+    j.open("[")
+    for ids in h.column_order { j.ids(ids) }
+    j.close("]")
+    j.flag_field("inScratchpad", h.in_scratchpad)
+    j.id_field("monitorID", .Some(h.monitor))
+    j.flag_field("parkedInScratchpad", h.parked)
+    j.rect_field("viewport", h.viewport)
+    j.key("window")
+    j.managed(h.window)
+    j.text_field("workspaceID", .Some(h.workspace.clone()))
+    j.key("workspaceOrder")
+    j.texts(h.workspace_order)
+    j.close("}")
+}
+
+/// The topology file's text. `floating_frames` and `keyed_fullscreen` go to a restart's successor.
+pub fn State.save(s: State, session: str, floating_frames: Option<Table<Rect>>, keyed_fullscreen: Option<u64>) -> str {
+    let j = JsonWriter.new()
+    j.open("{")
+    j.text_field("sessionID", .Some(session.clone()))
+    j.key("topology")
+    j.open("{")
+    j.key("disconnectedMonitors")
+    j.open("[")
+    for i in 0..s.disconnected.keys.len() {
+        j.id(s.disconnected.keys[i])
+        j.open("{")
+        j.text_field("activeWorkspace", .Some(s.disconnected.values[i].clone()))
+        j.close("}")
+    }
+    j.close("]")
+    j.key("displayRuleMemories")
+    j.open("[")
+    for i in 0..s.rule_memories.keys.len() {
+        j.id(s.rule_memories.keys[i])
+        j.memory(s.rule_memories.values[i])
+    }
+    j.close("]")
+    if floating_frames is .Some(t) { j.rects_field("floatingWindowFrames", t) }
+    j.key("hiddenWindows")
+    j.open("[")
+    for h in s.hidden { j.hidden(h) }
+    j.close("]")
+    j.id_field("keyedNativeFullscreenWindowID", keyed_fullscreen)
+    j.rects_field("lastFloatingFrames", s.last_floating)
+    j.id_field("latestWindowID", s.latest_window)
+    j.names_field("monitorNames", s.names)
+    j.names_field("monitorStableIDs", s.stable_ids)
+    j.key("monitors")
+    j.open("[")
+    for m in s.monitors {
+        j.open("{")
+        j.text_field("activeWorkspace", .Some(m.active.clone()))
+        j.id_field("id", .Some(m.id))
+        j.text_field("previousWorkspace", m.previous)
+        j.key("workspaces")
+        j.open("[")
+        for w in m.workspaces { j.workspace(w) }
+        j.close("]")
+        j.close("}")
+    }
+    j.close("]")
+    j.ids_field("nativeFullscreenFloatingWindowIDs", s.fullscreen_floating)
+    j.places_field("nativeFullscreenTiledPlacements", s.fullscreen_places)
+    j.ids_field("nativeFullscreenWindowIDs", s.fullscreen)
+    j.id_field("nextOrdinaryWorkspaceNumber", .Some(s.next_workspace))
+    j.ids_field("pendingDisplayRuleWindowIDs", s.pending_rules)
+    j.ids_field("pendingNativeFullscreenWidthResetWindowIDs", s.stale_widths)
+    j.ids_field("recentWindowIDs", s.recent)
+    let from_strip = s.from_strip.clone()
+    from_strip.sort()
+    j.ids_field("scratchpadStripWindowIDs", from_strip)
+    j.ids_field("scratchpadWindowIDs", s.scratchpad)
+    j.places_field("suspendedTiledPlacements", s.suspended)
+    j.key("windows")
+    j.open("[")
+    for i in 0..s.windows.keys.len() {
+        j.id(s.windows.keys[i])
+        j.managed(s.windows.values[i])
+    }
+    j.close("]")
+    j.key("workspaceMonitorIDs")
+    j.open("[")
+    for w in s.workspaces.named {
+        if w.monitor_ids.is_empty() { continue }
+        j.text(w.name)
+        j.texts(w.monitor_ids)
+    }
+    j.close("]")
+    j.key("workspaceMonitorPositions")
+    j.open("[")
+    for w in s.workspaces.named {
+        if w.monitor is .Some(place) {
+            j.text(w.name)
+            j.int(place)
+        }
+    }
+    j.close("]")
+    j.close("}")
+    j.id_field("version", .Some(1))
+    j.close("}")
+    j.finish()
+}
+
+priv fn read_width(n: JsonNode) -> ColumnWidth fails { JsonError } {
+    if n.field("fraction") is .Some(f) { return .Fraction(f.need_real("_0")?) }
+    .Pixels(n.need("pixels")?.need_real("_0")?)
+}
+
+priv fn read_maybe_width(n: JsonNode, name: str) -> Option<ColumnWidth> fails { JsonError } {
+    if n.field(name) is .Some(w) { .Some(read_width(w)?) } else { .None }
+}
+
+priv fn read_edge(n: JsonNode, name: str) -> Option<Edge> fails { JsonError } {
+    let edge = n.maybe_text(name)? ?? { return .None }
+    match edge {
+        "left" => .Some(.Left)
+        "right" => .Some(.Right)
+        _ => { fail .Wrong(name.clone()) }
+    }
+}
+
+priv fn read_column(n: JsonNode) -> Column fails { JsonError } {
+    let rows: Vec<Row> = [Row { id } for id in n.ids("windows")?]
+    if n.field("windowHeights") is .Some(heights) {
+        for i in 0..heights.len() / 2 {
+            let id = heights.id_at(2 * i)?
+            let share = heights.at(2 * i + 1) ?? { fail .Wrong("windowHeights") }
+            if rows.find_index({ r => r.id == id }) is .Some(at) { rows[at].height = share.as_f64() }
+        }
+    }
+    Column {
+        rows
+        focused: n.need_id("focusedWindow")?
+        width: read_width(n.need("width")?)?
+        restore_width: read_maybe_width(n, "preMaximizedWidth")?
+        pin: read_edge(n, "pin")?
+        tabbed: n.maybe_text("display")? == .Some("tabbed")
+    }
+}
+
+/// The key at an even place of a dictionary written as an array.
+priv fn JsonNode.id_at(n: JsonNode, i: u64) -> u64 fails { JsonError } {
+    let e = n.at(i) ?? { fail .Wrong("key") }
+    e.as_u64() ?? { fail .Wrong("key") }
+}
+
+priv fn read_scroll_focus(n: JsonNode) -> Option<ScrollFocus> fails { JsonError } {
+    let f = n.field("scrollFocus") ?? { return .None }
+    .Some(ScrollFocus {
+        window: f.need_id("windowID")?
+        overflowed: f.need_flag("centered")?
+        centered: f.maybe_flag("pinned")? ?? false
+        free: f.maybe_flag("free")? ?? false
+        held: f.maybe_real("heldOffset")?
+    })
+}
+
+priv fn read_workspace(n: JsonNode) -> Workspace fails { JsonError } {
+    let columns: Vec<Column> = []
+    let list = n.need("columns")?
+    for i in 0..list.len() { columns.push(read_column(list.at(i) ?? { fail .Wrong("columns") })?) }
+    let focus_return: Option<FocusReturn> = .None
+    if n.field("focusReturn") is .Some(r) {
+        focus_return = .Some(FocusReturn { opened: r.need_id("opened")?, previous: r.need_id("previous")? })
+    }
+    let kind: WorkspaceKind = match n.need_text("kind")? {
+        "named" => .Named
+        "ordinary" => .Ordinary
+        "trailing" => .Trailing
+        _ => { fail .Wrong("kind") }
+    }
+    Workspace {
+        id: n.need_text("id")?
+        kind
+        name: n.maybe_text("name")?
+        affinity: n.maybe_id("affinity")?
+        affinity_position: n.need_int("affinityPosition")?
+        columns
+        floating: n.ids("floatingWindows")?
+        focused_floating: n.need_id("focusedFloatingWindow")?
+        layer: if n.need_text("focusedLayer")? == "floating" { .Floating } else { .Tiled }
+        focused: n.need_id("focusedColumn")?
+        scroll: n.need_real("scrollOffset")?
+        target_scroll: n.need_real("targetScrollOffset")?
+        scroll_focus: read_scroll_focus(n)?
+        focus_return
+        scratchpad: n.ids("scratchpadWindows")?
+    }
+}
+
+priv fn read_managed(n: JsonNode) -> Managed fails { JsonError } {
+    let acceptance: Option<Acceptance> = .None
+    if n.field("tiledSizeAcceptance") is .Some(a) {
+        acceptance = .Some(Acceptance { requested: a.need("requested")?.to_rect()?, accepted: a.need("accepted")?.to_rect()? })
+    }
+    let width_request: Option<WidthRequest> = .None
+    if n.field("floatingWidthRequest") is .Some(r) {
+        width_request = .Some(WidthRequest { requested: r.need_real("requested")?, center_x: r.need_real("centerX")?, accepted: r.maybe_real("accepted")? })
+    }
+    let origin: Option<FloatingOrigin> = .None
+    if n.maybe_text("floatingOrigin")? is .Some(o) {
+        origin = .Some(match o {
+            "automatic" => .Automatic
+            "configured" => .Configured
+            "user" => .User
+            _ => { fail .Wrong("floatingOrigin") }
+        })
+    }
+    Managed {
+        tile: Window {
+            id: n.need_id("id")?
+            frame: n.need("frame")?.to_rect()?
+            intrinsic: n.need_flag("intrinsicSize")?
+            min_width: n.maybe_real("minimumTiledWidth")?
+            max_width: n.maybe_real("maximumTiledWidth")?
+            min_height: n.maybe_real("minimumTiledHeight")?
+            max_height: n.maybe_real("maximumTiledHeight")?
+            acceptance
+        }
+        subject: Subject {
+            app_id: n.need_text("appID")?
+            title: n.need_text("title")?
+            role: n.maybe_text("role")?
+            subrole: n.maybe_text("subrole")?
+        }
+        process: n.maybe_int("processID")?
+        owner: n.maybe_id("transientOwnerID")?
+        modal: n.need_flag("isModal")?
+        monitor: n.maybe_id("monitorID")?
+        floating: n.need_flag("floating")?
+        origin
+        force_tiling: n.need_flag("forceTiling")?
+        declared_min_width: n.maybe_real("declaredMinimumTiledWidth")?
+        width_request
+    }
+}
+
+priv fn read_place(n: JsonNode) -> SavedPlace fails { JsonError } {
+    SavedPlace {
+        monitor: n.need_id("monitorID")?
+        workspace: n.need_text("workspaceID")?
+        column_index: n.need_id("columnIndex")?
+        row: n.need_id("windowIndex")?
+        column: read_column(n.need("column")?)?
+        scroll: n.maybe_real("scrollOffset")?
+    }
+}
+
+priv fn read_places(n: JsonNode, name: str) -> Table<SavedPlace> fails { JsonError } {
+    let out: Table<SavedPlace> = Table {}
+    let list = n.need(name)?
+    for i in 0..list.len() / 2 {
+        out.put(list.id_at(2 * i)?, read_place(list.at(2 * i + 1) ?? { fail .Wrong(name.clone()) })?)
+    }
+    out
+}
+
+priv fn read_names(n: JsonNode, name: str) -> Table<str> fails { JsonError } {
+    let out: Table<str> = Table {}
+    let list = n.field(name) ?? { return out }
+    for i in 0..list.len() / 2 {
+        let v = list.at(2 * i + 1) ?? { fail .Wrong(name.clone()) }
+        out.put(list.id_at(2 * i)?, v.as_str() ?? { fail .Wrong(name.clone()) })
+    }
+    out
+}
+
+pub fn JsonNode.rects(n: JsonNode, name: str) -> Table<Rect> fails { JsonError } {
+    let out: Table<Rect> = Table {}
+    let list = n.field(name) ?? { return out }
+    for i in 0..list.len() / 2 {
+        let v = list.at(2 * i + 1) ?? { fail .Wrong(name.clone()) }
+        out.put(list.id_at(2 * i)?, v.to_rect()?)
+    }
+    out
+}
+
+priv fn read_standing(n: JsonNode, name: str) -> Option<Standing> fails { JsonError } {
+    let s = n.field(name) ?? { return .None }
+    .Some(Standing { workspace: s.need_text("workspaceID")?, pin: read_edge(s, "pin")?, width: read_maybe_width(s, "width")? })
+}
+
+priv fn read_memory(n: JsonNode) -> RuleMemory fails { JsonError } {
+    let by_hand: Vec<ByHand> = []
+    let manual = n.need("manual")?
+    for display in manual.keys() {
+        let b = manual.need(display)?
+        by_hand.push(ByHand {
+            display: display.clone()
+            moved: b.need_flag("moved")?
+            changed_pin: b.need_flag("changedPin")?
+            pin: read_edge(b, "pin")?
+            width: read_maybe_width(b, "width")?
+            workspace: b.maybe_text("workspaceID")?
+        })
+    }
+    by_hand.sort_by({ a, b => std.text.cmp(a.display, b.display) })
+    RuleMemory {
+        display: n.maybe_text("display")?
+        ruled: read_standing(n, "ruled")?
+        ruled_workspace: n.maybe_text("ruledWorkspaceID")?
+        before: read_standing(n, "before")?
+        by_hand
+    }
+}
+
+priv fn read_hidden(n: JsonNode) -> HiddenWindow fails { JsonError } {
+    let order: Vec<Vec<u64>> = []
+    let list = n.need("columnOrder")?
+    for i in 0..list.len() {
+        let ids: Vec<u64> = []
+        let row = list.at(i) ?? { fail .Wrong("columnOrder") }
+        for k in 0..row.len() { ids.push(row.id_at(k)?) }
+        order.push(ids)
+    }
+    let column: Option<Column> = .None
+    if n.field("column") is .Some(c) { column = .Some(read_column(c)?) }
+    HiddenWindow {
+        window: read_managed(n.need("window")?)?
+        monitor: n.need_id("monitorID")?
+        viewport: n.maybe_rect("viewport")?
+        workspace: n.need_text("workspaceID")?
+        workspace_order: n.texts("workspaceOrder")?
+        column
+        column_order: order
+        in_scratchpad: n.need_flag("inScratchpad")?
+        parked: n.need_flag("parkedInScratchpad")?
+    }
+}
+
+/// Reads the file `State.save` wrote. None when it belongs to another login session.
+pub fn read_session(text: str, session: str) -> Option<Session> fails { JsonError } {
+    let doc = match try std.json.Doc.parse(text) {
+        .Ok(d) => d
+        .Err(_) => { fail .Wrong("document") }
+    }
+    let root = JsonNode { n: doc.root() }
+    if root.need_id("version")? != 1 || root.need_text("sessionID")? != session { return .None }
+    let n = root.need("topology")?
+    let s = State {}
+    let monitors = n.need("monitors")?
+    for i in 0..monitors.len() {
+        let m = monitors.at(i) ?? { fail .Wrong("monitors") }
+        let workspaces: Vec<Workspace> = []
+        let list = m.need("workspaces")?
+        for k in 0..list.len() { workspaces.push(read_workspace(list.at(k) ?? { fail .Wrong("workspaces") })?) }
+        s.monitors.push(Monitor {
+            id: m.need_id("id")?, workspaces, active: m.need_text("activeWorkspace")?, previous: m.maybe_text("previousWorkspace")?
+        })
+    }
+    let windows = n.need("windows")?
+    for i in 0..windows.len() / 2 {
+        s.windows.put(windows.id_at(2 * i)?, read_managed(windows.at(2 * i + 1) ?? { fail .Wrong("windows") })?)
+    }
+    let gone = n.need("disconnectedMonitors")?
+    for i in 0..gone.len() / 2 {
+        let m = gone.at(2 * i + 1) ?? { fail .Wrong("disconnectedMonitors") }
+        s.disconnected.put(gone.id_at(2 * i)?, m.need_text("activeWorkspace")?)
+    }
+    if n.field("hiddenWindows") is .Some(list) {
+        for i in 0..list.len() { s.hidden.push(read_hidden(list.at(i) ?? { fail .Wrong("hiddenWindows") })?) }
+    }
+    if n.field("displayRuleMemories") is .Some(list) {
+        for i in 0..list.len() / 2 {
+            s.rule_memories.put(list.id_at(2 * i)?, read_memory(list.at(2 * i + 1) ?? { fail .Wrong("displayRuleMemories") })?)
+        }
+    }
+    s.names = read_names(n, "monitorNames")?
+    s.stable_ids = read_names(n, "monitorStableIDs")?
+    s.next_workspace = n.need_id("nextOrdinaryWorkspaceNumber")?
+    s.fullscreen = n.id_set("nativeFullscreenWindowIDs")?
+    s.fullscreen_floating = n.id_set("nativeFullscreenFloatingWindowIDs")?
+    s.fullscreen_places = read_places(n, "nativeFullscreenTiledPlacements")?
+    s.stale_widths = n.id_set("pendingNativeFullscreenWidthResetWindowIDs")?
+    s.suspended = read_places(n, "suspendedTiledPlacements")?
+    s.last_floating = n.rects("lastFloatingFrames")?
+    s.recent = n.ids("recentWindowIDs")?
+    s.latest_window = n.maybe_id("latestWindowID")?
+    s.scratchpad = n.ids("scratchpadWindowIDs")?
+    // Windows of older stores float on when they leave the scratchpad.
+    s.from_strip = n.id_set("scratchpadStripWindowIDs")?
+    s.pending_rules = n.id_set("pendingDisplayRuleWindowIDs")?
+
+    let hosts: Option<Vec<(str, Vec<str>)>> = .None
+    if n.field("workspaceMonitorIDs") is .Some(list) {
+        let found: Vec<(str, Vec<str>)> = []
+        for i in 0..list.len() / 2 {
+            let name = list.at(2 * i) ?? { fail .Wrong("workspaceMonitorIDs") }
+            let v = list.at(2 * i + 1) ?? { fail .Wrong("workspaceMonitorIDs") }
+            let ids: Vec<str> = []
+            // Stores written before ordered displays hold one name.
+            if v.as_str() is .Some(id) { ids.push(id) }
+            if v.is_array() {
+                for k in 0..v.len() { if v.at(k) is .Some(e) && e.as_str() is .Some(id) { ids.push(id) } }
+            }
+            found.push((name.as_str() ?? { fail .Wrong("workspaceMonitorIDs") }, ids))
+        }
+        hosts = .Some(found)
+    }
+    let places: Option<Vec<(str, i64)>> = .None
+    if n.field("workspaceMonitorPositions") is .Some(list) {
+        let found: Vec<(str, i64)> = []
+        for i in 0..list.len() / 2 {
+            let name = list.at(2 * i) ?? { fail .Wrong("workspaceMonitorPositions") }
+            let place = list.at(2 * i + 1) ?? { fail .Wrong("workspaceMonitorPositions") }
+            found.push((
+                name.as_str() ?? { fail .Wrong("workspaceMonitorPositions") },
+                place.as_i64() ?? { fail .Wrong("workspaceMonitorPositions") },
+            ))
+        }
+        places = .Some(found)
+    }
+    .Some(Session {
+        state: s, hosts, host_places: places, floating_frames: n.rects("floatingWindowFrames")?
+        keyed_fullscreen: n.maybe_id("keyedNativeFullscreenWindowID")?
+    })
+}
+
+/// The ids of a set, in order.
+priv fn JsonNode.id_set(n: JsonNode, name: str) -> Vec<u64> fails { JsonError } {
+    let ids = n.ids(name)?
+    ids.sort()
+    ids
+}
+
+/// The state a daemon starts from: the last one of this session under the present configuration.
+pub fn Session.resume(move saved: Session, c: Config) -> State needs { Text } {
+    let s = saved.state
+    let fresh = State.new(c)
+    s.layout = fresh.layout.clone()
+    s.overrides = fresh.overrides.clone()
+    s.border = fresh.border
+    s.rules = fresh.rules.clone()
+    s.workspaces = fresh.workspaces.clone()
+    s.relayout()
+    // A store without the former displays says nothing of a change.
+    let old = c.workspaces.clone()
+    if saved.hosts is .Some(hosts) {
+        for i in 0..old.named.len() {
+            let name = old.named[i].name.clone()
+            old.named[i].monitor_ids = if hosts.find_index({ h => h.0 == name }) is .Some(at) { hosts[at].1.clone() } else { [] }
+        }
+        for h in hosts {
+            if old.index_of(h.0).is_none() { old.named.push(NamedWorkspace { name: h.0.clone(), monitor_ids: h.1.clone() }) }
+        }
+    }
+    if saved.host_places is .Some(places) {
+        for i in 0..old.named.len() {
+            let name = old.named[i].name.clone()
+            old.named[i].monitor = if places.find_index({ p => p.0 == name }) is .Some(at) { .Some(places[at].1) } else { .None }
+        }
+        for p in places {
+            if old.index_of(p.0).is_none() { old.named.push(NamedWorkspace { name: p.0.clone(), monitor: .Some(p.1) }) }
+        }
+    }
+    s.forget_changed_hosts(old, c.workspaces)
+    s.reconcile_named()
+    s
+}

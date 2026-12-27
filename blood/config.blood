@@ -1,0 +1,738 @@
+namespace defi
+
+/// Why a configuration is refused. Defi keeps the previous one.
+@derive(Eq)
+pub enum ConfigError {
+    Syntax { line: u64, column: u64, message: str }
+    Type { key: str, expected: str }
+    Value(str)
+    WorkspaceNames
+    UnknownWorkspace(str)
+    BadCommand(str)
+    Conflict(str, str)
+    Removed { key: str, replacement: str }
+}
+
+pub fn ConfigError.message(e: ConfigError) -> str {
+    match e {
+        .Syntax { line, column, message } => "line $line, column $column: $message"
+        .Type { key, expected } => "$key expects $expected"
+        .Value(key) => "invalid value: $key"
+        .WorkspaceNames => "workspace names must be unique, contain no whitespace, and not use Defi's reserved prefix"
+        .UnknownWorkspace(name) => "unknown workspace: $name"
+        .BadCommand(command) => "invalid command: $command"
+        .Conflict(first, second) => "conflicting key bindings: $first and $second"
+        .Removed { key, replacement } => "$key was removed: $replacement"
+    }
+}
+
+@derive(Eq)
+pub struct InputConfig {
+    pub focus_follows_mouse: bool = false
+    pub focus_follows_mouse_max_scroll: f64 = 0.0
+    pub focus_follows_mouse_delay_ms: i64 = 50
+    pub mouse_follows_focus: bool = false
+    /// Holding the `[keys]` modifier and dragging anywhere in a window moves it.
+    pub mod_drag_moves_windows: bool = true
+    pub scroll_gestures: bool = false
+    /// Held to scroll the strip; none uses the `[keys]` modifier, "none" holds nothing.
+    pub scroll_gesture_modifier: Option<str> = .None
+    /// Fingers that swipe the strip: two scroll, three or four swipe.
+    pub scroll_gesture_fingers: i64 = 2
+    /// Multiplies how far the strip moves for the same finger travel.
+    pub scroll_gesture_speed: f64 = 1.0
+    /// Whether a released swipe rests on a column as a key press would place it.
+    pub scroll_gesture_snap: bool = true
+    /// Light trackpad taps as a swipe or a dragged window crosses a column.
+    pub haptics: bool = true
+    /// Swiping up opens the Overview and down closes it, as Niri's four-finger swipe.
+    pub overview_gesture: bool = false
+    pub overview_gesture_fingers: i64 = 4
+    /// Swiping down focuses the window under the pointer, as in Mission Control.
+    pub overview_gesture_focuses_hovered: bool = false
+}
+
+/// Swipes that move the strip keep their vertical axis for the workspaces.
+pub fn InputConfig.overview_swipes_move_strip(c: InputConfig) -> bool {
+    c.scroll_gestures && c.scroll_gesture_fingers == c.overview_gesture_fingers
+}
+
+pub fn InputConfig.overview_gesture_active(c: InputConfig) -> bool {
+    c.overview_gesture && !c.overview_swipes_move_strip()
+}
+
+@derive(Eq)
+pub struct BordersConfig {
+    pub enabled: bool = true
+    pub width: f64 = 4.0
+    pub color: str = "#FF7FC8FF"
+    /// The focused floating window's border; none follows `color`.
+    pub floating_color: Option<str> = .None
+    pub inactive_enabled: bool = false
+    pub inactive_color: str = "#667FC8FF"
+    /// Black laid over unfocused tiled windows, from 0 (off) to 0.9.
+    pub inactive_dim: f64 = 0.0
+    pub capture_enabled: bool = false
+    pub placement: str = "outside"
+}
+
+@derive(Copy, Eq)
+pub struct AnimationConfig {
+    pub enabled: bool = true
+    /// Spring stiffness for a unit mass: higher moves faster.
+    pub stiffness: f64 = 800.0
+    /// 1 is critically damped; below 1 the motion arrives sooner and overshoots slightly.
+    pub damping_ratio: f64 = 0.9
+}
+
+@derive(Copy, Eq)
+pub struct OverviewConfig {
+    pub zoom: f64 = 0.5
+    pub window_previews: bool = true
+    pub window_corner_radius: f64 = 12.0
+    pub search_bar: bool = true
+    pub free_scroll: bool = false
+    pub pinch_zoom: bool = false
+}
+
+@derive(Copy, Eq)
+pub struct OuterGaps {
+    pub top: Option<f64> = .None
+    pub right: Option<f64> = .None
+    pub bottom: Option<f64> = .None
+    pub left: Option<f64> = .None
+}
+
+/// What one display overrides of `[layout]`; none inherits.
+@derive(Eq)
+pub struct DisplayLayout {
+    pub name: str
+    pub default_column_width: Option<f64> = .None
+    pub preset_column_widths: Option<Vec<f64>> = .None
+    pub outer: OuterGaps = OuterGaps {}
+}
+
+@derive(Eq)
+pub struct LayoutConfig {
+    pub default_column_width: f64 = 0.8
+    pub preset_column_widths: Vec<f64> = [0.33, 0.5, 0.66, 0.8]
+    pub preset_window_heights: Vec<f64> = [0.33, 0.5, 0.66]
+    pub centering: Centering = .Never
+    pub always_center_single_column: bool = false
+    pub tabbed: bool = false
+    pub gaps: f64 = 8.0
+    pub outer: OuterGaps = OuterGaps {}
+    pub reserved_top: f64 = 0.0
+    pub reserved_bottom: f64 = 0.0
+    /// A black 1 pt line on each outer display edge, over the slivers parked windows leave there.
+    pub hide_parked_edges: bool = true
+    /// Sorted by display name.
+    pub monitors: Vec<DisplayLayout> = []
+}
+
+@derive(Copy, Eq, Show)
+pub enum LabelStyle { Name, Icon, IconAndName, Number, Nothing }
+
+@derive(Copy, Eq, Show)
+pub enum Indicator { Dot, Pill, Box, Circle }
+
+@derive(Copy, Eq, Show)
+pub enum InactiveStyle { Filled, Outlined }
+
+@derive(Copy, Eq, Show)
+pub enum MenuDisplays { All, Current, Active }
+
+@derive(Copy, Eq, Show)
+pub enum ColumnsStyle { Bars, Icons }
+
+@derive(Copy, Eq)
+pub struct MenuBarConfig {
+    pub enabled: bool = true
+    pub workspace_style: LabelStyle = .Name
+    pub indicator: Indicator = .Dot
+    pub inactive_style: InactiveStyle = .Filled
+    pub equal_width: bool = true
+    pub show: MenuDisplays = .Current
+    pub columns: bool = false
+    pub columns_style: ColumnsStyle = .Bars
+    pub columns_app_colors: bool = false
+    pub columns_width: f64 = 60.0
+}
+
+/// One persistent workspace, with what `[workspaces]` says of it.
+@derive(Eq)
+pub struct NamedWorkspace {
+    pub name: str
+    pub icon: Option<str> = .None
+    /// The display that hosts it, counted from 1.
+    pub monitor: Option<i64> = .None
+    /// Ordered display UUIDs; the first connected one hosts it.
+    pub monitor_ids: Vec<str> = []
+}
+
+@derive(Eq)
+pub struct WorkspacesConfig {
+    pub named: Vec<NamedWorkspace> = []
+    pub default_name: Option<str> = .None
+    pub show_name_on_switch: bool = false
+}
+
+pub fn WorkspacesConfig.names(c: WorkspacesConfig) -> Vec<str> { [w.name.clone() for w in c.named] }
+
+pub fn WorkspacesConfig.index_of(c: WorkspacesConfig, name: str) -> Option<u64> {
+    c.named.find_index({ w => w.name == name })
+}
+
+@derive(Eq)
+pub struct Config {
+    pub input: InputConfig = InputConfig {}
+    pub layout: LayoutConfig = LayoutConfig {}
+    pub animation: AnimationConfig = AnimationConfig {}
+    pub overview: OverviewConfig = OverviewConfig {}
+    pub borders: BordersConfig = BordersConfig {}
+    pub menu_bar: MenuBarConfig = MenuBarConfig {}
+    pub workspaces: WorkspacesConfig = WorkspacesConfig {}
+    /// The `+`-separated modifiers that `mod` stands for in every accelerator.
+    pub mod_keys: str = "ctrl+alt"
+    pub cheatsheet_on_hold: bool = true
+    pub disabled_keys: Vec<str> = []
+    /// The defaults left enabled with the overrides laid over them, sorted by accelerator.
+    pub keys: Vec<Binding> = []
+    pub key_overrides: Vec<Binding> = []
+    pub rules: Vec<Rule> = []
+}
+
+pub fn Config.default() -> Config needs { Text } {
+    let c = Config {}
+    c.bind_keys()
+    c
+}
+
+pub fn Config.scroll_modifier(c: Config) -> str { c.input.scroll_gesture_modifier.clone() ?? c.mod_keys.clone() }
+
+priv fn Config.bind_keys(mut c: Config) needs { Text } {
+    let disabled: Vec<str> = []
+    for keys in c.disabled_keys {
+        if canonical_keys(keys, c.mod_keys) is .Some(k) { disabled.push(k) }
+    }
+    let defaults: Vec<Binding> = []
+    for b in default_bindings(c.workspaces.names(), c.mod_keys) {
+        let k = canonical_keys(b.keys, c.mod_keys)
+        if k is .Some(name) && disabled.any({ d => d == name }) { continue }
+        defaults.push(b.clone())
+    }
+    c.keys = merge_bindings([defaults, c.key_overrides.clone()], c.mod_keys)
+}
+
+/// Keys whose migration Defi no longer ships, and what replaces them. A path through an array of
+/// tables matches any of its entries. Empty the table at the first stable release.
+priv fn removed_keys() -> Vec<(str, str)> {
+    [
+        ("default_key_modifier", "set mod instead"),
+        ("modifier_combinations", "set mod and spell other modifiers out in each shortcut"),
+        ("rules.floating", "use window = \"force-floating\""),
+        ("rules.force_tiling", "use window = \"force-tiled\""),
+    ]
+}
+
+/// A table of the document and its path, for errors that name the key.
+priv struct Node {
+    value: view toml.Value
+    /// Stands for a table the document leaves out.
+    empty: view toml.Value
+    path: str
+}
+
+priv fn Node.label(n: Node, key: str) -> str { if n.path.is_empty() { key.clone() } else { "${n.path}.$key" } }
+
+priv fn Node.at(n: Node, key: str) -> Option<view toml.Value> { member(n.value, key) }
+
+priv fn member(value: toml.Value, key: str) -> Option<view toml.Value> {
+    let toml.Value.Table { entries } = value else { return .None }
+    for e in entries {
+        if e.key == key { return .Some(e.value) }
+    }
+    .None
+}
+
+priv fn Node.bool(n: Node, key: str, fallback: bool) -> bool fails { ConfigError } {
+    match n.at(key) {
+        .None => fallback
+        .Some(.Bool { v }) => v
+        .Some(_) => { fail .Type { key: n.label(key), expected: "true or false" } }
+    }
+}
+
+priv fn Node.maybe_f64(n: Node, key: str) -> Option<f64> fails { ConfigError } {
+    match n.at(key) {
+        .None => .None
+        .Some(v) => .Some(number_in(v) ?? { fail .Type { key: n.label(key), expected: "a number" } })
+    }
+}
+
+priv fn number_in(v: toml.Value) -> Option<f64> {
+    match v {
+        .Float { v: x } => .Some(x)
+        .Int { v: x } => .Some(x.to_f64())
+        _ => .None
+    }
+}
+
+priv fn Node.f64(n: Node, key: str, fallback: f64) -> f64 fails { ConfigError } { n.maybe_f64(key)? ?? fallback }
+
+priv fn Node.i64(n: Node, key: str, fallback: i64) -> i64 fails { ConfigError } {
+    match n.at(key) {
+        .None => fallback
+        .Some(.Int { v }) => v
+        .Some(_) => { fail .Type { key: n.label(key), expected: "a whole number" } }
+    }
+}
+
+priv fn Node.maybe_str(n: Node, key: str) -> Option<str> fails { ConfigError } {
+    match n.at(key) {
+        .None => .None
+        .Some(.Str { v }) => .Some(v.clone())
+        .Some(_) => { fail .Type { key: n.label(key), expected: "a string" } }
+    }
+}
+
+priv fn Node.str(n: Node, key: str, fallback: str) -> str fails { ConfigError } {
+    n.maybe_str(key)? ?? fallback.clone()
+}
+
+priv fn strings_in(v: toml.Value, key: str) -> Vec<str> fails { ConfigError } {
+    let toml.Value.Array { items } = v else { fail .Type { key: key.clone(), expected: "a list of strings" } }
+    let out: Vec<str> = []
+    for item in items {
+        let toml.Value.Str { v: s } = item else { fail .Type { key: key.clone(), expected: "a list of strings" } }
+        out.push(s.clone())
+    }
+    out
+}
+
+priv fn Node.maybe_numbers(n: Node, key: str) -> Option<Vec<f64>> fails { ConfigError } {
+    let found = n.at(key) ?? { return .None }
+    let toml.Value.Array { items } = found else { fail .Type { key: n.label(key), expected: "a list of numbers" } }
+    let out: Vec<f64> = []
+    for item in items {
+        out.push(number_in(item) ?? { fail .Type { key: n.label(key), expected: "a list of numbers" } })
+    }
+    .Some(out)
+}
+
+/// The value of a key that takes one of a few words.
+priv fn Node.word<T: Copy>(n: Node, key: str, fallback: T, words: Vec<(str, T)>) -> T fails { ConfigError } {
+    let found = n.maybe_str(key)? ?? { return fallback }
+    for (word, value) in words {
+        if word == found { return value }
+    }
+    fail .Type { key: n.label(key), expected: "one of ${std.text.join([w.0.clone() for w in words], ", ")}" }
+}
+
+/// The tables and values under a key that holds a table with names the user chooses.
+priv fn Node.members(n: Node, key: str) -> [toml.Entry] fails { ConfigError } {
+    let found = n.at(key) ?? n.empty
+    let toml.Value.Table { entries } = found else { fail .Type { key: n.label(key), expected: "a table" } }
+    entries
+}
+
+priv fn Node.table(n: Node, key: str) -> Node fails { ConfigError } {
+    match n.at(key) {
+        .None => Node { value: n.empty, empty: n.empty, path: n.label(key) }
+        .Some(v) => {
+            if !(v is .Table { .. }) { fail .Type { key: n.label(key), expected: "a table" } }
+            Node { value: v, empty: n.empty, path: n.label(key) }
+        }
+    }
+}
+
+priv fn read_input(n: Node) -> InputConfig fails { ConfigError } {
+    let d = InputConfig {}
+    InputConfig {
+        focus_follows_mouse: n.bool("focus_follows_mouse", d.focus_follows_mouse)?
+        focus_follows_mouse_max_scroll: n.f64("focus_follows_mouse_max_scroll_amount", d.focus_follows_mouse_max_scroll)?
+        focus_follows_mouse_delay_ms: n.i64("focus_follows_mouse_delay_ms", d.focus_follows_mouse_delay_ms)?
+        mouse_follows_focus: n.bool("mouse_follows_focus", d.mouse_follows_focus)?
+        mod_drag_moves_windows: n.bool("mod_drag_moves_windows", d.mod_drag_moves_windows)?
+        scroll_gestures: n.bool("scroll_gestures", d.scroll_gestures)?
+        scroll_gesture_modifier: n.maybe_str("scroll_gesture_modifier")?
+        scroll_gesture_fingers: n.i64("scroll_gesture_fingers", d.scroll_gesture_fingers)?
+        scroll_gesture_speed: n.f64("scroll_gesture_speed", d.scroll_gesture_speed)?
+        scroll_gesture_snap: n.bool("scroll_gesture_snap", d.scroll_gesture_snap)?
+        haptics: n.bool("haptics", d.haptics)?
+        overview_gesture: n.bool("overview_gesture", d.overview_gesture)?
+        overview_gesture_fingers: n.i64("overview_gesture_fingers", d.overview_gesture_fingers)?
+        overview_gesture_focuses_hovered: n.bool("overview_gesture_focuses_hovered", d.overview_gesture_focuses_hovered)?
+    }
+}
+
+priv fn read_outer(n: Node) -> OuterGaps fails { ConfigError } {
+    OuterGaps {
+        top: n.maybe_f64("outer_top_gap")?
+        right: n.maybe_f64("outer_right_gap")?
+        bottom: n.maybe_f64("outer_bottom_gap")?
+        left: n.maybe_f64("outer_left_gap")?
+    }
+}
+
+priv fn read_layout(n: Node) -> LayoutConfig fails { ConfigError } {
+    let d = LayoutConfig {}
+    let default_column_width = n.f64("default_column_width", d.default_column_width)?
+    let preset_column_widths = n.maybe_numbers("preset_column_widths")? ?? d.preset_column_widths.clone()
+    let preset_window_heights = n.maybe_numbers("preset_window_heights")? ?? d.preset_window_heights.clone()
+    let centering = n.word<Centering>("center_focused_column", .Never, [
+        ("never", .Never), ("always", .Always), ("on-overflow", .OnOverflow),
+    ])?
+    let always_center_single_column = n.bool("always_center_single_column", false)?
+    let tabbed = match n.at("default_column_display") {
+        .None => false
+        .Some(.Str { v: "normal" }) => false
+        .Some(.Str { v: "tabbed" }) => true
+        .Some(_) => { fail .Value("layout.default_column_display") }
+    }
+    let gaps = n.f64("gaps", d.gaps)?
+    let outer = read_outer(n)?
+    let reserved_top = n.f64("reserved_top", 0.0)?
+    let reserved_bottom = n.f64("reserved_bottom", 0.0)?
+    let hide_parked_edges = n.bool("hide_parked_edges", true)?
+    let monitors: Vec<DisplayLayout> = []
+    for e in n.members("monitors")? {
+        let m = Node { value: e.value, empty: n.empty, path: "${n.label("monitors")}.${e.key}" }
+        if !(e.value is .Table { .. }) { fail .Type { key: m.path.clone(), expected: "a table" } }
+        monitors.push(DisplayLayout {
+            name: e.key.clone()
+            default_column_width: m.maybe_f64("default_column_width")?
+            preset_column_widths: m.maybe_numbers("preset_column_widths")?
+            outer: read_outer(m)?
+        })
+    }
+    monitors.sort_by({ a, b => std.text.cmp(a.name, b.name) })
+    LayoutConfig {
+        default_column_width, preset_column_widths, preset_window_heights, centering, always_center_single_column
+        tabbed, gaps, outer, reserved_top, reserved_bottom, hide_parked_edges, monitors
+    }
+}
+
+priv fn read_animation(n: Node) -> AnimationConfig fails { ConfigError } {
+    let d = AnimationConfig {}
+    AnimationConfig {
+        enabled: n.bool("enabled", d.enabled)?
+        stiffness: n.f64("stiffness", d.stiffness)?
+        damping_ratio: n.f64("damping_ratio", d.damping_ratio)?
+    }
+}
+
+priv fn read_overview(n: Node) -> OverviewConfig fails { ConfigError } {
+    let d = OverviewConfig {}
+    OverviewConfig {
+        zoom: n.f64("zoom", d.zoom)?
+        window_previews: n.bool("window_previews", d.window_previews)?
+        window_corner_radius: n.f64("window_corner_radius", d.window_corner_radius)?
+        search_bar: n.bool("search_bar", d.search_bar)?
+        free_scroll: n.bool("free_scroll", d.free_scroll)?
+        pinch_zoom: n.bool("pinch_zoom", d.pinch_zoom)?
+    }
+}
+
+priv fn read_borders(n: Node) -> BordersConfig fails { ConfigError } {
+    let d = BordersConfig {}
+    BordersConfig {
+        enabled: n.bool("enabled", d.enabled)?
+        width: n.f64("width", d.width)?
+        color: n.str("color", d.color)?
+        floating_color: n.maybe_str("floating_color")?
+        inactive_enabled: n.bool("inactive_enabled", d.inactive_enabled)?
+        inactive_color: n.str("inactive_color", d.inactive_color)?
+        inactive_dim: n.f64("inactive_dim", d.inactive_dim)?
+        capture_enabled: n.bool("capture_enabled", d.capture_enabled)?
+        placement: n.str("placement", d.placement)?
+    }
+}
+
+priv fn read_menu_bar(n: Node) -> MenuBarConfig fails { ConfigError } {
+    let d = MenuBarConfig {}
+    let c = MenuBarConfig {
+        enabled: n.bool("enabled", d.enabled)?
+        workspace_style: n.word<LabelStyle>("workspace_style", d.workspace_style, [
+            ("name", .Name), ("icon", .Icon), ("icon_and_name", .IconAndName), ("number", .Number), ("none", .Nothing),
+        ])?
+        indicator: n.word<Indicator>("indicator", d.indicator, [("dot", .Dot), ("pill", .Pill), ("box", .Box), ("circle", .Circle)])?
+        inactive_style: n.word<InactiveStyle>("inactive_style", d.inactive_style, [("filled", .Filled), ("outlined", .Outlined)])?
+        equal_width: n.bool("equal_width", d.equal_width)?
+        show: n.word<MenuDisplays>("show", d.show, [("all", .All), ("current", .Current), ("active", .Active)])?
+        columns: n.bool("columns", d.columns)?
+        columns_style: n.word<ColumnsStyle>("columns_style", d.columns_style, [("bars", .Bars), ("icons", .Icons)])?
+        columns_app_colors: n.bool("columns_app_colors", d.columns_app_colors)?
+    }
+    // Icons need more room than bars.
+    c.columns_width = n.f64("columns_width", if c.columns_style == .Icons { 80.0 } else { 60.0 })?
+    c
+}
+
+/// Icons and displays of names that `names` does not declare are refused here, in name order.
+priv fn read_workspaces(n: Node) -> WorkspacesConfig fails { ConfigError } {
+    for e in n.members("icons")? {
+        if !(e.value is .Str { .. }) { fail .Type { key: "workspaces.icons.${e.key}", expected: "a string" } }
+    }
+    let names = match n.at("names") {
+        .None => []
+        .Some(v) => strings_in(v, n.label("names"))?
+    }
+    let default_name = n.maybe_str("default")?
+    for e in n.members("monitors")? {
+        if !(e.value is .Int { .. }) { fail .Type { key: "workspaces.monitors.${e.key}", expected: "a whole number" } }
+    }
+    for e in n.members("monitor_ids")? {
+        if !(e.value is .Str { .. }) { let _ = strings_in(e.value, "workspaces.monitor_ids.${e.key}")? }
+    }
+    let show_name_on_switch = n.bool("show_name_on_switch", false)?
+    let c = WorkspacesConfig { named: [NamedWorkspace { name: name.clone() } for name in names], show_name_on_switch }
+    c.default_name = match default_name {
+        .Some(name) => .Some(name)
+        .None => if names.is_empty() { .None } else { .Some(names[0].clone()) }
+    }
+    c.check_names()?
+    for e in n.members("icons")? {
+        let toml.Value.Str { v: icon } = e.value else { continue }
+        let i = c.index_of(e.key) ?? { fail .UnknownWorkspace(e.key.clone()) }
+        if icon.is_empty() { fail .Value("workspaces.icons.${e.key}") }
+        c.named[i].icon = .Some(icon.clone())
+    }
+    for e in n.members("monitors")? {
+        let toml.Value.Int { v: monitor } = e.value else { continue }
+        let i = c.index_of(e.key) ?? { fail .UnknownWorkspace(e.key.clone()) }
+        if monitor <= 0 { fail .Value("workspaces.monitors.${e.key}") }
+        c.named[i].monitor = .Some(monitor)
+    }
+    for e in n.members("monitor_ids")? {
+        let i = c.index_of(e.key) ?? { fail .UnknownWorkspace(e.key.clone()) }
+        let ids: Vec<str> = if e.value is .Str { v: id } { [id.clone()] } else { strings_in(e.value, "")? }
+        if ids.is_empty() || ids.any({ id => id.is_empty() }) || repeats(ids) || c.named[i].monitor.is_some() {
+            fail .Value("workspaces.monitor_ids.${e.key}")
+        }
+        c.named[i].monitor_ids = ids
+    }
+    c
+}
+
+priv fn repeats(values: Vec<str>) -> bool {
+    for i in 0..values.len() {
+        for j in 0..i {
+            if values[i] == values[j] { return true }
+        }
+    }
+    false
+}
+
+/// Whether a persistent workspace may bear this name.
+pub fn valid_workspace_name(name: str) -> bool {
+    !name.is_empty() && !name.starts_with(DYNAMIC_PREFIX) && !has_space(name)
+}
+
+priv fn WorkspacesConfig.check_names(c: WorkspacesConfig) fails { ConfigError } {
+    let names = c.names()
+    if repeats(names) || names.any({ n => !valid_workspace_name(n) }) { fail .WorkspaceNames }
+    if c.default_name is .Some(name) && !names.any({ n => n == name }) { fail .UnknownWorkspace(name.clone()) }
+}
+
+pub fn parse_config(source: [u8]) -> Config needs { Text } fails { ConfigError } {
+    let document = match try toml.parse_bytes_with(source, .V1_1) {
+        .Ok(v) => v
+        .Err(e) => { fail .Syntax { line: e.line, column: e.col, message: e.msg.clone() } }
+    }
+    let removed = removed_keys()
+    for (key, replacement) in removed {
+        if holds(document, std.text.split(key, "."), 0) { fail .Removed { key: key.clone(), replacement: replacement.clone() } }
+    }
+    let empty = toml.Value.Table { entries: [] }
+    let root = Node { value: document, empty, path: "" }
+    let input = read_input(root.table("input")?)?
+    let layout = read_layout(root.table("layout")?)?
+    let animation = read_animation(root.table("animation")?)?
+    let overview = read_overview(root.table("overview")?)?
+    let borders = read_borders(root.table("decorations")?.table("borders")?)?
+    let menu_bar = read_menu_bar(root.table("menu_bar")?)?
+    let workspaces = read_workspaces(root.table("workspaces")?)?
+    let mod_keys = root.str("mod", "ctrl+alt")?
+    let cheatsheet_on_hold = root.bool("show_cheatsheet_on_modifier_hold", true)?
+    let disabled_keys = match root.at("disabled_keys") {
+        .None => []
+        .Some(v) => strings_in(v, "disabled_keys")?
+    }
+    let key_overrides: Vec<Binding> = []
+    for e in root.members("keys")? {
+        let toml.Value.Str { v: command } = e.value else { fail .Type { key: "keys.${e.key}", expected: "a command" } }
+        key_overrides.push(Binding { keys: e.key.clone(), command: command.clone() })
+    }
+    key_overrides.sort_by({ a, b => std.text.cmp(a.keys, b.keys) })
+    let rules: Vec<Rule> = []
+    match root.at("rules") {
+        .None => {}
+        .Some(.Array { items }) => {
+            for i in 0..items.len() { rules.push(read_rule(Node { value: items[i], empty, path: "rules.${i + 1}" })?) }
+        }
+        .Some(_) => { fail .Type { key: "rules", expected: "[[rules]] tables" } }
+    }
+    let c = Config {
+        input, layout, animation, overview, borders, menu_bar, workspaces, mod_keys, cheatsheet_on_hold
+        disabled_keys, key_overrides, rules
+    }
+    c.bind_keys()
+    c.check()?
+    c
+}
+
+priv fn holds(value: toml.Value, path: Vec<str>, from_: u64) -> bool {
+    if from_ == path.len() { return true }
+    match value {
+        .Table { .. } => match member(value, path[from_]) {
+            .Some(v) => holds(v, path, from_ + 1)
+            .None => false
+        }
+        .Array { items } => items.any({ item => item is .Table { .. } && holds(item, path, from_) })
+        _ => false
+    }
+}
+
+priv fn read_rule(n: Node) -> Rule fails { ConfigError } {
+    if !(n.value is .Table { .. }) { fail .Type { key: n.path.clone(), expected: "a table" } }
+    let r = Rule {
+        app_id: n.maybe_str("app_id")?
+        title: n.maybe_str("title")?
+        title_regex: n.maybe_str("title_regex")?
+        role: n.maybe_str("role")?
+        subrole: n.maybe_str("subrole")?
+        workspace: n.maybe_str("workspace")?
+        monitor: match n.at("monitor") {
+            .None => .None
+            .Some(.Str { v }) => .Some(v.clone())
+            .Some(_) => { fail .Value("rules.monitor takes a display name") }
+        }
+        follow_focus: n.bool("follow_focus", false)?
+    }
+    if n.at("open_focused").is_some() { r.open_focused = .Some(n.bool("open_focused", false)?) }
+    if n.at("window").is_some() {
+        r.window = .Some(n.word<RuleWindow>("window", .ForceTiled, [("force-floating", .ForceFloating), ("force-tiled", .ForceTiled)])?)
+    }
+    r.intrinsic_size = n.bool("intrinsic_size", false)?
+    r.initial_width = n.maybe_f64("initial_column_width")?
+    r.cycle_initial_width = n.bool("include_initial_width_in_cycle", false)?
+    r.pin = match n.at("pin") {
+        .None => .None
+        .Some(.Str { v: "left" }) => .Some(.Left)
+        .Some(.Str { v: "right" }) => .Some(.Right)
+        .Some(_) => { fail .Value("rules.pin takes \"left\" or \"right\"") }
+    }
+    r
+}
+
+/// The ARGB value of `#AARRGGBB` or `0xAARRGGBB`.
+pub fn parse_color(value: str) -> Option<u32> {
+    let from_: u64 = if value.starts_with("0x") || value.starts_with("0X") { 2 } else if value.starts_with("#") { 1 } else { return .None }
+    if value.len != from_ + 8 { return .None }
+    let color: u32 = 0
+    for i in from_..value.len {
+        let b = value.byte(i)
+        let digit: u8 = if b >= 48 && b <= 57 { b - 48 } else if b >= 97 && b <= 102 { b - 87 } else if b >= 65 && b <= 70 { b - 55 } else { return .None }
+        color = color * 16 + digit.to_u32()
+    }
+    .Some(color)
+}
+
+priv fn within(value: f64, low: f64, high: f64) -> bool { value >= low && value <= high }
+
+priv fn check_range(value: f64, low: f64, high: f64, key: str) fails { ConfigError } {
+    if !within(value, low, high) { fail .Value(key.clone()) }
+}
+
+priv fn check_widths(default_width: Option<f64>, presets: Option<Vec<f64>>, table: str) fails { ConfigError } {
+    if default_width is .Some(w) && !within(w, 0.05, 1.0) { fail .Value("$table.default_column_width") }
+    if presets is .Some(p) && (p.is_empty() || p.any({ w => !within(w, 0.05, 1.0) })) { fail .Value("$table.preset_column_widths") }
+}
+
+priv fn check_outer(gaps: OuterGaps, table: str) fails { ConfigError } {
+    for (key, value) in [("outer_top_gap", gaps.top), ("outer_right_gap", gaps.right), ("outer_bottom_gap", gaps.bottom), ("outer_left_gap", gaps.left)] {
+        if value is .Some(v) { check_range(v, 0.0, 256.0, "$table.$key")? }
+    }
+}
+
+/// `names` was checked as `[workspaces]` was read.
+pub fn Config.check(c: Config) needs { Text } fails { ConfigError } {
+    if parse_chord("mod-a", c.mod_keys).is_none() { fail .Value("mod") }
+    check_range(c.input.focus_follows_mouse_max_scroll, 0.0, 1.0, "input.focus_follows_mouse_max_scroll_amount")?
+    check_range(c.input.focus_follows_mouse_delay_ms.to_f64(), 0.0, 1000.0, "input.focus_follows_mouse_delay_ms")?
+    check_range(c.menu_bar.columns_width, 30.0, 300.0, "menu_bar.columns_width")?
+    let fingers = c.input.scroll_gesture_fingers
+    if fingers < 2 || fingers > 4 { fail .Value("input.scroll_gesture_fingers") }
+    // Two fingers without a modifier would take every app's scrolling.
+    let modifier = c.scroll_modifier()
+    let usable = if modifier == "none" { fingers >= 3 } else { parse_chord("$modifier-a", c.mod_keys).is_some() }
+    if !usable { fail .Value("input.scroll_gesture_modifier") }
+    if c.input.overview_gesture_fingers < 3 || c.input.overview_gesture_fingers > 4 { fail .Value("input.overview_gesture_fingers") }
+    check_range(c.input.scroll_gesture_speed, 0.25, 4.0, "input.scroll_gesture_speed")?
+    check_widths(.Some(c.layout.default_column_width), .Some(c.layout.preset_column_widths.clone()), "layout")?
+    for m in c.layout.monitors {
+        check_widths(m.default_column_width, m.preset_column_widths, "layout.monitors.${m.name}")?
+    }
+    if c.layout.preset_window_heights.is_empty() || c.layout.preset_window_heights.any({ h => !within(h, 0.05, 0.95) }) {
+        fail .Value("layout.preset_window_heights")
+    }
+    check_range(c.layout.gaps, 0.0, 256.0, "layout.gaps")?
+    check_outer(c.layout.outer, "layout")?
+    for m in c.layout.monitors { check_outer(m.outer, "layout.monitors.${m.name}")? }
+    check_range(c.layout.reserved_top, 0.0, 512.0, "layout.reserved_top")?
+    check_range(c.layout.reserved_bottom, 0.0, 512.0, "layout.reserved_bottom")?
+    check_range(c.animation.stiffness, 100.0, 2000.0, "animation.stiffness")?
+    check_range(c.animation.damping_ratio, 0.5, 1.0, "animation.damping_ratio")?
+    check_range(c.overview.zoom, 0.0, 0.75, "overview.zoom")?
+    check_range(c.overview.window_corner_radius, 0.0, 64.0, "overview.window_corner_radius")?
+    check_range(c.borders.width, 0.0, 64.0, "decorations.borders.width")?
+    if parse_color(c.borders.color).is_none() { fail .Value("decorations.borders.color") }
+    if c.borders.floating_color is .Some(color) && parse_color(color).is_none() { fail .Value("decorations.borders.floating_color") }
+    if parse_color(c.borders.inactive_color).is_none() { fail .Value("decorations.borders.inactive_color") }
+    check_range(c.borders.inactive_dim, 0.0, 0.9, "decorations.borders.inactive_dim")?
+    if c.borders.placement != "inside" && c.borders.placement != "outside" { fail .Value("decorations.borders.placement") }
+    c.check_keys()?
+    for rule in c.rules {
+        if rule.initial_width is .Some(w) { check_range(w, 0.05, 1.0, "rules.initial_column_width")? }
+        if rule.workspace is .Some(name) && c.workspaces.index_of(name).is_none() { fail .UnknownWorkspace(name.clone()) }
+        if rule.title_regex is .Some(pattern) && Text.pattern_valid(pattern) == 0 { fail .Value("rules.title_regex") }
+        if rule.subrole.is_some() && !rule.selects() { fail .Value("rules.subrole needs app_id, title, title_regex, or role") }
+        if rule.monitor is .Some(name) && name.is_empty() { fail .Value("rules.monitor") }
+    }
+}
+
+priv fn Config.check_keys(c: Config) needs { Text } fails { ConfigError } {
+    let seen: std.Map<str, str> = std.Map.new()
+    for b in c.key_overrides {
+        let parts = std.text.split(std.text.lower(b.keys), "-")
+        let last = parts.len() - 1
+        let button = match parts[last] {
+            "mouse3" => "mousemiddle"
+            "mouse4" => "mouseback"
+            "mouse5" => "mouseforward"
+            _ => ""
+        }
+        if !button.is_empty() {
+            parts[last] = button.clone()
+            fail .Value("keys.${b.keys} (use ${std.text.join(parts, "-")} instead)")
+        }
+        let chord = canonical_keys(b.keys, c.mod_keys) ?? { fail .Value("keys.${b.keys}") }
+        if seen.get_view_str(chord) is .Some(first) { fail .Conflict(first.to_owned(), b.keys.clone()) }
+        seen.insert(chord, b.keys.clone())
+    }
+    let disabled: Vec<str> = []
+    for keys in c.disabled_keys {
+        let chord = canonical_keys(keys, c.mod_keys) ?? { fail .Value("disabled_keys.$keys") }
+        if disabled.any({ d => d == chord }) { fail .Value("disabled_keys.$keys") }
+        disabled.push(chord)
+    }
+    for b in c.keys {
+        if canonical_keys(b.keys, c.mod_keys).is_none() { fail .Value("keys.${b.keys}") }
+        if verb_named(b.command) is .Some(spec) && spec.client { continue }
+        if (try parse_command(b.command)) is .Err(_) { fail .BadCommand(b.command.clone()) }
+        let words = std.text.split_whitespace(b.command)
+        if verb_named(words[0]) is .Some(spec) && spec.argument.workspace_in(b.command) is .Some(name)
+            && c.workspaces.index_of(name).is_none() { fail .UnknownWorkspace(name.clone()) }
+    }
+}

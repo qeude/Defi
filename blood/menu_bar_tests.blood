@@ -1,0 +1,262 @@
+namespace defi
+
+/// Seven points for each letter, twelve for a symbol.
+priv fn test_glyphs(monitors: Vec<BarMonitor>) -> Glyphs {
+    let g = Glyphs {}
+    for m in monitors {
+        for w in m.workspaces {
+            g.labels.insert(w.label.clone(), 7.0 * w.label.len().to_f64())
+            g.labels.insert("${w.position}", 7.0)
+            if w.icon is .Some(i) { g.icons.insert(i.clone(), 12.0) }
+        }
+    }
+    g
+}
+
+priv fn drawn_marks(monitors: Vec<BarMonitor>, c: MenuBarConfig) -> Marks { marks_of(monitors, c, test_glyphs(monitors), false, false) }
+
+priv fn place(id: str, position: u64, empty: bool) -> BarWorkspace { BarWorkspace { id: id.clone(), label: id.clone(), position, is_empty: empty } }
+
+priv fn two_bars() -> Vec<BarMonitor> {
+    [BarMonitor { id: 1, is_focused: false, active: "1", workspaces: [place("1", 1, false), place("2", 2, true)] }
+     BarMonitor { id: 2, is_focused: true, active: "web", workspaces: [
+        BarWorkspace { icon: .Some("terminal"), ..place("dev", 1, false) }, BarWorkspace { icon: .Some("globe"), ..place("web", 2, false) }, place("3", 3, true)] }]
+}
+
+priv fn bar_with(monitors: Vec<BarMonitor>, config: MenuBarConfig) -> MenuBar { MenuBar { monitors: monitors.clone(), config } }
+
+priv fn mark_names(m: Marks) -> Vec<str> { [k.workspace.clone() for k in m.marks] }
+
+test "the strip shows every display and hits the clicked workspace" {
+    let bar = bar_with(two_bars(), MenuBarConfig { show: .All })
+    assert bar.active_label() == "web"
+    let dots = drawn_marks(bar.displayed(), bar.config)
+    assert mark_names(dots) == ["1", "2", "dev", "web", "3"]
+    assert dots.dividers.len() == 1
+    let (one, dev, web, empty) = (dots.marks[0].clone(), dots.marks[2].clone(), dots.marks[3].clone(), dots.marks[4].clone())
+    assert web.content.knockout && web.rect.width > dev.rect.width && dev.content.alpha == 0.0
+    // An empty workspace is a ring, an occupied one a dot, and the unfocused display is dimmer.
+    assert empty.fill == 0.0 && empty.stroke > 0.0 && dev.fill > 0.0 && dev.stroke == 0.0
+    assert one.fill < 1.0 && one.content.knockout
+    for k in dots.marks { assert dots.workspace_at(k.rect.x + k.rect.width / 2.0) == .Some(k.workspace.clone()) }
+    // A click inside a wide mark wins over a nearer dot's looser tap area.
+    assert dots.workspace_at(web.rect.x + 1.0) == .Some("web")
+    assert dots.workspace_at(dots.width + 20.0).is_none()
+
+    let current = bar_with(two_bars(), MenuBarConfig { workspace_style: .Icon, indicator: .Pill }).displayed()
+    let pill = MenuBarConfig { workspace_style: .Icon, indicator: .Pill }
+    let pills = drawn_marks(current, pill)
+    assert mark_names(pills) == ["dev", "web", "3"] && pills.dividers.is_empty()
+    assert pills.marks.all({ k => k.rect.height > 6.0 && k.content.alpha > 0.0 })
+    assert [k.content.label.clone() for k in pills.marks] == [.None, .None, .Some("3")]
+
+    // The update arrow belongs to no workspace, so a click on it opens the menu.
+    let update = marks_of(current, pill, test_glyphs(current), true, false)
+    let arrow = update.marks[3].clone()
+    assert update.marks.len() == 4 && arrow.rect.right() < update.width
+    assert update.workspace_at(arrow.rect.x + 7.5).is_none()
+
+    let circles = drawn_marks(current, MenuBarConfig { indicator: .Circle })
+    assert [k.content.label.clone() ?? "" for k in circles.marks] == ["1", "2", "3"]
+    assert circles.marks.all({ k => k.rect.width == k.rect.height && k.content.icon.is_none() })
+    let icons = drawn_marks(current, MenuBarConfig { workspace_style: .IconAndName, indicator: .Circle })
+    assert icons.marks[0].content.label.is_none() && icons.marks[0].content.icon == .Some("terminal") && icons.marks[2].content.label == .Some("3")
+    let boxes = drawn_marks(current, MenuBarConfig { indicator: .Box, inactive_style: .Outlined })
+    assert boxes.marks.all({ k => k.rect.width == boxes.marks[0].rect.width }) && boxes.marks[0].radius < boxes.marks[0].rect.height / 2.0
+    assert boxes.marks[0].stroke > 0.0 && !boxes.marks[0].content.knockout && boxes.marks[1].content.knockout
+    let active = drawn_marks(bar_with(two_bars(), MenuBarConfig { show: .Active }).displayed(), MenuBarConfig { show: .Active })
+    assert mark_names(active) == ["web"] && active.marks[0].content.knockout
+}
+
+test "increase contrast darkens faint marks below the active one" {
+    let both: Vec<BarMonitor> = [BarMonitor { id: 1, is_focused: false, active: "1", workspaces: [place("1", 1, false)] }
+                BarMonitor { id: 2, is_focused: true, active: "a", workspaces: [place("a", 1, false), place("b", 2, true)] }]
+    let c = MenuBarConfig { indicator: .Pill, inactive_style: .Outlined }
+    let plain = marks_of(both, c, test_glyphs(both), false, false).marks
+    let strong = marks_of(both, c, test_glyphs(both), false, true).marks
+    assert strong[2].stroke > plain[2].stroke && strong[2].stroke < 1.0
+    assert strong[2].content.alpha > plain[2].content.alpha && strong[2].content.alpha < 1.0
+    assert strong[0].fill > plain[0].fill && strong[1] == plain[1]
+    assert contrast_alpha(0.0, true, 0.25) == 0.0
+}
+
+test "a display with nothing on it hides unless it has the focus" {
+    let busy = BarMonitor { id: 1, is_focused: true, active: "1", workspaces: [place("1", 1, false)] }
+    let idle = BarMonitor { id: 2, is_focused: false, active: "2", workspaces: [place("2", 1, true)] }
+    let all = MenuBarConfig { show: .All }
+    assert [m.id for m in bar_with([busy.clone(), idle.clone()], all).displayed()] == [1]
+    let swapped: Vec<BarMonitor> = [BarMonitor { is_focused: false, workspaces: [place("1", 1, true)], ..busy }, BarMonitor { is_focused: true, ..idle }]
+    assert [m.id for m in bar_with(swapped, all).displayed()] == [2]
+}
+
+priv fn one_display(active: str, workspaces: Vec<BarWorkspace>) -> Marks {
+    drawn_marks([BarMonitor { id: 1, is_focused: true, active: active.clone(), workspaces: workspaces.clone() }], MenuBarConfig {})
+}
+
+priv fn right_gap(m: Marks) -> f64 { m.width - m.marks[0].rect.x }
+
+test "marks morph between layouts" {
+    let two: Vec<BarWorkspace> = [place("1", 1, false), place("2", 2, false)]
+    let (from, to) = (one_display("1", two), one_display("2", two))
+    assert from.toward(to, 0.0) == from && from.toward(to, 1.0) == to
+    let middle = from.toward(to, 0.5).marks[1].rect.width
+    assert middle > to.marks[0].rect.width && middle < to.marks[1].rect.width
+    let grown = one_display("1", [two[0].clone(), two[1].clone(), place("3", 3, false)])
+    let growing = from.toward(grown, 0.5)
+    assert growing.width == grown.width
+    assert std.f64.abs(right_gap(growing) - (right_gap(from) + right_gap(grown)) / 2.0) < 0.01
+
+    // A renamed workspace fades its old label out before the new one fades in, never both at full strength.
+    let renamed = one_display("1", [BarWorkspace { label: "web", ..two[0].clone() }, two[1].clone()])
+    let early = from.toward(renamed, 0.1).marks[0].clone()
+    let old = early.outgoing.clone() ?? MarkContent { alpha: 0.0, knockout: false }
+    assert old.label == .Some("1") && old.alpha > 0.0 && early.content.alpha == 0.0
+    let late = from.toward(renamed, 0.9).marks[0].clone()
+    assert late.content.label == .Some("web") && late.content.alpha > 0.0
+    assert (late.outgoing.clone() ?? early.content.clone()).alpha == 0.0
+}
+
+test "a morph starts and ends on its layouts" {
+    let m = Morph { from: Marks { width: 40.0, marks: [], dividers: [0.0] }, to: Marks { width: 40.0, marks: [], dividers: [8.0] }, start: 5.0 }
+    assert m.now(4.0) == m.from
+    assert std.f64.abs(m.now(5.1).dividers[0] - 7.0) < 0.001
+    assert m.now(5.201) == m.to
+}
+
+priv fn strip_of(columns: Vec<BarColumn>, focused: u64, width: f64) -> Option<BarMonitor> {
+    .Some(BarMonitor { id: 1, is_focused: true, active: "1", workspaces: [], columns: columns.clone(), focused_column: .Some(focused), screen_width: width })
+}
+
+priv fn bar_column(x: f64, width: f64, id: u64) -> BarColumn { BarColumn { x, width, windows: [BarWindow { id }] } }
+
+priv fn wide(columns_width: f64, icons: bool) -> MenuBarConfig { MenuBarConfig { columns_width, columns_style: if icons { .Icons } else { .Bars } } }
+
+test "the columns item frames the columns on screen and hits the clicked one" {
+    // A 1000-point strip scrolled one column right: column 1 (focused) and 2 are on screen.
+    let columns: Vec<BarColumn> = [bar_column(-500.0, 500.0, 10), bar_column(0.0, 500.0, 11), bar_column(500.0, 500.0, 12), bar_column(1000.0, 330.0, 13)]
+    columns[2].windows.push(BarWindow { id: 20 })
+    let b = bars_of(strip_of(columns, 1, 1000.0), wide(60.0, false), false)
+    assert [c.alpha for c in b.cells] == [0.28, 1.0, 0.55, 0.55, 0.28]
+    assert b.frame.x < b.bars[1].rect.x && b.bars[2].rect.right() < b.frame.right()
+    assert b.frame.right() < b.bars[3].rect.x && b.bars[0].rect.right() < b.frame.x
+    for k in b.bars { assert b.window_at(k.rect.x + k.rect.width / 2.0) == .Some(k.window) }
+    // A click near the edge of a wide bar stays on it, even when a narrow neighbor's middle is closer.
+    let edge = bars_of(strip_of([bar_column(0.0, 2000.0, 1), bar_column(2000.0, 100.0, 2)], 0, 1000.0), wide(60.0, false), false)
+    assert edge.window_at(edge.bars[0].rect.right() - 0.5) == .Some(1)
+    // A column half off the left edge: the frame starts in its middle, not at the focused one.
+    let half = bars_of(strip_of([bar_column(-250.0, 500.0, 1), bar_column(250.0, 750.0, 2)], 1, 1000.0), wide(60.0, false), false)
+    assert std.f64.abs(half.frame.x - (half.bars[0].rect.x + half.bars[0].rect.width / 2.0 - 1.5)) < 0.01
+    assert std.f64.abs(half.frame.right() - (half.bars[1].rect.right() + 1.5)) < 0.01
+    // A maximized window between gaps, its neighbor settled 0.2 points wider: the frame hugs it evenly.
+    let maximized = bars_of(strip_of([bar_column(-1207.0, 1201.2, 1), bar_column(6.0, 1504.0, 2)], 1, 1512.0), wide(30.0, false), false)
+    assert std.f64.abs(maximized.bars[1].rect.x - maximized.frame.x - (maximized.frame.right() - maximized.bars[1].rect.right())) < 0.1
+
+    // Scrolling slides the frame over the bars; a new column fades in.
+    let moved = [BarColumn { x: c.x - 500.0, ..c.clone() } for c in columns]
+    moved.push(bar_column(830.0, 300.0, 14))
+    let scrolled = bars_of(strip_of(moved, 2, 1000.0), wide(60.0, false), false)
+    assert b.toward(scrolled, 0.0) == b && b.toward(scrolled, 1.0) == scrolled
+    let halfway = b.toward(scrolled, 0.5)
+    assert halfway.width == std.f64.max(b.width, scrolled.width)
+    assert std.f64.abs(halfway.width - halfway.frame.x - (b.width - b.frame.x + scrolled.width - scrolled.frame.x) / 2.0) < 0.01
+    assert halfway.cells[5].alpha == scrolled.cells[5].alpha / 2.0
+
+    let many = [bar_column(i.to_f64() * 500.0, 500.0, i) for i in 0..40]
+    let twelve: Vec<BarColumn> = [c.clone() for c in many[0..12]]
+    let crowded = bars_of(strip_of(twelve, 0, 1000.0), wide(60.0, false), false)
+    let roomy = bars_of(strip_of(twelve, 0, 1000.0), wide(120.0, false), false)
+    assert crowded.width <= 60.0 && roomy.width > crowded.width && roomy.width <= 120.0
+    assert bars_of(strip_of(many, 0, 1000.0), wide(60.0, false), false).bars.all({ k => k.rect.width >= 2.0 })
+    assert bars_of(.None, wide(60.0, false), false).bars.is_empty()
+
+    // Bars with icons keep the columns' proportions while there is room, and always fit a centered icon.
+    let icons = bars_of(strip_of(columns, 1, 1000.0), wide(80.0, true), false)
+    assert icons.width <= 80.0 && icons.frame.x < icons.bars[1].rect.x && icons.bars[2].rect.right() < icons.frame.right()
+    assert icons.bars.all({ k => k.rect.width >= 14.0 && std.f64.fract(k.rect.width / 2.0) == 0.0 })
+    let more = bars_of(strip_of(columns, 1, 1000.0), wide(120.0, true), false)
+    assert more.width <= 120.0 && more.bars[0].rect.width > more.bars[3].rect.width
+    assert bars_of(strip_of(many, 0, 1000.0), wide(60.0, true), false).bars.all({ k => k.rect.width == 14.0 })
+}
+
+priv fn stack_cells(count: u64, focused: u64) -> Vec<Cell> {
+    let c = BarColumn { windows: [BarWindow { id: i + 1 } for i in 0..count], focused, ..bar_column(0.0, 1000.0, 1) }
+    bars_of(strip_of([c], 0, 1000.0), wide(80.0, true), false).cells
+}
+
+test "stacked windows share the bar, and a taller stack shows the three around the focused one" {
+    assert [c.rect.height for c in stack_cells(2, 1)] == [6.5, 6.5]
+    assert [c.rect.height for c in stack_cells(3, 2)] == [4.0, 4.0, 4.0]
+    assert stack_cells(3, 1)[2].rect.bottom() == 16.0
+    assert [c.window for c in stack_cells(5, 0)] == [1, 2, 3]
+    assert [c.window for c in stack_cells(5, 2)] == [2, 3, 4]
+    assert [c.window for c in stack_cells(5, 4)] == [3, 4, 5]
+    assert [c.focus for c in stack_cells(5, 4)] == [0.0, 0.0, 1.0]
+}
+
+priv fn windows_apart(columns: Vec<Vec<u64>>, icons: bool) -> Bars {
+    let strip = [BarColumn { x: i.to_f64() * 500.0, width: 500.0, windows: [BarWindow { id, process: .Some(id.to_i64()) } for id in columns[i]] } for i in 0..columns.len()]
+    bars_of(strip_of(strip, 0, 1000.0), wide(80.0, icons), false)
+}
+
+priv fn cell(b: Bars, window: u64) -> Cell { cell_of(b.cells, window) ?? b.cells[0] }
+priv fn mid(c: Cell) -> f64 { c.rect.x + c.rect.width / 2.0 }
+
+test "columns morph window by window" {
+    for icons in [false, true] {
+        let (apart, joined) = (windows_apart([[1], [2]], icons), windows_apart([[1, 2]], icons))
+        let joining = apart.toward(joined, 0.5)
+        assert joining.cells.len() == 2
+        assert std.f64.abs(mid(cell(joining, 2)) - (mid(cell(apart, 2)) + mid(cell(joined, 2)) + joining.width - joined.width) / 2.0) < 1e-9
+        assert cell(joining, 2).rect.height == (cell(apart, 2).rect.height + cell(joined, 2).rect.height) / 2.0
+        // Another workspace: its first column takes over the first one, the second column has no heir and fades.
+        let other = apart.toward(windows_apart([[7]], icons), 0.25)
+        assert cell(other, 7).rect.height == cell(apart, 1).rect.height
+        assert cell(other, 2).alpha == cell(apart, 2).alpha * 0.75
+        if icons { assert cell(other, 7).replaced == .Some(Replaced { process: .Some(1), icon_alpha: 0.75, progress: 0.25 }) }
+    }
+}
+
+test "the last morph frame lands on the target" {
+    let from = Bars { cells: stack_cells(4, 1), ..windows_apart([[1]], true) }
+    let to = Bars { cells: stack_cells(4, 2), ..from.clone() }
+    let last = from.toward(to, 1.0 - 1e-16)
+    for c in to.cells { assert cell(last, c.window).rect == c.rect }
+}
+
+priv fn row_titles(rows: str) -> Vec<str> { [r[2].clone() for r in rows_in(rows)] }
+
+test "the menu offers repairs, workspaces, the update and the app's own items" {
+    let web = two_bars()[1].clone()
+    let u = Updater {}
+    assert row_titles(menu_rows(.None, [], .Some(web.clone()), u)) == ["Workspaces", "dev", "web", "3", "", "Settings…", "", "Support Defi…", "", "Quit Defi"]
+    assert [r[0].clone() for r in rows_in(menu_rows(.None, [], .Some(web), u))][1..4].clone() == ["own", "on", "own"]
+    let rows = rows_in(menu_rows(.Some("Grant Accessibility Permission…"), [Rival { name: "Magnet", pid: 99 }], .None, Updater { eligible: true, status: .Checking }))
+    assert [r[0].clone() for r in rows][0..6].clone() == ["item", "item", "line", "item", "line", "off"]
+    assert rows[1][1] == "rival 0" && rows[1][3] == "Magnet"
+    let found = Updater { eligible: true, release: .Some(AppRelease { version: "2.0", archive: "" }) }
+    assert row_titles(menu_rows(.None, [], .None, found))[2..4].clone() == ["Update to Defi %@", "What's New…"]
+}
+
+priv fn half_column(ids: Vec<u64>) -> Column { Column { rows: [Row { id } for id in ids], width: .Fraction(0.5) } }
+
+test "the strip lists the columns at their target scroll, and a tabbed one shows one window" {
+    let s = provide { Text } { State.new(Config.default()) }
+    let w = Workspace { id: "w", name: .Some("web"), columns: [half_column([1]), half_column([2, 3]), half_column([4, 5])], focused: 1, target_scroll: 0.5 }
+    w.columns[1].focused = 1
+    w.columns[2].focused = 1
+    w.columns[2].tabbed = true
+    s.monitors = [Monitor { id: 7, workspaces: [w], active: "w" }]
+    let screen: Vec<MonitorFrame> = [MonitorFrame { id: 7, frame: Rect { x: 100.0, y: 0.0, width: 1016.0, height: 800.0 } }]
+    let m = bar_monitors(s, .None, screen, screen, true)[0].clone()
+    assert m.is_focused && m.workspaces[0].icon == .Some("square.grid.2x2") && m.workspaces[0].label == "web"
+    assert m.focused_column == .Some(1) && m.screen_width == 1016.0
+    let gaps = s.settings_on(7).gaps
+    let (strip, inner) = (strip_viewport(screen[0].frame, gaps), gaps.inner_horizontal)
+    for i in 0..3 {
+        assert std.f64.abs(m.columns[i].x - (strip.x - 100.0 + inner + (i.to_f64() - 1.0) * strip.width / 2.0)) < 1e-9
+        assert std.f64.abs(m.columns[i].width - (strip.width / 2.0 - 2.0 * inner)) < 1e-9
+    }
+    assert [c.windows.len() for c in m.columns] == [1, 2, 1] && [c.focused for c in m.columns] == [0, 1, 0]
+    assert m.columns[2].windows[0].id == 5
+    assert bar_monitors(s, .None, screen, screen, false)[0].columns.is_empty()
+}

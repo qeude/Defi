@@ -1,0 +1,62 @@
+namespace defi
+
+test "the panels' messages are read, and others left alone" {
+    assert overview_event("borders-trust\u{1f}1") is .None
+    assert overview_event("overview-input") is .Some(.Input)
+    assert overview_event("overview-key\u{1f}delete-word") is .Some(.Key(.DeleteWord))
+    assert overview_event("overview-key\u{1f}other") is .None
+    if overview_event("overview-text\u{1f}é a") is .Some(.Key(k)) { assert k == .Typed("é a") } else { assert false }
+    assert overview_event("overview-covered\u{1f}7") is .Some(.Covered(7))
+    let named = overview_event("overview-names\u{1f}com.app\u{1e}App\u{1f}Application\u{1e}")
+    if named is .Some(.Named(a)) {
+        assert a.app == "com.app" && a.names == ["App", "Application"] && a.keywords.is_empty()
+    } else { assert false }
+    let e = panel_input([5.0, 10.0, 20.0, 1.0, -2.0, 0.0, 13.0, 4.0], 0)
+    assert e == PanelInput { event: .Scrolled, x: 10.0, y: 20.0, a: 1.0, b: -2.0, precise: true, starts: true, ends: true, at: 4.0 }
+}
+
+/// The program's part: hands over what the daemon ordered and what the Overview asked, until neither has more.
+priv fn Sim.overview(mut s: Sim, mut o: Overview) needs { Overviews, Text, std.test.Asserts } {
+    for _ in 0..6 {
+        carry_overview(mut o, mut s.d)
+        s.rest()
+        let orders = std.mem.take(mut s.others)
+        for order in orders {
+            match order {
+                .RefreshPanels { dropped } => o.refresh(s.d.overview_world(), s.d.overview_options(true), dropped, s.now)
+                .OverviewLanded { session, landed } => o.committed(session, landed, s.now)
+                _ => { s.others.push(order.clone()) }
+            }
+        }
+        o.refresh(s.d.overview_world(), s.d.overview_options(true), .None, s.now)
+        o.tick(s.now)
+    }
+}
+
+test "a card chosen in the Overview gets the keyboard, and one dropped lands in its new workspace" {
+    provide { Overviews, Text } {
+        let s = Sim.desk("[animation]\nenabled = false\n[workspaces]\nnames = [\"a\", \"b\"]\n")
+        s.tell("workspace a")
+        let first = s.add()
+        let second = s.add()
+        assert s.key() == .Some(second)
+        let o = Overview {}
+        o.toggle(s.d.overview_world(), s.d.overview_options(true), s.now)
+        s.overview(mut o)
+        assert s.d.overview && o.open
+        o.pressed(first, s.now)
+        s.overview(mut o)
+        assert !s.d.overview && !o.open
+        assert s.key() == .Some(first)
+
+        o.toggle(s.d.overview_world(), s.d.overview_options(true), s.now)
+        s.overview(mut o)
+        o.key(.MoveDown, s.now)
+        s.overview(mut o)
+        assert o.open && s.columns_of("b") == [[first]] && s.columns_of("a") == [[second]]
+        o.close(s.now)
+        s.overview(mut o)
+        assert !s.d.overview
+        s.sound()
+    }
+}

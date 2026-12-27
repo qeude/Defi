@@ -1,0 +1,618 @@
+namespace defi
+
+/// The engine behind one numeric call, for `parity/`: it runs an operation and returns the state it
+/// leaves, so the Swift engine can be compared with it bit for bit.
+priv fn Reader.flag(mut r: Reader) -> bool { r.next() == 1.0 }
+
+priv fn Reader.id(mut r: Reader) -> u64 { r.next().to_u64() }
+
+priv fn Reader.id_option(mut r: Reader) -> Option<u64> { if r.option() is .Some(v) { .Some(v.to_u64()) } else { .None } }
+
+priv fn Reader.ids(mut r: Reader) -> Vec<u64> {
+    let n = r.count()
+    let out: Vec<u64> = []
+    for _ in 0..n { out.push(r.id()) }
+    out
+}
+
+priv fn Reader.numbers(mut r: Reader) -> Vec<f64> {
+    let n = r.count()
+    let out: Vec<f64> = []
+    for _ in 0..n { out.push(r.next()) }
+    out
+}
+
+priv fn Reader.rects(mut r: Reader) -> Vec<Rect> {
+    let n = r.count()
+    let out: Vec<Rect> = []
+    for _ in 0..n { out.push(r.rect()) }
+    out
+}
+
+priv fn Reader.direction(mut r: Reader) -> Direction {
+    match r.count() {
+        0 => .Left
+        1 => .Right
+        2 => .Up
+        3 => .Down
+        4 => .Next
+        5 => .Previous
+        6 => .First
+        _ => .Last
+    }
+}
+
+priv fn Reader.edge(mut r: Reader) -> Edge { if r.next() == 1.0 { .Left } else { .Right } }
+
+priv fn Reader.width(mut r: Reader) -> ColumnWidth {
+    let pixels = r.flag()
+    let v = r.next()
+    if pixels { .Pixels(v) } else { .Fraction(v) }
+}
+
+priv fn Reader.settings(mut r: Reader) -> Settings {
+    let gaps = r.gaps()
+    let default_width = r.next()
+    let mode = r.next()
+    let always_center_single = r.flag()
+    let tabbed = r.flag()
+    let centering: Centering = if mode == 0.0 { .Never } else if mode == 1.0 { .Always } else { .OnOverflow }
+    Settings { gaps, default_width, centering, always_center_single, tabbed }
+}
+
+priv fn Reader.windows(mut r: Reader) -> Vec<Window> {
+    let n = r.count()
+    let out: Vec<Window> = []
+    for _ in 0..n {
+        let id = r.id()
+        let frame = r.rect()
+        let intrinsic = r.flag()
+        let min_width = r.option()
+        let max_width = r.option()
+        let min_height = r.option()
+        let max_height = r.option()
+        let settled = r.flag()
+        let requested = r.rect()
+        let accepted = r.rect()
+        let acceptance: Option<Acceptance> = if settled { .Some(Acceptance { requested, accepted }) } else { .None }
+        out.push(Window { id, frame, intrinsic, min_width, max_width, min_height, max_height, acceptance })
+    }
+    out
+}
+
+priv fn Reader.screen(mut r: Reader) -> Screen {
+    let viewport = r.rect()
+    let settings = r.settings()
+    let windows = r.windows()
+    Screen { viewport, windows, settings }
+}
+
+priv fn Reader.whole_column(mut r: Reader) -> Column {
+    let n = r.count()
+    let rows: Vec<Row> = []
+    for _ in 0..n {
+        let id = r.id()
+        let height = r.option()
+        rows.push(Row { id, height })
+    }
+    let focused = r.count()
+    let width = r.width()
+    let restores = r.flag()
+    let old = r.width()
+    let pin = r.next()
+    let tabbed = r.flag()
+    Column {
+        rows
+        focused
+        width
+        restore_width: if restores { .Some(old) } else { .None }
+        pin: if pin == 1.0 { .Some(.Left) } else if pin == 2.0 { .Some(.Right) } else { .None }
+        tabbed
+    }
+}
+
+priv fn Reader.workspace(mut r: Reader) -> Workspace {
+    let id = r.count()
+    let named = r.flag()
+    let count = r.count()
+    let columns: Vec<Column> = []
+    for _ in 0..count { columns.push(r.whole_column()) }
+    let floating = r.ids()
+    let focused_floating = r.count()
+    let layer: Layer = if r.flag() { .Floating } else { .Tiled }
+    let focused = r.count()
+    let scroll = r.next()
+    let target_scroll = r.next()
+    let scroll_focus: Option<ScrollFocus> = .None
+    if r.flag() {
+        let window = r.id()
+        let overflowed = r.flag()
+        let centered = r.flag()
+        let free = r.flag()
+        let held = r.option()
+        scroll_focus = .Some(ScrollFocus { window, overflowed, centered, free, held })
+    }
+    let scratchpad = r.ids()
+    Workspace {
+        id: "${id}"
+        name: if named { .Some("${id}") } else { .None }
+        columns
+        floating
+        focused_floating
+        layer
+        focused
+        scroll
+        target_scroll
+        scroll_focus
+        scratchpad
+    }
+}
+
+priv fn Reader.frames(mut r: Reader) -> Vec<MonitorFrame> {
+    let n = r.count()
+    let out: Vec<MonitorFrame> = []
+    for _ in 0..n {
+        let id = r.id()
+        let frame = r.rect()
+        out.push(MonitorFrame { id, frame })
+    }
+    out
+}
+
+priv fn write_flag(mut o: Vec<f64>, b: bool) { o.push(if b { 1.0 } else { 0.0 }) }
+
+priv fn write_count(mut o: Vec<f64>, n: u64) { o.push(n.to_f64()) }
+
+priv fn write_option(mut o: Vec<f64>, v: Option<f64>) { o.push(v ?? std.f64.NAN) }
+
+priv fn write_ids(mut o: Vec<f64>, v: Vec<u64>) {
+    write_count(mut o, v.len())
+    for i in v { write_count(mut o, i) }
+}
+
+priv fn write_rect(mut o: Vec<f64>, r: Rect) {
+    for v in [r.x, r.y, r.width, r.height] { o.push(v) }
+}
+
+priv fn write_width(mut o: Vec<f64>, w: ColumnWidth) {
+    match w {
+        .Fraction(f) => {
+            o.push(0.0)
+            o.push(f)
+        }
+        .Pixels(p) => {
+            o.push(1.0)
+            o.push(p)
+        }
+    }
+}
+
+priv fn write_scroll_focus(mut o: Vec<f64>, focus: Option<ScrollFocus>) {
+    write_flag(mut o, focus.is_some())
+    if focus is .Some(f) {
+        write_count(mut o, f.window)
+        write_flag(mut o, f.overflowed)
+        write_flag(mut o, f.centered)
+        write_flag(mut o, f.free)
+        write_option(mut o, f.held)
+    }
+}
+
+priv fn write_columns(mut o: Vec<f64>, columns: Vec<Column>) {
+    write_count(mut o, columns.len())
+    for c in columns {
+        write_count(mut o, c.rows.len())
+        for row in c.rows {
+            write_count(mut o, row.id)
+            write_option(mut o, row.height)
+        }
+        write_count(mut o, c.focused)
+        write_width(mut o, c.width)
+        write_flag(mut o, c.restore_width.is_some())
+        if c.restore_width is .Some(old) { write_width(mut o, old) }
+        o.push(if c.pin is .Some(e) { if e == .Left { 1.0 } else { 2.0 } } else { 0.0 })
+        write_flag(mut o, c.tabbed)
+    }
+}
+
+priv fn write_workspace(mut o: Vec<f64>, w: Workspace) {
+    write_columns(mut o, w.columns)
+    write_ids(mut o, w.floating)
+    write_count(mut o, w.focused_floating)
+    write_flag(mut o, w.layer == .Floating)
+    write_count(mut o, w.focused)
+    o.push(w.scroll)
+    o.push(w.target_scroll)
+    write_scroll_focus(mut o, w.scroll_focus)
+    write_ids(mut o, w.scratchpad)
+}
+
+priv fn refused(e: Refusal) -> f64 {
+    match e {
+        .EmptyWorkspace => 1.0
+        .UnsupportedDirection => 2.0
+        .FocusOutOfBounds => 3.0
+        .Overfull(_) => 4.0
+    }
+}
+
+/// Runs an edit; the first number written tells the refusal, 0 when it went through.
+priv fn edit(mut r: Reader, mut o: Vec<f64>) {
+    let op = r.count()
+    let s = r.screen()
+    let w = r.workspace()
+    let status: f64 = 0.0
+    match op {
+        0 => {
+            let id = r.id()
+            let size = r.width()
+            let focus = r.flag()
+            w.insert_window(id, size, focus, s.settings)
+        }
+        1 => { status = try { w.focus_column(r.direction(), s)?; 0.0 } catch { e => refused(e) } }
+        2 => { status = try { w.move_focused(r.direction(), s.settings)?; 0.0 } catch { e => refused(e) } }
+        3 => { status = try { w.focus_window(r.direction())?; 0.0 } catch { e => refused(e) } }
+        4 => { if !w.remove_window(r.id(), s) { status = 9.0 } }
+        5 => {
+            let direction = r.direction()
+            let minimum = r.option()
+            let maximum = r.option()
+            let viewport = r.option()
+            let presets = r.numbers()
+            if w.focused < w.columns.len() {
+                w.columns[w.focused].cycle_width(direction, presets, WidthBounds { minimum, maximum }, viewport)
+            }
+        }
+        6 => {
+            let adjusts = r.flag()
+            let size = r.width()
+            let strip = r.next()
+            let gaps = r.next()
+            let minimum = r.option()
+            let maximum = r.option()
+            let change: WidthChange = if adjusts { .Adjust(size) } else { .Set(size) }
+            if w.focused < w.columns.len() {
+                let bound = w.columns[w.focused].set_width(change, strip, gaps, WidthBounds { minimum, maximum })
+                if bound is .Some(b) { status = if b == .Lower { 5.0 } else { 6.0 } }
+            }
+        }
+        7 => { if w.focused < w.columns.len() { w.columns[w.focused].toggle_maximized(s.settings.default_width) } }
+        8 | 10 | 11 => {
+            let direction = r.direction()
+            let settings = s.settings
+            let screen: Option<Screen> = if r.flag() { .Some(s.clone()) } else { .None }
+            if op == 8 {
+                status = try { w.join_window(direction, screen, settings)?; 0.0 } catch { e => refused(e) }
+            } else if op == 10 {
+                status = try { w.consume_or_expel(direction, screen, settings)?; 0.0 } catch { e => refused(e) }
+            } else {
+                status = try { w.swap_window(direction, screen, settings)?; 0.0 } catch { e => refused(e) }
+            }
+        }
+        9 => { status = try { w.unjoin_window(r.direction(), s.settings)?; 0.0 } catch { e => refused(e) } }
+        12 => { status = try { w.toggle_pin(r.edge(), s)?; 0.0 } catch { e => refused(e) } }
+        13 => {
+            let edge = r.edge()
+            let again = r.flag()
+            let taken = w.remove_pinned(edge)
+            if taken is .Some(c) {
+                status = 7.0
+                if again { w.insert_pinned(c.clone(), s.settings) }
+            }
+        }
+        14 => { w.normalize_pins() }
+        15 => {
+            let at = r.count()
+            let size = r.width()
+            let before = w.clone()
+            w.columns[at].width = size
+            w.follow_pin_resize(before, s)
+        }
+        _ => { if separate_overfull_stacks(mut w, s, r.ids()) { status = 8.0 } }
+    }
+    o.push(status)
+    write_workspace(mut o, w)
+}
+
+/// Everything the engine reads of a workspace without changing it.
+priv fn read(mut r: Reader, mut o: Vec<f64>) {
+    let s = r.screen()
+    let w = r.workspace()
+    let current = r.next()
+    let projected = r.next()
+    let maximum = r.option()
+    o.push(focused_left_offset(w, s))
+    let target = scroll_target(w, s)
+    o.push(target.offset)
+    write_scroll_focus(mut o, target.focus)
+    let grown = available_width(w, s, maximum)
+    write_flag(mut o, grown.is_some())
+    if grown is .Some(g) {
+        o.push(g.width)
+        o.push(g.offset)
+    }
+    write_option(mut o, visible_centered_offset(w, s))
+    for extent in scroll_extents(w, s) {
+        o.push(extent.low)
+        o.push(extent.high)
+    }
+    let snaps = SnapRests.of(w, s, w.scroll)
+    write_flag(mut o, snaps.is_some())
+    if snaps is .Some(g) {
+        let at = g.snap(current, projected)
+        write_count(mut o, at.column)
+        o.push(at.offset)
+        write_scroll_focus(mut o, at.focus)
+        write_count(mut o, g.landing(current))
+    }
+    let free = FreeRests.of(w, s)
+    let rest: Option<Rest> = .None
+    if free is .Some(g) { rest = g.rest(current, projected) }
+    write_flag(mut o, rest.is_some())
+    if rest is .Some(at) {
+        write_count(mut o, at.column)
+        o.push(at.offset)
+        write_scroll_focus(mut o, at.focus)
+    }
+    let m = Measures.of(w.columns, s)
+    for i in 0..w.columns.len() {
+        write_option(mut o, column_width_limit(i, w.columns, m, s))
+        let slot = m.slots(w.scroll)[i]
+        o.push(slot.x)
+        o.push(slot.width)
+        for h in stack_shares(w.columns[i].rows, .Some(s.viewport.height), s) { o.push(h) }
+        for h in stack_shares(w.columns[i].rows, .None, s) { o.push(h) }
+    }
+    for edge in [Edge.Left, Edge.Right] {
+        let reach = pin_reach(w, edge, s)
+        write_flag(mut o, reach.is_some())
+        if reach is .Some(p) {
+            o.push(p.maximum)
+            o.push(p.before)
+            o.push(p.after)
+            o.push(p.strip_shift(current * 100.0))
+            o.push(p.strip_shift(-projected * 100.0))
+        }
+    }
+    write_ids(mut o, oversized_windows(w.columns, s))
+    write_ids(mut o, inactive_tabs(w.columns))
+}
+
+priv fn shares(mut r: Reader, mut o: Vec<f64>) {
+    let index = r.count()
+    let share = r.next()
+    let absorber = r.id_option()
+    let gaps = r.gaps()
+    let current = r.numbers()
+    for v in with_share(current, index, share, absorber) { o.push(v) }
+    o.push(share_of_height(share * 1000.0, index, current.len(), 1000.0, gaps))
+    o.push(held_share(share, current.len()))
+    o.push(rubber_banded(share, Extent { low: 0.0, high: 1.0 }, 1.0, 0.55))
+    o.push(animated_scalar(share, 3.0, share, 0.7))
+}
+
+priv fn floating(mut r: Reader, mut o: Vec<f64>) {
+    let frame = r.rect()
+    let viewport = r.rect()
+    let other = r.rect()
+    let direction = r.direction()
+    let has_tiled = r.flag()
+    let has_last = r.flag()
+    let others = r.rects()
+    write_rect(mut o, constrained_floating_frame(frame, viewport))
+    write_rect(mut o, centered_floating_frame(frame, viewport))
+    let tiled: Option<Rect> = if has_tiled { .Some(other) } else { .None }
+    let last: Option<Rect> = if has_last { .Some(other) } else { .None }
+    write_rect(mut o, toggled_floating_frame(frame, tiled, last, viewport))
+    write_rect(mut o, moved_floating_frame(frame, direction, viewport, others))
+    write_rect(mut o, rebased_floating_frame(frame, viewport, other))
+    write_rect(mut o, without_reserved_edges(viewport, frame.x, frame.y))
+}
+
+priv fn displays(mut r: Reader, mut o: Vec<f64>) {
+    let frames = r.frames()
+    let primary = r.id()
+    let direction = r.direction()
+    let x = r.next()
+    let y = r.next()
+    let dx = r.next()
+    let dy = r.next()
+    let technical = isolated_arrangement(frames, primary)
+    for m in technical { write_rect(mut o, m.frame) }
+    write_flag(mut o, is_staircase(frames, primary))
+    write_flag(mut o, is_staircase(technical, primary))
+    for m in frames { write_option(mut o, if spatial_monitor(m.id, direction, frames) is .Some(id) { .Some(id.to_f64()) } else { .None }) }
+    let to = pointer_destination(x, y, dx, dy, technical, frames)
+    write_flag(mut o, to.is_some())
+    if to is .Some(p) {
+        write_count(mut o, p.monitor)
+        o.push(p.x)
+        o.push(p.y)
+    }
+}
+
+priv fn strip(mut r: Reader, mut o: Vec<f64>) {
+    let viewport = r.rect()
+    let pinned = r.ids()
+    let hidden = r.ids()
+    let n = r.count()
+    let shown: Vec<Placement> = []
+    for _ in 0..n {
+        let id = r.id()
+        let frame = r.rect()
+        let parked = is_parked(frame, viewport, pinned.contains(id), hidden.contains(id))
+        write_flag(mut o, parked)
+        if !parked { shown.push(Placement { id, frame }) }
+    }
+    let over = windows_under_pins(shown, pinned)
+    over.pinned.sort()
+    over.beneath.sort()
+    write_ids(mut o, over.pinned)
+    write_ids(mut o, over.beneath)
+}
+
+priv fn write_projection(mut o: Vec<f64>, p: Projection) {
+    write_count(mut o, p.workspaces.len())
+    for w in p.workspaces {
+        o.push(id_number(w.id))
+        o.push(id_number(w.label))
+        write_rect(mut o, w.frame)
+        write_rect(mut o, w.shown)
+        write_count(mut o, w.hidden_before)
+        write_count(mut o, w.hidden_after)
+        write_count(mut o, w.cards.len())
+        for c in w.cards {
+            write_count(mut o, c.id)
+            write_rect(mut o, c.frame)
+            match c.layer {
+                .Tiled { column, row } => {
+                    write_count(mut o, column)
+                    write_count(mut o, row)
+                }
+                .Floating => {
+                    o.push(-1.0)
+                    o.push(-1.0)
+                }
+            }
+            write_flag(mut o, c.fullscreen)
+            write_flag(mut o, c.draggable)
+            write_ids(mut o, c.tabs)
+        }
+    }
+    write_option(mut o, if p.overlay is .Some(id) { .Some(id.to_f64()) } else { .None })
+}
+
+priv fn id_number(s: str) -> f64 {
+    let v: f64 = 0.0
+    for b in std.bytes.of_str(s) { v = v * 10.0 + (b.to_f64() - 48.0) }
+    v
+}
+
+priv fn Reader.scene(mut r: Reader) -> OverviewScene {
+    let frames = r.frames()
+    let n = r.count()
+    let monitors: Vec<Monitor> = []
+    for _ in 0..n {
+        let id = r.id()
+        let active = r.count()
+        let count = r.count()
+        let workspaces: Vec<Workspace> = []
+        for _ in 0..count { workspaces.push(r.workspace()) }
+        monitors.push(Monitor { id, workspaces, active: "${active}" })
+    }
+    let count = r.count()
+    let windows: Vec<OverviewWindow> = []
+    for _ in 0..count {
+        let id = r.id()
+        let frame = r.rect()
+        let transient = r.flag()
+        let fullscreen = r.flag()
+        windows.push(OverviewWindow { id, frame, transient, fullscreen })
+    }
+    OverviewScene { monitors, frames, windows }
+}
+
+priv fn Reader.view(mut r: Reader) -> OverviewView {
+    let bounds = r.rect()
+    let workspace_offset = r.next()
+    let pan = r.next()
+    let zoom = r.next()
+    let offscreen = r.flag()
+    let shown_tab = r.id_option()
+    let dragged = r.id_option()
+    let n = r.count()
+    let scrolls: Vec<ScrollOverride> = []
+    for _ in 0..n {
+        let id = r.count()
+        let offset = r.next()
+        scrolls.push(ScrollOverride { workspace: "${id}", offset })
+    }
+    OverviewView { bounds, workspace_offset, scrolls, pan, zoom, offscreen, shown_tab, dragged }
+}
+
+/// Two states of one monitor, and everything the Overview asks of them.
+priv fn overview(mut r: Reader, mut o: Vec<f64>) {
+    let monitor = r.id()
+    let s = r.screen()
+    let before = r.scene()
+    let after = r.scene()
+    let from = project_overview(before, monitor, r.view(), s.windows, s.settings)
+    let to = project_overview(after, monitor, r.view(), s.windows, s.settings)
+    let progress = r.next()
+    let source = r.id()
+    write_projection(mut o, from)
+    write_projection(mut o, to)
+    write_flag(mut o, reorders_cards(from, to))
+    write_flag(mut o, resizes_cards(from, to))
+    let mid = interpolated(from, to, progress, .Some(source))
+    write_projection(mut o, mid)
+    let card = Card { id: source, frame: s.viewport, layer: .Floating }
+    write_projection(mut o, to.placing(card, Rect { x: 1.0, ..s.viewport }))
+    let n = r.count()
+    for _ in 0..n {
+        let x = r.next()
+        let y = r.next()
+        match mid.hit(Point { x, y }) {
+            .Some(.Card { id, workspace }) => {
+                o.push(1.0)
+                write_count(mut o, id)
+                o.push(id_number(workspace))
+            }
+            .Some(.Workspace(id)) => {
+                o.push(2.0)
+                o.push(id_number(id))
+            }
+            .None => { o.push(0.0) }
+        }
+        match drop_target(Point { x, y }, source, to, after) {
+            .Some(.NewColumn { workspace, column }) => {
+                o.push(1.0)
+                o.push(id_number(workspace))
+                write_count(mut o, column)
+            }
+            .Some(.Stack { workspace, column, row }) => {
+                o.push(2.0)
+                o.push(id_number(workspace))
+                write_count(mut o, column)
+                write_count(mut o, row)
+            }
+            .Some(.Floating { workspace, frame }) => {
+                o.push(3.0)
+                o.push(id_number(workspace))
+                write_rect(mut o, frame)
+            }
+            .Some(.NewWorkspace(index)) => {
+                o.push(4.0)
+                write_count(mut o, index)
+            }
+            .None => { o.push(0.0) }
+        }
+    }
+}
+
+priv fn neighbor(mut r: Reader, mut o: Vec<f64>) {
+    let s = r.screen()
+    let w = r.workspace()
+    let id = r.id()
+    let left = w.clone()
+    let _ = left.remove_window(id, s)
+    write_option(mut o, if overview_neighbor(id, w, left) is .Some(n) { .Some(n.to_f64()) } else { .None })
+}
+
+@export("defi_eval")
+pub fn defi_eval(input: [f64], mut out: [f64]) -> u64 {
+    let r = Reader { data: [v for v in input], at: 0 }
+    let o: Vec<f64> = []
+    match r.count() {
+        0 => edit(mut r, mut o)
+        1 => read(mut r, mut o)
+        2 => shares(mut r, mut o)
+        3 => floating(mut r, mut o)
+        4 => displays(mut r, mut o)
+        5 => strip(mut r, mut o)
+        6 => overview(mut r, mut o)
+        _ => neighbor(mut r, mut o)
+    }
+    for i in 0..o.len() { out[i] = o[i] }
+    o.len()
+}

@@ -1,0 +1,211 @@
+namespace defi
+
+// The Overview, the cheatsheet and the switcher as the daemon sees them. The program owns what they draw: it answers
+// their orders and calls `overview_…` for what the user did there.
+
+/// A choice made in the Overview, until its windows stand where the closing zoom takes the pictures.
+pub struct Leaving { pub session: u64, pub generation: u64, pub windows: Vec<u64>, pub until: f64 }
+
+pub fn Daemon.cheatsheet_input(mut d: Daemon, move input: CheatsheetInput, monitor: Option<u64>) {
+    let on: Option<u64> = if monitor.is_some() { monitor } else if d.active.is_some() { d.active } else if d.state.monitors.is_empty() { .None } else { .Some(d.state.monitors[0].id) }
+    d.orders.push(.Sheet { input: if d.session_active { input } else { .Dismiss }, monitor: on })
+}
+
+pub fn Daemon.close_overview(mut d: Daemon) { d.orders.push(.CloseOverview) }
+
+/// Draws again what an open Overview and an open switcher show.
+pub fn Daemon.refresh_overview(mut d: Daemon) { d.orders.push(.RefreshPanels { dropped: .None }) }
+
+pub fn Daemon.toggle_overview(mut d: Daemon) -> Option<Response> needs { Text } {
+    if d.state.monitors.is_empty() { return command_failed("overview unavailable before monitor discovery") }
+    if !d.overview { d.cancel_held() }
+    d.orders.push(.ToggleOverview)
+    command_done()
+}
+
+pub fn Daemon.overview_opened(mut d: Daemon, parks: bool) {
+    d.overview = true
+    d.overview_parks = parks
+    d.overview_since = .Some(d.now)
+    d.overview_edited = []
+    d.overview_floating = []
+    d.leaving = .None
+    d.orders.push(.CloseRecent)
+}
+
+pub fn Daemon.overview_covered(mut d: Daemon) {
+    if d.overview && d.overview_parks && d.leaving.is_none() { d.lay_out(Pass { source: "overview-park" }) }
+}
+
+pub fn Daemon.overview_closed(mut d: Daemon, parks: bool) {
+    let edited = d.overview_edited.clone()
+    let floating = d.overview_floating.clone()
+    d.overview = false
+    d.overview_parks = false
+    d.overview_since = .None
+    d.overview_edited = []
+    d.overview_floating = []
+    d.leaving = .None
+    if !parks && edited.is_empty() { return }
+    d.lay_out(Pass { monitors: if parks { .None } else { .Some(edited) }, staged: true, floating, source: "overview-restore" })
+}
+
+pub fn Daemon.overview_scrolled(mut d: Daemon, offsets: Vec<StripOffset>) {
+    let changed = d.state.apply_offsets(offsets)
+    if changed.is_empty() { return }
+    d.save_soon()
+    if !d.overview_parks { d.lay_out(Pass { monitors: .Some(changed), source: "overview-scroll-commit" }) }
+}
+
+/// The user chose a window, or a workspace: every window goes where the closing Overview leaves it, then the keyboard
+/// follows.
+pub fn Daemon.overview_chose(mut d: Daemon, pick: Option<Picked>, monitor: u64, workspace: str, offsets: Vec<StripOffset>, session: u64) needs { Text } {
+    if !d.overview { return }
+    for m in d.state.apply_offsets(offsets) { add_id(mut d.overview_edited, m) }
+    let before = d.selected()
+    let chosen: Option<u64> = .None
+    if pick is .Some(p) {
+        d.enter_fullscreen = .Some(p.window)
+        let ran = try d.state.focus_picked(p)
+        if ran is .Err(e) { return d.refuse_choice("overview-focus-rejected error=${e}", session) }
+        chosen = .Some(p.window)
+    } else {
+        match try d.state.show_picked(monitor, workspace) {
+            .Ok(id) => { chosen = id }
+            .Err(e) => return d.refuse_choice("overview-workspace-rejected error=${e}", session)
+        }
+    }
+    d.active = .Some(monitor)
+    d.generation += 1
+    d.latest_command = d.now
+    d.intents.record(InputEvent { at: d.now })
+    d.guard = .None
+    d.focus.displaced = .None
+    d.forget_pointer(before)
+    d.drop_command_focus()
+    d.state.aim_strips(d.viewports())
+    let _ = d.settle_scroll()
+    let all = d.overview_parks
+    let monitors = d.overview_edited.clone()
+    add_id(mut monitors, monitor)
+    d.overview_parks = false
+    let warp_at: Option<f64> = if d.config.input.mouse_follows_focus { .Some(d.now) } else { .None }
+    if chosen is .Some(id) {
+        d.focus.pending = .Some(CommandFocus { window: id, previous: before, monitor, source_workspace: workspace.clone(), generation: d.generation, input_at: d.now, warp_at })
+    }
+    let floating = d.overview_floating.clone()
+    d.lay_out(Pass { monitors: if all { .None } else { .Some(monitors.clone()) }, staged: true, focus_follows: true, floating, source: "overview-exit-prepare" })
+    // A full-screen window shows alone on its Space: the others there cannot be read, and waiting would lose the zoom.
+    let windows: Vec<u64> = []
+    let full = if chosen is .Some(id) { d.state.fullscreen.contains(id) } else { false }
+    if !full {
+        for m in d.state.monitors {
+            if !all && !monitors.contains(m.id) { continue }
+            for w in m.workspaces { windows.append_copy(w.ids()) }
+        }
+    }
+    d.leaving = .Some(Leaving { session, generation: d.generation, windows, until: d.now + 1.5 })
+    d.after(1.5, .LeaveOver(session))
+    d.save_soon()
+    d.refresh_overview()
+    d.finish_leaving()
+}
+
+priv fn Daemon.refuse_choice(mut d: Daemon, why: str, session: u64) {
+    d.trace(why)
+    d.refresh_overview()
+    d.orders.push(.OverviewLanded { session, landed: false })
+}
+
+/// Lets the Overview close once its choice stands in place.
+pub fn Daemon.finish_leaving(mut d: Daemon) {
+    let (session, generation, until) = if d.leaving is .Some(l) { (l.session, l.generation, l.until) } else { return }
+    let landed = false
+    if generation == d.generation {
+        let owed = d.stage.owed()
+        landed = if d.leaving is .Some(l) { !l.windows.any({ id => owed.contains(id) }) } else { false }
+        if !landed && d.now < until { return }
+        if !landed { d.trace("overview-exit-prepare-timeout") }
+    }
+    d.leaving = .None
+    d.orders.push(.OverviewLanded { session, landed })
+}
+
+/// A layout command on the card selected in the Overview.
+pub fn Daemon.edit_card(mut d: Daemon, c: Command, p: Picked) -> Option<Response> needs { Text } {
+    if !d.overview || d.leaving.is_some() { return command_failed("overview is closed or committing selection") }
+    if c == .CloseWindow(.None) { return d.close_window(.Some(p.window)) }
+    let floated = d.floats(p.window)
+    let was = d.floating.find(p.window)
+    match try d.state.edit_picked(c, p, d.viewports(), d.physical(), d.floating) {
+        .Err(e) => {
+            d.trace("overview-layout-rejected error=${e}")
+            d.refresh_overview()
+            return command_failed("${e}")
+        }
+        .Ok(frames) => {
+            if c == .ToggleFloating && floated && was is .Some(f) { d.state.last_floating.put(p.window, f) }
+            add_id(mut d.overview_edited, p.monitor)
+            d.note_resized_parked(p.window, p.workspace)
+            for i in 0..frames.keys.len() {
+                d.floating.put(frames.keys[i], frames.values[i])
+                add_id(mut d.overview_floating, frames.keys[i])
+            }
+        }
+    }
+    d.generation += 1
+    d.state.aim_strips(d.viewports())
+    let _ = d.settle_scroll()
+    d.save_soon()
+    d.refresh_overview()
+    command_done()
+}
+
+/// Lands a window dropped in the Overview or placed by `place-window`.
+pub fn Daemon.place(mut d: Daemon, p: Picked, monitor: u64, target: DropTarget, move source: str) needs { Text } fails { OverviewError } {
+    let landing = d.state.drop_picked(p, monitor, target, d.viewports(), d.floating)?
+    d.generation += 1
+    d.latest_command = d.now
+    d.active = .Some(landing.monitor)
+    for i in 0..landing.frames.keys.len() { d.floating.put(landing.frames.keys[i], landing.frames.values[i]) }
+    d.drop_command_focus()
+    d.preempt_drag()
+    d.state.aim_strips(d.viewports())
+    let _ = d.settle_scroll()
+    d.note_resized_parked(p.window, p.workspace)
+    d.focus.pending = .Some(CommandFocus {
+        window: landing.window, previous: .None, monitor: landing.monitor, source_workspace: p.workspace.clone(), generation: d.generation, input_at: d.now, warp_at: .None
+    })
+    let monitors: Vec<u64> = [p.monitor]
+    add_id(mut monitors, landing.monitor)
+    d.lay_out(Pass { monitors: .Some(monitors), staged: true, focus_follows: true, floating: landing.frames.keys.clone(), source })
+    d.save_soon()
+    d.needs_look = true
+}
+
+pub fn Daemon.overview_dropped(mut d: Daemon, p: Picked, monitor: u64, target: DropTarget) needs { Text } {
+    let ran = try d.place(p, monitor, target, "overview-drop")
+    if ran is .Err(e) { d.trace("overview-drop-rejected error=${e}") }
+    d.orders.push(.RefreshPanels { dropped: .Some(p.window) })
+}
+
+/// After an edit of a window, wherever it is: its old and new workspace may both be out of sight.
+pub fn Daemon.note_resized_parked(mut d: Daemon, id: u64, from: str) {
+    d.resized_parked.retain({ x => d.state.windows.holds(x) })
+    let here: Option<str> = if d.state.spot_of(id) is .Some(at) { .Some(d.state.workspace_at(at).id.clone()) } else { .None }
+    let viewports = d.viewports()
+    for m in d.state.monitors.clone() {
+        let viewport = frame_of(viewports, m.id) ?? { continue }
+        for w in m.workspaces {
+            if w.id != from && here != .Some(w.id.clone()) { continue }
+            for l in compute_layout(w.columns, w.scroll, d.state.screen(w.columns, viewport, d.state.settings_on(m.id))) {
+                let f = if d.state.windows.get(l.id) is .Some(o) { o.tile.frame } else { continue }
+                if std.f64.abs(f.width - l.frame.width) >= 1.0 || std.f64.abs(f.height - l.frame.height) >= 1.0 {
+                    add_id(mut d.resized_parked, l.id)
+                } else {
+                    let _ = take_id(mut d.resized_parked, l.id)
+                }
+            }
+        }
+    }
+}

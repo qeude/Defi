@@ -1,0 +1,294 @@
+namespace defi
+
+/// How a window stands, for the rules of a display to change and give back.
+@derive(Eq)
+pub struct Standing {
+    pub workspace: str
+    pub pin: Option<Edge> = .None
+    /// None for a floating window.
+    pub width: Option<ColumnWidth> = .None
+}
+
+/// What the user changed by hand on one display.
+@derive(Eq)
+pub struct ByHand {
+    pub display: str
+    /// Moved off the place the rules chose: they leave the window alone there.
+    pub moved: bool = false
+    pub changed_pin: bool = false
+    pub pin: Option<Edge> = .None
+    pub width: Option<ColumnWidth> = .None
+    /// Where the window last stood on the display.
+    pub workspace: Option<str> = .None
+}
+
+/// What the rules of a connected display did to a window, so its disconnection undoes that alone, and
+/// what the user changed by hand there, which wins for the login session.
+@derive(Eq)
+pub struct RuleMemory {
+    /// The display whose rules are in effect; none once it is gone.
+    pub display: Option<str> = .None
+    /// The window as those rules left it.
+    pub ruled: Option<Standing> = .None
+    /// The workspace those rules name, when they do not send the window to the display itself.
+    pub ruled_workspace: Option<str> = .None
+    /// The window as it was before any display's rules; none when it opened under them.
+    pub before: Option<Standing> = .None
+    /// Sorted by lowercased display name.
+    pub by_hand: Vec<ByHand> = []
+}
+
+priv fn RuleMemory.on(m: RuleMemory, display: str) -> ByHand {
+    let name = std.text.lower(display)
+    if m.by_hand.find_index({ b => b.display == name }) is .Some(i) { m.by_hand[i].clone() } else { ByHand { display: name } }
+}
+
+priv fn RuleMemory.note(mut m: RuleMemory, now: Standing, moved: bool, display: str) {
+    let next = m.on(display)
+    let pin: Option<Edge> = if m.ruled is .Some(r) { r.pin } else { .None }
+    let width: Option<ColumnWidth> = if m.ruled is .Some(r) { r.width } else { .None }
+    next.moved = moved
+    if now.pin != pin {
+        next.changed_pin = true
+        next.pin = now.pin
+    }
+    if now.width != width { next.width = now.width }
+    next.workspace = .Some(now.workspace.clone())
+    let name = next.display.clone()
+    m.by_hand.retain({ b => b.display != name })
+    m.by_hand.push(move next)
+    m.by_hand.sort_by({ a, b => std.text.cmp(a.display, b.display) })
+}
+
+/// Connected display names, in `NSScreen` order.
+pub fn State.display_names(s: State) -> Vec<str> { s.names_of([m.id for m in s.monitors]) }
+
+priv fn State.names_of(s: State, ids: Vec<u64>) -> Vec<str> {
+    let out: Vec<str> = []
+    for id in ids {
+        if s.names.find(id) is .Some(name) { out.push(name) }
+    }
+    out
+}
+
+priv fn State.is_named(s: State, monitor: u64, display: str) -> bool needs { Text } {
+    if s.names.find(monitor) is .Some(name) { same_name(name, display) } else { false }
+}
+
+/// Remembers a window that opened under a display's rules.
+pub fn State.record_rules(mut s: State, id: u64, d: Decision) {
+    if d.display is .Some(display) {
+        s.rule_memories.put(id, RuleMemory {
+            display: .Some(display.clone())
+            ruled: if s.standing(id) is .Some(at) { .Some(at.1) } else { .None }
+            ruled_workspace: d.workspace.clone()
+        })
+    } else {
+        s.rule_memories.drop(id)
+    }
+}
+
+/// Where a window stands, or returns to once shown again.
+priv fn State.standing(s: State, id: u64) -> Option<(u64, Standing)> {
+    if s.hidden.find_index({ h => h.window.tile.id == id }) is .Some(i) {
+        let h = s.hidden[i]
+        return .Some((h.monitor, Standing.of(h.workspace, h.column)))
+    }
+    if s.fullscreen.contains(id) { return .None }
+    let at = s.spot_of(id) ?? { return .None }
+    let w = s.workspace_at(at)
+    let column: Option<Column> = if w.column_of(id) is .Some(ci) { .Some(w.columns[ci].clone()) } else { .None }
+    .Some((s.monitors[at.monitor].id, Standing.of(w.id, column)))
+}
+
+priv fn Standing.of(workspace: str, column: Option<Column>) -> Standing {
+    if column is .Some(c) {
+        Standing { workspace: workspace.clone(), pin: c.pin, width: .Some(c.width) }
+    } else {
+        Standing { workspace: workspace.clone() }
+    }
+}
+
+/// Notes the windows whose display rules change with the connected displays, before those displays'
+/// workspaces migrate: what the user changed by hand shows only against that layout.
+pub fn State.note_rule_changes(mut s: State, next: Vec<str>) needs { Text } {
+    let previous = s.display_names()
+    if previous == next || (s.rule_memories.is_empty() && !s.rules.any({ r => r.monitor.is_some() })) { return }
+    let known = s.windows.values.clone()
+    for h in s.hidden { known.push(h.window.clone()) }
+    for w in known {
+        let id = w.tile.id
+        if w.owner.is_some() || w.modal || s.scratchpad.contains(id) { continue }
+        let target = decide(s.rules, w.subject, next).display
+        let memory = s.rule_memories.find(id) ?? RuleMemory {}
+        let leaves = memory.display.is_some() && memory.display != target
+        if target == decide(s.rules, w.subject, previous).display && !leaves { continue }
+        add_id(mut s.pending_rules, id)
+        let (monitor, now) = s.standing(id) ?? { continue }
+        if memory.display.clone() is .Some(display) {
+            memory.note(now, s.moved_by_hand(memory, monitor, now, display), display)
+        } else {
+            memory.before = .Some(now)
+        }
+        s.rule_memories.put(id, memory)
+    }
+}
+
+priv fn State.moved_by_hand(s: State, m: RuleMemory, monitor: u64, now: Standing, display: str) -> bool needs { Text } {
+    let ruled = if m.ruled_workspace is .Some(name) { name.clone() } else { return !s.is_named(monitor, display) }
+    if now.pin.is_none() { return ruled != now.workspace }
+    // A pinned column follows the workspace its display shows on its own.
+    if s.workspace_named(ruled) is .Some(at) { s.monitors[at.monitor].id != monitor } else { true }
+}
+
+/// Applies the rules noted above. A hidden or native fullscreen window waits until it is back.
+pub fn State.apply_pending_rules(mut s: State, keyboard: Option<u64>) needs { Text } {
+    if s.pending_rules.is_empty() { return }
+    let pending = s.pending_rules.clone()
+    pending.sort()
+    for id in pending {
+        let subject = if s.windows.get(id) is .Some(w) {
+            w.subject.clone()
+        } else {
+            if !s.hidden.any({ h => h.window.tile.id == id }) { let _ = take_id(mut s.pending_rules, id) }
+            continue
+        }
+        if s.fullscreen.contains(id) { continue }
+        let _ = take_id(mut s.pending_rules, id)
+        let d = decide(s.rules, subject, s.display_names())
+        let memory = s.rule_memories.find(id) ?? RuleMemory {}
+        if memory.display == d.display { continue }
+        // A window that was in native fullscreen shows its own place only now.
+        if memory.display.is_none() && memory.before.is_none() && s.standing(id) is .Some(at) { memory.before = .Some(at.1) }
+        let general = decide(s.rules, subject, [])
+        // Another display's rules start from where the window stood without any.
+        s.leave_rules(id, memory, general, if d.display.is_none() { keyboard } else { .None })
+        if d.display.is_none() {
+            memory.before = .None
+        } else {
+            s.enter_rules(id, memory, d, general, keyboard)
+        }
+        memory.display = d.display.clone()
+        memory.ruled_workspace = d.workspace.clone()
+        memory.ruled = if s.standing(id) is .Some(at) { .Some(at.1) } else { .None }
+        s.rule_memories.put(id, memory)
+    }
+    s.tidy()
+}
+
+priv fn State.enter_rules(mut s: State, id: u64, m: RuleMemory, d: Decision, general: Decision, keyboard: Option<u64>) needs { Text } {
+    let display = if d.display is .Some(name) { name.clone() } else { return }
+    let (_, now) = s.standing(id) ?? { return }
+    let hand = m.on(display)
+    if hand.moved { return }
+    let width = hand.width
+    if width.is_none() && d.initial_width != general.initial_width && d.initial_width is .Some(f) { width = .Some(.Fraction(f)) }
+    let target = now.workspace.clone()
+    if d.workspace is .Some(name) {
+        target = name.clone()
+    } else {
+        for monitor in s.monitors {
+            if !s.is_named(monitor.id, display) { continue }
+            if monitor.index_of(target).is_none() {
+                target = monitor.active.clone()
+                if hand.workspace is .Some(last) && monitor.index_of(last).is_some() { target = last.clone() }
+            }
+            break
+        }
+    }
+    let pin = if hand.changed_pin { hand.pin } else if d.pin.is_some() { d.pin } else { now.pin }
+    s.put_on(id, target, pin, width, keyboard == .Some(id))
+}
+
+/// Puts the window back as if the display had never been connected, except for what the user changed.
+priv fn State.leave_rules(mut s: State, id: u64, m: RuleMemory, general: Decision, keyboard: Option<u64>) {
+    let display = if m.display is .Some(name) { name.clone() } else { return }
+    let (_, now) = s.standing(id) ?? { return }
+    let hand = m.on(display)
+    if hand.moved { return }
+    let target = now.workspace.clone()
+    if m.before is .Some(b) && s.workspace_named(b.workspace).is_some() {
+        target = b.workspace.clone()
+    } else if general.workspace is .Some(name) && s.workspace_named(name).is_some() {
+        target = name.clone()
+    }
+    let ruled_pin: Option<Edge> = if m.ruled is .Some(r) { r.pin } else { .None }
+    let ruled_width: Option<ColumnWidth> = if m.ruled is .Some(r) { r.width } else { .None }
+    let pin = if hand.changed_pin && hand.pin != ruled_pin {
+        hand.pin
+    } else if m.before is .Some(b) {
+        b.pin
+    } else {
+        general.pin
+    }
+    let width: Option<ColumnWidth> = .None
+    if hand.width.is_none() || hand.width == ruled_width {
+        if m.before is .Some(b) { width = b.width }
+        if width.is_none() {
+            let settings = if s.workspace_named(target) is .Some(at) { s.settings_on(s.monitors[at.monitor].id) } else { s.layout.settings }
+            width = .Some(.Fraction(general.initial_width ?? settings.default_width))
+        }
+    }
+    s.put_on(id, target, pin, width, keyboard == .Some(id))
+}
+
+/// Moves a window to a workspace when it is not there yet. Without a width it keeps its own; a pin
+/// applies only while its edge is free. Only the window holding the keyboard takes the view along.
+priv fn State.put_on(mut s: State, id: u64, workspace: str, pin: Option<Edge>, width: Option<ColumnWidth>, focus: bool) {
+    let source = s.spot_of(id) ?? { return }
+    let at = s.workspace_named(workspace) ?? { return }
+    let (_, now) = s.standing(id) ?? { return }
+    let monitor = s.monitors[at.monitor].id
+    let settings = s.settings_on(monitor)
+    if s.workspace_at(source).id != workspace {
+        let from = s.monitors[source.monitor].id
+        s.suspended.drop(id)
+        s.unplace(id, [])
+        if now.width is .Some(current) {
+            // Widths follow each display's default, as when a command moves the column.
+            let column = Column.of(id, current, false)
+            s.width_scale(from, monitor, .None, .None).apply(mut column)
+            s.monitors[at.monitor].workspaces[at.workspace].insert_window(id, width ?? column.width, focus, settings)
+        } else {
+            s.monitors[at.monitor].workspaces[at.workspace].floating.push(id)
+        }
+        s.set_monitor(id, monitor)
+    }
+    if focus {
+        s.monitors[at.monitor].workspaces[at.workspace].select(.Some(id))
+        s.monitors[at.monitor].show(workspace)
+    }
+    let ci = s.workspace_at(at).column_of(id) ?? { return }
+    if width is .Some(new) && new != s.workspace_at(at).columns[ci].width {
+        s.monitors[at.monitor].workspaces[at.workspace].columns[ci].width = new
+        s.monitors[at.monitor].workspaces[at.workspace].columns[ci].restore_width = .None
+    }
+    let free = true
+    if pin is .Some(edge) {
+        for w in s.monitors[at.monitor].workspaces {
+            if w.columns.any({ c => c.pin == .Some(edge) && !c.contains(id) }) { free = false }
+        }
+    }
+    if free { s.monitors[at.monitor].workspaces[at.workspace].columns[ci].pin = pin }
+    s.monitors[at.monitor].workspaces[at.workspace].normalize_pins()
+    s.monitors[at.monitor].workspaces[at.workspace].repair_scroll(settings)
+}
+
+/// A window opened moments ago, and how its rules placed it then.
+@derive(Eq)
+pub struct LateTitle {
+    pub title: str
+    pub decision: Decision
+    pub place: LatePlace
+    pub expires_at: f64
+}
+
+@derive(Eq)
+pub struct LatePlace {
+    pub workspace: str
+    pub floating: bool
+    pub column_index: Option<u64> = .None
+    pub column: Option<Column> = .None
+    /// A floating window's frame, so a move or resize by the user counts as a change.
+    pub frame: Option<Rect> = .None
+}

@@ -1,0 +1,233 @@
+namespace defi
+
+priv fn table_of(pairs: Vec<(u64, Rect)>) -> Table<Rect> {
+    let t: Table<Rect> = Table {}
+    for (id, r) in pairs { t.put(id, r) }
+    t
+}
+
+priv fn travel_of(m: Moves, id: u64) -> (Rect, Rect) {
+    for t in m.travels() { if t.id == id { return (t.from, t.to) } }
+    let nowhere = rect(0.0, 0.0, 0.0, 0.0)
+    (nowhere, nowhere)
+}
+
+test "a floating window whose target is in view arrives with the switch" {
+    let viewport = rect(0.0, 0.0, 1000.0, 800.0)
+    let shown = rect(700.0, 40.0, 200.0, 300.0)
+    let arriving = Moves { strip: Table {}, others: table_of([(1, shown)]), seen: table_of([(1, shown)]), slide: .Some(800.0), viewport: .Some(viewport) }
+    assert travel_of(arriving, 1) == (rect(700.0, -760.0, 200.0, 300.0), shown)
+    let leaving = Moves { strip: Table {}, others: table_of([(1, rect(999.0, 40.0, 200.0, 300.0))]), seen: table_of([(1, shown)]), slide: .Some(-800.0), viewport: .Some(viewport) }
+    assert travel_of(leaving, 1) == (shown, rect(700.0, -760.0, 200.0, 300.0))
+}
+
+test "a window sent to another workspace leaves toward it, not to its parking spot" {
+    let sent: Table<f64> = Table {}
+    sent.put(1, 800.0)
+    let (here, right) = (rect(0.0, 40.0, 500.0, 700.0), rect(500.0, 40.0, 500.0, 700.0))
+    let m = Moves { strip: table_of([(2, here)]), others: table_of([(1, rect(999.0, 40.0, 500.0, 700.0))]), before: table_of([(1, here), (2, right)]), seen: table_of([(1, here), (2, right)]), sent }
+    assert travel_of(m, 1) == (here, rect(0.0, 840.0, 500.0, 700.0))
+    assert travel_of(m, 2) == (right, here)
+}
+
+test "a window entering the strip travels with it" {
+    // The app made the window in view 20 points taller and 10 lower.
+    let m = Moves {
+        strip: table_of([(1, rect(-800.0, 40.0, 1000.0, 900.0)), (2, rect(220.0, 40.0, 1000.0, 900.0))])
+        before: table_of([(1, rect(200.0, 40.0, 1000.0, 900.0))])
+        seen: table_of([(1, rect(200.0, 50.0, 1000.0, 920.0)), (2, rect(2559.0, 50.0, 1000.0, 920.0))])
+    }
+    assert travel_of(m, 1) == (rect(200.0, 50.0, 1000.0, 920.0), rect(-800.0, 50.0, 1000.0, 920.0))
+    assert travel_of(m, 2) == (rect(1220.0, 40.0, 1000.0, 920.0), rect(220.0, 40.0, 1000.0, 920.0))
+}
+
+priv fn tall(x: f64) -> Rect { rect(x, 37.0, 744.0, 895.0) }
+
+test "an opened column rides the scroll of its left neighbour, at the height of its slot" {
+    let m = Moves {
+        strip: table_of([(1, tall(18.0)), (2, tall(762.0)), (3, tall(1506.0))]), before: table_of([(1, tall(762.0)), (3, tall(1506.0))])
+        seen: table_of([(1, tall(762.0)), (2, rect(120.0, 350.0, 640.0, 472.0)), (3, tall(1506.0))])
+    }
+    assert travel_of(m, 2) == (tall(1506.0), tall(762.0))
+    // Opened just inside the window before it, 12 points shorter.
+    let inside = Moves {
+        strip: table_of([(1, tall(18.0)), (2, tall(762.0))]), before: table_of([(1, tall(762.0))])
+        seen: table_of([(1, tall(762.0)), (2, rect(768.0, 43.0, 732.0, 883.0))]), opened: [2]
+    }
+    let (_, to) = travel_of(inside, 2)
+    assert to == tall(762.0)
+}
+
+test "another workspace's parked window stays put when the strip moves" {
+    let corner = rect(1511.0, 907.0, 746.0, 898.0)
+    let start = rect(4.0, 40.0, 1000.0, 900.0)
+    let m = Moves { strip: table_of([(1, rect(304.0, 40.0, 1000.0, 900.0))]), others: table_of([(2, corner)]), before: table_of([(1, start)]), seen: table_of([(1, start), (2, corner)]) }
+    assert travel_of(m, 2) == (corner, corner)
+}
+
+test "a learned placement lands the picture on the window, at that size only" {
+    let target = rect(220.0, 40.0, 1000.0, 900.0)
+    assert Settle.of(target, target).is_none()
+    let settled: Table<Settle> = Table {}
+    settled.put(1, Settle.of(target, rect(220.0, 44.0, 1000.0, 894.0)) ?? { assert false; return })
+    let native = rect(1220.0, 44.0, 1000.0, 894.0)
+    let m = Moves { strip: table_of([(1, target)]), before: table_of([(1, rect(1220.0, 40.0, 1000.0, 900.0))]), seen: table_of([(1, native)]), settled: settled.clone() }
+    assert travel_of(m, 1) == (native, rect(220.0, 44.0, 1000.0, 894.0))
+    let wide = rect(220.0, 40.0, 1200.0, 900.0)
+    let (_, to) = travel_of(Moves { strip: table_of([(1, wide)]), before: table_of([(1, target)]), seen: table_of([(1, target)]), settled }, 1)
+    assert to == wide
+}
+
+test "a switch slides windows as one, wherever the leaving ones park" {
+    let (here, edge) = (rect(10.0, 40.0, 800.0, 900.0), rect(2559.0, 40.0, 800.0, 900.0))
+    let m = Moves { strip: table_of([(2, here)]), others: table_of([(1, edge)]), before: table_of([(1, here)]), seen: table_of([(1, here), (2, edge)]), slide: .Some(1440.0) }
+    assert travel_of(m, 1) == (here, rect(10.0, 1480.0, 800.0, 900.0))
+    assert travel_of(m, 2) == (rect(10.0, -1400.0, 800.0, 900.0), here)
+    // Without a past on the strip, into an empty workspace.
+    let at = rect(4.0, 40.0, 746.0, 898.0)
+    let alone = Moves { strip: Table {}, others: table_of([(1, rect(-745.0, 40.0, 746.0, 898.0))]), seen: table_of([(1, at)]), slide: .Some(-982.0) }
+    assert travel_of(alone, 1) == (at, rect(4.0, -942.0, 746.0, 898.0))
+    // Told by nothing but a leaving window that goes up.
+    let up = Moves { strip: table_of([(2, here)]), others: table_of([(1, rect(10.0, -1400.0, 800.0, 900.0))]), before: table_of([(1, here)]), seen: table_of([(1, here), (2, edge)]) }
+    let (from, _) = travel_of(up, 2)
+    assert from.y == 1480.0
+}
+
+test "stacking starts from the window's real height" {
+    let native = rect(10.0, 38.0, 800.0, 1350.0)
+    let half = rect(10.0, 720.0, 800.0, 674.0)
+    let m = Moves { strip: table_of([(1, half)]), before: table_of([(1, rect(10.0, 34.0, 800.0, 1360.0))]), seen: table_of([(1, native)]) }
+    assert travel_of(m, 1) == (native, half)
+}
+
+test "a dropped window lands on its slot, where its neighbours settle" {
+    let slot = rect(4.0, 34.0, 1270.0, 1360.0)
+    let (_, to) = travel_of(Moves { strip: table_of([(1, slot)]), before: table_of([(1, slot)]), seen: table_of([(1, rect(601.0, 295.0, 1270.0, 1360.0))]) }, 1)
+    assert to == slot
+    // A notched display clamps each window 13 points above its place.
+    let notched = Moves {
+        strip: table_of([(1, rect(3564.0, -932.0, 488.0, 915.0)), (2, rect(2564.0, -932.0, 488.0, 915.0)), (3, rect(3064.0, -932.0, 488.0, 915.0))])
+        before: table_of([(1, rect(3064.0, -932.0, 489.0, 915.0)), (2, rect(2564.0, -932.0, 489.0, 915.0)), (3, rect(3564.0, -932.0, 489.0, 915.0))])
+        seen: table_of([(1, rect(3300.0, -790.0, 489.0, 941.0)), (2, rect(2564.0, -945.0, 489.0, 941.0)), (3, rect(3564.0, -945.0, 489.0, 941.0))])
+        dropped: .Some(1)
+    }
+    let (_, first) = travel_of(notched, 1)
+    let (_, third) = travel_of(notched, 3)
+    assert first == rect(3564.0, -945.0, 488.0, 941.0)
+    assert third == rect(3064.0, -945.0, 488.0, 941.0)
+    // What it learned there holds for a column a point narrower.
+    let settled: Table<Settle> = Table {}
+    settled.put(1, Settle.of(rect(3064.0, -932.0, 489.0, 915.0), rect(3064.0, -945.0, 489.0, 941.0)) ?? { assert false; return })
+    let (_, again) = travel_of(Moves { strip: table_of([(1, rect(3564.0, -932.0, 488.0, 915.0))]), before: table_of([(1, rect(3064.0, -932.0, 489.0, 915.0))]), seen: table_of([(1, rect(3300.0, -790.0, 489.0, 941.0))]), settled, dropped: .Some(1) }, 1)
+    assert again == rect(3564.0, -945.0, 488.0, 941.0)
+}
+
+test "a window macOS zoomed lands on its slot, not at the height of the zoom" {
+    let target = rect(12.0, 38.0, 1488.0, 975.0)
+    let m = Moves {
+        strip: table_of([(1, target)]), before: table_of([(1, rect(12.0, 38.0, 1200.0, 975.0))]), seen: table_of([(1, rect(0.0, 30.0, 1512.0, 999.0))])
+        dropped: .Some(1), zoomed: .Some(1)
+    }
+    assert travel_of(m, 1).1 == target
+}
+
+test "only the display a layout moves is drawn" {
+    let d = MotionDisplay { id: 1, viewport: rect(0.0, 0.0, 1000.0, 800.0), windows: [1, 2] }
+    let (here, moved) = (rect(0.0, 0.0, 500.0, 800.0), rect(-400.0, 0.0, 500.0, 800.0))
+    let was = table_of([(1, here)])
+    let cases: Vec<(DisplayChange, u64, bool)> = [
+        (DisplayChange { strip: was.clone(), before: table_of([(1, here), (3, here)]) }, 2, false)
+        (DisplayChange { strip: was.clone(), before: was.clone() }, 1, true)
+        // A floating window that opens over a still strip needs no overlay; one that enters the strip does.
+        (DisplayChange { strip: was.clone(), before: was.clone(), opened: [2] }, 1, false)
+        (DisplayChange { strip: was.clone(), before: was.clone(), opened: [2] }, 2, false)
+        (DisplayChange { strip: table_of([(1, moved)]), before: was.clone(), opened: [2] }, 1, true)
+        (DisplayChange { strip: table_of([(1, here), (2, here)]), before: was.clone(), opened: [2] }, 1, true)
+        (DisplayChange { strip: table_of([(1, moved)]), before: was.clone() }, 2, true)
+        (DisplayChange { strip: was.clone(), before: table_of([(1, here), (2, here)]) }, 2, true)
+        (DisplayChange { strip: was.clone(), before: was.clone(), opened: [3], dropped: .Some(3) }, 2, false)
+        (DisplayChange { strip: was.clone(), before: was.clone(), dropped: .Some(1) }, 2, true)
+        (DisplayChange { strip: Table {}, before: was.clone(), skipped: [1] }, 2, false)
+        // Pinned at its edge already.
+        (DisplayChange { strip: was.clone(), before: was.clone(), touched: [1] }, 2, true)
+    ]
+    for (change, displays, moves) in cases { assert d.moves(change, displays) == moves }
+    let nothing = DisplayChange { strip: Table {}, before: Table {} }
+    assert MotionDisplay { slide: .Some(-800.0), ..d }.moves(nothing, 2)
+}
+
+test "a skipped move waits for the layout that writes it" {
+    let (slot, next) = (rect(0.0, 40.0, 500.0, 800.0), rect(400.0, 40.0, 500.0, 800.0))
+    let strip: Vec<Placement> = [Placement { id: 1, frame: next }, Placement { id: 2, frame: next }, Placement { id: 3, frame: slot }]
+    assert deferred_moves(strip, table_of([(1, slot), (2, slot), (3, slot)]), [1, 3]) == [1]
+    assert deferred_moves(strip, Table {}, [1]).is_empty()
+}
+
+test "a tab sent behind the shown one stays under it, and a parked one stays parked" {
+    let shown = rect(16.0, 40.0, 484.0, 800.0)
+    let rails: Table<TabRail> = Table {}
+    rails.put(2, TabRail { tabs: [1, 2, 3], selected: 1 })
+    let before = table_of([(1, rect(0.0, 40.0, 500.0, 400.0))])
+    let tucked = tucked_tabs(rails, table_of([(2, shown)]), before)
+    assert tucked.keys == [1]
+    assert tucked.find(1) == .Some(shown)
+    assert tucked_tabs(rails, Table {}, before).is_empty()
+}
+
+test "a display left out of a layout holds still at the next one" {
+    let next = rect(-400.0, 40.0, 500.0, 800.0)
+    let side = rect(2564.0, -932.0, 488.0, 915.0)
+    let left = MotionDisplay { id: 1, viewport: rect(0.0, 0.0, 2560.0, 1440.0), windows: [1] }
+    let right = MotionDisplay { id: 2, viewport: rect(2560.0, -949.0, 1512.0, 949.0), windows: [2], laid_out: false }
+    let strip: Vec<Placement> = [Placement { id: 1, frame: next }]
+    let before = table_of([(1, rect(0.0, 40.0, 500.0, 800.0)), (2, side)])
+    let history = strip_history(strip, before, [left.clone(), right.clone()])
+    assert history.keys == [1, 2]
+    assert history.find(1) == .Some(next)
+    assert history.find(2) == .Some(side)
+    let laid_out = MotionDisplay { laid_out: true, ..right }
+    assert !laid_out.moves(DisplayChange { strip: history.clone(), before: history }, 2)
+    // Laid out with nothing on its strip, its windows left.
+    assert strip_history(strip, before, [left, laid_out]).keys == [1]
+}
+
+test "a floating window a command resizes travels from where it is" {
+    let viewport = rect(0.0, 25.0, 1440.0, 875.0)
+    let (from, to) = (rect(440.0, 42.0, 560.0, 700.0), rect(360.0, 42.0, 720.0, 700.0))
+    let column = rect(0.0, 40.0, 700.0, 800.0)
+    let seen = table_of([(1, from), (2, column), (3, rect(1439.0, 42.0, 560.0, 700.0))])
+    // One on its way back from its parking spot is not resized.
+    let floats = moved_floats(table_of([(1, to), (2, column), (3, to)]), [1, 3], seen, table_of([(2, column)]), viewport)
+    assert floats == [1]
+    let m = Moves { strip: table_of([(2, column)]), others: table_of([(1, to)]), before: table_of([(2, column)]), seen, floats, viewport: .Some(viewport) }
+    assert travel_of(m, 1) == (from, to)
+}
+
+test "a pinned column leans towards its edge, an unpinned one back from it" {
+    let viewport = rect(0.0, 25.0, 1440.0, 875.0)
+    let (left, right) = (rect(0.0, 40.0, 400.0, 800.0), rect(1040.0, 40.0, 400.0, 800.0))
+    assert docking_lean(true, left, left, viewport) == -10.0
+    assert docking_lean(true, right, right, viewport) == 10.0
+    assert docking_lean(false, left, left, viewport) == 10.0
+    assert docking_lean(true, right, left, viewport) == 0.0
+}
+
+test "only a window that would get a column holds the screen" {
+    // Tags and parents as macOS 27.3 gave them when each window showed.
+    let cases: Vec<(u64, Option<u64>, bool)> = [
+        (0x300000100482001, .None, true)
+        (0x300000100082401, .None, true)
+        (0x100482001, .None, false)
+        (0x100486001, .None, false)
+        (0x100082001, .None, false)
+        (0x1400c2081, .Some(118166), false)
+        (0x840401000c2000, .None, false)
+    ]
+    let s = Surface { id: 1, pid: 1, frame: rect(606.0, 412.0, 688.0, 524.0) }
+    for (tags, parent, opens) in cases {
+        let t = SurfaceTraits { tags, parent }
+        assert shown_window_opens_column(s, .Some(t)) == opens
+        assert !shown_window_opens_column(Surface { layer: 3, ..s.clone() }, .Some(t))
+    }
+    assert !shown_window_opens_column(s, .None)
+}

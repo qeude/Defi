@@ -1,0 +1,129 @@
+namespace defi
+
+// A double-click on a title bar that zooms its window. Only macOS knows whether it hit a title bar and what the user set
+// it to do, so the resize that follows is what tells a zoom.
+
+@derive(Copy, Eq)
+pub struct TitleZoom {
+    pub window: u64
+    before: Rect
+    /// The display is drawn still, so that macOS's own resize never shows.
+    holds: bool
+    generation: u64
+    until: f64
+    /// Set once the app starts resizing the window, which it animates.
+    pub settlement: Option<Settlement> = .None
+}
+
+/// What the latest frame says of the zoom.
+@derive(Copy, Eq)
+pub enum ZoomStep {
+    Nothing
+    /// The app gives the window a size that is not its own.
+    Resizes(u64)
+    Starts(u64)
+    Ends(u64)
+}
+
+/// The window the app resizes.
+pub fn ZoomStep.resizing(z: ZoomStep) -> Option<u64> {
+    match z {
+        .Nothing => .None
+        .Resizes(id) | .Starts(id) | .Ends(id) => .Some(id)
+    }
+}
+
+/// The tallest standard title bar, one unified with its toolbar.
+priv const TITLE_BAR: f64 = 52.0
+priv const ZOOM_LOOK: f64 = 0.012
+/// macOS zooms on release: past this delay the double-click did something else, and the display must show it.
+priv const ZOOM_HOLD: f64 = 0.25
+
+pub fn Daemon.begin_title_zoom(mut d: Daemon, id: u64, at: Point) {
+    d.cancel_title_zoom()
+    let w = d.state.windows.get(id) ?? { return }
+    let f = w.tile.frame
+    // A double-click on an edge extends that edge only.
+    let inside = at.x >= f.x + 3.0 && at.x < f.right() - 3.0 && at.y >= f.y + 3.0 && at.y < f.bottom() - 3.0
+    if d.overview || d.drag.held.is_some() || w.floating || d.state.fullscreen.contains(id) || !inside { return }
+    let holds = at.y - f.y <= TITLE_BAR
+    if holds { d.orders.push(.HoldForAnswer(id)) }
+    let until = d.now + 1.0
+    d.zoom = .Some(TitleZoom { window: id, before: f, holds, generation: d.generation, until })
+    // An app animating its zoom answers no Accessibility read, so no look sees it start in time.
+    d.after(0.0, .ZoomLook(until))
+}
+
+pub fn Daemon.zoom_look(mut d: Daemon, until: f64) {
+    let z = d.zoom ?? { return }
+    if z.until != until { return }
+    d.after(ZOOM_LOOK, .ZoomLook(until))
+    d.orders.push(.ZoomSeen(z.window))
+}
+
+/// Where WindowServer shows the window now.
+pub fn Daemon.zoom_seen(mut d: Daemon, frame: Option<Rect>) needs { Text } {
+    let step = d.advance_zoom(frame)
+    d.apply_zoom(step)
+}
+
+pub fn Daemon.release_zoom_later(mut d: Daemon) {
+    if d.zoom is .Some(z) && z.holds && z.settlement.is_none() { d.after(ZOOM_HOLD, .ZoomRelease(z.until)) }
+}
+
+pub fn Daemon.release_zoom(mut d: Daemon, until: f64) {
+    if d.zoom is .Some(z) && z.until == until && z.settlement.is_none() { d.orders.push(.ReleaseHold) }
+}
+
+pub fn Daemon.cancel_title_zoom(mut d: Daemon) {
+    let z = d.zoom ?? { return }
+    d.zoom = .None
+    // The app may have applied its own size after Defi's: the next look writes the layout's back.
+    if z.settlement.is_some() { d.needs_look = true } else if z.holds { d.orders.push(.ReleaseHold) }
+}
+
+pub fn Daemon.advance_zoom(mut d: Daemon, frame: Option<Rect>) -> ZoomStep {
+    let z = d.zoom ?? { return .Nothing }
+    let current = z.settlement.is_some() || z.generation == d.generation
+    if !current || d.drag.travelled || d.overview || !d.is_open() || d.state.fullscreen.contains(z.window) || !d.state.windows.holds(z.window) || d.floats(z.window) {
+        d.cancel_title_zoom()
+        return .Nothing
+    }
+    let actual = frame ?? {
+        d.cancel_title_zoom()
+        return .Nothing
+    }
+    if z.settlement is .Some(s) {
+        let next = s
+        let done = next.advance(actual, d.now)
+        d.zoom = if done { .None } else { .Some(TitleZoom { settlement: .Some(next), ..z }) }
+        return if done { .Ends(z.window) } else { .Resizes(z.window) }
+    }
+    if d.now >= z.until {
+        d.cancel_title_zoom()
+        return .Nothing
+    }
+    if !was_resized(z.before, actual) || d.stage.writer.explains(z.window, actual, d.now) { return .Nothing }
+    let begun = Settlement.begin(d.drag.generation, z.window, z.before, actual, d.now, 1.0)
+    d.zoom = .Some(TitleZoom { settlement: .Some(Settlement { changed: true, stable_since: .Some(d.now), ..begun }), ..z })
+    .Starts(z.window)
+}
+
+/// On the first resize, not the last: the overlay then covers macOS's own animation.
+pub fn Daemon.apply_zoom(mut d: Daemon, step: ZoomStep) needs { Text } {
+    match step {
+        .Starts(id) => {
+            if d.selected() == .Some(id) {
+                d.dropped = .Some(id)
+                // macOS is moving it: an edge that seems in place leaves it a moment later.
+                d.stage.distrust(id)
+                let _ = d.command(.MaximizeColumn, Call { line: "maximize-column" })
+                d.dropped = .None
+            }
+            // Without a layout to take the hold over (a pinned column, another selection), nothing else lifts it.
+            d.orders.push(.ReleaseHold)
+        }
+        .Ends(_) => { d.needs_look = true }
+        _ => {}
+    }
+}

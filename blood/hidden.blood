@@ -1,0 +1,265 @@
+namespace defi
+
+/// A minimized window, or one of a hidden app, and the place it returns to. It holds no column while
+/// hidden, so nothing lays it out or focuses it.
+@derive(Eq)
+pub struct HiddenWindow {
+    /// As last managed. The daemon keeps a floating window's frame here.
+    pub window: Managed
+    pub monitor: u64
+    pub viewport: Option<Rect> = .None
+    pub workspace: str
+    /// The monitor's workspaces, with those that went away while they held only hidden windows.
+    pub workspace_order: Vec<str> = []
+    /// The window's column as if no window of it were hidden; none for a floating window.
+    pub column: Option<Column> = .None
+    /// The strip's columns, hidden windows included: a place holds while neighbours come and go.
+    pub column_order: Vec<Vec<u64>> = []
+    pub in_scratchpad: bool = false
+    pub parked: bool = false
+}
+
+/// Where `x` goes among `groups`, given the order it was last seen in: after its nearest left
+/// neighbour still there, else before its nearest right one.
+priv fn place_among<T: Eq>(x: T, groups: Vec<Vec<T>>, order: Vec<Vec<T>>) -> u64 {
+    let place = order.find_index({ g => g.contains(x) }) ?? order.len()
+    let left = place
+    while left > 0 {
+        left -= 1
+        if groups.find_index({ g => meets(g, order[left]) }) is .Some(i) { return i + 1 }
+    }
+    for right in place + 1..order.len() {
+        if groups.find_index({ g => meets(g, order[right]) }) is .Some(i) { return i }
+    }
+    std.num.min(place, groups.len())
+}
+
+priv fn meets<T: Eq>(a: Vec<T>, b: Vec<T>) -> bool { a.any({ x => b.contains(x) }) }
+
+priv fn singles<T: Clone>(v: Vec<T>) -> Vec<Vec<T>> { [[x.clone()] for x in v] }
+
+/// Whether a discovered window is a hidden one coming back. WindowServer can give a closed window's
+/// number to another app.
+pub fn State.is_returning(s: State, id: u64, process: Option<i64>) -> bool {
+    s.hidden.any({ h => h.window.tile.id == id && h.window.process == process })
+}
+
+/// Shows the workspace an app's hidden windows return to, before macOS shows them, and gives its
+/// monitor. None when the workspace is a guess: the app still has a window, or its hidden ones return
+/// to several workspaces.
+pub fn State.show_returning(mut s: State, process: i64) -> Option<u64> {
+    if s.windows.values.any({ w => w.process == .Some(process) }) { return .None }
+    let last: Option<u64> = .None
+    for i in 0..s.hidden.len() {
+        if s.hidden[i].window.process == .Some(process) { last = .Some(i) }
+    }
+    let at = last ?? { return .None }
+    let hidden = s.hidden[at].clone()
+    for h in s.hidden {
+        if h.window.process != .Some(process) { continue }
+        let pinned = if h.column is .Some(c) { c.pin.is_some() } else { false }
+        if h.workspace != hidden.workspace || h.in_scratchpad || pinned { return .None }
+    }
+    let spot = s.destination(hidden)
+    let workspace = s.workspace_at(spot).id.clone()
+    s.monitors[spot.monitor].show(workspace)
+    let monitor = s.monitors[spot.monitor].id
+    s.tidy()
+    .Some(monitor)
+}
+
+/// Records where a window stands, before it leaves its workspace.
+pub fn State.remember_hidden(mut s: State, id: u64, viewports: Vec<MonitorFrame>) {
+    let window = s.windows.find(id) ?? { return }
+    let at = s.spot_of(id) ?? { return }
+    let monitor = s.monitors[at.monitor].id
+    let w = s.workspace_at(at).to_owned()
+    let order = [x.id.clone() for x in s.monitors[at.monitor].workspaces]
+    // Undone newest first, earlier hides rebuild the exact order they were hidden from.
+    let back = s.hidden.len()
+    while back > 0 {
+        back -= 1
+        let h = s.hidden[back].clone()
+        if h.workspace == w.id && h.column is .Some(c) { h.insert_column(c, mut w, s.fullscreen, .None) }
+        if h.monitor == monitor && !order.any({ x => x == h.workspace }) {
+            let place = place_among(h.workspace, singles(order), singles(h.workspace_order))
+            insert_at(mut order, place, h.workspace.clone())
+        }
+    }
+    let column: Option<Column> = if w.column_of(id) is .Some(i) { .Some(w.columns[i].clone()) } else { .None }
+    if s.fullscreen_stack(id, w, column) is .Some(rows) && column is .Some(c) { column = .Some(Column { rows, ..c.clone() }) }
+    s.hidden.push(HiddenWindow {
+        window
+        monitor
+        viewport: frame_of(viewports, monitor)
+        workspace: w.id.clone()
+        workspace_order: order
+        column
+        column_order: [c.ids() for c in w.columns]
+        in_scratchpad: s.scratchpad.contains(id)
+        parked: w.scratchpad.contains(id)
+    })
+}
+
+/// The whole stack of a window whose fullscreen sibling left its column, as the sibling saved it.
+priv fn State.fullscreen_stack(s: State, id: u64, w: Workspace, column: Option<Column>) -> Option<Vec<Row>> {
+    let present: Vec<Row> = if column is .Some(c) { c.rows.clone() } else { [] }
+    for other in s.fullscreen {
+        let saved = s.fullscreen_places.get(other) ?? { continue }
+        if !saved.column.contains(id) { continue }
+        let tiled = [r.id for r in saved.column.rows if w.column_of(r.id).is_some() && !s.fullscreen.contains(r.id)]
+        if tiled.len() != present.len() || !tiled.all({ x => present.any({ r => r.id == x }) }) { continue }
+        let rows: Vec<Row> = []
+        for r in saved.column.rows {
+            rows.push(if present.find_index({ p => p.id == r.id }) is .Some(i) { present[i] } else { r })
+        }
+        return .Some(rows)
+    }
+    .None
+}
+
+/// Puts back the hidden windows discovery lists again, without moving the view or the focus.
+pub fn State.restore_hidden(mut s: State, discovered: Vec<Managed>, viewports: Vec<MonitorFrame>) {
+    if s.hidden.is_empty() { return }
+    let back = s.hidden.len()
+    while back > 0 {
+        back -= 1
+        let h = s.hidden[back].clone()
+        let id = h.window.tile.id
+        let found = discovered.any({ w => w.tile.id == id && s.is_returning(id, w.process) })
+        if found && !s.windows.holds(id) { s.restore(h, viewports) }
+    }
+    s.hidden.retain({ h => !discovered.any({ w => w.tile.id == h.window.tile.id }) })
+}
+
+priv fn State.restore(mut s: State, h: HiddenWindow, viewports: Vec<MonitorFrame>) {
+    if s.monitors.is_empty() { return }
+    let id = h.window.tile.id
+    let at = s.destination(h)
+    let monitor = s.monitors[at.monitor].id
+    s.windows.put(id, h.window.clone())
+    if h.column is .Some(saved) {
+        let column = saved.clone()
+        let viewport = frame_of(viewports, monitor)
+        s.width_scale(h.monitor, monitor, h.viewport, viewport).apply(mut column)
+        // One pinned column per edge: one pinned meanwhile keeps it.
+        if column.pin is .Some(edge) && s.monitors[at.monitor].pinned_at(edge) { column.pin = .None }
+        let settings = s.settings_on(monitor)
+        let screen = s.screen(s.workspace_at(at).columns, viewport ?? ANY_VIEWPORT, settings)
+        if s.windows.get(id) is .Some(w) { screen.windows.push(w.tile) }
+        h.insert_column(column, mut s.monitors[at.monitor].workspaces[at.workspace], s.fullscreen.clone(), .Some(screen))
+    } else if h.in_scratchpad {
+        let w = s.workspace_at(at)
+        // The scratchpad shows and parks as one.
+        let parks = if s.scratchpad.is_empty() { h.parked } else { !w.floating.any({ x => s.scratchpad.contains(x) }) }
+        s.scratchpad.push(id)
+        if parks {
+            s.monitors[at.monitor].workspaces[at.workspace].scratchpad.push(id)
+        } else {
+            s.monitors[at.monitor].workspaces[at.workspace].floating.push(id)
+        }
+    } else {
+        s.monitors[at.monitor].workspaces[at.workspace].floating.push(id)
+    }
+}
+
+/// Whether a column of any of the monitor's workspaces holds that edge.
+pub fn Monitor.pinned_at(m: Monitor, edge: Edge) -> bool {
+    m.workspaces.any({ w => Pins.of(w.columns).at(edge).is_some() })
+}
+
+/// The workspace a hidden window returns to, made again when it went away meanwhile.
+priv fn State.destination(mut s: State, h: HiddenWindow) -> Spot {
+    let mi = s.returning_monitor(h)
+    if h.in_scratchpad {
+        for id in s.scratchpad {
+            if s.spot_of(id) is .Some(at) { return at }
+        }
+    }
+    // The scratchpad and pinned columns belong to the monitor, not to a workspace.
+    let rides = h.in_scratchpad
+    if h.column is .Some(column) && column.pin.is_some() {
+        rides = true
+        for w in s.monitors[mi].workspaces {
+            if w.columns.find_index({ c => c.pin == column.pin }) is .Some(i) {
+                rides = w.columns[i].rows.any({ r => column.contains(r.id) })
+                break
+            }
+        }
+    }
+    if rides && s.monitors[mi].active_index() is .Some(workspace) { return Spot { monitor: mi, workspace } }
+    if s.workspace_named(h.workspace) is .Some(at) { return at }
+    let trailing = s.monitors[mi].workspaces.find_index({ w => w.kind == .Trailing }) ?? s.monitors[mi].workspaces.len()
+    let order = [w.id.clone() for w in s.monitors[mi].workspaces]
+    let at = std.num.min(trailing, place_among(h.workspace, singles(order), singles(h.workspace_order)))
+    // Its own display takes it back when it reconnects.
+    insert_at(mut s.monitors[mi].workspaces, at, Workspace {
+        id: h.workspace.clone()
+        kind: .Ordinary
+        affinity: .Some(h.monitor)
+        affinity_position: at.to_i64()
+    })
+    Spot { monitor: mi, workspace: at }
+}
+
+priv fn State.returning_monitor(s: State, h: HiddenWindow) -> u64 {
+    if s.monitor_index(h.monitor) is .Some(i) { return i }
+    if s.stable_ids.get(h.monitor) is .Some(stable) {
+        for i in 0..s.monitors.len() {
+            if s.stable_ids.get(s.monitors[i].id) is .Some(other) && other == stable { return i }
+        }
+    }
+    if s.workspace_named(h.workspace) is .Some(at) { at.monitor } else { 0 }
+}
+
+/// Adds the window to the column holding its stack siblings, or gives it back its own column. A
+/// fullscreen sibling stands in its own column, and rejoins the stack when it leaves fullscreen.
+/// `screen` keeps the view still when that column opens left of the selection.
+priv fn HiddenWindow.insert_column(h: HiddenWindow, column: Column, mut w: Workspace, fullscreen: Vec<u64>, screen: Option<Screen>) {
+    let id = h.window.tile.id
+    let height = if column.row_of(id) is .Some(i) { column.rows[i].height } else { Option<f64>.None }
+    let siblings = [r.id for r in column.rows if !fullscreen.contains(r.id)]
+    if w.columns.find_index({ c => c.rows.any({ r => siblings.contains(r.id) }) }) is .Some(ci) {
+        let place = place_among(id, singles(w.columns[ci].ids()), singles(column.ids()))
+        let shares = w.columns[ci].rows.any({ r => r.height.is_some() })
+        insert_at(mut w.columns[ci].rows, place, Row { id, height: if shares { height } else { .None } })
+        if place <= w.columns[ci].focused { w.columns[ci].focused += 1 }
+        return
+    }
+    let at = place_among(id, [c.ids() for c in w.columns], h.column_order)
+    let before_selection = !w.columns.is_empty() && at <= w.focused
+    insert_at(mut w.columns, at, Column { rows: [Row { id, height }], focused: 0, ..column.clone() })
+    if before_selection { w.focused += 1 }
+    let s = screen ?? { return }
+    if before_selection {
+        let shift = Ribbon.of(w.columns, s).widths[at]
+        w.scroll += shift
+        w.target_scroll += shift
+        if w.scroll_focus is .Some(f) && f.held is .Some(offset) {
+            w.scroll_focus = .Some(ScrollFocus { held: .Some(offset + shift), ..f })
+        }
+    }
+    w.repair_scroll(s.settings)
+}
+
+/// Follows a window that WindowServer numbered again.
+pub fn HiddenWindow.rename(mut h: HiddenWindow, from: u64, to: u64) {
+    for i in 0..h.column_order.len() { rename_id(mut h.column_order[i], from, to) }
+    if h.column is .Some(c) {
+        let renamed = c.clone()
+        renamed.rename(from, to)
+        h.column = .Some(renamed)
+    }
+}
+
+pub fn Column.rename(mut c: Column, from: u64, to: u64) {
+    for i in 0..c.rows.len() {
+        if c.rows[i].id == from { c.rows[i].id = to }
+    }
+}
+
+pub fn rename_id(mut ids: Vec<u64>, from: u64, to: u64) {
+    for i in 0..ids.len() {
+        if ids[i] == from { ids[i] = to }
+    }
+}

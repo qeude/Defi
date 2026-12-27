@@ -1,0 +1,193 @@
+namespace defi
+
+/// Where a command belongs in the cheatsheet.
+@derive(Copy, Eq)
+pub enum Category { Column, Window, Workspace, Monitor, Size, Floating, Other }
+
+/// The argument a command takes, for what Settings may offer; the parser decides what it accepts.
+@derive(Eq)
+pub enum Argument {
+    Nothing
+    Keywords(Vec<str>)
+    /// A configured workspace name.
+    WorkspaceName
+    /// `up`, `down`, or a configured workspace name or ID.
+    WorkspaceOrRelative
+    /// A place in the monitor's stack, from 1.
+    WorkspacePosition
+    /// Free text, with suggestions.
+    Text(Vec<str>)
+}
+
+pub struct VerbSpec {
+    pub name: str
+    pub category: Category
+    pub argument: Argument = .Nothing
+    /// Settings offers it in the shortcut recorder.
+    pub configurable: bool = false
+    /// Accepted as a key binding although it is no layout command.
+    pub client: bool = false
+    pub daemon: bool = false
+    /// The arguments after the name, when the argument alone does not tell them.
+    pub usage: Option<str> = .None
+    pub summary: str
+}
+
+pub fn VerbSpec.arguments(s: VerbSpec) -> str {
+    if s.usage is .Some(u) { return u.clone() }
+    match s.argument {
+        .Nothing => ""
+        .Keywords(words) => "<${std.text.join(words, "|")}>"
+        .WorkspaceName => "<workspace>"
+        .WorkspaceOrRelative => "<up|down|workspace>"
+        .WorkspacePosition => "<position>"
+        .Text(_) => "<value>"
+    }
+}
+
+pub fn VerbSpec.accepts_json(s: VerbSpec) -> bool { s.arguments().contains("--json") }
+
+/// The values Settings offers for an argument, given the configured workspaces.
+pub fn Argument.suggestions(a: Argument, workspaces: Vec<str>) -> Vec<str> {
+    match a {
+        .Nothing => []
+        .Keywords(words) | .Text(words) => words.clone()
+        .WorkspaceName => workspaces.clone()
+        .WorkspaceOrRelative => {
+            let out: Vec<str> = ["up", "down"]
+            for w in workspaces { out.push(w.clone()) }
+            out
+        }
+        .WorkspacePosition => ["$i" for i in 1u64..10]
+    }
+}
+
+/// The workspace a command line names, unless it names a relative one.
+pub fn Argument.workspace_in(a: Argument, line: str) -> Option<str> {
+    let words = std.text.split_whitespace(line)
+    if words.len() < 2 { return .None }
+    let word = words[1].clone()
+    match a {
+        .WorkspaceName => .Some(word)
+        .WorkspaceOrRelative => if word == "up" || word == "down" { .None } else { .Some(word) }
+        _ => .None
+    }
+}
+
+pub fn verb_named(name: str) -> Option<VerbSpec> {
+    for s in verb_specs() {
+        if s.name == name { return .Some(s.clone()) }
+    }
+    .None
+}
+
+/// Up to three verbs within a small edit distance of `name`, or that it starts, closest first.
+pub fn verb_suggestions(name: str, names: Vec<str>) -> Vec<str> {
+    let length = std.text.grapheme_count(name)
+    let limit = std.num.max(2u64, length / 3)
+    let scored: Vec<(u64, str)> = []
+    for candidate in names {
+        let distance = edit_distance(name, candidate)
+        if distance <= limit || (length >= 3 && candidate.starts_with(name)) { scored.push((distance, candidate.clone())) }
+    }
+    scored.sort_by { a, b => a.0.cmp(b.0).then(std.text.cmp(a.1, b.1)) }
+    scored.truncate(3)
+    [s.1.clone() for s in scored]
+}
+
+priv fn edit_distance(a: str, b: str) -> u64 {
+    let left = [c for c in std.text.chars(a)]
+    let right = [c for c in std.text.chars(b)]
+    let previous = [j for j in 0..right.len() + 1]
+    for i in 0..left.len() {
+        let current: Vec<u64> = [i + 1]
+        for j in 0..right.len() {
+            let swap = previous[j] + (if left[i] == right[j] { 0u64 } else { 1 })
+            current.push(std.num.min(std.num.min(previous[j + 1] + 1, current[j] + 1), swap))
+        }
+        previous = current
+    }
+    previous[right.len()]
+}
+
+/// Every verb Defi accepts: the layout commands in the order Settings lists them, then the daemon's.
+pub fn verb_specs() -> Vec<VerbSpec> {
+    [
+        VerbSpec { name: "focus-column", category: .Column, argument: .Keywords(["left", "right", "first", "last"]), configurable: true, summary: "Focus the column or floating window to the left or right, or the first or last one." },
+        VerbSpec { name: "focus-column-or-monitor", category: .Monitor, argument: .Keywords(["left", "right"]), configurable: true, summary: "Focus the next column or floating window, or the next display past the last one." },
+        VerbSpec { name: "focus-floating", category: .Floating, argument: .Keywords(["previous", "next", "first", "last"]), configurable: true, summary: "Focus another floating window on the workspace." },
+        VerbSpec { name: "move-column", category: .Column, argument: .Keywords(["left", "right", "first", "last"]), configurable: true, summary: "Move the focused column left, right, first, or last, or the floating window 50 points." },
+        VerbSpec { name: "move-column-or-to-monitor", category: .Monitor, argument: .Keywords(["left", "right"]), configurable: true, summary: "Move the column, or onto the next display past the strip's edge, or the floating window 50 points." },
+        VerbSpec { name: "move-window", category: .Window, argument: .Keywords(["up", "down"]), configurable: true, summary: "Move the focused window up or down within its column, or the floating window 50 points." },
+        VerbSpec { name: "move-column-to-monitor", category: .Monitor, argument: .Keywords(["left", "right", "up", "down", "next", "previous"]), configurable: true, summary: "Move the focused column to another display." },
+        VerbSpec { name: "move-window-to-monitor", category: .Monitor, argument: .Keywords(["left", "right", "up", "down", "next", "previous"]), configurable: true, summary: "Move the focused window to another display." },
+        VerbSpec { name: "focus-window", category: .Window, argument: .Keywords(["up", "down", "previous", "next", "first", "last"]), configurable: true, summary: "Focus another window in the focused column, or the next floating window." },
+        VerbSpec { name: "focus-window-or-workspace", category: .Workspace, argument: .Keywords(["up", "down"]), configurable: true, summary: "Focus the window above or below, or the next workspace past the last one." },
+        VerbSpec { name: "move-window-or-to-workspace", category: .Workspace, argument: .Keywords(["up", "down"]), configurable: true, summary: "Move the window up or down, or to the next workspace past the column's edge, or the floating window 50 points." },
+        VerbSpec { name: "focus-window-previous", category: .Workspace, configurable: true, summary: "Focus the previously focused window." },
+        VerbSpec { name: "recent-windows", category: .Workspace, argument: .Keywords(["next", "previous", "next app", "previous app"]), configurable: true, usage: .Some("<next|previous> [app]"), summary: "Step through recently focused windows, or only those of the current app." },
+        VerbSpec { name: "move-window-to-workspace", category: .Workspace, argument: .WorkspaceOrRelative, configurable: true, summary: "Move the focused window to a workspace and follow it." },
+        VerbSpec { name: "send-window-to-workspace", category: .Workspace, argument: .WorkspaceOrRelative, configurable: true, summary: "Send the focused window to a workspace and stay here." },
+        VerbSpec { name: "move-column-to-workspace", category: .Workspace, argument: .WorkspaceOrRelative, configurable: true, summary: "Move the focused column to a workspace and follow it." },
+        VerbSpec { name: "move-column-to-workspace-name", category: .Workspace, argument: .WorkspaceName, configurable: true, summary: "Move the focused column to a named workspace and follow it." },
+        VerbSpec { name: "send-column-to-workspace", category: .Workspace, argument: .WorkspaceOrRelative, configurable: true, summary: "Send the focused column to a workspace and stay here." },
+        VerbSpec { name: "send-column-to-workspace-name", category: .Workspace, argument: .WorkspaceName, configurable: true, summary: "Send the focused column to a named workspace and stay here." },
+        VerbSpec { name: "move-column-to-workspace-position", category: .Workspace, argument: .WorkspacePosition, configurable: true, summary: "Move the focused column to the workspace at this position." },
+        VerbSpec { name: "move-window-to-workspace-position", category: .Workspace, argument: .WorkspacePosition, configurable: true, summary: "Move the focused window to the workspace at this position." },
+        VerbSpec { name: "send-window-to-workspace-position", category: .Workspace, argument: .WorkspacePosition, configurable: true, summary: "Send the focused window to the workspace at this position." },
+        VerbSpec { name: "move-window-to-workspace-name", category: .Workspace, argument: .WorkspaceName, configurable: true, summary: "Move the focused window to a named workspace and follow it." },
+        VerbSpec { name: "send-window-to-workspace-name", category: .Workspace, argument: .WorkspaceName, configurable: true, summary: "Send the focused window to a named workspace and stay here." },
+        VerbSpec { name: "workspace", category: .Workspace, argument: .WorkspaceName, configurable: true, summary: "Switch to a workspace by name or ID." },
+        VerbSpec { name: "focus-workspace", category: .Workspace, argument: .Keywords(["up", "down"]), configurable: true, summary: "Switch to the workspace above or below." },
+        VerbSpec { name: "focus-workspace-position", category: .Workspace, argument: .WorkspacePosition, configurable: true, summary: "Switch to the workspace at this position." },
+        VerbSpec { name: "focus-workspace-name", category: .Workspace, argument: .WorkspaceName, configurable: true, summary: "Switch to a named workspace." },
+        VerbSpec { name: "focus-workspace-previous", category: .Workspace, configurable: true, summary: "Switch back to the previously active workspace." },
+        VerbSpec { name: "reorder-workspace", category: .Workspace, argument: .Keywords(["up", "down"]), configurable: true, summary: "Move the active workspace up or down in the stack." },
+        VerbSpec { name: "move-workspace-to-monitor", category: .Monitor, argument: .Keywords(["left", "right", "up", "down", "next", "previous"]), configurable: true, summary: "Move the active workspace to another display." },
+        VerbSpec { name: "focus-monitor", category: .Monitor, argument: .Keywords(["left", "right", "up", "down", "next", "previous"]), configurable: true, summary: "Focus another display." },
+        VerbSpec { name: "cycle-width", category: .Size, argument: .Keywords(["previous", "next"]), configurable: true, summary: "Cycle the focused column or floating window through the preset widths." },
+        VerbSpec { name: "maximize-column", category: .Size, configurable: true, summary: "Toggle the focused column between full width and its width." },
+        VerbSpec { name: "set-column-width", category: .Size, argument: .Text(["-10%", "+10%"]), configurable: true, usage: .Some("<60%|+10%|-10%|points>"), summary: "Set or change the width of the focused column or floating window." },
+        VerbSpec { name: "expand-column-to-available-width", category: .Size, configurable: true, summary: "Widen the focused column to fill the space left on screen." },
+        VerbSpec { name: "set-window-height", category: .Size, argument: .Text(["-10%", "+10%"]), configurable: true, usage: .Some("<50%|+10%|-10%|points>"), summary: "Set or change the focused window's share of its column." },
+        VerbSpec { name: "switch-preset-window-height", category: .Size, configurable: true, summary: "Cycle the focused window through the preset heights." },
+        VerbSpec { name: "reset-window-height", category: .Size, configurable: true, summary: "Split the focused column evenly again." },
+        VerbSpec { name: "center-column", category: .Column, configurable: true, summary: "Center the focused column or floating window." },
+        VerbSpec { name: "center-visible-columns", category: .Column, configurable: true, summary: "Scroll the strip to center the columns on screen." },
+        VerbSpec { name: "pin-column", category: .Column, argument: .Keywords(["left", "right"]), configurable: true, summary: "Pin the focused column to the left or right edge, or unpin it." },
+        VerbSpec { name: "toggle-column-tabbed-display", category: .Column, configurable: true, summary: "Show the focused column's windows as tabs, or stacked again." },
+        VerbSpec { name: "toggle-floating", category: .Floating, configurable: true, summary: "Float the focused window, or tile it again." },
+        VerbSpec { name: "toggle-scratchpad", category: .Floating, configurable: true, summary: "Show or hide the scratchpad." },
+        VerbSpec { name: "toggle-scratchpad-window", category: .Floating, configurable: true, summary: "Put the focused window in the scratchpad, or take it out." },
+        VerbSpec { name: "activate-floating", category: .Floating, configurable: true, summary: "Go to the floating windows, or back to the column you left." },
+        VerbSpec { name: "activate-window", category: .Workspace, configurable: true, summary: "Activate the selected window, or switch to its fullscreen Space." },
+        VerbSpec { name: "join-window", category: .Window, argument: .Keywords(["left", "right"]), configurable: true, summary: "Stack the focused window into the column to the left or right." },
+        VerbSpec { name: "unjoin-windows", category: .Window, configurable: true, summary: "Split the focused column into one column per window." },
+        VerbSpec { name: "consume-or-expel-window", category: .Window, argument: .Keywords(["left", "right"]), configurable: true, summary: "Pull the next column's window in, or push the focused window out." },
+        VerbSpec { name: "swap-window", category: .Window, argument: .Keywords(["left", "right"]), configurable: true, summary: "Swap the focused window with the one in the next column." },
+        VerbSpec { name: "toggle-cheatsheet", category: .Other, configurable: true, summary: "Show or hide the shortcut cheatsheet." },
+        VerbSpec { name: "toggle-overview", category: .Workspace, configurable: true, summary: "Open or close the Overview." },
+        VerbSpec { name: "open-settings", category: .Other, configurable: true, summary: "Open Defi's Settings." },
+        VerbSpec { name: "focus-window-id", category: .Window, argument: .Text([]), usage: .Some("<window-id>"), summary: "Focus a window by its list-windows ID, switching to its workspace." },
+        VerbSpec { name: "close-window", category: .Window, configurable: true, usage: .Some("[<window-id>]"), summary: "Close the focused window, or a window by ID, as its close button does." },
+        VerbSpec { name: "spawn-sh", category: .Other, argument: .Text([]), usage: .Some("<command>"), summary: "Run a shell command; only from a shortcut in config.toml." },
+        VerbSpec { name: "list-workspaces", category: .Workspace, daemon: true, usage: .Some("[--json]"), summary: "List workspaces per display, with layout and geometry in JSON." },
+        VerbSpec { name: "list-windows", category: .Window, daemon: true, usage: .Some("[--json]"), summary: "List managed windows, with frames and visibility in JSON." },
+        VerbSpec { name: "status", category: .Other, daemon: true, usage: .Some("[--json]"), summary: "Print Defi's state and counters." },
+        VerbSpec { name: "version", category: .Other, daemon: true, summary: "Print the daemon's version, build, commit, and protocol." },
+        VerbSpec { name: "wait-idle", category: .Other, daemon: true, usage: .Some("[<seconds>]"), summary: "Wait until windows stop moving and no write or sync is pending." },
+        VerbSpec { name: "on-window", category: .Window, daemon: true, usage: .Some("<window-id> <command>"), summary: "Run a layout edit on another window without moving focus." },
+        VerbSpec { name: "place-window", category: .Window, daemon: true, usage: .Some("<window-id|focused> column <workspace> <index> | stack <workspace> <column> <row> | floating <workspace> <x> <y> <width> <height> | new-workspace <display> <position>"), summary: "Put a window in an exact column, stack, floating frame, or new workspace." },
+        VerbSpec { name: "check-for-updates", category: .Other, daemon: true, summary: "Check GitHub for a new Defi release, as the menu does." },
+        VerbSpec { name: "install-update", category: .Other, daemon: true, summary: "Install the release a check found, then restart Defi." },
+        VerbSpec { name: "quit-conflicting-window-managers", category: .Other, daemon: true, summary: "Quit other running window managers that fight Defi." },
+        VerbSpec { name: "trace", category: .Other, daemon: true, summary: "Print the recent frame coordinator trace." },
+        VerbSpec { name: "border-audit", category: .Other, daemon: true, summary: "Compare border overlays with window geometry." },
+        VerbSpec { name: "restore", category: .Other, daemon: true, summary: "Move every managed window back on screen." },
+        VerbSpec { name: "quit", category: .Other, daemon: true, summary: "Stop Defi and restore the windows." },
+        VerbSpec { name: "handoff", category: .Other, daemon: true, summary: "Stop Defi and leave the windows for the next daemon." },
+        VerbSpec { name: "set-reserved-area", category: .Size, argument: .Keywords(["top", "bottom"]), daemon: true, usage: .Some("<top|bottom> <0...512>"), summary: "Reserve space at the top or bottom of every display, or one with --monitor." },
+        VerbSpec { name: "clear-reserved-area", category: .Size, daemon: true, summary: "Restore the configured reserved edges." },
+        VerbSpec { name: "diagnostic-mark", category: .Other, configurable: true, client: true, daemon: true, summary: "Record status and trace in the diagnostics log now." },
+    ]
+}

@@ -1,0 +1,157 @@
+namespace defi
+
+/// Label of the pre-0.5 LaunchAgent, removed on migration.
+const OLD_LABEL: str = "com.quentin.defi"
+/// Bundle identifiers that Defi has used; the first is current.
+const OLD_IDENTIFIERS: [str; 2] = ["com.qeude.defi", OLD_LABEL]
+
+/// Whether a daemon still holds the instance lock. A stopping one closes its socket before it
+/// restores the displays; the kernel releases this lock only when the process exits.
+priv fn lock_is_held(path: str) -> bool needs { std.sys.Fs } {
+    let fd = std.sys.Fs.open(path, .Read) ?? { return false }
+    let held = (try std.sys.Fs.lock(fd, .ExclusiveNonBlocking)) is .Err(_)
+    std.sys.Fs.close(move fd) ?? ()
+    held
+}
+
+priv fn old_agent() -> str needs { std.sys.Env } { std.path.join(home_dir(), "Library/LaunchAgents/$OLD_LABEL.plist") }
+
+priv fn remove_old_agent() needs { Host, std.sys.Env, std.sys.Fs } {
+    let plist = old_agent()
+    if !(std.sys.Fs.exists(plist) ?? false) { return }
+    let _ = run_program(["/bin/launchctl", "bootout", "gui/${Host.user()}/$OLD_LABEL"], true)
+    let _ = try std.sys.Fs.remove(plist)
+}
+
+const STUCK: str = "defi-daemon did not stop; end it with: killall -9 defi-daemon"
+const LOGIN_ENABLED: u64 = 1
+const LOGIN_NEEDS_APPROVAL: u64 = 2
+
+pub fn start_at_login(on: bool) needs { Host, std.sys.Env, std.sys.Fs } fails { Failure } {
+    remove_old_agent()
+    let status = Host.login_item()
+    if on && status == LOGIN_ENABLED || !on && status == 0 { return }
+    if on && status == LOGIN_NEEDS_APPROVAL {
+        Host.open_login_items()
+        fail failure("failed", "launch at login requires approval in System Settings")
+    }
+    let error = text_from(1024) { mut out => Host.set_login_item(if on { 1 } else { 0 }, mut out) }
+    if error != "" { fail failure("failed", error) }
+}
+
+/// Stops the daemon. A handoff leaves the windows in place for the next one; otherwise they come back on screen.
+pub fn stop_daemon(handoff: bool) -> bool needs { Host, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let socket = default_socket()
+    if (try send_command(socket, "status", .None)) is .Ok(_) {
+        let left = false
+        if handoff && (try send_command(socket, "handoff", .None)) is .Ok(r) { left = r.ok }
+        if !left {
+            let _ = try send_command(socket, "restore", .None)
+            let _ = try send_command(socket, "quit", .None)
+        }
+    }
+    // A daemon launched while the old one still holds the lock exits at once.
+    let lock = default_lock()
+    for _ in 0..250 {
+        if !lock_is_held(lock) { return true }
+        std.sys.Clock.sleep(std.time.millis(20))
+    }
+    false
+}
+
+priv fn installed_app(app: str) -> str needs { std.sys.Env, std.sys.Fs } {
+    if app != "" { return app.clone() }
+    let own = std.path.join(home_dir(), "Applications/Defi.app")
+    if !(std.sys.Fs.exists("/Applications/Defi.app") ?? false) && (std.sys.Fs.exists(own) ?? false) { own } else { "/Applications/Defi.app" }
+}
+
+pub fn start_daemon(app: str) needs { Host, std.sys.Env, std.sys.Fs, std.sys.Clock } fails { Failure } {
+    let bundle = installed_app(app)
+    let daemon = std.path.join(bundle, "Contents/MacOS/defi-daemon")
+    if Host.can_run(daemon) != 1 { fail failure("failed", "defi-daemon missing beside CLI: $daemon") }
+    // Right after the old daemon exits, LaunchServices can still count it as running and fail the launch.
+    let status: i64 = 0
+    for attempt in 0..5 {
+        if attempt > 0 { std.sys.Clock.sleep(std.time.millis(200)) }
+        status = run_program(["/usr/bin/open", bundle.clone()], attempt < 4)
+        if status == 0 { return }
+    }
+    fail failure("failed", "open exited with status $status")
+}
+
+pub fn run_service(verb: str, app: str) -> str needs { Host, std.sys.Env, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio } fails { Failure } {
+    match verb {
+        "enable" => {
+            start_at_login(true)?
+            "launch at login enabled"
+        }
+        "disable" => {
+            start_at_login(false)?
+            "launch at login disabled"
+        }
+        "start" => {
+            start_daemon(app)?
+            "started"
+        }
+        "stop" => {
+            if !stop_daemon(false) { fail failure("failed", STUCK) }
+            "stopped"
+        }
+        "restart" => {
+            if !stop_daemon(true) { fail failure("failed", STUCK) }
+            if (try start_daemon(app)) is .Err(f) {
+                // The windows were left in place for the new daemon; parked ones stay offscreen until one runs.
+                std.sys.Stdio.eprintln("Defi did not start again: run `defi service start`.")
+                fail f.clone()
+            }
+            "restarted"
+        }
+        "status" => {
+            let running = (try send_command(default_socket(), "status", .None)) is .Ok(_)
+            let login = match Host.login_item() {
+                0 => "disabled"
+                LOGIN_ENABLED => "enabled"
+                LOGIN_NEEDS_APPROVAL => "requires-approval"
+                _ => "not-found"
+            }
+            "launch-at-login=$login runtime=${if running { "running" } else { "stopped" }}"
+        }
+        _ => { fail failure("failed", "unknown service command: $verb") }
+    }
+}
+
+/// Everything Defi leaves on a Mac, the app itself included.
+pub fn purge_targets(app: str) -> Vec<str> needs { Host, std.sys.Env } {
+    let home = home_dir()
+    let own: Vec<str> = [".config/defi", "Library/Application Support/Defi", "Library/Logs/Defi", "Library/Logs/Defi.log", "Library/Caches/Defi"]
+    for id in OLD_IDENTIFIERS {
+        own.push("Library/Caches/$id")
+        own.push("Library/Preferences/$id.plist")
+        own.push("Library/Saved Application State/$id.savedState")
+    }
+    let out = [std.path.join(home, o) for o in own]
+    out.push(old_agent())
+    out.push(default_socket())
+    out.push(default_lock())
+    if app != "" { out.push(app.clone()) }
+    out
+}
+
+pub fn purge(app: str) needs { Host, std.sys.Env, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio } fails { Failure } {
+    let _ = stop_daemon(false)
+    let _ = try start_at_login(false)
+    for service in ["Accessibility", "ScreenCapture"] {
+        for id in OLD_IDENTIFIERS { let _ = run_program(["/usr/bin/tccutil", "reset", service.clone(), id.clone()], true) }
+    }
+    let kept: Vec<str> = []
+    for path in purge_targets(app) {
+        // The entry itself, so a dangling link goes too.
+        let there = (try std.sys.Fs.stat(path)) is .Ok(_)
+        if !there { continue }
+        match try std.sys.Fs.remove_tree(path) {
+            .Ok(_) => { let _ = try std.sys.Stdio.write_out("removed $path\n") }
+            .Err(e) => kept.push("$path: $e")
+        }
+    }
+    if !kept.is_empty() { fail failure("failed", "could not remove:\n${std.text.join(kept, "\n")}") }
+}

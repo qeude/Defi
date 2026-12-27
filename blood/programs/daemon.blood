@@ -1,0 +1,116 @@
+/// The program that arranges the windows. `defi` talks to it.
+namespace defi.daemon
+
+struct Boot { brain: defi.Brain, first_launch: bool }
+
+fn start(config: Option<str>, socket: Option<str>) -> Boot needs { defi.Machine } fails { defi.Failure } {
+    let taken = defi.Program.claim(std.bytes.of_str(defi.default_lock()))
+    if taken == defi.TAKEN_LOCK { fail defi.Failure { code: "running", message: "" } }
+    if taken != 0 { fail defi.Failure { code: "lock", message: "cannot hold ${defi.default_lock()}: error $taken" } }
+    defi.Prefs.adopt_old()
+
+    let config_path = if config is .Some(p) { defi.absolute_path(p) } else { defi.default_config_path() }
+    let (c, unknown) = match defi.load_config(config_path) {
+        .Ok(found) => (found.0.clone(), found.1.clone())
+        .Err(why) => fail defi.Failure { code: "config", message: why }
+    }
+    let nudge = defi.Mac.open()
+    let now = defi.Mac.now()
+    let socket_path = socket ?? defi.default_socket()
+    let server = match try defi.Server.open(socket_path, .Some(nudge)) {
+        .Ok(s) => s
+        .Err(e) => fail defi.Failure { code: "socket", message: "cannot listen at $socket_path: ${e}" }
+    }
+
+    let home = defi.home_dir()
+    let support = std.path.join(home, "Library/Application Support/Defi")
+    let session = defi.taken(defi.Program.session())
+    // Never the name of another session: nothing is restored.
+    if session == "" { session = "unavailable:${defi.Host.process()}-$now" }
+    let topology_path = std.path.join(support, "workspace-topology.json")
+    let saved: Option<defi.Session> = .None
+    if (try std.sys.Fs.read(topology_path)) is .Ok(bytes) {
+        match try defi.read_session(std.text.from_utf8(bytes) ?? "", session) {
+            .Ok(s) => { saved = s }
+            .Err(_) => defi.tell("workspace topology restore failed; starting without it")
+        }
+    }
+    let surfaces = defi.read_surfaces()
+    let open: Option<Vec<u64>> = if surfaces is .Some(list) { .Some([s.id for s in list]) } else { .None }
+    let own = defi.Host.process()
+    let d = defi.Daemon.starting(saved, c.clone(), own, open)
+    d.now = now
+    d.reduce_motion = defi.BarItems.options() & 2 != 0
+
+    let version = defi.version_of("")
+    let desk_path = std.path.join(support, "display-arrangement.json")
+    let arrangement = defi.Arrangement {}
+    if (try std.sys.Fs.read(desk_path)) is .Ok(bytes) && (try defi.read_saved_desk(std.text.from_utf8(bytes) ?? "", session)) is .Ok(.Some(desk)) {
+        arrangement.saved = .Some(desk)
+    }
+    let settings = defi.SettingsState.new(config_path, home)
+    settings.start(.Some(c.clone()))
+    let first_launch = defi.starts_onboarding()
+    d.welcoming = first_launch
+    d.onboarding = first_launch
+    let updater = defi.Updater.start(defi.Releases.eligible() != 0, version.version, now)
+    let b = defi.Brain {
+        d, server, updater, whats_new: defi.WhatsNew.start(updater, now), bar: defi.MenuBar.start(c.menu_bar, now), settings, arrangement
+        recorder: defi.Recorder { build: version.text(), session: session.clone() }, config_path: config_path.clone(), topology_path, desk_path, session, version, access: defi.accessibility()
+    }
+    b.note_unknown(unknown)
+    b.rings.own = defi.Borders.start()
+    b.apply_config(.None)
+    defi.Program.signals()
+    if defi.Program.watch(std.bytes.of_str(config_path)) == 0 { defi.tell("config watcher unavailable for $config_path") }
+    if first_launch { b.open_tour() }
+    defi.Permits.watch(if first_launch { 0 } else { 1 })
+    if b.access != .Granted { defi.tell("${defi.access_name(defi.grants_by_hand())} permission pending. Grant Defi access in System Settings.") }
+    defi.tell("running; socket=$socket_path")
+    Boot { brain: b, first_launch }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    let arguments = std.os.args()
+    // The brain's thread may not read the live environment.
+    let environment = std.sys.Env.snapshot()
+    provide {
+        std.sys.Env.Fixed(move environment), defi.Announcer, defi.BarItems, defi.Borders, defi.Captures, defi.Cursor, defi.FullscreenCards, defi.Host, defi.Input, defi.Mac, defi.Overlays
+        defi.Overviews, defi.Panels, defi.Permits, defi.Prefs, defi.Program, defi.Releases, defi.SettingsWindow, defi.Stairs, defi.Swipes, defi.TabRails
+        defi.Text, defi.Tour, std.sys.SystemFs, std.sys.Unix.Live, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.tasks.PoolTasks
+    } {
+        let (config, socket) = match defi.read_daemon_options(arguments) {
+            .Run { config, socket } => (config.clone(), socket.clone())
+            .Help => {
+                let _ = try std.sys.Stdio.write_out("${defi.DAEMON_USAGE}\n")
+                return 0
+            }
+            .Usage => {
+                std.sys.Stdio.eprintln("defi-daemon: ${defi.DAEMON_USAGE}")
+                return 1
+            }
+        }
+        let b = match try start(config, socket) {
+            .Ok(boot) => boot.brain
+            .Err(f) => {
+                if f.code == "running" { return 0 }
+                std.sys.Stdio.eprintln("defi-daemon: ${f.message}")
+                defi.Panels.startup_error(std.bytes.of_str(f.message))
+                return 1
+            }
+        }
+        // Only the brain's thread ever takes this lock: it is how the state changes thread.
+        let brain = std.sync.Mutex.new(move b)
+        scope {
+            let t = fork {
+                brain.with { mut b => b.run() }
+                // AppKit's thread may be drawing: what had to be written is.
+                defi.Program.exit(0)
+            }
+            defi.Mac.run()
+            std.tasks.Task.join_ok(move t)
+        }
+        let _ = std.sync.Mutex.into_inner(move brain)
+    }
+    0
+}

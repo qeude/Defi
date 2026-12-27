@@ -1,0 +1,921 @@
+namespace defi
+
+// What a look at the desktop changes: windows that opened, closed or moved, and the window macOS gave the keyboard.
+
+/// What the daemon reads of the desktop at once.
+pub struct Glance {
+    pub at: f64
+    /// None when the displays did not change since the last look.
+    pub displays: Option<Vec<Display>> = .None
+    /// The windows asked about that live in a fullscreen Space.
+    pub in_space: Option<Vec<u64>> = .None
+    pub fullscreen_displays: Option<Vec<u64>> = .None
+    /// Apps on their way out.
+    pub quitting: Vec<u64> = []
+}
+
+/// The window macOS gave the keyboard, and what that change means.
+@derive(Copy)
+struct Native {
+    window: Option<u64> = .None
+    changed: bool = false
+    /// The user brought its app forward, then.
+    activated: Option<Activation> = .None
+    /// No managed window had the keyboard before.
+    unkeyed: bool = false
+}
+
+/// How long after it opened a window a rule opens unfocused may still ask for the keyboard in vain.
+priv const REFUSES_FOCUS: f64 = 1.0
+/// How long a full-screen window takes to slide away.
+priv const FULLSCREEN_SLIDE: f64 = 1.0
+priv const DOCK_LAYER: i64 = 20
+/// Within the grace a new window's title has to place it, leaving the last read time to finish.
+priv const LATE_TITLES: [f64; 3] = [0.3, 0.6, 0.9]
+
+/// macOS is about to say who has the keyboard: a look before that could not tell, and another would follow.
+priv fn Daemon.hears_focus_soon(d: Daemon) -> bool {
+    d.focus_event.pending && d.read.at < d.focus_event.at && d.now - d.focus_event.at < 0.05
+}
+
+/// When the desktop may be read. A motion is drawn first, unless the user drives the desktop or chose another window.
+pub fn Daemon.may_look(d: Daemon) -> bool {
+    if !d.is_open() || !d.needs_look || !(d.synchronized || d.knows_apps()) { return false }
+    let live = d.drag.is_live(d.button_down) || d.drag.unread
+    // The overlay stretches the strip until the release, which learns the width.
+    if d.stretching && d.drag.initial.is_some() && d.button_down { return false }
+    // It draws the drop from the pointer alone: four looks a second still see a window closing meanwhile. The same goes for a
+    // window Defi itself moves under the pointer.
+    let drawn = d.button_down && d.carrying && d.drag.held.is_none() && d.drag.edge.is_some()
+    if (drawn || d.followed().is_some()) && !d.lifecycle && d.now - d.drag.read_at < 0.25 { return false }
+    if d.hears_focus_soon() && !live && !d.lifecycle { return false }
+    if d.moving && !live && !(d.focus_event.pending && d.newer_choice()) { return false }
+    live || d.focus_event.pending || d.lifecycle || !d.stage.owed().is_empty() || d.now - d.latest_command >= 0.3
+}
+
+/// When to ask again whether to look, while a look waits.
+pub fn Daemon.look_due(d: Daemon) -> Option<f64> {
+    if !d.is_open() || !d.needs_look { return .None }
+    if d.may_look() { return .Some(d.now) }
+    if !d.synchronized { return .None }
+    if d.hears_focus_soon() { return .Some(d.focus_event.at + 0.05) }
+    // The end of a motion or of a gesture says so itself.
+    if d.moving || d.stretching { return .None }
+    if (d.button_down && d.carrying) || d.followed().is_some() { return .Some(d.drag.read_at + 0.25) }
+    .Some(std.f64.max(d.latest_command + 0.3, d.now + 0.001))
+}
+
+/// Whether the user chose another window since the focus still under way was asked for.
+priv fn Daemon.newer_choice(d: Daemon) -> bool {
+    let asked: Option<f64> = .None
+    if d.focus.pending is .Some(r) { asked = .Some(r.input_at) }
+    for at in [if d.focus.submitted is .Some(r) { r.input_at } else { 0.0 }, if d.focus.workspace is .Some(r) { r.input_at } else { 0.0 }, d.command_slot.at, d.workspace_slot.at] {
+        if at > 0.0 { asked = .Some(std.f64.max(asked ?? at, at)) }
+    }
+    let since = asked ?? { return true }
+    let chosen = if d.intents.focus is .Some(i) { i.at } else { 0.0 }
+    if d.intents.activation is .Some(a) { chosen = std.f64.max(chosen, a.at) }
+    chosen > since
+}
+
+priv fn sizes_differ(a: Vec<Display>, b: Vec<Display>) -> bool {
+    if a.len() != b.len() { return true }
+    for o in a {
+        let i = display_of(b, o.id) ?? { return true }
+        if b[i].frame != o.frame || b[i].physical != o.physical { return true }
+    }
+    false
+}
+
+/// Where WindowServer shows a window.
+pub fn Daemon.surface_frame(d: Daemon, id: u64) -> Option<Rect> {
+    let list = if d.desktop.surfaces is .Some(s) { s } else { return .None }
+    if list.find_index({ s => s.id == id }) is .Some(i) { .Some(list[i].frame) } else { .None }
+}
+
+/// Finds which window has the keyboard, and whether Defi put it there itself.
+priv fn Daemon.resolve_native(mut d: Daemon) -> Native {
+    let front = d.intents.active
+    let activation = d.intents.pending_activation(front, d.now)
+    // The app has not been asked since: what it said before names the window left.
+    if d.focus_event.pending && d.read.at < d.focus_event.at && d.now - d.focus_event.at < 0.25 { return Native {} }
+    let facts = FocusFacts {
+        read: d.read.clone(), front, pending: d.focus_event.pending, event_pids: d.focus_event.pids.clone(), event_unknown: d.focus_event.unknown
+        confirmed: activation.is_some()
+    }
+    let found = d.desktop.focused_window(facts)
+    if found.window.is_none() && activation is .Some(a) {
+        // A slow app confirms its focus late: when it has a single window, there is no doubt.
+        let mine = [id for id in d.desktop.windows_of(a.pid) if d.desktop.is_listed(id)]
+        let known = if d.desktop.apps.get(a.pid) is .Some(app) { app.seen && app.unmatched.is_empty() && app.outcomes.is_empty() } else { false }
+        if known && mine.len() == 1 {
+            found.window = .Some(mine[0])
+            d.trace("native-activation-single-window pid=${a.pid} target=${mine[0]}")
+        }
+    }
+    let unkeyed = d.native.is_none()
+    d.native = found.window
+    d.popup = found.popup
+    let pid: Option<u64> = if found.window is .Some(id) { d.pid_of(id) } else { .None }
+    if pid is .Some(p) && found.window is .Some(id) && !d.desktop.fullscreen.values.contains(p) { d.desktop.last_focused.put(p, id) }
+    for id in d.focuser.echoes.keys.clone() {
+        if d.focuser.echoes.find(id) is .Some(e) && e.deadline < d.now { d.focuser.echoes.drop(id) }
+    }
+    let activates = if activation is .Some(a) { pid == .Some(a.pid) } else { false }
+    let matched = facts.event_matches(pid)
+    let changed = d.is_native_change(found.window, matched, activates, activation)
+    let age = d.now - d.focus_event.at
+    let from_front = d.focus_event.unknown || (if front is .Some(p) { d.focus_event.pids.contains(p) } else { false })
+    // The frontmost app can lag its own focus event.
+    if d.focus_event.pending && (matched || age >= (if from_front { 2.0 } else { 0.25 })) {
+        d.focus_event.pending = false
+        d.alarms.retain({ a => !(a.what is .FocusAgain(_)) })
+        d.focus_event.pids = []
+        d.focus_event.unknown = false
+    }
+    if changed { d.intents.observe_focus(found.window, if pid.is_some() { pid } else { front }) }
+    Native { window: found.window, changed, activated: if changed && activates { activation } else { .None }, unkeyed }
+}
+
+/// Whether a focus event is news, rather than the echo of a focus Defi wrote.
+priv fn Daemon.is_native_change(mut d: Daemon, window: Option<u64>, matched: bool, activates: bool, activation: Option<Activation>) -> bool {
+    if !matched && !activates { return false }
+    let id = window ?? { return true }
+    let own = if d.focuser.echoes.find(id) is .Some(e) { e.consumes(id, d.intents.focus, activates) } else { false }
+    // An activation can name the app's last window before the target takes the focus.
+    let sibling = false
+    if activates && activation is .Some(a) {
+        for i in 0..d.focuser.echoes.keys.len() {
+            let other = d.focuser.echoes.keys[i]
+            if other != id && d.pid_of(other) == .Some(a.pid) && d.focuser.echoes.values[i].consumes(id, d.intents.focus, true) { sibling = true }
+        }
+    }
+    if own || sibling {
+        if activation is .Some(a) {
+            d.trace("native-activation-retired reason=internal-focus-echo target=$id")
+            d.intents.consume_activation(a)
+        }
+        return false
+    }
+    d.focuser.echoes.drop(id)
+    true
+}
+
+/// Whether the user did something since the windows changed, so the focus macOS now gives is their choice.
+priv fn Daemon.acted_since_removal(d: Daemon, gone: Vec<u64>) -> bool {
+    let since = d.removed_at ?? { return false }
+    let t = d.intents.latest
+    if d.intents.focus is .Some(i) && i.at >= since {
+        return match i.source {
+            .Keyboard => true
+            .Mouse(clicked) => if clicked is .Some(id) && gone.contains(id) { t > i.at && t > d.intents.latest_close } else { true }
+        }
+    }
+    t > since && t > d.intents.latest_close
+}
+
+priv fn Daemon.clicked_window(d: Daemon) -> Option<(f64, Option<u64>)> {
+    if d.intents.focus is .Some(i) && i.source is .Mouse(id) { .Some((i.at, id)) } else { .None }
+}
+
+priv fn Daemon.keyed_at(d: Daemon) -> Option<f64> { if d.intents.focus is .Some(i) && i.source == .Keyboard { .Some(i.at) } else { .None } }
+
+/// Whether a window is the Dock.
+fn Daemon.is_dock(d: Daemon, id: u64) -> bool { if d.owner_of_surface(id) is .Some(s) { s.layer == DOCK_LAYER } else { false } }
+
+fn Daemon.owner_of_surface(d: Daemon, id: u64) -> Option<Surface> {
+    let list = if d.desktop.surfaces is .Some(s) { s } else { return .None }
+    if list.find_index({ s => s.id == id }) is .Some(i) { .Some(list[i].clone()) } else { .None }
+}
+
+/// The user asked for this app: Command-Tab, the Dock, or a click on its window. A later Command-Q or click ends the
+/// request, and one from before the quitting app took over had led to that app.
+priv fn Daemon.asked_for(d: Daemon, pid: Option<u64>, leaving: Option<u64>) -> bool {
+    let takeover = if leaving is .Some(p) { d.intents.active_since.find(p) ?? 0.0 } else { 0.0 }
+    let intent = d.intents.focus ?? { return false }
+    if intent.at <= std.f64.max(d.intents.latest_close, takeover) { return false }
+    match intent.source {
+        .Keyboard => true
+        .Mouse(clicked) => {
+            let id = clicked ?? { return false }
+            if d.owner_of_surface(id) is .Some(s) && s.layer == DOCK_LAYER { return true }
+            let p = pid ?? { return false }
+            if d.state.windows.get(id) is .Some(w) { w.process == .Some(p.to_i64()) } else { false }
+        }
+    }
+}
+
+/// The displays changed: every focus under way starts over once the workspaces are where they belong.
+priv fn Daemon.leave_displays(mut d: Daemon, first: bool) -> (Option<CommandFocus>, Option<WorkspaceFocus>, Option<Displaced>) needs { Text } {
+    let command = if d.focus.pending.is_some() { d.focus.pending.clone() } else { d.focus.submitted.clone() }
+    let workspace = d.focus.workspace.clone()
+    let displaced = d.focus.displaced.clone()
+    let selected = d.selected()
+    d.focus.pending = .None
+    d.stop_command_focus(.None)
+    d.stop_workspace_focus(.None)
+    d.focus.queue_workspace(.None)
+    d.focus.displaced = .None
+    d.stage.reset([o.frame for o in d.desktop.displays])
+    d.orders.push(.DropWrites)
+    d.orders.push(.DropFocus(d.focuser.drop_all()))
+    d.plans = []
+    // The first look has nothing to compare and nothing open to close.
+    if !first { d.close_panels() }
+    d.forget_pointer(selected)
+    d.rearm_pointer()
+    d.guard = .None
+    d.consume_click()
+    d.end_gesture(false)
+    (command, workspace, displaced)
+}
+
+/// The Overview, the cheatsheet and the switcher all draw on displays that are gone.
+pub fn Daemon.close_panels(mut d: Daemon) needs { Text } {
+    d.close_overview()
+    d.cheatsheet_input(.Dismiss, .None)
+    d.orders.push(.CloseRecent)
+}
+
+pub fn Daemon.consume_click(mut d: Daemon) {
+    if d.click is .Some(c) { d.click_consumed = std.f64.max(d.click_consumed, c.at) }
+    d.click = .None
+}
+
+/// Follows windows WindowServer numbered again.
+priv fn Daemon.rename_windows(mut d: Daemon, renamed: Vec<(u64, u64)>) needs { Text } {
+    for (from, to) in renamed {
+        d.stage.rename(from, to)
+        d.focuser.rename(from, to)
+        d.floating.rename(from, to)
+        d.mismatches.rename(from, to)
+        d.unfocused.rename(from, to)
+        rename_id(mut d.display_moved, from, to)
+        rename_id(mut d.laid_tabs, from, to)
+        rename_id(mut d.raised_scratchpad, from, to)
+        if d.native == .Some(from) { d.native = .Some(to) }
+        if d.drag.resizing == .Some(from) { d.drag.resizing = .Some(to) }
+    }
+    let again = d.focus.rebind(renamed, d.workspace_slot.request.is_some())
+    if again.command is .Some(id) { d.release(.Commands, .Some(id)) }
+    if again.workspace is .Some(id) { d.release(.Workspaces, .Some(id)) }
+}
+
+priv fn Daemon.selects(d: Daemon, id: u64) -> bool {
+    let m = d.state.monitor_of(id) ?? { return false }
+    d.active != .Some(m) || d.state.selected_on(m) != .Some(id)
+}
+
+/// What the windows that just opened ask for: the one that takes the keyboard, and those a rule sent to another
+/// display than the one they opened on, with that display.
+struct Openings { focused: Option<u64> = .None, moved: Table<u64> = Table {} }
+
+priv fn Daemon.welcome(mut d: Daemon, seen: Vec<Managed>, known: Vec<u64>, late: Vec<u64>, latest: u64, idle: bool, was_active: Option<u64>) -> Openings needs { Text } {
+    let out = Openings {}
+    let names: Vec<str> = []
+    for o in d.desktop.displays { if o.name is .Some(n) { names.push(n.clone()) } }
+    for w in seen {
+        let id = w.tile.id
+        let ruled_late = late.contains(id)
+        if known.contains(id) && !ruled_late { continue }
+        let now = d.state.windows.find(id) ?? { continue }
+        let rule = decide(d.config.rules, now.subject, names)
+        let home = d.state.monitor_of(id)
+        // Windows already open when Defi starts, or back from the Dock, stay where they are unless a rule moves them.
+        if (rule.monitor.is_some() || (d.synchronized && id > latest)) && now.floating && now.monitor is .Some(m) && home != .Some(m) { out.moved.put(id, m) }
+        if !d.synchronized || ruled_late { continue }
+        // Alone in the active workspace, a background app's window is selected while the keyboard still sits in a
+        // window parked elsewhere: it takes the keyboard, as in Niri.
+        let alone = idle && id > latest && now.process != (if d.intents.active is .Some(p) { .Some(p.to_i64()) } else { .None }) && home == was_active
+        let focused = rule.open_focused ?? { if alone { true } else { continue } }
+        if !focused {
+            d.unfocused.put(id, d.now)
+        } else if d.native != .Some(id) && home is .Some(m) && d.state.selected_on(m) == .Some(id) {
+            out.focused = .Some(id)
+            d.active = .Some(m)
+        }
+    }
+    out
+}
+
+/// Follows the frames of the floating windows. Returns those the user dragged to another display.
+priv fn Daemon.follow_floating(mut d: Daemon, seen: Table<Rect>, changed: Table<Rect>, geometry: bool, gesture: bool) -> Table<u64> {
+    let out: Table<u64> = Table {}
+    let tracked: Vec<u64> = []
+    for m in d.state.monitors {
+        for w in m.workspaces {
+            tracked.append_copy(w.floating)
+            tracked.append_copy(w.scratchpad)
+        }
+    }
+    d.floating.keep(tracked)
+    d.display_moved.retain({ id => tracked.contains(id) })
+    let viewports = d.viewports()
+    for id in tracked {
+        let frame = seen.find(id) ?? { continue }
+        let hidden = d.stage.hidden.contains(id)
+        // The drop of a held window decides, and Escape changes nothing.
+        let held = if d.drag.held is .Some(h) { h.window == id } else { false }
+        if !geometry && gesture && !hidden && !held && display_holding(frame, d.desktop.displays) is .Some(i) {
+            let to = d.desktop.displays[i].id
+            if d.state.move_floating_to(id, to) { out.put(id, to) }
+        }
+        let viewport: Option<Rect> = if d.state.monitor_of(id) is .Some(m) { frame_of(viewports, m) } else { .None }
+        let wanted = d.floating.find(id)
+        if geometry {
+            if wanted.is_none() && viewport is .Some(v) { d.floating.put(id, constrained_floating_frame(frame, v)) }
+            continue
+        }
+        // Edits of the Overview reach the windows as it closes.
+        if d.overview && d.overview_floating.contains(id) { continue }
+        if changed.find(id) is .Some(f) {
+            let settled = d.settled_floating(id, f, gesture)
+            d.floating.put(id, settled)
+            // One that still has to move is written by the next layout.
+            if settled == f { d.stage.accept(id, f, d.now) }
+            continue
+        }
+        let target = wanted ?? {
+            d.floating.put(id, if hidden && viewport is .Some(v) { constrained_floating_frame(frame, v) } else { frame })
+            continue
+        }
+        // Once the move lands, the size is the app's: Finder grows its Settings after they move.
+        if d.display_moved.contains(id) && std.f64.abs(target.x - frame.x) < 2.0 && std.f64.abs(target.y - frame.y) < 2.0 {
+            let _ = take_id(mut d.display_moved, id)
+            d.floating.put(id, frame)
+            d.stage.accept(id, frame, d.now)
+            continue
+        }
+        if hidden || d.stage.is_moving(id) || d.stage.owed().contains(id) { continue }
+        d.floating.put(id, d.settled_floating(id, frame, gesture))
+    }
+    out
+}
+
+/// Reads the desktop again and puts every window where it belongs.
+pub fn Daemon.look(mut d: Daemon, g: Glance) needs { Text } {
+    let viewports_before = d.viewports()
+    let first = !d.looked_once
+    let geometry = first
+    let named = first
+    if g.displays is .Some(next) {
+        geometry = geometry || sizes_differ(d.desktop.displays, next)
+        named = true
+        d.desktop.displays = next.clone()
+    }
+    if d.desktop.displays.is_empty() { return }
+    d.looked_once = true
+    d.needs_look = false
+    d.lifecycle = false
+    d.drag.read_at = d.now
+    let was_active = d.active
+    let was_workspace: Option<str> = .None
+    if was_active is .Some(m) && d.state.monitor_index(m) is .Some(i) { was_workspace = .Some(d.state.monitors[i].active.clone()) }
+    let selected = d.selected()
+    let selected_pid: Option<i64> = if selected is .Some(id) && d.state.windows.get(id) is .Some(w) { w.process } else { .None }
+
+    let sight = d.desktop.look(g.in_space, g.fullscreen_displays, d.state.windows.keys, d.own, d.now)
+    for line in d.desktop.traces { d.orders.push(.Trace(line.clone())) }
+    d.desktop.traces = []
+    let renamed = sight.seen.renamed.clone()
+    if selected is .Some(id) && renamed.find_index({ r => r.0 == id }) is .Some(i) { selected = .Some(renamed[i].1) }
+    let closes_same_app = sight.gone.any({ id => if d.state.windows.get(id) is .Some(w) { w.process == selected_pid } else { false } })
+
+    let kept: (Option<CommandFocus>, Option<WorkspaceFocus>, Option<Displaced>) = (.None, .None, .None)
+    if geometry {
+        d.trace("geometry changed displays=${std.text.join(["${o.id}:${o.frame.width}x${o.frame.height}" for o in d.desktop.displays], ",")}")
+        kept = d.leave_displays(first)
+    }
+    let pending_before = d.focus_event.pending
+    d.rename_windows(renamed)
+    let native = d.resolve_native()
+    let keyed_at = d.keyed_at()
+    let click = d.clicked_window()
+    if native.changed && d.overview {
+        let chosen = std.f64.max(keyed_at ?? 0.0, if click is .Some(c) { c.0 } else { 0.0 })
+        if chosen > (d.overview_since ?? 0.0) || d.overview_since.is_none() { d.close_overview() }
+    }
+
+    // Where every window is now.
+    let frames: Table<Rect> = Table {}
+    let judged_frames: Table<Rect> = Table {}
+    let frames_before: Table<Rect> = Table {}
+    for i in 0..d.state.windows.keys.len() { frames_before.put(d.state.windows.keys[i], d.state.windows.values[i].tile.frame) }
+    let seen = sight.seen.clone()
+    for i in 0..seen.windows.len() {
+        let id = seen.windows[i].tile.id
+        let shown = d.surface_frame(id)
+        if shown is .Some(f) && !seen.fullscreen.contains(id) { seen.windows[i].tile.frame = f }
+        frames.put(id, seen.windows[i].tile.frame)
+        if (shown.is_some() || sight.fresh.contains(id)) && !seen.fullscreen.contains(id) { judged_frames.put(id, seen.windows[i].tile.frame) }
+    }
+    let known: Vec<u64> = []
+    for id in d.state.windows.keys { known.push(if renamed.find_index({ r => r.0 == id }) is .Some(i) { renamed[i].1 } else { id }) }
+    d.stage.opened = [id for id in frames.keys if !known.contains(id)]
+    // Behind a fullscreen Space an app lists nothing: what was asked of its windows still holds.
+    let alive = d.desktop.windows.keys.clone()
+    for id in alive {
+        if !frames.holds(id) && !seen.fullscreen.contains(id) && d.surface_frame(id) is .Some(f) { judged_frames.put(id, f) }
+    }
+    for id in frames.keys { add_id(mut alive, id) }
+    d.stage.keep(alive, d.desktop.apps.keys, d.now)
+    d.focuser.keep(alive)
+    let unread = d.drag.unread
+    let releases = d.drag.released
+    let gesture = d.button_down || unread
+    let clicked: Option<u64> = if click is .Some(c) { c.1 } else { .None }
+    let held: Option<u64> = if !unread { .None } else if clicked is .Some(id) && frames.holds(id) { clicked } else { native.window }
+    for i in 0..judged_frames.keys.len() {
+        let id = judged_frames.keys[i]
+        if d.stage.commits.find(id) is .Some(c) && g.at >= c.issued && !d.stage.writer.is_pending(id) { d.latency.seen(c, id, judged_frames.values[i], d.now) }
+    }
+    let judged = d.stage.judge(judged_frames, g.at, d.now, d.moved, held, gesture)
+    d.moved = []
+    d.drag.unread = false
+    d.drag.released = false
+    let ended = !d.button_down && d.drag.settlement.is_none() && (unread || d.drag.changed)
+    let interaction_over = ended || releases
+
+    let gone = sight.gone.clone()
+    for (from, _) in renamed { add_id(mut gone, from) }
+    let away = [m for m in d.stage.mismatches() if judged_frames.holds(m.id) && !judged.unclear.contains(m.id)]
+    if geometry { d.mismatches = Mismatches {} }
+    // A frame read too early neither confirms nor clears a mismatch.
+    let concluded = [id for id in judged_frames.keys if !judged.unclear.contains(id)]
+    let lasting = if geometry { d.mismatches.observe([], concluded, gone, d.now) } else { d.mismatches.observe(away, concluded, gone, d.now) }
+    // A size an app keeps is only believed once it lasts.
+    if d.mismatches.is_waiting(d.now) { d.after(LASTING + 0.02, .Look) }
+
+    if named {
+        let ids = [o.id for o in d.desktop.displays]
+        let stable: Vec<(u64, str)> = []
+        let names: Vec<(u64, str)> = []
+        for o in d.desktop.displays {
+            if o.stable_id is .Some(s) { stable.push((o.id, s.clone())) }
+            if o.name is .Some(n) { names.push((o.id, n.clone())) }
+        }
+        d.state.retain_monitors(Displays { ids, before: viewports_before.clone(), after: d.viewports(), stable_ids: stable, names }, selected)
+    }
+    if geometry { d.focus.requeue(kept.0, kept.1, kept.2, d.state) }
+
+    let entering = [id for id in seen.fullscreen if !d.state.fullscreen.contains(id)]
+    let leaves_fullscreen = d.state.fullscreen.any({ id => !seen.fullscreen.contains(id) })
+    if !entering.is_empty() { d.fullscreen_slide_until = d.now + FULLSCREEN_SLIDE }
+    if d.focus.pending is .Some(r) && entering.contains(r.window) { d.focus.pending = .None }
+    if d.focus.submitted is .Some(r) && entering.contains(r.window) { d.stop_command_focus(.None) }
+    let late_before = d.state.late_titles.keys.clone()
+    let latest = d.state.latest_window ?? 0
+    // Nothing shows over another app's fullscreen Space.
+    let opens_on = d.active
+    if opens_on is .Some(m) && sight.shown_fullscreen.any({ id => d.state.monitor_of(id) == .Some(m) }) { opens_on = .None }
+    let restored: Vec<HiddenWindow> = []
+    for w in seen.windows {
+        if d.state.is_returning(w.tile.id, w.process) && d.state.hidden.find_index({ h => h.window.tile.id == w.tile.id }) is .Some(i) { restored.push(d.state.hidden[i].clone()) }
+    }
+    let restored_ids = [h.window.tile.id for h in restored]
+    let floating_before: Table<u64> = Table {}
+    for id in d.state.windows.keys {
+        if d.floats(id) && d.state.monitor_of(id) is .Some(m) { floating_before.put(id, m) }
+    }
+    seen.moved = judged.changed.keys.clone()
+    seen.closed.append_copy(d.closed_while_stopped)
+    seen.viewports = d.viewports()
+    seen.focused = native.window
+    seen.front_process = if d.intents.active is .Some(p) { .Some(p.to_i64()) } else { .None }
+    seen.opening = d.synchronized
+    seen.active_monitor = opens_on
+    seen.now = d.now
+    let relocated = d.state.reconcile(seen)
+    d.read_late_titles(late_before)
+    // A window hidden while parked is seen off screen: it returns to the frame it had.
+    for i in 0..d.state.hidden.len() {
+        if d.floating.find(d.state.hidden[i].window.tile.id) is .Some(f) { d.state.hidden[i].window.tile.frame = f }
+    }
+    for id in d.unfocused.keys.clone() {
+        if !d.state.windows.holds(id) || d.now - (d.unfocused.find(id) ?? 0.0) > REFUSES_FOCUS { d.unfocused.drop(id) }
+    }
+    let late = [id for id in relocated if late_before.contains(id)]
+    let settled = known.clone()
+    for id in restored_ids { add_id(mut settled, id) }
+    let openings = d.welcome(seen.windows, settled, late, latest, selected.is_none(), was_active)
+    if d.keyed_card is .Some(id) {
+        // A restart hands the keyboard back to the card that held it.
+        let holds = d.state.fullscreen.contains(id) && !sight.shown_fullscreen.contains(id)
+        if holds && d.state.monitor_of(id) is .Some(m) && d.state.selected_on(m) == .Some(id) { d.orders.push(.FocusCard(id)) }
+    }
+    d.keyed_card = .None
+    d.closed_while_stopped = []
+    d.synchronized = true
+    let carried: Vec<u64> = []
+    if !geometry {
+        for i in 0..floating_before.keys.len() {
+            let id = floating_before.keys[i]
+            let now = d.state.monitor_of(id) ?? { continue }
+            if now != floating_before.values[i] && relocated.contains(id) && d.floats(id) && !openings.moved.holds(id) { carried.push(id) }
+        }
+    }
+    let focused_display: Option<u64> = .None
+    if selected is .Some(id) && d.state.rebound_monitor(id, .None) is .Some(m) && was_active != .Some(m) {
+        d.active = .Some(m)
+        focused_display = .Some(m)
+    }
+    d.click = next_click_intent(d.click, d.click_consumed, FocusReading {
+        click: if click is .Some(c) { .Some((c.0, if c.1 is .Some(id) && d.state.windows.holds(id) { .Some(id) } else { .None })) } else { .None }
+        focused: native.window, focus_changed: native.changed, released: interaction_over
+        rebindable: (if native.window is .Some(id) { !known.contains(id) } else { false }) || (releases && d.focus_event.count > (d.drag.released_events ?? d.focus_event.count))
+    })
+
+    // The floating windows.
+    let viewports = d.viewports()
+    if geometry && !first {
+        for id in d.floating.keys.clone() { d.rebase_floating(id, floating_before.find(id) ?? 0, viewports_before, viewports) }
+    }
+    if d.drag.settlement is .Some(s) && s.generation != d.drag.generation { d.drag.settlement = .None }
+    let settling = d.drag.settlement.is_some()
+    if geometry { d.cancel_title_zoom() }
+    let zooms = if d.zoom is .Some(z) { d.advance_zoom(d.surface_frame(z.window)) } else { ZoomStep.Nothing }
+    let zoomed = zooms.resizing()
+    if zoomed is .Some(id) {
+        // The width macOS zooms to must not age into a limit of the app.
+        d.mismatches.disregard(id)
+        lasting.retain({ m => m.id != id })
+    }
+    // A click that jitters reads as a gesture too; its zoom is no dragged width to learn.
+    let active_gesture = !d.drag.preempted && d.zoom.is_none() && zoomed.is_none() && (d.button_down || ended || unread || settling)
+    if d.button_down && (if clicked.is_some() { clicked } else { native.window }) is .Some(id) && frames_before.find(id) is .Some(was) && frames.find(id) is .Some(is_at) && was != is_at { d.drag.moves_window = true }
+    let handed = d.follow_floating(frames, judged.changed, geometry, active_gesture)
+    for h in restored {
+        if !h.window.floating { continue }
+        let id = h.window.tile.id
+        let viewport: Option<Rect> = if d.state.monitor_of(id) is .Some(m) { frame_of(viewports, m) } else { .None }
+        let frame = h.window.tile.frame
+        if h.viewport is .Some(old) && viewport is .Some(v) && old != v { frame = rebased_floating_frame(frame, old, v) }
+        d.floating.put(id, frame)
+    }
+    for id in carried { d.rebase_floating(id, floating_before.find(id) ?? 0, viewports_before, viewports) }
+    for i in 0..openings.moved.keys.len() {
+        add_id(mut d.display_moved, openings.moved.keys[i])
+        d.rebase_floating(openings.moved.keys[i], openings.moved.values[i], viewports, viewports)
+    }
+    let handed_to: Option<u64> = if native.window is .Some(id) && handed.holds(id) { handed.find(id) } else if selected is .Some(id) { handed.find(id) } else { .None }
+    if handed_to is .Some(m) {
+        d.active = .Some(m)
+        focused_display = .Some(m)
+    }
+
+    let left = d.resolve_removal(native, selected, selected_pid, was_active, was_workspace, sight.gone, geometry, g.quitting)
+    let focus_display: Option<u64> = .None
+    if left.focus is .Some(f) {
+        focused_display = .Some(f.1)
+        focus_display = .Some(f.1)
+    }
+    let taken = d.take_native(native, selected, left.preserves, left.takes, restored_ids, interaction_over, settling, keyed_at)
+    if taken.preempts { active_gesture = false }
+    if taken.display is .Some(m) { focused_display = .Some(m) }
+    if taken.frames is .Some(m) { focus_display = .Some(m) }
+    if d.active is .Some(m) && d.state.monitor_index(m).is_none() { d.active = .None }
+    // After a restart, the shown window that kept the keyboard is the selected one. Nobody asked for more yet.
+    let untouched = d.latest_command == 0.0 && d.intents.latest_press == 0.0
+    if untouched && native.window is .Some(id) && d.state.spot_of(id) is .Some(at) && d.state.monitors[at.monitor].active == d.state.workspace_at(at).id {
+        let _ = d.state.focus(id)
+        d.active = d.state.monitor_of(id)
+    }
+    // A display went away with the selection, or moved the selected window in with others: it keeps the selection.
+    if geometry && !first && native.window is .Some(id) && (selected.is_none() || selected == .Some(id)) && d.selected() != .Some(id) && d.state.spot_of(id) is .Some(at) {
+        if d.state.monitors[at.monitor].active == d.state.workspace_at(at).id {
+            let _ = d.state.focus(id)
+            d.active = d.state.monitor_of(id)
+        }
+    }
+    if d.active.is_none() && !d.state.monitors.is_empty() { d.active = .Some(d.state.monitors[0].id) }
+    // Only a window both focused by macOS and selected counts: neither a selection on its way nor a refused focus.
+    if native.window is .Some(id) && d.selected() == .Some(id) { d.state.record_focus(id) }
+
+    let outcome = GestureOutcome {}
+    if d.drag.held is .Some(h) && !geometry {
+        // It drives itself; only its window going away ends it here.
+        if !d.state.windows.holds(h.window) {
+            d.orders.push(.ReleaseCarried)
+            d.orders.push(.EndPreview)
+            d.orders.push(.FadeOverlay)
+            d.end_gesture(false)
+            d.drag.preempted = true
+        }
+    } else if !geometry && active_gesture {
+        // A press on the Dock or the menu bar is no gesture of the focused window (issue #210).
+        let elsewhere = if clicked is .Some(id) && !d.state.windows.holds(id) && native.window is .Some(n) && d.owner_of_surface(id) is .Some(s) { d.pid_of(n) != .Some(s.pid) } else { false }
+        outcome = d.follow_gesture(GestureLook {
+            seen: frames, changed: judged.changed, before: frames_before, button_down: d.button_down, ended, settling
+            focused: if elsewhere { .None } else { native.window }, clicked
+        })
+        if outcome.landed_on is .Some(m) {
+            focused_display = .Some(m)
+            if focus_display.is_some() { focus_display = .Some(m) }
+        }
+    } else {
+        d.end_gesture(false)
+        d.accept_clamps()
+        d.learn_widths(lasting)
+    }
+    d.settle_look(SettledLook {
+        native, geometry, gesture: active_gesture, outcome, taken, left, openings, carried, restored: restored_ids, known, leaves_fullscreen, closes_same_app
+        focused_display, focus_display, pending_before, seen_fullscreen: seen.fullscreen, zoomed
+    })
+    d.apply_zoom(zooms)
+}
+
+struct SettledLook {
+    native: Native, geometry: bool, gesture: bool, outcome: GestureOutcome, taken: Taken, left: Left, openings: Openings, carried: Vec<u64>, restored: Vec<u64>
+    known: Vec<u64>, leaves_fullscreen: bool, closes_same_app: bool, focused_display: Option<u64>, focus_display: Option<u64>, pending_before: bool, seen_fullscreen: Vec<u64>, zoomed: Option<u64>
+}
+
+/// A lost display can take the window that has the keyboard out of view: the selected one takes over.
+priv fn Daemon.leave_parked_keyboard(mut d: Daemon, keyed: Option<u64>) needs { Text } {
+    let id = keyed ?? { return }
+    let own = d.selected() ?? { return }
+    if own == id || d.overview || !d.stage.hidden.contains(id) || d.focus.pending.is_some() || d.focus.workspace.is_some() { return }
+    let _ = d.seek(own, Wish { input_at: .Some(d.intents.latest), back_on_failure: false })
+}
+
+/// Lays out what the look changed, then gives the keyboard to the window that must have it.
+priv fn Daemon.settle_look(mut d: Daemon, l: SettledLook) needs { Text } {
+    let viewports = d.viewports()
+    d.state.aim_strips(viewports)
+    if l.outcome.animates { d.drag.anchor = .None }
+    if d.drag.anchor.clone() is .Some(a) { d.state.restore_scroll(a) }
+    let aligned: Option<u64> = if l.left.focus is .Some(f) { .Some(f.0) } else { l.native.window }
+    let switched = l.taken.slide.is_some()
+    let still = !l.geometry && !l.gesture && !d.overview
+    // A workspace switch is vertical: sliding parked windows in from the side would read as horizontal.
+    let travels: Option<u64> = .None
+    if still && !l.taken.activates && !(if aligned is .Some(id) { d.floats(id) } else { false }) && l.focused_display is .Some(m) && d.state.monitor_index(m) is .Some(mi) {
+        if d.state.monitors[mi].active_index() is .Some(wi) {
+            let w = d.state.monitors[mi].workspaces[wi]
+            if std.f64.abs(w.scroll - w.target_scroll) >= 0.000001 { travels = .Some(m) }
+        }
+    }
+    if !d.animates() { travels = .None }
+    let same = d.state.windows.keys.len() == l.known.len() && d.state.windows.keys.all({ id => l.known.contains(id) })
+    let shrinks = d.state.windows.keys.len() < l.known.len() && d.state.windows.keys.all({ id => l.known.contains(id) })
+    // Opened and closed windows push their neighbours on the overlay; an app puts a window back from full screen
+    // where it likes, so that slides home too.
+    let calm = !l.taken.activates && !d.button_down
+    let lifecycle = travels.is_none() && calm && d.animates() && (!same || l.leaves_fullscreen)
+    // Without the overlay a gap closes at once too, unless a focus the user asked for may still scroll the strip.
+    let closes = l.pending_before && !d.animates() && calm && (shrinks || l.leaves_fullscreen) && !d.awaits_focus(l.closes_same_app)
+    let _ = d.settle_scroll()
+    let slide: Option<Slide> = if switched && still { d.safe_slide(l.taken.slide) } else { .None }
+
+    // What waits for macOS to say which window has the focus.
+    let skipped: Vec<u64> = []
+    let held_focus: Vec<u64> = []
+    if l.pending_before && (d.focus_event.pending || l.native.changed) && !lifecycle && !closes {
+        for id in d.state.windows.keys {
+            if !l.known.contains(id) { continue }
+            let at = d.state.spot_of(id)
+            // Parked on a workspace that does not show, its place is out of sight.
+            let parked = if at is .Some(s) { d.state.monitors[s.monitor].active != d.state.workspace_at(s).id && d.stage.hidden.contains(id) } else { false }
+            let here = at is .Some(_) && l.focus_display.is_some() && d.state.monitor_of(id) == l.focus_display
+            if !parked && !here { held_focus.push(id) }
+        }
+    }
+    skipped.append_copy(held_focus)
+    // While a full-screen window slides over its display, and behind its Space, the desk stays as it was left.
+    let frozen: Vec<u64> = []
+    if d.now < d.fullscreen_slide_until && d.any_on_screen() {
+        for id in l.seen_fullscreen { if d.state.monitor_of(id) is .Some(m) { add_id(mut frozen, m) } }
+    }
+    for m in d.fullscreen_monitors() { add_id(mut frozen, m) }
+    for id in d.state.windows.keys {
+        if !d.state.fullscreen.contains(id) && d.state.monitor_of(id) is .Some(m) && frozen.contains(m) { add_id(mut skipped, id) }
+    }
+    if l.zoomed is .Some(id) { add_id(mut skipped, id) }
+    if l.taken.warp is .Some(w) { d.warp = .Some(w) }
+    // macOS leaves the keyboard with the previous app when the edge of a background window is dragged.
+    if l.outcome.resized is .Some(id) { d.resized = .Some((id, d.intents.latest)) }
+
+    let floating = l.carried.clone()
+    for id in l.openings.moved.keys { add_id(mut floating, id) }
+    for id in l.restored { add_id(mut floating, id) }
+    let source = if slide.is_some() { "workspace-transition" } else if travels.is_some() { "native-focus-animation" } else if l.taken.activates {
+        "native-workspace"
+    } else if l.outcome.animates { "mouse-drop-animation" } else if lifecycle { "window-lifecycle-animation" } else { "desktop-sync" }
+    let monitors: Option<Vec<u64>> = if travels is .Some(m) { .Some([m]) } else { .None }
+    d.lay_out(Pass {
+        monitors, skipped, animated: travels.is_some() || lifecycle || l.outcome.animates || slide.is_some(), positions_only: travels.is_some() || slide.is_some()
+        staged: l.taken.activates && slide.is_none(), all_floating: l.geometry, floating, slide: slide.clone(), source
+    })
+    // The slide only moves windows: the next look writes their sizes.
+    if slide.is_some() { d.needs_look = true }
+    // Nothing else may follow the focus that held these back.
+    if d.focus_event.pending && d.stage.held_back.any({ id => held_focus.contains(id) }) { d.after(0.05, .Look) }
+
+    if l.left.focus is .Some(f) { let _ = d.seek(f.0, Wish { input_at: .Some(f.2), only_requests: l.left.quits, back_on_failure: false }) }
+    let next: Option<u64> = if l.taken.refused.is_some() { l.taken.refused } else if l.left.refused.is_some() { l.left.refused } else if l.openings.focused == d.selected() {
+        l.openings.focused
+    } else {
+        // macOS named another window of the same look, which is selected now.
+        .None
+    }
+    if next is .Some(id) {
+        d.trace("opening-focus window=$id")
+        let _ = d.seek(id, Wish { input_at: .Some(d.intents.latest), only_requests: next == l.left.refused, back_on_failure: false })
+    } else if l.geometry && l.left.focus.is_none() && d.synchronized {
+        d.leave_parked_keyboard(l.native.window)
+    }
+    if !d.button_down && d.drag.settlement.is_none() { d.drag.anchor = .None }
+    d.save_soon()
+    d.refresh_overview()
+    d.ask_openings()
+    d.finish_leaving()
+    d.finish_pending()
+}
+
+priv fn Daemon.any_on_screen(d: Daemon) -> bool {
+    let list = if d.desktop.surfaces is .Some(s) { s } else { return false }
+    list.any({ s => s.onscreen && d.state.windows.holds(s.id) && !d.state.fullscreen.contains(s.id) })
+}
+
+/// A click, Command-Tab, an activation or a key press in the app that just closed a window can still move the
+/// selection once macOS names the focused window.
+priv fn Daemon.awaits_focus(mut d: Daemon, same_app: bool) -> bool {
+    if d.acted_since_removal([]) || d.click.is_some() { return true }
+    let command = d.last_command()
+    if d.intents.pending_activation(d.intents.active, d.now).is_some() { return true }
+    if d.keyed_at() is .Some(at) && at > command { return true }
+    same_app && press_explains_focus(d.intents.latest_press, command, d.now)
+}
+
+/// Reads the titles apps give their new windows late, when a rule waits for one.
+priv fn Daemon.read_late_titles(mut d: Daemon, before: Vec<u64>) {
+    if !d.config.rules.any({ r => r.title.is_some() || r.title_regex.is_some() }) { return }
+    let pids: Vec<u64> = []
+    for id in d.state.late_titles.keys {
+        if !before.contains(id) && d.pid_of(id) is .Some(pid) { add_id(mut pids, pid) }
+    }
+    for pid in pids { for delay in LATE_TITLES { d.after(delay, .ReadApp(pid)) } }
+}
+
+/// What the end of the selected window, or of its app, asks for.
+struct Left {
+    /// The selection holds against the window macOS focused.
+    preserves: bool = false
+    quits: bool = false
+    /// The window to focus instead, its display, and the input it answers.
+    focus: Option<(u64, u64, f64)> = .None
+    /// The window macOS gave the keyboard to, on the workspace of the closed one: it is the selection now.
+    takes: Option<u64> = .None
+    refused: Option<u64> = .None
+}
+
+priv fn Daemon.resolve_removal(
+    mut d: Daemon, native: Native, selected: Option<u64>, selected_pid: Option<i64>, was_active: Option<u64>, was_workspace: Option<str>, gone: Vec<u64>
+    geometry: bool, quitting: Vec<u64>,
+) -> Left {
+    let out = Left {}
+    let leaving: Option<u64> = if selected_pid is .Some(p) { .Some(p.to_u64()) } else { .None }
+    let quit = if leaving is .Some(p) { quitting.contains(p) } else { false }
+    let asked = d.asked_for(d.intents.active, if quit { leaving } else { d.intents.replaced })
+    out.quits = quit && !asked
+    // After a quit, typing or the click on a menu's Quit is no request to leave.
+    let acted = if quit { asked } else { d.acted_since_removal(gone) }
+    let started = false
+    if !geometry && !acted && was_active is .Some(m) && was_workspace is .Some(w) && selected is .Some(id) && gone.contains(id) {
+        d.guard = .Some(RemovalGuard { monitor: m, workspace: w.clone(), input_at: d.intents.latest })
+        started = true
+    }
+    d.removed_at = .None
+    if d.guard.clone() is .Some(guard) {
+        let decision = guard.decide(native.window, native.changed, d.intents.latest, d.state)
+        if decision.fallback(started) is .Some(id) {
+            out.focus = .Some((id, guard.monitor, guard.input_at))
+            d.trace("close-focus-reveal window=$id monitor=${guard.monitor}")
+        }
+        match decision {
+            .Accept => {
+                if native.changed && d.intents.latest <= guard.input_at { out.takes = native.window }
+                d.guard = .None
+            }
+            .Wait(_) => {}
+            .Preserve(_) => {
+                out.preserves = true
+                d.guard = .None
+                d.counts.preserved_focus += 1
+                d.trace("close-focus-preserved target=${native.window ?? 0}")
+            }
+        }
+    }
+    if native.changed && !asked && native.window is .Some(id) && d.state.spot_of(id) is .Some(at) {
+        let elsewhere = was_active != .Some(d.state.monitors[at.monitor].id) || was_workspace != .Some(d.state.workspace_at(at).id.clone())
+        // A press since the next app took over is meant for that app.
+        let unasked = native.activated.is_some() || d.intents.latest_press <= d.intents.replaced_at
+        if elsewhere && unasked && (if d.intents.replaced is .Some(p) { quitting.contains(p) } else { false }) {
+            out.preserves = true
+            out.quits = true
+            d.trace("quit-focus-refused target=$id")
+            if out.focus.is_none() && d.selected() is .Some(own) && d.pid_of(own) is .Some(pid) && !quitting.contains(pid) { out.refused = .Some(own) }
+        }
+    }
+    if out.preserves {
+        // Refused for good: the next look must not take the same activation or press again.
+        if d.intents.activation is .Some(a) { d.intents.consume_activation(a) }
+        if d.intents.focus is .Some(i) { d.intents.consume_focus(i.at) }
+        d.consume_click()
+    }
+    out
+}
+
+/// What the window macOS focused changed.
+struct Taken {
+    /// A keyboard focus took over from the pointer.
+    preempts: bool = false
+    /// It showed another workspace.
+    activates: bool = false
+    slide: Option<Slide> = .None
+    /// The display it selected a window on, and the one whose windows no longer wait.
+    display: Option<u64> = .None
+    frames: Option<u64> = .None
+    warp: Option<(u64, f64)> = .None
+    /// The selection that keeps the keyboard from a window a rule opened unfocused.
+    refused: Option<u64> = .None
+}
+
+priv fn Daemon.take_native(
+    mut d: Daemon, native: Native, selected: Option<u64>, preserves: bool, takes: Option<u64>, restored: Vec<u64>, released: bool, settling: bool, keyed_at: Option<f64>,
+) -> Taken needs { Text } {
+    let out = Taken {}
+    let id = native.window ?? { return out }
+    let command = d.last_command()
+    let holds = preserves
+    let clicked = if d.clicked_window() is .Some(c) { c.1 == .Some(id) } else { false }
+    // The app's own focus on a window a rule opened unfocused goes back to the selection.
+    if d.unfocused.holds(id) {
+        d.unfocused.drop(id)
+        if !clicked && keyed_at.is_none() && selected is .Some(own) && own != id && d.state.windows.holds(own) {
+            out.refused = .Some(own)
+            holds = true
+        }
+    }
+    let keyboard = if keyed_at is .Some(at) { at > command } else { false }
+    let observed = if d.click is .Some(c) { c.observed } else { false }
+    let wants = if d.click is .Some(c) { click_wants(id, c.window, .Some(c.at), command, observed) } else { false }
+    let click_ready = if d.click is .Some(c) { c.released && (c.observed || c.window == .Some(id)) } else { false }
+    let pid = d.pid_of(id)
+    let in_front = d.intents.active.is_none() || d.intents.active == pid
+    let same_app = pid.is_some() && in_front && (native.unkeyed || if selected is .Some(own) { own != id && d.pid_of(own) == pid } else { d.intents.active == pid })
+    let busy = d.focus.pending.is_some() || d.focus.submitted.is_some() || d.focus.workspace.is_some()
+    let activated_at: Option<f64> = if native.activated is .Some(a) { .Some(a.at) } else { .None }
+    let claim = FocusClaim {
+        changed: native.changed, button_down: d.button_down, click_pending: d.click.is_some(), click_ready, click_current: wants, keyboard_current: keyboard
+        same_app_current: same_app && !busy && !d.overview && press_explains_focus(d.intents.latest_press, command, d.now)
+        suppressed: d.now < d.quiet_until, activated_at, latest_command: command
+    }
+    // The focus event can come before the restored window is seen: the press that restored it still counts.
+    let restores = restored.contains(id) && !d.button_down && d.intents.latest_press > command
+    let hidden_workspace = if d.state.spot_of(id) is .Some(at) { d.state.monitors[at.monitor].active != d.state.workspace_at(at).id } else { false }
+    let unasked = native.activated.is_some() && hidden_workspace && d.intents.latest <= command
+    // Until the app clicked in the Dock shows its window, a focus elsewhere predates the click.
+    let accepted = (restores || takes == .Some(id) || claim.is_ready()) && !holds && !unasked && !d.awaits_return()
+    // The keyboard went to a window out of sight that nobody asked for: the selected one takes it back.
+    if unasked && native.changed && !holds && !d.awaits_return() && selected is .Some(own) && own != id && d.state.windows.holds(own) && !d.stage.hidden.contains(own) {
+        out.refused = .Some(own)
+        if native.activated is .Some(a) { d.intents.consume_activation(a) }
+    }
+    let selects = d.selects(id)
+    if native.changed && selects {
+        d.trace("native-focus target=$id activation=${native.activated.is_some()} accepted=$accepted inputTS=${d.intents.latest} commandTS=$command mouseDown=${d.button_down} mouseIntent=$wants keyboardIntent=$keyboard sameAppIntent=${claim.same_app_current}")
+    }
+    if accepted {
+        if keyboard && d.config.input.mouse_follows_focus && keyed_at is .Some(at) { out.warp = .Some((id, at)) }
+        if native.activated is .Some(a) { d.intents.consume_activation(a) }
+        out.frames = d.state.monitor_of(id)
+        if keyed_at is .Some(at) { d.intents.consume_focus(at) }
+        d.yield_focus(.Some(id))
+        d.rearm_pointer()
+        if keyboard && (d.button_down || settling) {
+            d.preempt_drag()
+            out.preempts = true
+            d.trace("mouse-gesture-preempted-by-keyboard-focus window=$id")
+        }
+        if selects {
+            let to: Option<str> = if d.state.spot_of(id) is .Some(at) { .Some(d.state.workspace_at(at).id.clone()) } else { .None }
+            let slide = d.state.slide_to(to)
+            out.activates = d.state.focus(id)
+            if out.activates { out.slide = slide }
+            out.display = d.state.monitor_of(id)
+            d.active = if out.display.is_some() { out.display } else { d.active }
+        } else {
+            d.counts.redundant_focus += 1
+            // Command-Tab brings every window of the app forward, over the pinned ones too.
+            if native.activated.is_some() { d.raise_pinned(.Some(id)) }
+        }
+    }
+    if accepted && click_ready {
+        if d.click is .Some(c) && d.clicked_window() is .Some(w) && w.1 != .Some(id) { d.intents.consume_focus(c.at) }
+        d.consume_click()
+    } else if d.click.is_some() && native.changed && !d.button_down && !keyboard && !wants {
+        d.consume_click()
+    }
+    if released && accepted && selects { d.trace("mouse-focus-committed window=$id") }
+    out
+}

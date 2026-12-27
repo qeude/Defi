@@ -1,0 +1,732 @@
+namespace defi
+
+// What each key, click, scroll and motion means, decided on the thread of the event taps while the brain may be busy. Pure
+// and flat: `native/keys.m` keeps one `Taps` and steps it, one event at a time, through the exports of `input.blood`.
+//
+// `intercept` reads an event before the app and says whether to keep it from the app. `observe` reads it after, so a
+// shortcut macOS already reserves for Defi runs even when the app's own event loop is stuck.
+
+/// The kinds of events, as Quartz numbers them.
+pub const LEFT_DOWN: u64 = 1
+pub const LEFT_UP: u64 = 2
+pub const RIGHT_DOWN: u64 = 3
+pub const POINTER_MOVED: u64 = 5
+pub const LEFT_DRAGGED: u64 = 6
+pub const KEY_DOWN: u64 = 10
+pub const FLAGS_CHANGED: u64 = 12
+pub const SCROLLED: u64 = 22
+pub const OTHER_DOWN: u64 = 25
+pub const OTHER_UP: u64 = 26
+
+/// An event's fields, read once. Those that do not fit its kind are 0.
+@repr(C) @derive(Copy)
+pub struct Tapped {
+    pub kind: u64 = 0
+    /// `at` in the hotkeys' convention, to order it against other input; `clock` in real seconds; `now` when it was read.
+    pub at: f64 = 0.0
+    pub clock: f64 = 0.0
+    pub now: f64 = 0.0
+    pub flags: u64 = 0
+    /// A key code, or a mouse button counted from 0.
+    pub code: u64 = 0
+    pub repeats: u64 = 0
+    /// The processes that posted it and that get it, 0 for none.
+    pub source: u64 = 0
+    pub target: u64 = 0
+    /// The window under the pointer, 0 for none; for a press with the modifier held, the one Defi may move.
+    pub window: u64 = 0
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+    pub phase: i64 = 0
+    pub momentum: i64 = 0
+    pub dx: f64 = 0.0
+    pub dy: f64 = 0.0
+    pub line_x: i64 = 0
+    pub line_y: i64 = 0
+    /// A drag of three fingers rather than a button.
+    pub touch: u64 = 0
+    /// A password field withholds keys from the taps, and another app reads every key itself.
+    pub secure: u64 = 0
+    pub captured: u64 = 0
+    /// What the key prints: up to eight characters, two to a number, the second from bit 21.
+    pub text: [u64; 4] = [0; 4]
+}
+
+/// What an event means. The brain hears of all but the first three, and the shim acts at once on those that say so.
+@derive(Copy, Eq, Show)
+pub enum Heard {
+    /// Shim only: scrolling goes on. The brain learns of it with the next `Input`.
+    Noted { at: f64 }
+    /// Shim only: turns the tap of the left button on or off.
+    Holds { on: bool }
+    /// Shim only: calls `Taps.rested` this much later.
+    PointerWait { delay: f64, turn: u64 }
+    /// The shim tells a focus under way too. `focus` is 0 for none, 1 for Command-Tab, 2 for a click on `window`.
+    Input { at: f64, focus: u64, window: u64, closes: bool, typing: bool, press: bool }
+    /// A shortcut, by its row. The shim tells a focus under way too.
+    Command { plan: u64, row: u64, at: f64, source: u64, button: bool }
+    /// A key of the open recent windows switcher, or the release that confirms it: 0 confirm, 1 cancel, 2 previous,
+    /// 3 next, then the scopes: 4 all, 5 monitor, 6 workspace, 7 next.
+    Recent { what: u64, at: f64 }
+    /// A key of the open Overview; `row` is one past its shortcut's, 0 when it has none.
+    Overview { plan: u64, row: u64, code: u64, held: u64, text: [u64; 4], at: f64 }
+    SheetModifiers { matches: bool, released: bool }
+    SheetKey { held: bool }
+    SheetDismiss
+    /// Command-W or Command-Q reached the app `pid`, 0 when macOS names none.
+    Closes { pid: u64, at: f64 }
+    DragPressed { window: u64, x: f64, y: f64, at: f64, trackpad: bool }
+    /// The pointer went past a click's jitter.
+    DragBegan
+    DragEnded { x: f64, y: f64 }
+    DragCancelled
+    Pointed { at: f64, x: f64, y: f64, window: u64 }
+    /// macOS turned the taps off for a moment: nothing known of the input holds.
+    Lost { at: f64 }
+    /// The shortcut recorder's.
+    Recorded { code: u64, flags: u64, repeats: bool }
+    RecordedButton { button: u64, flags: u64 }
+    Swipe(Swiped)
+}
+
+pub const MOST_HEARD: u64 = 24
+
+@derive(Copy)
+pub struct Hearing { pub count: u64 = 0, pub at: [Heard; 24] = [Heard.SheetDismiss; 24] }
+
+pub fn Hearing.add(mut h: Hearing, one: Heard) {
+    if h.count == MOST_HEARD { return }
+    h.at[h.count] = one
+    h.count += 1
+}
+
+fn Hearing.swipes(mut h: Hearing, a: Asks) {
+    for i in 0..a.count { h.add(if a.at[i] is .DismissSheet { .SheetDismiss } else { .Swipe(a.at[i]) }) }
+}
+
+/// What is going on elsewhere, as bits of `Taps.modes`.
+pub const IN_OVERVIEW: u64 = 1
+pub const SHEET_SHOWN: u64 = 2
+pub const SWITCHER_OPEN: u64 = 4
+pub const SHORTCUTS_OFF: u64 = 8
+pub const RECORDS_KEYS: u64 = 16
+pub const RECORDS_BUTTONS: u64 = 32
+/// A text field of Settings, or of the Overview, has the keyboard.
+pub const SETTINGS_TEXT: u64 = 64
+pub const OVERVIEW_TEXT: u64 = 128
+/// macOS holds the shortcuts for Defi.
+pub const REGISTERED: u64 = 256
+
+@repr(C, u8) @derive(Copy, Eq)
+pub enum HeldPress { None, Pressed, Moving, Cancelled }
+
+priv const TAB: u64 = 48
+priv const ESCAPE: u64 = 53
+priv const CAPS_LOCK: u64 = 57
+/// Points a press with the modifier may drift and stay a click.
+priv const DRAG_JITTER: f64 = 6.0
+priv const NOWHERE: u64 = 0xffffffffffffffff
+priv const POINTER_RATE: f64 = 120.0
+/// How often the brain hears that scrolling goes on.
+priv const SCROLL_NEWS: f64 = 0.03
+
+pub const MOST_ROWS: u64 = 512
+/// The numbers before the rows in a packed plan.
+pub const PLAN_HEAD: u64 = 16
+
+@repr(C) @derive(Copy)
+pub struct Taps {
+    pub hand: Hand = Hand {}
+    pub own: u64 = 0
+    pub modes: u64 = 0
+    rows: [KeyRow; 512] = [KeyRow {}; 512]
+    pub count: u64 = 0
+    /// Which plan the rows are of.
+    plan: u64 = 0
+    quit: u64 = 12
+    close: u64 = 13
+    scopes: [u64; 4] = [0, 31, 13, 1]
+    /// The bits of `mod`, 0 when it is unusable.
+    mod_held: u64 = 0
+    drags: bool = false
+    follows_pointer: bool = false
+    /// Modifiers the latest flags event announced. A Hyper key remapped in software announces them only there: the
+    /// trackpad's scrolls never carry them.
+    pub announced: u64 = 0
+    /// The modifiers of the last shortcut, whose release is no newer input.
+    released: u64 = 0
+    /// Buttons kept from the apps until their release.
+    buttons: u64 = 0
+    /// What keeps a switcher opened by a shortcut open: modifiers, or one more than a mouse button.
+    hold: u64 = 0
+    hold_button: u64 = 0
+    pub drag: HeldPress = .None
+    drag_x: f64 = 0.0
+    drag_y: f64 = 0.0
+    holds: bool = false
+    pub latest: f64 = 0.0
+    /// A scroll the brain has not heard of, and when it last did.
+    scrolled: f64 = 0.0
+    told: f64 = 0.0
+    /// The window under the last motion told, `NOWHERE` before one.
+    window: u64 = NOWHERE
+    pub pointed: Tapped = Tapped {}
+    pointer_waits: bool = false
+    /// Counts what makes a waiting motion void.
+    turn: u64 = 0
+    pointer_told: f64 = 0.0
+    pub captured: u64 = 0
+    pub reenabled: u64 = 0
+    pub pointers: u64 = 0
+}
+
+pub fn Taps.is(t: Taps, mode: u64) -> bool { t.modes & mode != 0 }
+
+/// Whether exactly these modifiers are held, on the side they name if any.
+priv fn modifiers_match(held: u64, wanted: u64) -> bool { plain_bits(held) == plain_bits(wanted) && held & wanted == wanted }
+
+/// The row of a key: one that names a side wins over one for either side.
+fn Taps.row_of(t: Taps, code: u64, flags: u64) -> Option<u64> {
+    let plain = plain_bits(flags)
+    let best: Option<u64> = .None
+    let sides: u64 = 0
+    for i in 0..t.count {
+        let r = t.rows[i]
+        if r.code != code || plain_bits(r.held) != plain { continue }
+        let own = r.held & SIDE_BITS
+        if flags & own != own { continue }
+        let better = best.is_none() || own.popcount() > sides.popcount() || (own.popcount() == sides.popcount() && own < sides)
+        if better {
+            best = .Some(i)
+            sides = own
+        }
+    }
+    best
+}
+
+/// What the settings ask, packed by `KeyPlan.pack`. A gesture under way ends when the trackpad's settings change.
+pub fn Taps.adopt(mut t: Taps, plan: [u64], mut out: Hearing) {
+    if plan.len < PLAN_HEAD { return }
+    t.plan = plan[0]
+    t.quit = plan[1]
+    t.close = plan[2]
+    for i in 0..4u64 { t.scopes[i] = plan[3 + i] }
+    t.mod_held = plan[7]
+    t.drags = plan[8] != 0
+    t.follows_pointer = plan[9] != 0
+    let old = t.hand.setup
+    let next = HandSetup { fingers: plan[10], held: plan[11], speed: f64.from_bits(plan[12]), overview: plan[13], ..old }
+    if next != old {
+        t.end_swipes(t.latest, mut out)
+        t.hand = Hand.of(next)
+    }
+    if !t.drags { t.cancel_drag(mut out) }
+    t.count = std.num.min((plan.len - PLAN_HEAD) / 3, MOST_ROWS)
+    for i in 0..t.count { t.rows[i] = KeyRow { code: plan[PLAN_HEAD + i * 3], held: plan[PLAN_HEAD + 1 + i * 3], marks: plan[PLAN_HEAD + 2 + i * 3] } }
+    t.update_hold(mut out)
+}
+
+fn Taps.end_swipes(mut t: Taps, at: f64, mut out: Hearing) {
+    if t.hand.panning() is .Some(id) { out.add(.Swipe(.Cancelled { id })) }
+    let asks = Asks {}
+    t.hand.interrupted(at, t.is(IN_OVERVIEW), mut asks)
+    out.swipes(asks)
+}
+
+/// Another app holds these shortcuts, or macOS refused them.
+pub fn Taps.drop_row(mut t: Taps, row: u64) { if row < t.count { t.rows[row].code = 0xffffffff } }
+
+/// Something opened, closed, or took the keyboard elsewhere.
+pub fn Taps.set(mut t: Taps, mode: u64, on: bool, mut out: Hearing) {
+    let was = t.is(mode)
+    t.modes = if on { t.modes | mode } else { t.modes & ~mode }
+    if mode == REGISTERED && was && !on { out.add(.SheetDismiss) }
+    if (mode == IN_OVERVIEW && on) || (mode == SHORTCUTS_OFF && on) { t.hold_button = 0 }
+}
+
+/// The session was away: modifiers released meanwhile must not count as held.
+pub fn Taps.forget(mut t: Taps, mut out: Hearing) {
+    t.announced = 0
+    t.cancel_drag(mut out)
+    t.update_hold(mut out)
+}
+
+/// The next motion is told even over the same window.
+pub fn Taps.rearm_pointer(mut t: Taps) {
+    t.window = NOWHERE
+    t.pointer_waits = false
+    t.turn += 1
+}
+
+fn Taps.input(mut t: Taps, e: Heard, at: f64, mut out: Hearing) {
+    t.latest = std.f64.max(t.latest, at)
+    t.scrolled = 0.0
+    t.told = at
+    out.add(e)
+}
+
+/// The brain hears of the scrolling before anything it is compared with.
+fn Taps.flush(mut t: Taps, mut out: Hearing) {
+    if t.scrolled > 0.0 { t.input(.Input { at: t.scrolled, focus: 0, window: 0, closes: false, typing: false, press: false }, t.scrolled, mut out) }
+}
+
+fn Taps.record(mut t: Taps, e: Tapped, text: bool, mut out: Hearing) {
+    if e.kind == SCROLLED {
+        t.scrolled = e.at
+        t.latest = std.f64.max(t.latest, e.at)
+        if e.at - t.told >= SCROLL_NEWS { t.flush(mut out) } else { out.add(.Noted { at: e.at }) }
+        return
+    }
+    let command = e.flags & COMMAND_BIT != 0
+    let key = e.kind == KEY_DOWN
+    let click = e.kind == LEFT_DOWN || e.kind == RIGHT_DOWN || e.kind == OTHER_DOWN
+    let closes = key && command && (e.code == t.quit || e.code == t.close) && !text
+    t.input(.Input {
+        at: e.at, focus: if e.kind == LEFT_DOWN { 2 } else if key && command && e.code == TAB { 1 } else { 0 }, window: if click { e.window } else { 0 }, closes
+        // Caps Lock can switch input sources, which shows the input mode marker.
+        typing: (key && !command) || (e.kind == FLAGS_CHANGED && e.code == CAPS_LOCK)
+        // Modifier presses also count, so switchers that consume the chord's key still record human input.
+        press: key || click || (e.kind == FLAGS_CHANGED && plain_bits(e.flags) != 0)
+    }, e.at, mut out)
+    if closes {
+        t.released = plain_bits(e.flags)
+        out.add(.Closes { pid: e.target, at: e.at })
+    }
+}
+
+/// Whether releasing the modifiers of the last shortcut is all this event does.
+fn Taps.only_releases(mut t: Taps, now: u64) -> bool {
+    if t.released == 0 { return false }
+    if now & ~t.released != 0 || t.released & ~now == 0 {
+        t.released = 0
+        return false
+    }
+    t.released = now
+    true
+}
+
+fn Taps.run_row(mut t: Taps, row: u64, at: f64, source: u64, button: Option<u64>, mut out: Hearing) {
+    let r = t.rows[row]
+    t.captured += 1
+    t.released = plain_bits(r.held)
+    if r.marks & ROW_CLOSES != 0 { t.let_go() }
+    if r.marks & ROW_STEPS != 0 && t.hold == 0 && t.hold_button == 0 {
+        // Shift only turns the step around, unless nothing else is held.
+        let rest = r.held & ~(SHIFT_BIT | 0x6)
+        t.hold = if rest != 0 { rest } else { r.held }
+        if t.hold == 0 && button is .Some(b) { t.hold_button = b + 1 }
+    }
+    t.input(.Command { plan: t.plan, row, at, source, button: button.is_some() }, at, mut out)
+}
+
+fn Taps.let_go(mut t: Taps) {
+    t.hold = 0
+    t.hold_button = 0
+}
+
+/// What a key does in an open switcher. Letters count only while a shortcut or a button holds it open: one opened from
+/// the command line must not take what the user types.
+fn Taps.recent_key(t: Taps, code: u64) -> Option<u64> {
+    if !t.is(SWITCHER_OPEN) { return .None }
+    if code == ESCAPE { return .Some(1) }
+    if code == 123 { return .Some(2) }
+    if code == 124 { return .Some(3) }
+    if t.hold == 0 && t.hold_button == 0 { return .None }
+    for i in 0..4u64 { if t.scopes[i] == code { return .Some(4 + i) } }
+    .None
+}
+
+/// The Overview's answer to a key: whether it has one, and whether that comes from a shortcut or Command-W rather than
+/// from a plain key, which an input method must see first.
+fn Taps.overview_takes(t: Taps, code: u64, flags: u64, row: Option<u64>) -> (bool, bool) {
+    let held = if row is .Some(r) { t.rows[r].held } else { plain_bits(flags) }
+    if row is .Some(r) {
+        let takes = t.rows[r].marks & ROW_OVERVIEW != 0
+        return (takes, takes)
+    }
+    let closes = code == t.close && held == COMMAND_BIT
+    let plain = held == 0 && (code == 36 || code == 76 || code == ESCAPE || (code >= 123 && code <= 126))
+    (plain || closes, closes)
+}
+
+/// Before the app: whether the event is Defi's alone.
+pub fn Taps.intercept(mut t: Taps, e: Tapped, mut out: Hearing) -> bool {
+    if e.kind == SCROLLED {
+        let asks = Asks {}
+        let scroll = Scroll { phase: e.phase, momentum: e.momentum, dx: e.dx, dy: e.dy, line_x: e.line_x, line_y: e.line_y, x: e.x, y: e.y, at: e.at, clock: e.clock }
+        let taken = t.hand.scroll(scroll, e.flags, t.announced, t.is(IN_OVERVIEW), e.now, mut asks)
+        out.swipes(asks)
+        return taken
+    }
+    if e.kind == OTHER_DOWN || e.kind == OTHER_UP { return t.press_button(e, mut out) }
+    if e.kind != KEY_DOWN { return false }
+    if t.is(RECORDS_KEYS) {
+        t.released = 0
+        t.record(e, true, mut out)
+        out.add(.Recorded { code: e.code, flags: e.flags, repeats: e.repeats != 0 })
+        return true
+    }
+    if e.target == t.own && t.is(SETTINGS_TEXT) { return false }
+    if e.code == ESCAPE && t.drag == .Moving {
+        t.released = 0
+        t.record(e, false, mut out)
+        t.cancel_drag(mut out)
+        return true
+    }
+    // Taken before the shortcuts, so a held modifier with one of these keys never reaches them.
+    if t.recent_key(e.code) is .Some(what) {
+        if what == 1 { t.let_go() }
+        t.released = 0
+        // Swallowed, so Command-W here closes no window.
+        t.record(e, true, mut out)
+        out.add(.Recent { what, at: e.at })
+        return true
+    }
+    if t.is(SHEET_SHOWN) && e.code == ESCAPE {
+        t.released = 0
+        t.record(e, false, mut out)
+        out.add(.SheetDismiss)
+        return true
+    }
+    let row = t.row_of(e.code, e.flags)
+    if t.is(IN_OVERVIEW) {
+        let (takes, bound) = t.overview_takes(e.code, e.flags, row)
+        // A panel of the Overview has the keyboard: macOS composes the text, and gives it back typed.
+        if !bound && row.is_none() && t.is(OVERVIEW_TEXT) && (e.target == 0 || e.target == t.own) { return false }
+        if takes || (row.is_none() && types_filter(e)) {
+            t.released = 0
+            t.record(e, false, mut out)
+            t.captured += 1
+            let held = if row is .Some(r) { t.rows[r].held } else { plain_bits(e.flags) }
+            t.released = plain_bits(held)
+            out.add(.Overview { plan: t.plan, row: if row is .Some(r) { r + 1 } else { 0 }, code: e.code, held, text: e.text, at: e.at })
+            return true
+        }
+    }
+    // Nothing reserves a chord that names a side, so the app must not get it, and `observe` no longer sees it.
+    if row is .Some(r) && t.rows[r].held & SIDE_BITS != 0 && t.is(REGISTERED) && e.captured == 0 && e.secure == 0 {
+        t.observe(e, mut out)
+        return true
+    }
+    false
+}
+
+/// The characters of `Tapped.text`.
+fn unpacked(text: [u64; 4]) -> str {
+    let out = ""
+    for pair in text {
+        for c in [pair & 0x1fffff, pair >> 21] { if c != 0 { out = "$out${std.text.from_scalar(c.to_u32())}" } }
+    }
+    out
+}
+
+priv fn types_filter(e: Tapped) -> bool {
+    if e.flags & (COMMAND_BIT | CONTROL_BIT) != 0 { return false }
+    if e.code == 51 || e.code == TAB { return true }
+    let typed = unpacked(e.text)
+    typed != "" && overview_filter_key(e.code, 0, typed).is_some()
+}
+
+fn Taps.press_button(mut t: Taps, e: Tapped, mut out: Hearing) -> bool {
+    if e.code >= 32 { return false }
+    let bit = 1u64 << e.code
+    if e.kind == OTHER_UP {
+        if t.buttons & bit == 0 { return false }
+        t.buttons = t.buttons & ~bit
+        if t.hold_button == e.code + 1 {
+            t.hold_button = 0
+            t.flush(mut out)
+            out.add(.Recent { what: 0, at: e.at })
+        }
+        return true
+    }
+    if t.buttons & bit != 0 { return true }
+    if e.code < 2 { return false }
+    if t.is(RECORDS_BUTTONS) {
+        t.buttons = t.buttons | bit
+        out.add(.RecordedButton { button: e.code, flags: e.flags })
+        return true
+    }
+    if t.is(SHORTCUTS_OFF) || e.captured != 0 || t.is(RECORDS_KEYS) { return false }
+    let row = t.row_of(MOUSE_ROW + e.code, e.flags) ?? { return false }
+    t.buttons = t.buttons | bit
+    let held = t.rows[row].held
+    if held != 0 || t.is(SHEET_SHOWN) { out.add(.SheetKey { held: held != 0 }) }
+    if !t.is(IN_OVERVIEW) {
+        t.run_row(row, e.at, e.source, .Some(e.code), mut out)
+        return true
+    }
+    t.released = plain_bits(held)
+    t.captured += 1
+    t.input(.Input { at: e.at, focus: 0, window: 0, closes: false, typing: false, press: true }, e.at, mut out)
+    // Told even when the Overview has no answer to it: a command was taken all the same.
+    out.add(.Overview { plan: t.plan, row: row + 1, code: e.code, held: 0, text: [0; 4], at: e.at })
+    true
+}
+
+/// After the app may have had it: every key, press and scroll `intercept` and `press` left alone.
+pub fn Taps.observe(mut t: Taps, e: Tapped, mut out: Hearing) {
+    let key = e.kind == KEY_DOWN
+    let flags = e.kind == FLAGS_CHANGED
+    let bits = sided_bits(e.flags)
+    if key || flags {
+        // No release follows a shortcut another app posts: a key only shows modifiers that are up.
+        t.announced = if key { t.announced & bits } else { bits }
+        t.update_hold(mut out)
+        // As Command-Tab: releasing the shortcut's modifier confirms the selection.
+        if flags && t.hold != 0 && bits & t.hold != t.hold {
+            t.hold = 0
+            t.flush(mut out)
+            out.add(.Recent { what: 0, at: e.at })
+        }
+    }
+    let text = t.is(RECORDS_KEYS) || (e.target == t.own && t.is(SETTINGS_TEXT))
+    let tracks = if flags { !t.only_releases(plain_bits(e.flags)) } else if e.kind == SCROLLED {
+        e.momentum == 0 && !t.hand.left_scroll(e.phase, e.momentum, e.clock)
+    } else { true }
+    if tracks && !flags { t.released = 0 }
+    // Told once the shortcut is known: a command must be seen before its own press cancels a focus under way, or the
+    // cancellation reads as typing.
+    if !(text && (key || flags)) { t.react(e, bits, mut out) }
+    if tracks { t.record(e, text || (t.is(IN_OVERVIEW) && t.is(OVERVIEW_TEXT)), mut out) }
+}
+
+fn Taps.react(mut t: Taps, e: Tapped, bits: u64, mut out: Hearing) {
+    let plain = plain_bits(e.flags)
+    if e.kind == FLAGS_CHANGED {
+        let matches = t.is(REGISTERED) && t.mod_held != 0 && modifiers_match(bits, t.mod_held) && e.captured == 0
+        out.add(.SheetModifiers { matches, released: plain == 0 })
+        return
+    }
+    if e.kind == SCROLLED { return }
+    // Without a modifier or the sheet, a key or a click changes nothing there: plain typing stays on this thread.
+    if plain != 0 || t.is(SHEET_SHOWN) { out.add(if e.kind == KEY_DOWN { .SheetKey { held: plain != 0 } } else { .SheetDismiss }) }
+    if e.kind != KEY_DOWN || (t.is(SHEET_SHOWN) && e.code == ESCAPE) { return }
+    let row = t.row_of(e.code, e.flags)
+    if t.is(IN_OVERVIEW) {
+        if e.flags & COMMAND_BIT != 0 && e.code == TAB {
+            out.add(.Overview { plan: t.plan, row: 0, code: TAB, held: COMMAND_BIT, text: [0; 4], at: e.at })
+            return
+        }
+        if t.overview_takes(e.code, e.flags, row).0 { return }
+    }
+    let r = row ?? { return }
+    if !t.is(REGISTERED) || e.captured != 0 || (t.rows[r].marks & ROW_ONCE != 0 && e.repeats != 0) { return }
+    // In a password field Carbon delivers instead, since the tap may never see the key.
+    if e.secure == 0 { t.run_row(r, e.at, e.source, .None, mut out) }
+}
+
+/// Carbon reports every shortcut macOS reserves; it counts only in a password field, which withholds keys from the taps but
+/// never Carbon's hot keys or the modifiers.
+pub fn Taps.carbon(mut t: Taps, row: u64, now: f64, secure: bool, captured: bool, mut out: Hearing) {
+    if !secure || row >= t.count { return }
+    // Newer than any input already recorded, as a press seen by the tap would be.
+    let at = f64.from_bits(std.f64.max(std.f64.max(t.latest, t.pointed.at), now).to_bits() + 1)
+    let r = t.rows[row]
+    let press = Heard.Input { at, focus: 0, window: 0, closes: false, typing: r.held & COMMAND_BIT == 0, press: true }
+    if t.recent_key(r.code) is .Some(what) {
+        t.released = 0
+        t.input(press, at, mut out)
+        out.add(.Recent { what, at })
+        return
+    }
+    out.add(.SheetKey { held: true })
+    if t.is(IN_OVERVIEW) && r.marks & ROW_OVERVIEW != 0 {
+        t.input(press, at, mut out)
+        t.captured += 1
+        t.released = plain_bits(r.held)
+        out.add(.Overview { plan: t.plan, row: row + 1, code: r.code, held: r.held, text: [0; 4], at })
+        return
+    }
+    // Carbon does not say which side is held, so the press may belong to a chord that names one.
+    for i in 0..t.count {
+        if t.rows[i].code == r.code && t.rows[i].held & SIDE_BITS != 0 && plain_bits(t.rows[i].held) == plain_bits(r.held) { return }
+    }
+    if !t.is(REGISTERED) || captured { return }
+    t.run_row(row, at, 0, .None, mut out)
+    t.input(press, at, mut out)
+}
+
+/// The left button while the modifier, or a press it took, is held: whether the app must not see it. macOS moves nothing.
+pub fn Taps.press(mut t: Taps, e: Tapped, mut out: Hearing) -> bool {
+    if e.kind == LEFT_DOWN {
+        t.drag = .None
+        let wanted = t.drags && t.mod_held != 0 && modifiers_match(sided_bits(e.flags) | t.announced, t.mod_held)
+        if !wanted || t.is(IN_OVERVIEW) || !t.is(REGISTERED) || e.captured != 0 || e.window == 0 {
+            t.update_hold(mut out)
+            return false
+        }
+        t.drag = .Pressed
+        t.drag_x = e.x
+        t.drag_y = e.y
+        t.released = 0
+        // Nothing else sees this press.
+        t.record(e, false, mut out)
+        out.add(.SheetDismiss)
+        out.add(.DragPressed { window: e.window, x: e.x, y: e.y, at: e.at, trackpad: e.touch != 0 })
+        return true
+    }
+    if t.drag == .None { return false }
+    if e.kind == LEFT_DRAGGED {
+        t.pointed.at = std.f64.max(t.pointed.at, e.at)
+        if t.drag == .Pressed && std.f64.hypot(e.x - t.drag_x, e.y - t.drag_y) > DRAG_JITTER {
+            t.drag = .Moving
+            out.add(.DragBegan)
+        }
+        return true
+    }
+    if e.kind != LEFT_UP { return false }
+    if t.drag != .Cancelled { out.add(.DragEnded { x: e.x, y: e.y }) }
+    t.drag = .None
+    t.update_hold(mut out)
+    true
+}
+
+/// The rest of the press stays Defi's: the app never saw it begin.
+fn Taps.cancel_drag(mut t: Taps, mut out: Hearing) {
+    if t.drag == .None || t.drag == .Cancelled { return }
+    t.drag = .Cancelled
+    out.add(.DragCancelled)
+}
+
+/// Other clicks never wait for Defi.
+fn Taps.update_hold(mut t: Taps, mut out: Hearing) {
+    let on = t.drag != .None || (t.drags && t.mod_held != 0 && modifiers_match(t.announced, t.mod_held))
+    if on == t.holds { return }
+    t.holds = on
+    out.add(.Holds { on })
+}
+
+/// The pointer moved. The brain hears of it at most 120 times a second, and at once over another window.
+pub fn Taps.pointer(mut t: Taps, e: Tapped, mut out: Hearing) {
+    let before = t.pointed.at
+    t.pointed.at = std.f64.max(before, e.at)
+    if e.kind != POINTER_MOVED || !t.follows_pointer { return }
+    let changed = t.window != e.window
+    t.window = e.window
+    t.pointed = Tapped { at: std.f64.max(before, e.at), ..e }
+    if t.pointer_waits { return }
+    let delay = if changed || t.pointer_told == 0.0 { 0.0 } else { 1.0 / POINTER_RATE - std.f64.max(e.at - t.pointer_told, 0.0) }
+    t.pointer_waits = true
+    if delay <= 0.0 { t.rested(t.turn, mut out) } else { out.add(.PointerWait { delay, turn: t.turn }) }
+}
+
+pub fn Taps.rested(mut t: Taps, turn: u64, mut out: Hearing) {
+    if turn != t.turn || !t.pointer_waits { return }
+    t.pointer_waits = false
+    t.pointer_told = t.pointed.at
+    t.pointers += 1
+    t.flush(mut out)
+    out.add(.Pointed { at: t.pointed.at, x: t.pointed.x, y: t.pointed.y, window: t.pointed.window })
+}
+
+/// macOS turned the taps off: what was released meanwhile must not stay held.
+pub fn Taps.lost(mut t: Taps, at: f64, mut out: Hearing) {
+    t.reenabled += 1
+    t.announced = 0
+    t.released = 0
+    t.buttons = 0
+    t.rearm_pointer()
+    t.pointer_told = 0.0
+    t.latest = f64.from_bits(std.f64.max(t.latest, at).to_bits() + 1)
+    t.scrolled = 0.0
+    t.cancel_drag(mut out)
+    t.update_hold(mut out)
+    out.add(.SheetDismiss)
+    // The release that would confirm may have been missed: nothing changes.
+    if t.hold != 0 || t.hold_button != 0 {
+        t.let_go()
+        out.add(.Recent { what: 1, at })
+    }
+    let asks = Asks {}
+    t.hand.interrupted(at, t.is(IN_OVERVIEW), mut asks)
+    out.swipes(asks)
+    out.add(.Lost { at })
+}
+
+/// The fingers on the trackpad, read on the main thread from the gesture event `e`. `announced` is what `Taps.announced` was
+/// as the event came.
+pub fn Taps.touched(mut t: Taps, now: Contacts, e: Tapped, aspect: f64, announced: u64, mut out: Hearing) {
+    let asks = Asks {}
+    t.hand.follow(now, HandEvent { at: e.at, clock: e.clock, flags: e.flags, x: e.x, y: e.y }, aspect, announced, t.is(IN_OVERVIEW), e.now, mut asks)
+    out.swipes(asks)
+}
+
+pub fn Taps.waited(mut t: Taps, what: HandWait, now: f64, mut out: Hearing) {
+    let asks = Asks {}
+    t.hand.waited(what, t.is(IN_OVERVIEW), now, mut asks)
+    out.swipes(asks)
+}
+
+/// Ten numbers: the shim reads the first few kinds, and posts the others to `heard`.
+pub fn Heard.row(h: Heard) -> [f64; 10] {
+    match h {
+        .Noted { at } => numbers([1.0, at])
+        .Holds { on } => numbers([2.0, as_row(on)])
+        .PointerWait { delay, turn } => numbers([3.0, delay, turn.to_f64()])
+        .Input { at, focus, window, closes, typing, press } => numbers([4.0, at, focus.to_f64(), window.to_f64(), as_row(closes), as_row(typing), as_row(press)])
+        .Command { plan, row, at, source, button } => numbers([5.0, at, plan.to_f64(), row.to_f64(), source.to_f64(), as_row(button)])
+        .Overview { plan, row, code, held, text, at } => numbers([6.0, at, plan.to_f64() * 1024.0 + row.to_f64(), code.to_f64(), held.to_f64(), text[0].to_f64(), text[1].to_f64(), text[2].to_f64(), text[3].to_f64()])
+        .Recent { what, at } => numbers([7.0, at, what.to_f64()])
+        .SheetModifiers { matches, released } => numbers([8.0, as_row(matches), as_row(released)])
+        .SheetKey { held } => numbers([9.0, as_row(held)])
+        .SheetDismiss => numbers([10.0])
+        .Closes { pid, at } => numbers([11.0, at, pid.to_f64()])
+        .DragPressed { window, x, y, at, trackpad } => numbers([12.0, at, window.to_f64(), x, y, as_row(trackpad)])
+        .DragBegan => numbers([13.0])
+        .DragEnded { x, y } => numbers([14.0, x, y])
+        .DragCancelled => numbers([15.0])
+        .Pointed { at, x, y, window } => numbers([16.0, at, x, y, window.to_f64()])
+        .Lost { at } => numbers([17.0, at])
+        .Recorded { code, flags, repeats } => numbers([18.0, code.to_f64(), flags.to_f64(), as_row(repeats)])
+        .RecordedButton { button, flags } => numbers([19.0, button.to_f64(), flags.to_f64()])
+        .Swipe(s) => s.row()
+    }
+}
+
+fn as_row(b: bool) -> f64 { if b { 1.0 } else { 0.0 } }
+
+fn numbers(v: [f64]) -> [f64; 10] {
+    let out: [f64; 10] = [0.0; 10]
+    for i in 0..v.len { out[i] = v[i] }
+    out
+}
+
+/// What a row says, for the brain; trailing zeros may be missing.
+pub fn heard(row: Vec<f64>) -> Option<Heard> {
+    let n: [f64; 10] = [0.0; 10]
+    for i in 0..std.num.min(row.len(), 10u64) { n[i] = row[i] }
+    match n[0].to_u64() {
+        4 => .Some(.Input { at: n[1], focus: n[2].to_u64(), window: n[3].to_u64(), closes: n[4] != 0.0, typing: n[5] != 0.0, press: n[6] != 0.0 })
+        5 => .Some(.Command { plan: n[2].to_u64(), row: n[3].to_u64(), at: n[1], source: n[4].to_u64(), button: n[5] != 0.0 })
+        6 => .Some(.Overview {
+            plan: n[2].to_u64() / 1024, row: n[2].to_u64() % 1024, code: n[3].to_u64(), held: n[4].to_u64()
+            text: [n[5].to_u64(), n[6].to_u64(), n[7].to_u64(), n[8].to_u64()], at: n[1]
+        })
+        7 => .Some(.Recent { what: n[2].to_u64(), at: n[1] })
+        8 => .Some(.SheetModifiers { matches: n[1] != 0.0, released: n[2] != 0.0 })
+        9 => .Some(.SheetKey { held: n[1] != 0.0 })
+        10 => .Some(.SheetDismiss)
+        11 => .Some(.Closes { pid: n[2].to_u64(), at: n[1] })
+        12 => .Some(.DragPressed { window: n[2].to_u64(), x: n[3], y: n[4], at: n[1], trackpad: n[5] != 0.0 })
+        13 => .Some(.DragBegan)
+        14 => .Some(.DragEnded { x: n[1], y: n[2] })
+        15 => .Some(.DragCancelled)
+        16 => .Some(.Pointed { at: n[1], x: n[2], y: n[3], window: n[4].to_u64() })
+        17 => .Some(.Lost { at: n[1] })
+        18 => .Some(.Recorded { code: n[1].to_u64(), flags: n[2].to_u64(), repeats: n[3] != 0.0 })
+        19 => .Some(.RecordedButton { button: n[1].to_u64(), flags: n[2].to_u64() })
+        20 => .Some(.Swipe(.Began { id: n[2].to_u64(), vertical: n[3] != 0.0, x: n[4], y: n[5], at: n[1] }))
+        21 => .Some(.Swipe(.Travelled { id: n[2].to_u64(), travel: n[3], clock: n[1] }))
+        22 => .Some(.Swipe(.Ended { id: n[2].to_u64(), travel: n[3], velocity: n[4], at: n[1] }))
+        23 => .Some(.Swipe(.Cancelled { id: n[2].to_u64() }))
+        24 => .Some(.Swipe(.Column { right: n[2] != 0.0, at: n[1] }))
+        25 => .Some(.Swipe(.Workspace { down: n[2] != 0.0, at: n[1] }))
+        26 => .Some(.Swipe(.OverviewBegan { opening: n[2] != 0.0, at: n[1] }))
+        27 => .Some(.Swipe(.OverviewMoved { progress: n[1] }))
+        28 => .Some(.Swipe(.OverviewEnded { commit: n[1] != 0.0, velocity: n[2] }))
+        29 => .Some(.Swipe(.OverviewScrolled { dx: n[1], dy: n[2], x: n[3], y: n[4] }))
+        31 => .Some(.Swipe(.Pinched { by: n[1], x: n[2], y: n[3] }))
+        _ => .None
+    }
+}

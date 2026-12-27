@@ -1,0 +1,301 @@
+namespace defi
+
+// Shortcuts and mouse buttons as Settings lists and edits them.
+
+@derive(Eq)
+pub struct ShortcutRow {
+    pub keys: str
+    pub command: str
+    /// The built-in shortcut it came from.
+    pub built_in: Option<str> = .None
+    pub can_restore: bool = false
+    pub enabled: bool = true
+}
+
+/// What the Keyboard page searches: typed words, or the action a search result points at.
+@derive(Eq)
+pub enum ShortcutFilter { Query(str), Command(str) }
+
+pub fn ShortcutFilter.text(f: ShortcutFilter) -> str {
+    match f { .Query(q) | .Command(q) => q.clone() }
+}
+
+pub fn ShortcutFilter.is_active(f: ShortcutFilter) -> bool { !f.text().is_empty() }
+
+priv fn SettingsState.canonical(s: SettingsState, keys: str) -> Option<str> needs { Text } { canonical_keys(keys, s.config.mod_keys) }
+
+priv fn SettingsState.same_keys(s: SettingsState, a: str, b: str) -> bool needs { Text } { s.canonical(a) == s.canonical(b) }
+
+priv fn SettingsState.built_ins(s: SettingsState) -> Vec<Binding> needs { Text } { default_bindings(s.config.workspaces.names(), s.config.mod_keys) }
+
+priv fn holding(bindings: Vec<Binding>, canonical: Option<str>, mod_keys: str) -> Option<u64> needs { Text } {
+    bindings.find_index({ b => canonical_keys(b.keys, mod_keys) == canonical })
+}
+
+/// The keyboard shortcuts in effect, then the built-in ones turned off, by accelerator.
+pub fn SettingsState.shortcut_rows(s: SettingsState) -> Vec<ShortcutRow> needs { Text } {
+    let mod_keys = s.config.mod_keys.clone()
+    let built_in = s.built_ins()
+    let spelled = [canonical_keys(b.keys, mod_keys) for b in built_in]
+    let disabled = [canonical_keys(k, mod_keys) for k in s.config.disabled_keys]
+    let out: Vec<ShortcutRow> = []
+    let shown: Vec<Option<str>> = []
+    for b in s.config.keys {
+        let own = canonical_keys(b.keys, mod_keys)
+        if own is .Some(k) && mouse_button(last_part(k)).is_some() { continue }
+        // A command can have two defaults, such as `mod-h` and `mod-left`: a moved one came from the disabled one.
+        let from_: Option<u64> = .None
+        let rank: u64 = 3
+        for i in 0..built_in.len() {
+            if built_in[i].command != b.command { continue }
+            let r: u64 = if spelled[i] == own { 0 } else if disabled.contains(spelled[i]) { 1 } else { 2 }
+            if r < rank { rank = r; from_ = .Some(i) }
+        }
+        let restores = if from_ is .Some(i) { disabled.contains(spelled[i]) } else { false }
+        let written = s.config.key_overrides.any({ o => o.keys == b.keys })
+        out.push(ShortcutRow {
+            keys: b.keys.clone(), command: b.command.clone()
+            built_in: if from_ is .Some(i) { .Some(built_in[i].keys.clone()) } else { .None }
+            can_restore: written || restores
+        })
+        shown.push(own)
+    }
+    for d in disabled {
+        let i = spelled.find_index({ k => k == d }) ?? { continue }
+        if shown.contains(d) { continue }
+        shown.push(d.clone())
+        out.push(ShortcutRow {
+            keys: built_in[i].keys.clone(), command: built_in[i].command.clone()
+            built_in: .Some(built_in[i].keys.clone()), can_restore: true, enabled: false
+        })
+    }
+    out.sort_by({ a, b => std.text.cmp(a.keys, b.keys) })
+    out
+}
+
+priv fn last_part(keys: str) -> str {
+    let parts = std.text.split(keys, "-")
+    parts.pop() ?? keys.clone()
+}
+
+pub fn SettingsState.shortcut(s: SettingsState, keys: str) -> Option<ShortcutRow> {
+    for r in s.shortcuts {
+        if r.keys == keys { return .Some(r.clone()) }
+    }
+    .None
+}
+
+/// The command already on the chord these keys would press, which spelling cannot tell: on a French layout
+/// `ctrl-alt-^` and a fallback `ctrl-alt-leftbracket` share a key.
+priv fn SettingsState.chord_conflict(s: SettingsState, keys: str, row: Option<ShortcutRow>) -> Option<str> needs { Text } {
+    // Unchanged keys keep the chord they already hold among their siblings.
+    if row is .Some(r) && s.same_keys(keys, r.keys) { return .None }
+    let canonical = s.canonical(keys) ?? { return .None }
+    let chord = s.keys.alone(keys).key(canonical) ?? { return .None }
+    let holder = s.keys.holder(chord) ?? { return .None }
+    if row is .Some(r) && s.same_keys(holder.keys, r.keys) { return .None }
+    .Some(holder.command)
+}
+
+/// Saves a shortcut, moving `row` to these keys when it has one.
+pub fn SettingsState.save_shortcut(mut s: SettingsState, row: Option<ShortcutRow>, raw_keys: str, raw_command: str) needs { Text, std.sys.Fs } {
+    let lowered = std.text.lower(raw_keys)
+    let keys = s.canonical(lowered) ?? lowered
+    let command = std.text.trim(raw_command)
+    if command.is_empty() { s.say("Choose a command for this shortcut.", []); return }
+    let canonical = s.canonical(keys)
+    let taken_by: Option<str> = .None
+    for b in s.config.keys {
+        if s.canonical(b.keys) == canonical && !(if row is .Some(r) { r.keys == b.keys } else { false }) { taken_by = .Some(b.command.clone()); break }
+    }
+    if taken_by.is_none() { taken_by = s.chord_conflict(keys, row) }
+    if taken_by is .Some(c) {
+        s.say("This shortcut is already used by ‘%@’. Choose another combination.", [c.clone()])
+        return
+    }
+    let built_in = s.built_ins()
+    let mod_keys = s.config.mod_keys.clone()
+    let disabled = s.config.disabled_keys.clone()
+    if row is .Some(r) && holding(built_in, s.canonical(r.keys), mod_keys) is .Some(i) && built_in[i].command == r.command { disabled.push(r.keys.clone()) }
+    let inherits = if holding(built_in, canonical, mod_keys) is .Some(i) { built_in[i].command == command } else { false }
+    disabled.retain({ k => canonical_keys(k, mod_keys) != canonical })
+    s.save({ mut d => {
+        if row is .Some(r) { d.set("keys", r.keys, .None) }
+        d.set("keys", keys, if inherits { .None } else { .Some(toml_string(command)) })
+        d.write_disabled(disabled)
+    } })
+}
+
+priv fn Document.write_disabled(mut d: Document, disabled: Vec<str>) {
+    let keys = disabled.clone()
+    keys.sort_by({ a, b => std.text.cmp(a, b) })
+    keys.dedup()
+    d.set("", "disabled_keys", if keys.is_empty() { .None } else { .Some(toml_strings(keys)) })
+}
+
+pub fn SettingsState.remove_shortcut(mut s: SettingsState, row: ShortcutRow) needs { Text, std.sys.Fs } {
+    let built_in = s.built_ins()
+    let disabled = s.config.disabled_keys.clone()
+    if holding(built_in, s.canonical(row.keys), s.config.mod_keys) is .Some(i) && built_in[i].command == row.command { disabled.push(row.keys.clone()) }
+    s.save({ mut d => { d.set("keys", row.keys, .None); d.write_disabled(disabled) } })
+}
+
+pub fn SettingsState.restore_shortcut(mut s: SettingsState, row: ShortcutRow) needs { Text, std.sys.Fs } {
+    let mod_keys = s.config.mod_keys.clone()
+    let disabled = s.config.disabled_keys.clone()
+    if row.built_in is .Some(keys) {
+        let own = canonical_keys(keys, mod_keys)
+        disabled.retain({ k => canonical_keys(k, mod_keys) != own })
+    }
+    s.save({ mut d => { d.set("keys", row.keys, .None); d.write_disabled(disabled) } })
+}
+
+// Sides: which key of a pair a modifier stands for
+
+@derive(Copy, Eq)
+pub enum KeySide { Either, Left, Right, Both }
+
+pub fn KeySide.id(k: KeySide) -> str {
+    match k {
+        .Either => "either"
+        .Left => "left"
+        .Right => "right"
+        .Both => "both"
+    }
+}
+
+pub fn side_of(modifier: Modifier, held: Vec<HeldKey>) -> KeySide {
+    let left = held.contains(HeldKey { modifier, side: .Left })
+    let right = held.contains(HeldKey { modifier, side: .Right })
+    if left && right { .Both } else if left { .Left } else if right { .Right } else { .Either }
+}
+
+/// `held` with this modifier on that side.
+pub fn with_side(modifier: Modifier, side: str, held: Vec<HeldKey>) -> Vec<HeldKey> {
+    let out = [h for h in held if h.modifier != modifier]
+    if side == "left" || side == "both" { out.push(HeldKey { modifier, side: .Left }) }
+    if side == "right" || side == "both" { out.push(HeldKey { modifier, side: .Right }) }
+    if side == "either" { out.push(HeldKey { modifier }) }
+    out
+}
+
+/// The choices; only a config file asks for the two keys at once.
+pub fn SettingsState.side_choices(s: SettingsState, modifier: Modifier, now: KeySide) -> Vec<Choice> {
+    let out: Vec<Choice> = []
+    for (id, title) in [("either", "Left or right %@"), ("left", "Left %@"), ("right", "Right %@"), ("both", "Both %@")] {
+        if id != "both" || now == .Both { out.push(Choice { value: id.clone(), title: s.words.fill(title, [modifier.symbol()]) }) }
+    }
+    out
+}
+
+pub fn modifier_of(name: str) -> Option<Modifier> {
+    let held = held_key(name) ?? { return .None }
+    .Some(held.modifier)
+}
+
+pub fn SettingsState.set_shortcut_side(mut s: SettingsState, row: ShortcutRow, modifier: Modifier, side: str) needs { Text, std.sys.Fs } {
+    let chord = parse_chord(row.keys, s.config.mod_keys) ?? { return }
+    let parts = [h.name() for h in with_side(modifier, side, chord.held)]
+    parts.sort_by({ a, b => std.text.cmp(a, b) })
+    parts.push(chord.key.clone())
+    s.save_shortcut(.Some(row.clone()), std.text.join(parts, "-"), row.command)
+}
+
+pub fn SettingsState.save_mod(mut s: SettingsState, held: Vec<HeldKey>) needs { Text, std.sys.Fs } {
+    if held.is_empty() { return }
+    let names: Vec<str> = []
+    for modifier in modifiers() {
+        for side in [Side.Either, Side.Left, Side.Right] {
+            let h = HeldKey { modifier, side }
+            if held.contains(h) { names.push(h.name()) }
+        }
+    }
+    let value = std.text.join(names, "+")
+    s.set("", "mod", if value == "ctrl+alt" { .None } else { .Some(toml_string(value)) })
+}
+
+/// A modifier added to `mod` or taken out; `mod` always keeps one.
+pub fn SettingsState.hold_mod(mut s: SettingsState, modifier: Modifier, on: bool) needs { Text, std.sys.Fs } {
+    let held = [h for h in mod_modifiers(s.config.mod_keys) if h.modifier != modifier]
+    if on { held.push(HeldKey { modifier }) }
+    s.save_mod(held)
+}
+
+// Mouse buttons
+
+pub fn SettingsState.mouse_bindings(s: SettingsState) -> Vec<Binding> needs { Text } {
+    let out = [b.clone() for b in s.config.keys if is_mouse_binding(b.keys, s.config.mod_keys)]
+    out.sort_by({ a, b => std.text.cmp(a.keys, b.keys) })
+    out
+}
+
+pub fn SettingsState.save_mouse_binding(mut s: SettingsState, original: Option<str>, raw_keys: str, raw_command: str) needs { Text, std.sys.Fs } {
+    let command = std.text.trim(raw_command)
+    let keys = s.canonical(raw_keys) ?? ""
+    if !is_mouse_binding(keys, s.config.mod_keys) { s.say("Record a middle or additional mouse button.", []); return }
+    if command.is_empty() { s.say("Choose a command for this shortcut.", []); return }
+    for b in s.config.keys {
+        if s.same_keys(b.keys, keys) && !(if original is .Some(o) { o == b.keys } else { false }) {
+            s.say("This shortcut is already used by ‘%@’. Choose another combination.", [b.command.clone()])
+            return
+        }
+    }
+    s.save({ mut d => {
+        if original is .Some(o) && o != keys { d.set("keys", o, .None) }
+        d.set("keys", keys, .Some(toml_string(command)))
+    } })
+}
+
+// Actions
+
+/// Every action Settings offers, with its arguments, and those the shortcuts run already.
+pub fn SettingsState.commands(s: SettingsState) -> Vec<str> {
+    let names = s.config.workspaces.names()
+    let out = [r.command.clone() for r in s.shortcuts]
+    for v in verb_specs() {
+        if !v.configurable { continue }
+        if v.argument == .Nothing { out.push(v.name.clone()); continue }
+        for a in v.argument.suggestions(names) { out.push("${v.name} $a") }
+    }
+    out.sort_by({ a, b => std.text.cmp(a, b) })
+    out.dedup()
+    out
+}
+
+priv fn is_place(argument: str) -> bool { (std.text.parse_u64(argument) ?? 0) > 0 }
+
+/// Whether the pickers can hold this argument.
+pub fn argument_fits(verb: VerbSpec, argument: str, workspaces: Vec<str>) -> bool needs { Text } {
+    match verb.argument {
+        .Nothing => true
+        .Keywords(words) => words.contains(argument)
+        .WorkspaceName => workspaces.contains(argument)
+        .WorkspaceOrRelative => argument == "up" || argument == "down" || workspaces.contains(argument)
+        .WorkspacePosition => is_place(argument)
+        .Text(_) => (try parse_command("${verb.name} $argument")).is_ok()
+    }
+}
+
+/// The action and argument of a command. None when the pickers cannot show it as written, such as
+/// `focus-monitor prev`.
+pub fn picked_action(command: str, workspaces: Vec<str>) -> Option<(str, str)> needs { Text } {
+    let name = std.text.split_whitespace(command)
+    if name.is_empty() { return .None }
+    let verb = verb_named(name[0]) ?? { return .None }
+    let argument = if name.len() > 1 { command[verb.name.len() + 1..command.len()].clone() } else { "" }
+    if !verb.configurable || verb.argument == .Nothing && !argument.is_empty() || !argument_fits(verb, argument, workspaces) { return .None }
+    .Some((verb.name.clone(), argument))
+}
+
+priv fn first_or(v: Vec<str>, other: str) -> str { if v.is_empty() { other.clone() } else { v[0].clone() } }
+
+/// The argument kept when it still fits another action, else its first choice.
+pub fn argument_after(verb: VerbSpec, argument: str, workspaces: Vec<str>) -> str {
+    match verb.argument {
+        .Keywords(words) => if words.contains(argument) { argument.clone() } else { first_or(words, "") }
+        .WorkspaceName => if workspaces.contains(argument) { argument.clone() } else { first_or(workspaces, "") }
+        .WorkspaceOrRelative => if argument == "up" || argument == "down" || workspaces.contains(argument) { argument.clone() } else { first_or(workspaces, "up") }
+        .WorkspacePosition => if is_place(argument) { argument.clone() } else { "1" }
+        _ => argument.clone()
+    }
+}

@@ -1,0 +1,79 @@
+namespace defi
+
+priv const ARCHIVE: str = "https://github.com/qeude/Defi/releases/download/v0.6.0/Defi-v0.6.0.zip"
+
+priv fn release_json(asset: str, url: str) -> str { "{\"tag_name\":\"v0.6.0\",\"assets\":[{\"name\":\"$asset\",\"browser_download_url\":\"$url\"}]}" }
+
+priv fn updater_at(installed: str) -> Updater { Updater.start(true, installed, 0.0) }
+
+test "only this repository's archive for its own tag is accepted" {
+    assert read_release(release_json("Defi-v0.6.0.zip", ARCHIVE)) == .Some(AppRelease { version: "0.6.0", archive: ARCHIVE })
+    for url in ["https://evil.example/qeude/Defi/releases/download/a.zip", "https://github.com/evil/Defi/releases/download/a.zip", "http://github.com/qeude/Defi/releases/download/a.zip"] {
+        assert read_release(release_json("Defi-v0.6.0.zip", url)) == .None
+    }
+    assert read_release(release_json("Defi-v0.5.0.zip", ARCHIVE)) == .None
+    assert read_release("{}") == .None
+    assert read_release("nothing") == .None
+}
+
+test "only a strictly newer version is offered" {
+    assert(is_newer_version("0.5.10", "0.5.9") && is_newer_version("0.6", "0.5.9") && is_newer_version("0.5.1.1", "0.5.1"))
+    assert(!is_newer_version("0.5.1", "0.5.1") && !is_newer_version("0.5.0", "0.5.1") && !is_newer_version("0.5", "0.5.1"))
+    assert(is_update("0.13.0", "0.14.0") && !is_update("", "1.0.0") && !is_update("0.14.0", "0.13.0"))
+}
+
+test "a daily check stays silent while the menu bar shows, and asks once per version when it is hidden" {
+    let u = updater_at("0.5.0")
+    assert u.due(true, 29.0) == []
+    assert u.due(true, 30.0) == [.Fetch]
+    assert u.fetched(200, release_json("Defi-v0.6.0.zip", ARCHIVE), true) == []
+    assert u.available() == .Some("0.6.0")
+    assert u.due(false, 30.0 + 86400.0) == []
+    assert u.due(true, 30.0 + 2.0 * 86400.0) == [.Fetch]
+    assert u.fetched(200, release_json("Defi-v0.6.0.zip", ARCHIVE), false) == [.Show]
+    // The open panel waits for the user.
+    assert u.check(false) == []
+    assert u.pressed(.Later) == [.Close]
+    assert u.check(false) == [.Fetch]
+    assert u.fetched(200, release_json("Defi-v0.6.0.zip", ARCHIVE), false) == []
+    let development = Updater.start(false, "0.5.0", 0.0)
+    assert development.check(true) == []
+}
+
+test "a check asked for always answers" {
+    let u = updater_at("0.6.0")
+    assert u.check(true) == [.Fetch]
+    assert u.check(true) == []
+    assert u.fetched(200, release_json("Defi-v0.6.0.zip", ARCHIVE), true) == [.Show]
+    assert u.reply() == .Ok("Defi 0.6.0 is up to date")
+    assert u.panel_text() == "current\u{1f}\u{1f}You have the latest version of Defi."
+    assert u.check(true) == [.Close, .Fetch]
+    assert u.fetched(0, "Offline.", true) == [.Show]
+    assert u.reply() == .Err("update check failed: Offline.")
+    assert u.dismiss() == [.Close]
+    assert u.status == .Idle
+    let _ = u.check(false)
+    assert u.fetched(500, "", true) == []
+    assert u.status == .Idle
+}
+
+test "an update installs once and quits when the swap waits" {
+    let u = updater_at("0.5.0")
+    assert u.install() == []
+    let _ = u.check(false)
+    let _ = u.fetched(200, release_json("Defi-v0.6.0.zip", ARCHIVE), true)
+    assert u.install() == [.Show, .Install(AppRelease { version: "0.6.0", archive: ARCHIVE })]
+    assert u.install() == []
+    assert u.staged(.Some("The downloaded archive could not be read.")) == [.Show]
+    assert u.status == .Failed("The downloaded archive could not be read.")
+    assert u.install().len() == 2
+    assert u.staged(.None) == [.Quit]
+}
+
+test "the highlights are the bullets a release page opens with" {
+    let page = "**v0.17.0** · 5 changes from 3 contributors\n\n- **Display priority.** Workspaces follow a list of `monitor_ids`. <!-- #497 -->\n- **Swipe to focus.** Swipe down in the Overview.\n- A bullet without a short name. <!-- #1 -->\n\n### Plus 2 more bug fixes.\n\n### Configuration changes\n\n- New `workspaces.monitor_ids` list.\n\n<details>\n"
+    let found = Highlights { version: "0.17.0", titles: ["Display priority", "Swipe to focus", "A bullet without a short name."], more: .Some("Plus 2 more bug fixes.") }
+    assert read_highlights("0.17.0", page) == .Some(found.clone())
+    assert read_highlights("0.17.0", std.text.replace(page, "\n", "\r\n")) == .Some(found)
+    assert read_highlights("0.16.0", "## What's Changed\n* fix: a by @a in https://x/pull/1") == .None
+}

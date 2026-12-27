@@ -1,0 +1,358 @@
+namespace defi
+
+/// How the pretended macOS answers a request for new origins.
+priv enum Taking { Exact, OriginsOnly, Ignored, Refused, LosesDisplay }
+
+/// macOS as `native/displays.m` sees it, without a display to touch.
+priv struct FakeDesk {
+    current: Vec<MonitorFrame>
+    primary: u64 = 1
+    hardware: Table<str> = Table {}
+    taking: Taking = .Exact
+    writes: u64 = 0
+}
+
+priv fn screen_at(id: u64, x: f64, y: f64, width: f64, height: f64) -> MonitorFrame { MonitorFrame { id, frame: Rect { x, y, width, height } } }
+
+priv fn side_by_side() -> Vec<MonitorFrame> { [screen_at(1, 0.0, 0.0, 1000.0, 700.0), screen_at(2, 1000.0, 0.0, 1000.0, 700.0)] }
+
+priv fn laptop_external() -> Vec<MonitorFrame> { [screen_at(1, 0.0, 0.0, 1512.0, 982.0), screen_at(2, 1512.0, 0.0, 1920.0, 1080.0)] }
+
+priv fn FakeDesk.found(d: FakeDesk) -> FoundDisplays {
+    FoundDisplays { primary: d.primary, list: [FoundDisplay { id: m.id, frame: m.frame, hardware: d.hardware.find(m.id) } for m in d.current] }
+}
+
+priv fn FakeDesk.take(mut d: FakeDesk, wanted: Vec<MonitorFrame>) -> i64 {
+    d.writes += 1
+    match d.taking {
+        .Exact => { d.current = wanted.clone() }
+        .OriginsOnly => {
+            for i in 0..wanted.len() {
+                d.current[i].frame.x = wanted[i].frame.x
+                d.current[i].frame.y = wanted[i].frame.y
+            }
+        }
+        .Ignored => {}
+        .Refused => { return 1000 }
+        .LosesDisplay => {
+            d.current = [d.current[0]]
+            return 1000
+        }
+    }
+    0
+}
+
+/// As `defi_displays_arrange`: what macOS does not take is put back.
+priv fn Arrangement.arrange_on(mut a: Arrangement, mut d: FakeDesk) -> bool {
+    match a.refresh(d.found()) {
+        .Same => false
+        .Changed => true
+        .Apply { wanted, current } => {
+            let error = d.take(wanted)
+            let seen = d.found()
+            if (error != 0 || seen.frames() != wanted) && seen.frames() != current { let _ = d.take(current) }
+            a.settle(Arranged { error, seen, left: d.found() }) is .Changed
+        }
+    }
+}
+
+priv fn Arrangement.again_on(mut a: Arrangement, mut d: FakeDesk) -> bool {
+    a.invalidate()
+    a.arrange_on(mut d)
+}
+
+priv fn Arrangement.restore_on(mut a: Arrangement, mut d: FakeDesk) {
+    if a.restoration(d.current) is .Some(frames) { let _ = d.take(frames) }
+}
+
+/// Whether the pointer at `x`, `y`, moving right, goes to another display.
+priv fn Arrangement.crosses(a: Arrangement, x: f64, y: f64) -> bool { pointer_destination(x, y, 5.0, 0.0, a.technical_map, a.desk_map).is_some() }
+
+test "the desk comes back at shutdown and a new start isolates it again" {
+    let d = FakeDesk { current: side_by_side() }
+    let first = Arrangement {}
+    assert(first.arrange_on(mut d))
+    let technical = d.current.clone()
+    assert(is_staircase(technical, 1))
+    first.restore_on(mut d)
+    assert d.current == side_by_side()
+    let again = Arrangement {}
+    assert(again.arrange_on(mut d))
+    assert d.current == technical
+    // An arrangement the user made since is not overwritten.
+    d.current[1].frame.x = 0.0
+    d.current[1].frame.y = -700.0
+    assert again.restoration(d.current) == .None
+    assert d.writes == 3
+}
+
+test "an incomplete display list waits and saves nothing" {
+    let d = FakeDesk { current: side_by_side() }
+    let first = Arrangement {}
+    let _ = first.arrange_on(mut d)
+    let saved = read_saved_desk(first.unsaved("a") ?? "", "a")?
+    d.current = [side_by_side()[1]]
+    let next = Arrangement { saved }
+    assert(!next.arrange_on(mut d) && next.pending)
+    assert next.unsaved("a") == .None
+}
+
+test "a restart keeps the pointer crossings when macOS keeps the staircase" {
+    let desk: Vec<MonitorFrame> = [screen_at(1, -1512.0, 50.0, 1512.0, 982.0), screen_at(2, 0.0, 0.0, 1920.0, 1080.0)]
+    let d = FakeDesk { current: desk.clone(), primary: 2 }
+    let first = Arrangement {}
+    assert(first.arrange_on(mut d))
+    d.current[1].frame.width = 2560.0
+    d.current[1].frame.height = 1440.0
+    let _ = first.again_on(mut d)
+    let kept = d.current.clone()
+    let text = first.unsaved("a") ?? ""
+    let restarted = Arrangement { saved: read_saved_desk(text, "a")? }
+    let _ = restarted.arrange_on(mut d)
+    let laptop = kept[0].frame
+    let to = pointer_destination(laptop.right() - 1.0, laptop.y + 200.0, 5.0, 0.0, restarted.technical_map, restarted.desk_map)
+    assert(to is .Some(p) && p.x == 2.0)
+    assert restarted.desk == desk
+    let entry = to ?? PointerDestination { monitor: 0, x: 0.0, y: 0.0 }
+    let back = pointer_destination(0.0, entry.y, -5.0, 0.0, restarted.technical_map, restarted.desk_map)
+    assert(back is .Some(p) && std.f64.abs(p.y - laptop.y - 200.0) < 0.001)
+    // Another login does not take the desk over, even with the same geometry.
+    assert read_saved_desk(text, "b")? == .None
+}
+
+test "nothing crosses until the geometry is known again" {
+    let d = FakeDesk { current: side_by_side() }
+    let a = Arrangement {}
+    assert(a.arrange_on(mut d) && a.crosses(999.0, 350.0))
+    a.invalidate()
+    assert(!a.crosses(999.0, 350.0))
+    assert(!a.arrange_on(mut d) && a.crosses(999.0, 350.0))
+    let technical = d.current.clone()
+    d.current = []
+    assert(!a.again_on(mut d) && a.pending && !a.crosses(999.0, 350.0))
+    d.current = technical
+    assert(!a.arrange_on(mut d) && a.crosses(999.0, 350.0))
+    d.current = [screen_at(1, 0.0, 0.0, 1000.0, 700.0), screen_at(2, 0.0, -700.0, 1000.0, 700.0)]
+    assert(!a.again_on(mut d) && !a.crosses(999.0, 350.0))
+}
+
+test "a geometry macOS did not take is reported and left alone" {
+    let d = FakeDesk { current: side_by_side(), taking: .Ignored }
+    let a = Arrangement {}
+    assert(!a.arrange_on(mut d))
+    assert a.status == "observation-mismatch"
+    assert a.restoration(d.current) == .None
+}
+
+test "displays arranged one above the other stay as they are" {
+    let d = FakeDesk { current: side_by_side() }
+    let a = Arrangement {}
+    let _ = a.arrange_on(mut d)
+    let vertical: Vec<MonitorFrame> = [screen_at(1, 0.0, 0.0, 1000.0, 700.0), screen_at(2, 0.0, -700.0, 1000.0, 700.0)]
+    d.current = vertical.clone()
+    assert(!a.again_on(mut d))
+    assert d.current == vertical
+    assert a.desk == vertical
+    assert d.writes == 1
+    assert pointer_destination(500.0, 0.0, 0.0, -10.0, d.current, a.desk) == .None
+    assert a.restoration(d.current) == .None
+}
+
+test "another main display or resolution keeps the directions of the desk" {
+    let d = FakeDesk { current: side_by_side() }
+    let a = Arrangement {}
+    let _ = a.arrange_on(mut d)
+    let anchor = d.current[1].frame
+    for i in 0..2 {
+        d.current[i].frame.x -= anchor.x
+        d.current[i].frame.y -= anchor.y
+    }
+    d.primary = 2
+    let _ = a.again_on(mut d)
+    assert [m.frame.x for m in a.desk] == [-1000.0, 0.0]
+    d.current[1].frame.width = 1600.0
+    let _ = a.again_on(mut d)
+    assert spatial_monitor(1, .Right, a.desk) == .Some(2)
+    assert d.current[1].frame == Rect { x: 0.0, y: 0.0, width: 1600.0, height: 700.0 }
+}
+
+test "a reconnected display finds its desk and the staircase is written once" {
+    let d = FakeDesk { current: side_by_side() }
+    let a = Arrangement {}
+    assert(a.arrange_on(mut d) && !a.again_on(mut d))
+    assert d.writes == 1
+    d.current = [side_by_side()[0]]
+    assert(!a.again_on(mut d))
+    d.current = isolated_arrangement(side_by_side(), 1)
+    let _ = a.again_on(mut d)
+    assert a.desk == side_by_side()
+    a.restore_on(mut d)
+    assert d.current == side_by_side()
+}
+
+test "a refused arrangement is not asked for again and routes nothing" {
+    let d = FakeDesk { current: side_by_side(), taking: .Refused }
+    let a = Arrangement {}
+    assert(!a.arrange_on(mut d) && !a.crosses(999.0, 350.0))
+    assert a.status == "failed:1000"
+    for _ in 0..5 { assert(!a.again_on(mut d)) }
+    assert a.desk == side_by_side()
+    assert d.writes == 1
+}
+
+test "a display lost during a refused arrangement is arranged again when it returns" {
+    let d = FakeDesk { current: laptop_external(), taking: .LosesDisplay }
+    let a = Arrangement {}
+    let _ = a.arrange_on(mut d)
+    assert a.status == "failed:1000"
+    d.current = isolated_arrangement(laptop_external(), 1)
+    d.taking = .Exact
+    let _ = a.again_on(mut d)
+    assert a.desk == laptop_external()
+}
+
+test "a committed staircase never replaces the desk" {
+    let desk: Vec<MonitorFrame> = [screen_at(1, 0.0, 0.0, 2560.0, 1440.0), screen_at(2, 2560.0, 0.0, 1512.0, 982.0)]
+    let d = FakeDesk { current: desk.clone(), taking: .Refused }
+    let a = Arrangement {}
+    let _ = a.arrange_on(mut d)
+    d.current = isolated_arrangement(desk, 1)
+    let _ = a.again_on(mut d)
+    assert a.desk == desk
+    d.taking = .Exact
+    let restarted = Arrangement { saved: read_saved_desk(a.unsaved("s") ?? "", "s")? }
+    let _ = restarted.arrange_on(mut d)
+    assert restarted.desk == desk
+    assert restarted.status == "isolated"
+    restarted.restore_on(mut d)
+    assert d.current == desk
+}
+
+test "an unknown staircase stays ambiguous until the user rearranges the displays" {
+    let desk: Vec<MonitorFrame> = [screen_at(1, 0.0, 0.0, 2560.0, 1440.0), screen_at(2, 2560.0, 0.0, 1512.0, 982.0)]
+    let d = FakeDesk { current: isolated_arrangement(desk, 1) }
+    let a = Arrangement {}
+    assert(!a.arrange_on(mut d) && a.desk.is_empty() && !a.crosses(2559.0, 400.0))
+    assert a.status == "ambiguous"
+    assert a.restoration(d.current) == .None
+    let restarted = Arrangement { saved: read_saved_desk(a.unsaved("s") ?? "", "s")? }
+    let _ = restarted.arrange_on(mut d)
+    assert restarted.status == "ambiguous"
+    d.current = [desk[0], screen_at(2, 2560.0, 200.0, 1512.0, 982.0)]
+    let arranged = d.current.clone()
+    assert(restarted.again_on(mut d) && restarted.crosses(2559.0, 400.0))
+    assert restarted.desk == arranged
+    assert d.writes == 1
+}
+
+test "a damaged file is not a desk" {
+    let d = FakeDesk { current: laptop_external() }
+    let a = Arrangement {}
+    let _ = a.arrange_on(mut d)
+    let text = a.unsaved("s") ?? ""
+    assert(std.text.contains(text, "\"identities\":[1,\"#1\",2,\"#2\"]"))
+    assert read_saved_desk(std.text.replace(text, "1512", "0"), "s")? == .None
+    assert a.unsaved("s") == .None
+}
+
+test "the Displays pane shows the desk, takes a new one, and the staircase returns" {
+    let desk: Vec<MonitorFrame> = [screen_at(1, 0.0, 0.0, 1000.0, 700.0), screen_at(2, 1000.0, 0.0, 1500.0, 900.0)]
+    let d = FakeDesk { current: desk.clone() }
+    let a = Arrangement {}
+    assert(a.arrange_on(mut d) && a.suspend(true) && !a.suspend(true) && a.arrange_on(mut d))
+    assert d.current == desk
+    assert a.status == "suspended"
+    assert(!a.arrange_on(mut d))
+    let moved: Vec<MonitorFrame> = [desk[0], screen_at(2, -1500.0, 0.0, 1500.0, 900.0)]
+    d.current = moved.clone()
+    assert(!a.again_on(mut d))
+    assert d.current == moved
+    assert(a.suspend(false) && a.arrange_on(mut d) && is_staircase(d.current, 1))
+    assert a.status == "isolated"
+    assert a.desk == moved
+}
+
+test "the Displays pane shows the desk after a resolution change" {
+    let d = FakeDesk { current: [screen_at(1, 0.0, 0.0, 1000.0, 700.0), screen_at(2, 1000.0, 0.0, 1500.0, 900.0)], taking: .OriginsOnly }
+    let a = Arrangement {}
+    let _ = a.arrange_on(mut d)
+    d.current[1].frame.width = 1200.0
+    d.current[1].frame.height = 800.0
+    let _ = a.again_on(mut d)
+    assert(a.suspend(true) && a.arrange_on(mut d))
+    assert d.current[1] == screen_at(2, 1000.0, 0.0, 1200.0, 800.0)
+    // macOS moves the neighbour of a display made wider, and Defi leaves it there.
+    let chosen: Vec<MonitorFrame> = [screen_at(1, 0.0, 0.0, 1300.0, 900.0), screen_at(2, 1300.0, 0.0, 1200.0, 800.0)]
+    d.current = chosen.clone()
+    assert(!a.again_on(mut d))
+    assert d.current == chosen
+    assert a.desk == chosen
+    assert(a.suspend(false) && a.arrange_on(mut d) && is_staircase(d.current, 1))
+    assert a.desk == chosen
+}
+
+test "each set of displays has its own desk" {
+    let home: Vec<MonitorFrame> = [screen_at(1, 0.0, 0.0, 1512.0, 982.0), screen_at(2, 1512.0, 0.0, 2560.0, 1440.0)]
+    let office: Vec<MonitorFrame> = [screen_at(1, 0.0, 0.0, 1512.0, 982.0), screen_at(2, -1920.0, 0.0, 1920.0, 1080.0)]
+    let d = FakeDesk { current: home.clone() }
+    d.hardware.put(1, "laptop")
+    d.hardware.put(2, "home")
+    let a = Arrangement {}
+    assert(a.arrange_on(mut d))
+    // The office monitor wakes up with the number of the home one.
+    d.hardware.put(2, "office")
+    d.current = office.clone()
+    assert(a.again_on(mut d))
+    assert a.desk == office
+    d.current = [home[0]]
+    let _ = a.again_on(mut d)
+    d.hardware.put(2, "home")
+    d.current = isolated_arrangement(home, 1)
+    let _ = a.again_on(mut d)
+    assert a.desk == home
+    // An arrangement made while the display was away wins.
+    d.current = [home[0]]
+    let _ = a.again_on(mut d)
+    let left: Vec<MonitorFrame> = [home[0], screen_at(2, -2560.0, 0.0, 2560.0, 1440.0)]
+    d.current = left.clone()
+    assert(a.again_on(mut d))
+    assert a.desk == left
+}
+
+test "identical panels stay apart" {
+    let desk: Vec<MonitorFrame> = [screen_at(1, 0.0, 0.0, 1512.0, 982.0), screen_at(2, 1512.0, 0.0, 1920.0, 1080.0), screen_at(3, 3432.0, 0.0, 1920.0, 1080.0)]
+    let d = FakeDesk { current: desk.clone() }
+    d.hardware.put(2, "same")
+    d.hardware.put(3, "same")
+    let a = Arrangement {}
+    assert(a.arrange_on(mut d))
+    assert a.desk == desk
+    a.restore_on(mut d)
+    assert d.current == desk
+}
+
+test "a display whose name is missing for a while keeps its desk" {
+    let d = FakeDesk { current: laptop_external() }
+    d.hardware.put(2, "office")
+    let a = Arrangement {}
+    assert(a.arrange_on(mut d))
+    let saved = read_saved_desk(a.unsaved("s") ?? "", "s")?
+    d.hardware = Table {}
+    assert(!a.again_on(mut d))
+    assert a.status == "isolated"
+    let restarted = Arrangement { saved }
+    assert(!restarted.arrange_on(mut d))
+    assert restarted.status == "isolated"
+    assert restarted.desk == laptop_external()
+    d.current = laptop_external()
+    let early = Arrangement {}
+    assert(early.arrange_on(mut d))
+    d.hardware.put(2, "office")
+    assert(!early.again_on(mut d))
+    assert early.status == "isolated"
+}
+
+test "the answer of macOS is read back as two lists" {
+    let text = std.text.replace(std.text.replace("arranged|0|2/1|1|0|hw|0,0,10,20/2|0|0|hw|10,0,10,20/1|1|0|hw|5,0,10,20", "|", "\u{1f}"), "/", "\u{1e}")
+    assert(displays_event(text) is .Some(.Arranged(r)) && r.seen.list.len() == 2 && r.left.list.len() == 1 && r.left.list[0].frame.x == 5.0 && r.left.primary == 1)
+}

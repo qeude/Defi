@@ -1,0 +1,634 @@
+namespace defi
+
+// Windows the pointer moves: by their title bar, by an edge, or anywhere inside with the modifier held.
+
+/// A window held with the modifier. macOS moves nothing: the overlay carries it and the drop writes its frame once, or
+/// without an overlay the window itself follows the pointer.
+@derive(Copy, Eq)
+pub struct Held {
+    pub window: u64
+    pub start: Point
+    /// The window where it was pressed.
+    pub frame: Rect
+    pub moving: bool = false
+    /// The overlay was asked to carry it.
+    asked: bool = false
+    /// Where the real window follows the pointer, when no overlay carries its picture.
+    pub followed: Option<Rect> = .None
+}
+
+pub fn Held.frame_at(h: Held, p: Point) -> Rect { Rect { x: h.frame.x + p.x - h.start.x, y: h.frame.y + p.y - h.start.y, ..h.frame } }
+
+@derive(Copy, Eq)
+pub enum ModDrag { Pressed { window: u64, at: Point, input_at: f64 }, Began, Ended(Point), Cancelled }
+
+pub struct Drag {
+    /// Counts the presses.
+    pub generation: u64 = 0
+    pub held: Option<Held> = .None
+    /// The tiled window the pointer moves or resizes: no layout writes it.
+    pub resizing: Option<u64> = .None
+    /// Its frame as the gesture started.
+    pub initial: Option<Rect> = .None
+    pub anchor: Option<Anchor> = .None
+    pub settlement: Option<Settlement> = .None
+    pub edge: Option<DragScroll> = .None
+    shown_offset: Option<f64> = .None
+    /// The drop the overlay shows.
+    pub target: Option<MouseDrop> = .None
+    /// The window really moved or changed size.
+    pub changed: bool = false
+    /// The release already applied the drop shown: a look at older frames must not drop it again.
+    pub dropped: bool = false
+    /// A command took over: what the button still does means nothing.
+    pub preempted: bool = false
+    /// The pointer went further than a click's jitter since the press.
+    pub travelled: bool = false
+    pressed_at: Option<Point> = .None
+    pub moves_window: bool = false
+    dragged: bool = false
+    /// The button moved something the desktop was not read for.
+    pub unread: bool = false
+    pub released: bool = false
+    /// The focus events counted at the release.
+    pub released_events: Option<u64> = .None
+    pub trackpad: bool = false
+    pub pointer: Point = Point { x: 0.0, y: 0.0 }
+    tick: Option<f64> = .None
+    read_at: f64 = 0.0
+}
+
+/// Points a press may drift and stay a click.
+priv const JITTER: f64 = 6.0
+/// The strip's rate while a window is held: above it nothing gets smoother.
+priv const FASTEST_TICK: f64 = 120.0
+
+pub fn Drag.next_check(g: Drag) -> Option<f64> {
+    if g.settlement is .Some(s) { return .Some(std.f64.min(s.next_check, g.tick ?? s.next_check)) }
+    g.tick
+}
+
+/// Whether the pointer drives a window now, so every frame counts.
+pub fn Drag.is_live(g: Drag, button_down: bool) -> bool {
+    let moving = if g.held is .Some(h) { h.moving } else { false }
+    moving || (button_down && (g.edge.is_some() || g.changed || g.moves_window))
+}
+
+/// A press: whatever the last gesture left is over.
+pub fn Daemon.begin_gesture(mut d: Daemon) needs { Text } {
+    // Its release was missed.
+    d.cancel_held()
+    d.drag = Drag {
+        generation: d.drag.generation + 1, pointer: d.drag.pointer, trackpad: d.drag.trackpad, unread: d.drag.unread, released: d.drag.released
+        released_events: d.drag.released_events
+    }
+}
+
+pub fn Daemon.end_gesture(mut d: Daemon, keeps_anchor: bool) {
+    d.drag.held = .None
+    d.drag.settlement = .None
+    d.drag.resizing = .None
+    d.drag.initial = .None
+    d.drag.target = .None
+    d.drag.edge = .None
+    d.drag.shown_offset = .None
+    d.drag.changed = false
+    d.drag.tick = .None
+    if !keeps_anchor { d.drag.anchor = .None }
+}
+
+pub fn Daemon.preempt_drag(mut d: Daemon) needs { Text } {
+    d.cancel_held()
+    d.drag.generation += 1
+    d.drag.preempted = true
+    d.end_gesture(false)
+}
+
+priv fn Point.distance_to(p: Point, o: Point) -> f64 { std.f64.sqrt((p.x - o.x) * (p.x - o.x) + (p.y - o.y) * (p.y - o.y)) }
+
+pub fn Daemon.mouse(mut d: Daemon, e: MouseEvent) needs { Text } {
+    if !d.session_active { return }
+    let at = Point { x: e.x, y: e.y }
+    match e.press {
+        .LeftDown => {
+            d.button_down = true
+            // Lifting the overlay shows the windows that came late under it.
+            d.orders.push(.FadeOverlay)
+            d.intents.record(InputEvent { at: e.at, focus: .Some(.Mouse(e.window)), press: true })
+            d.drag.trackpad = e.trackpad
+            if !d.managing { return }
+            d.begin_gesture()
+            d.drag.pressed_at = .Some(at)
+            d.drag.pointer = at
+            // A modified click keeps the app in the background: it is not a focus.
+            if !e.modified && e.window is .Some(id) {
+                d.clicked(id, e.at)
+                if e.clicks == 2 { d.begin_title_zoom(id, at) }
+            }
+        }
+        .RightDown => d.intents.record(InputEvent { at: e.at, press: true })
+        .OtherDown => d.intents.record(InputEvent { at: e.at, press: true })
+        .LeftDragged => {
+            d.drag.pointer = at
+            if d.drag.pressed_at is .Some(from) && at.distance_to(from) > JITTER { d.drag.travelled = true }
+            d.drag.dragged = true
+            d.drag.unread = true
+            d.needs_look = true
+        }
+        .LeftUp => {
+            d.button_down = false
+            d.drag.pointer = at
+            d.orders.push(.ReleaseCarried)
+            if d.drag.dragged {
+                d.drag.unread = true
+                d.needs_look = true
+            }
+            d.drag.dragged = false
+            d.drag.pressed_at = .None
+            d.drag.tick = .None
+            d.release_button()
+            d.release_zoom_later()
+            d.drop_on_release(true)
+        }
+        .RightUp => d.release_button()
+        .OtherUp => d.release_button()
+    }
+}
+
+priv fn Daemon.release_button(mut d: Daemon) {
+    d.drag.released = true
+    d.drag.released_events = .Some(d.focus_event.count)
+    d.needs_look = true
+}
+
+/// Shown windows Defi places. One in native full screen keeps its clicks.
+pub fn Daemon.movable(d: Daemon) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for m in d.state.monitors {
+        let i = m.active_index() ?? { continue }
+        for id in m.workspaces[i].ids() {
+            if !d.state.fullscreen.contains(id) && !m.workspaces[i].scratchpad.contains(id) { out.push(id) }
+        }
+    }
+    out
+}
+
+pub fn Daemon.mod_drag(mut d: Daemon, e: ModDrag) needs { Text } {
+    if !d.is_open() || d.overview {
+        d.cancel_held()
+        return
+    }
+    match e {
+        .Pressed { window, at, input_at } => {
+            d.begin_gesture()
+            d.drag.pointer = at
+            if !d.movable().contains(window) { return }
+            let frame = d.stage.seen.find(window) ?? d.window_frame(window) ?? { return }
+            d.orders.push(.FadeOverlay)
+            d.drag.held = .Some(Held { window, start: at, frame })
+            d.clicked(window, input_at)
+            // The app never sees the press, so macOS does not focus it.
+            if !d.has_keyboard(window) { let _ = d.seek(window, Wish { input_at: .Some(input_at) }) }
+        }
+        .Began => {
+            let h = d.drag.held ?? { return }
+            d.drag.held = .Some(Held { moving: true, ..h })
+            d.drag.resizing = .Some(h.window)
+            d.drag.anchor = d.state.scroll_anchor(h.window)
+            d.trace("mod-drag window=${h.window}")
+            d.drag.tick = .Some(d.now)
+        }
+        .Ended(p) => d.end_held(p)
+        .Cancelled => d.cancel_held()
+    }
+}
+
+priv fn Daemon.window_frame(d: Daemon, id: u64) -> Option<Rect> { if d.state.windows.get(id) is .Some(w) { .Some(w.tile.frame) } else { .None } }
+
+/// Each frame while the pointer drives a window. `pointer` is where the overlay last drew it, `at` when.
+pub fn Daemon.drag_frame(mut d: Daemon, pointer: Point, at: f64) needs { Text } {
+    d.drag.pointer = pointer
+    if !d.is_open() || !d.drag.is_live(d.button_down) {
+        d.drag.tick = .None
+        return
+    }
+    let rate = std.f64.min(d.refresh_rate(), FASTEST_TICK)
+    d.drag.tick = .Some(d.now + 1.0 / std.f64.max(rate, 30.0))
+    if d.drag.held is .Some(h) && h.moving && d.state.windows.holds(h.window) { d.advance_held(h, pointer) }
+    d.advance_edge(pointer, at)
+}
+
+pub fn Daemon.refresh_rate(d: Daemon) -> f64 {
+    let i = display_of(d.desktop.displays, d.active ?? 0) ?? { return 60.0 }
+    if d.desktop.displays[i].refresh > 0.0 { d.desktop.displays[i].refresh } else { 60.0 }
+}
+
+/// macOS sends no event for a window it does not move.
+priv fn Daemon.advance_held(mut d: Daemon, h: Held, p: Point) {
+    if !d.carrying {
+        let center = Point { x: h.frame.x + h.frame.width / 2.0 - h.start.x, y: h.frame.y + h.frame.height / 2.0 - h.start.y }
+        d.orders.push(.Carry { window: h.window, stretches: false, grab: .Some(center) })
+        // The overlay answers before the next frame.
+        if h.asked || !d.overlay_on { d.follow_held(h, p) } else { d.drag.held = .Some(Held { asked: true, ..h }) }
+    }
+    if d.floats(h.window) {
+        let _ = d.show_floating_drag(h, p)
+        return
+    }
+    if d.carrying { d.begin_edge(h.window) }
+    if !d.carrying || d.drag.edge.is_none() { d.show_drop(h.window, .Some(p), false) }
+}
+
+/// Without an overlay (no Screen Recording, animations off) the layout writes the window under the pointer; the others keep
+/// their place until the drop.
+priv fn Daemon.follow_held(mut d: Daemon, h: Held, p: Point) {
+    let frame = d.shown_frame(h, p)
+    if frame == (h.followed ?? h.frame) { return }
+    d.drag.held = .Some(Held { followed: .Some(frame), ..h })
+    let monitors: Option<Vec<u64>> = if d.state.monitor_of(h.window) is .Some(m) { .Some([m]) } else { .None }
+    d.lay_out(Pass { monitors, source: "mod-drag" })
+}
+
+/// The held window when it follows the pointer, and where.
+pub fn Daemon.followed(d: Daemon) -> Option<Placement> {
+    let h = d.drag.held ?? { return .None }
+    if h.followed is .Some(frame) { .Some(Placement { id: h.window, frame }) } else { .None }
+}
+
+priv fn Daemon.begin_edge(mut d: Daemon, id: u64) {
+    let same = if d.drag.edge is .Some(e) { e.window == id } else { false }
+    if !same { d.drag.edge = DragScroll.of(id, d.state, d.viewports(), d.physical()) }
+}
+
+/// Scrolls the strip while the held window rests at a side edge. Only the overlay moves; the drop commits it.
+priv fn Daemon.advance_edge(mut d: Daemon, p: Point, at: f64) {
+    let e = d.drag.edge.clone() ?? { return }
+    if !d.edge_holds(e) {
+        d.show_drop(e.window, .Some(p), false)
+        return
+    }
+    let inside = e.in_zone()
+    let changed = e.advance(p, at, d.refresh_rate())
+    if e.in_zone() != inside { d.trace("drag-edge-scroll window=${e.window} inside=${e.in_zone()} offset=${e.offset}") }
+    let id = e.window
+    d.drag.edge = .Some(move e)
+    d.show_drop(id, .Some(p), changed)
+}
+
+/// Without the overlay carrying the window nothing draws the scroll, so the strip stays.
+priv fn Daemon.edge_holds(d: Daemon, e: DragScroll) -> bool { d.carrying && e.is_current(d.state, d.viewports(), d.physical()) }
+
+/// Marks on the overlay where a drop at `pointer` lands; none previews no drop.
+pub fn Daemon.show_drop(mut d: Daemon, id: u64, pointer: Option<Point>, force: bool) {
+    let again = force
+    if d.drag.edge.clone() is .Some(e) && (e.window != id || !d.edge_holds(e)) {
+        // The strip returns to where it really is, and the target with it.
+        d.drag.edge = .None
+        again = true
+        d.trace("drag-edge-scroll window=${e.window} cancelled")
+    }
+    let frames = d.physical()
+    let viewports = d.viewports()
+    let viewed = if d.drag.edge is .Some(e) { e.applied(d.state) } else { d.state.clone() }
+    let target: Option<MouseDrop> = .None
+    if pointer is .Some(p) {
+        let at = if d.drag.edge is .Some(e) { e.target_pointer(p) } else { p }
+        let stacks = if d.drag.edge is .Some(e) { !e.in_zone() } else { true }
+        if HeldStrip.of(id, viewed, viewports) is .Some(h) { target = h.drop_at(at, d.drag.target, stacks, viewed, viewports, frames) }
+    }
+    if !again && target == d.drag.target { return }
+    if target != d.drag.target {
+        if d.config.input.haptics && d.drag.trackpad && viewed.slot_moved(id, d.drag.target, target, viewports, frames) { d.orders.push(.SlotHaptic) }
+        d.trace("mouse-drop-preview window=$id target=${if target.is_some() { "shown" } else { "none" }}")
+    }
+    d.drag.target = target.clone()
+    let shift = 0.0
+    let shifted: Vec<u64> = []
+    if d.drag.edge.clone() is .Some(e) {
+        if d.drag.shown_offset is .Some(was) {
+            shift = (was - e.offset) * e.strip
+            if d.state.workspace_named(e.anchor.workspace) is .Some(at) { shifted = scrolled_windows(d.state.workspace_at(at).columns) }
+        }
+        d.drag.shown_offset = .Some(e.offset)
+    } else {
+        d.drag.shown_offset = .None
+    }
+    d.orders.push(.Preview {
+        frames: viewed.held_frames(id, target, viewports, frames), held: .Some(id), rejected: viewed.rejected_frame(target, viewports)
+        hint: if target is .Some(t) { viewed.drop_hint(id, t, viewports) } else { .None }, shift, shifted
+    })
+}
+
+/// The windows that travel with the strip: neither pinned nor behind another tab.
+priv fn scrolled_windows(columns: Vec<Column>) -> Vec<u64> {
+    let pinned = pinned_windows(columns)
+    let out: Vec<u64> = []
+    for c in columns {
+        for i in 0..c.rows.len() {
+            if (c.tabbed && i != c.focused) || pinned.contains(c.rows[i].id) { continue }
+            out.push(c.rows[i].id)
+        }
+    }
+    out
+}
+
+/// The release drops the window where the overlay shows it: waiting for the app to report a window the pointer
+/// already placed held a slow app's drop for up to a second.
+pub fn Daemon.drop_on_release(mut d: Daemon, by_macos: bool) needs { Text } {
+    let target = d.drag.target.clone() ?? { return }
+    let id = d.drag.resizing ?? { return }
+    if d.floats(id) || !d.state.windows.holds(id) { return }
+    d.orders.push(.EndPreview)
+    let reordered = d.apply_drop(id, target)
+    if by_macos { d.orders.push(.TilingNotice(d.drag.pointer)) }
+    d.state.aim_strips(d.viewports())
+    d.hold_strip(id)
+    let animated = d.animates()
+    if animated { d.dropped = .Some(id) }
+    d.end_gesture(false)
+    d.lay_out(Pass { animated, source: if animated { "mouse-drop-animation" } else { "desktop-sync" } })
+    d.save_soon()
+    d.needs_look = true
+    let _ = reordered
+}
+
+/// The strip moves only when the dropped window would otherwise sit partly off screen.
+priv fn Daemon.hold_strip(mut d: Daemon, id: u64) {
+    if d.drag.anchor.clone() is .Some(a) && d.state.stays_in_view(id, a, d.viewports()) { d.state.restore_scroll(a) }
+}
+
+/// Lands the window, on the strip as the edge scroll left it.
+priv fn Daemon.apply_drop(mut d: Daemon, id: u64, target: MouseDrop) -> bool {
+    let scrolled = d.take_edge()
+    let reordered = d.state.drop_window(id, target, d.viewports(), d.physical())
+    d.drag.dropped = true
+    d.trace("mouse-drop window=$id moved=$reordered")
+    if reordered { d.follow_drop(id) }
+    if scrolled { d.drag.anchor = .None }
+    reordered
+}
+
+/// Commits the scroll of a drag at an edge. True when it moved the strip.
+priv fn Daemon.take_edge(mut d: Daemon) -> bool {
+    let e = d.drag.edge.clone() ?? { return false }
+    d.drag.edge = .None
+    if !e.is_current(d.state, d.viewports(), d.physical()) { return false }
+    d.state = e.applied(d.state)
+    e.scrolled()
+}
+
+/// A drop on another display makes it the active one.
+priv fn Daemon.follow_drop(mut d: Daemon, id: u64) {
+    let to = d.state.monitor_of(id) ?? { return }
+    let from: Option<u64> = if d.drag.anchor is .Some(a) { .Some(a.monitor) } else { .None }
+    if from == .Some(to) { return }
+    d.drag.anchor = .None
+    d.active = .Some(to)
+}
+
+priv fn Daemon.end_held(mut d: Daemon, p: Point) needs { Text } {
+    let h = d.drag.held ?? { return }
+    if !h.moving {
+        d.drag.held = .None
+        return
+    }
+    if d.floats(h.window) {
+        d.drop_floating(h, p)
+        return
+    }
+    d.show_drop(h.window, .Some(p), false)
+    if d.drag.target.is_none() {
+        d.cancel_held()
+        return
+    }
+    d.drag.held = .None
+    d.orders.push(.ReleaseCarried)
+    d.drop_on_release(false)
+}
+
+/// The window goes back where it was pressed.
+pub fn Daemon.cancel_held(mut d: Daemon) needs { Text } {
+    let h = d.drag.held ?? { return }
+    d.end_gesture(false)
+    if !h.moving { return }
+    d.drag.preempted = true
+    d.orders.push(.ReleaseCarried)
+    d.orders.push(.EndPreview)
+    d.trace("mod-drag-cancelled window=${h.window}")
+    let returned: Vec<u64> = []
+    if h.followed.is_some() && d.floats(h.window) {
+        d.floating.put(h.window, h.frame)
+        returned.push(h.window)
+    }
+    d.lay_out_held(h.window, returned)
+}
+
+priv fn Daemon.drop_floating(mut d: Daemon, h: Held, p: Point) needs { Text } {
+    let frame = d.show_floating_drag(h, p)
+    if d.display_showing(frame, p) is .Some(m) {
+        let _ = d.state.move_floating_to(h.window, m)
+        d.active = .Some(m)
+    }
+    d.floating.put(h.window, frame)
+    d.end_gesture(false)
+    d.drag.preempted = true
+    d.orders.push(.ReleaseCarried)
+    d.orders.push(.EndPreview)
+    d.lay_out_held(h.window, [h.window])
+    d.save_soon()
+}
+
+priv fn Daemon.lay_out_held(mut d: Daemon, id: u64, move floating: Vec<u64>) {
+    let animated = d.animates()
+    if animated { d.dropped = .Some(id) }
+    d.lay_out(Pass { animated, floating, source: if animated { "mouse-drop-animation" } else { "desktop-sync" } })
+    d.needs_look = true
+}
+
+/// Another display draws the window only while it previews a drop there. A floating one has no landing zone, so the
+/// hint is empty.
+priv fn Daemon.show_floating_drag(mut d: Daemon, h: Held, p: Point) -> Rect {
+    let frame = d.shown_frame(h, p)
+    let frames: Table<Rect> = Table {}
+    frames.put(h.window, frame)
+    d.orders.push(.Preview { frames, held: .Some(h.window), rejected: .None, hint: .Some(Rect { x: 0.0, y: 0.0, width: 0.0, height: 0.0 }), shift: 0.0, shifted: [] })
+    frame
+}
+
+priv fn Daemon.shown_frame(d: Daemon, h: Held, p: Point) -> Rect {
+    let frame = h.frame_at(p)
+    if d.display_showing(frame, p) is .Some(m) && display_of(d.desktop.displays, m) is .Some(i) {
+        // macOS keeps the title bar between the menu bar and the visible bottom.
+        let screen = d.desktop.displays[i].frame
+        frame.y = std.f64.max(std.f64.min(frame.y, screen.bottom() - 32.0), screen.y)
+    }
+    frame
+}
+
+/// The display a window shows on, or the one under the pointer.
+priv fn Daemon.display_showing(d: Daemon, frame: Rect, p: Point) -> Option<u64> {
+    let frames = d.physical()
+    let shown = monitor_under(frame, frames)
+    if shown.is_some() { shown } else { monitor_under(framed(p, Size { width: 0.0, height: 0.0 }), frames) }
+}
+
+/// Gives a floating window to the workspace another display shows.
+pub fn State.move_floating_to(mut s: State, id: u64, to: u64) -> bool {
+    let from = s.spot_of(id) ?? { return false }
+    let mi = s.monitor_index(to) ?? { return false }
+    if from.monitor == mi || !s.workspace_at(from).floating.contains(id) { return false }
+    let wi = s.monitors[mi].active_index() ?? { return false }
+    s.suspended.drop(id)
+    s.monitors[from.monitor].workspaces[from.workspace].remove_window(id, s.screen(s.workspace_at(from).columns, ANY_VIEWPORT, s.settings_on(s.monitors[from.monitor].id)))
+    s.monitors[mi].workspaces[wi].floating.push(id)
+    s.monitors[mi].workspaces[wi].select(.Some(id))
+    s.set_monitor(id, to)
+    true
+}
+
+// What a look at the desktop says of the gesture.
+
+/// What the desktop shows of it.
+pub struct GestureLook {
+    pub seen: Table<Rect>
+    /// Frames someone else changed.
+    pub changed: Table<Rect>
+    /// Each window's frame at the look before.
+    pub before: Table<Rect>
+    pub button_down: bool
+    /// The release was seen, or its window changed.
+    pub ended: bool
+    /// It was already settling.
+    pub settling: bool
+    pub focused: Option<u64>
+    pub clicked: Option<u64>
+}
+
+pub struct GestureOutcome {
+    pub animates: bool = false
+    /// The window an edge drag resized.
+    pub resized: Option<u64> = .None
+    /// The display a drop landed on.
+    pub landed_on: Option<u64> = .None
+}
+
+fn was_resized(from: Rect, to: Rect) -> bool { std.f64.abs(to.width - from.width) > 2.0 || std.f64.abs(to.height - from.height) > 2.0 }
+
+pub fn Daemon.follow_gesture(mut d: Daemon, look: GestureLook) -> GestureOutcome needs { Text } {
+    let out = GestureOutcome {}
+    let frames = d.physical()
+    let viewports = d.viewports()
+    let translated: Option<u64> = .None
+    for candidate in [d.drag.resizing, look.clicked, look.focused] {
+        let id = candidate ?? { continue }
+        let actual = look.changed.find(id) ?? { continue }
+        if translated.is_none() && d.state.was_dragged(id, actual, viewports, frames) { translated = .Some(id) }
+    }
+    let held = d.state.dragged_window([d.drag.resizing, look.clicked, translated, look.focused])
+    if held is .Some(id) {
+        // A width the user holds must not age into a limit of the app once the gesture ends.
+        d.mismatches.forget(id)
+        if d.drag.anchor.is_none() { d.drag.anchor = d.state.scroll_anchor(id) }
+    }
+    let actual: Option<Rect> = if held is .Some(id) { look.seen.find(id) } else { .None }
+    let starts = look.button_down && held != d.drag.resizing
+    let recovers = d.drag.initial.is_none() && held == translated
+    if held is .Some(id) && (starts || recovers) { d.drag.initial = if look.before.find(id) is .Some(f) { .Some(f) } else { actual } }
+    let start: Option<Rect> = if d.drag.initial is .Some(f) { .Some(f) } else if d.drag.settlement is .Some(s) { .Some(s.initial) } else { .None }
+    // Only the pointer drags a window, and only away from its place: one Defi moves into that place, as a click
+    // that reveals it does, is no drag even while the pointer drifts.
+    let dragged = false
+    if d.drag.travelled && held is .Some(id) && actual is .Some(f) { dragged = d.state.was_dragged(id, f, viewports, frames) }
+    let moved = false
+    let sized = false
+    if d.drag.initial is .Some(from) && actual is .Some(to) {
+        moved = dragged && was_translated(from, to)
+        sized = was_resized(from, to)
+    }
+    let released: Option<Rect> = .None
+    let reordered = false
+    if d.drag.dropped && d.drag.resizing.is_none() {
+        d.end_gesture(false)
+    } else if look.button_down {
+        d.drag.resizing = held
+        if held is .Some(id) && !d.floats(id) {
+            if moved || sized {
+                d.drag.changed = true
+                d.drag.tick = .Some(d.now)
+            }
+            // Dragging a height resizes the window natively while its siblings give way.
+            let widens = if !moved && sized && d.drag.initial is .Some(from) && actual is .Some(to) { std.f64.abs(to.width - from.width) > 2.0 } else { false }
+            if !d.carrying && (moved || widens) {
+                d.drag.moves_window = true
+                d.orders.push(.Carry { window: id, stretches: !moved, grab: .None })
+            }
+            if moved && d.carrying { d.begin_edge(id) }
+            // Once a drop shows, a look that misses the native move does not take it away.
+            d.show_drop(id, if moved || d.drag.target.is_some() { .Some(d.drag.pointer) } else { .None }, false)
+        }
+    } else {
+        let target = d.drag.target.clone()
+        d.drag.target = .None
+        d.orders.push(.EndPreview)
+        let on_overlay = false
+        if held is .Some(id) && moved && target is .Some(t) {
+            reordered = d.apply_drop(id, t)
+            on_overlay = true
+            d.orders.push(.TilingNotice(d.drag.pointer))
+        } else if held is .Some(id) && dragged && !d.drag.dropped && actual is .Some(to) && d.drag.initial.is_some() {
+            let before = d.state.clone()
+            let scrolled = d.take_edge()
+            reordered = d.state.finish_drag(id, to, d.drag.initial, viewports, frames)
+            if reordered {
+                d.trace("mouse-reorder window=$id")
+                d.follow_drop(id)
+                if scrolled { d.drag.anchor = .None }
+            } else {
+                d.state = before
+            }
+        }
+        d.drag.edge = .None
+        if reordered && held is .Some(id) { out.landed_on = d.state.monitor_of(id) }
+        if look.ended && held is .Some(id) && d.drag.initial is .Some(from) && actual is .Some(to) {
+            if !on_overlay && was_resized(from, to) {
+                released = .Some(to)
+                out.resized = .Some(id)
+            }
+            out.animates = d.animates() && !d.floats(id) && (moved || was_resized(from, to))
+            if out.animates {
+                // The overlay carries it into its slot, so its final frame is written now instead of once it rests.
+                d.dropped = .Some(id)
+                d.end_gesture(false)
+            } else if on_overlay {
+                d.end_gesture(false)
+            } else {
+                let slow = if d.pid_of(id) is .Some(pid) { d.stage.writer.is_slow(pid) } else { false }
+                d.drag.settlement = .Some(Settlement.begin(d.drag.generation, id, from, to, d.now, settlement_duration(slow)))
+                d.drag.resizing = .Some(id)
+            }
+        } else if d.drag.settlement is .Some(s) && s.generation == d.drag.generation && held == .Some(s.window) && actual is .Some(to) {
+            let next = s
+            let done = next.advance(to, d.now)
+            d.drag.settlement = .Some(next)
+            if done { d.end_gesture(true) }
+        } else {
+            d.end_gesture(false)
+        }
+    }
+    if held is .Some(id) && !reordered && !d.drag.dropped {
+        // The overlay stretches the strip at the pointer: the width is learned on release.
+        let holds = look.button_down && d.carrying
+        let settled: Option<Rect> = if look.settling && actual is .Some(f) && !d.stage.writer.explains(id, f, d.now) { actual } else { .None }
+        let lesson: Option<Rect> = if holds { .None } else { first_of(released, look.changed.find(id), settled) }
+        if lesson is .Some(f) {
+            let learned = d.state.learn_width(id, f, viewports)
+            // An app that snaps its height to rows would otherwise read as a dragged edge.
+            if start is .Some(from) && std.f64.abs(from.height - f.height) >= 1.0 { let _ = d.state.learn_height(id, f, viewports) }
+            // The learned scroll keeps a released left edge in place; the anchor would undo it.
+            if learned && !look.button_down { d.drag.anchor = .None }
+        }
+    }
+    out
+}
+
+priv fn first_of(a: Option<Rect>, b: Option<Rect>, c: Option<Rect>) -> Option<Rect> { if a.is_some() { a } else if b.is_some() { b } else { c } }

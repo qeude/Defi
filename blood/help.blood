@@ -1,0 +1,187 @@
+namespace defi
+
+pub const HELP: str = """
+    usage: defi [options] <command> [arguments]
+
+    Control a running Defi from the terminal. Every shortcut command also runs here.
+
+    commands:
+      <layout command>    focus-column right, workspace dev, set-column-width 50%...
+      list-windows        managed windows; --json adds frames and visibility
+      list-workspaces     workspaces per display; --json adds columns and geometry
+      status              Defi's state; --json for a stable report
+      wait-idle [s]       return once windows stop moving
+      place-window        put a window in an exact column, stack, or floating frame
+      subscribe           print one JSON event per line as Defi changes
+      commands            list the commands you can bind or send (--json for the catalog)
+      help <command>      describe one command
+      version             CLI and daemon versions
+      doctor              check permissions, versions, config, and conflicts
+      config              read and change config.toml, workspaces included
+      completions         print a zsh, bash, or fish completion script
+      service             enable|disable|start|stop|restart|status
+      triage              investigate a problem with an agent
+      uninstall --purge   remove Defi's data from this Mac
+
+    options (before the command):
+      --monitor <n>       run on display n (1-based, as list-workspaces numbers them)
+      --window <id>       run a layout edit on this window without moving focus; not with --monitor
+      --json              print JSON on stdout, errors included
+      --wait              after the command, wait until windows settle
+      --timeout <s>       for --wait and wait-idle (default 5, at most 60)
+      --socket <path>     the daemon's socket ($$DEFI_SOCKET)
+      -h, --help          this help, or help for the command that follows
+      --version           print versions
+
+    exit status: 0 done, 1 Defi refused or failed, 2 bad usage, 3 Defi not running, 4 timed out.
+
+    examples:
+      defi focus-column right --wait
+      defi --window 1234 set-column-width 50%
+      defi place-window focused column dev 1
+      defi list-windows --json
+      defi subscribe --event focus-changed
+    """
+
+pub fn help_for(words: Vec<str>) -> str fails { Failure } {
+    if words.is_empty() { return HELP.clone() }
+    if words.len() != 1 { fail usage("expected help [<command>]") }
+    let name = words[0]
+    let v = verb_named(name) ?? {
+        if client_commands().contains(name) { return HELP.clone() }
+        let f = failure_with("unknown-command", "unknown command '$name'", "defi commands")
+        f.suggestions = verb_suggestions(name, all_names())
+        fail f
+    }
+    let arguments = v.arguments()
+    let out = "usage: defi ${v.name}${if arguments == "" { "" } else { " $arguments" }}\n\n${v.summary}"
+    if v.argument is .Keywords(words) && std.text.starts_with(arguments, "<") { out = "$out\n\narguments: ${std.text.join(words, ", ")}" }
+    if !v.daemon { out = "$out\n\nA layout command: bind it in config.toml [keys], or run it with --monitor, --window, and --wait." }
+    out
+}
+
+fn padded(s: str, width: u64) -> str {
+    let out = s.clone()
+    let count = std.text.grapheme_count(s)
+    for _ in count..std.num.max(width, count) { out.push(" ") }
+    out
+}
+
+priv fn category_name(c: Category) -> str {
+    match c {
+        .Column => "column"
+        .Window => "window"
+        .Workspace => "workspace"
+        .Monitor => "monitor"
+        .Size => "size"
+        .Floating => "floating"
+        .Other => "other"
+    }
+}
+
+/// The command list for people.
+pub fn command_list() -> str {
+    let specs = verb_specs()
+    let out = std.text.Builder.new()
+    let groups: Vec<(Category, str)> = [
+        (.Column, "Columns"), (.Window, "Windows"), (.Workspace, "Workspaces"), (.Monitor, "Displays"), (.Size, "Size"), (.Floating, "Floating"), (.Other, "Other")
+    ]
+    for (category, title) in groups {
+        let width: u64 = 0
+        for v in specs { if v.category == category { width = std.num.max(width, v.name.len()) } }
+        if width == 0 { continue }
+        out.push_line(title)
+        for v in specs { if v.category == category { out.push_line("  ${padded(v.name, width)}  ${v.summary}") } }
+        out.push_line("")
+    }
+    out.push_str("Run defi help <command> for its arguments.")
+    out.finish()
+}
+
+/// The same for scripts.
+pub fn command_catalog() -> str {
+    let j = JsonWriter.new()
+    j.open("[")
+    for v in verb_specs() {
+        j.open("{")
+        j.flag_field("bindable", v.configurable)
+        j.text_field("category", .Some(category_name(v.category)))
+        j.flag_field("json", v.accepts_json())
+        j.flag_field("layout", !v.daemon)
+        j.text_field("name", .Some(v.name.clone()))
+        j.text_field("summary", .Some(v.summary.clone()))
+        j.text_field("usage", .Some(v.arguments()))
+        j.key("values")
+        let none: Vec<str> = []
+        j.texts(if v.argument is .Keywords(words) { words } else { none })
+        j.close("}")
+    }
+    j.close("]")
+    j.finish()
+}
+
+/// A completion script for the shell.
+pub fn completions(shell: str) -> str fails { Failure } {
+    let names = all_names()
+    names.sort()
+    names.dedup()
+    let every = std.text.join(names, " ")
+    let values: Vec<(str, str)> = []
+    for v in verb_specs() { if v.argument is .Keywords(words) { values.push((v.name.clone(), std.text.join(words, " "))) } }
+    match shell {
+        "zsh" => {
+            let cases = std.text.join(["    ${v.0}) compadd -- ${v.1} ;;" for v in values], "\n")
+            """
+                #compdef defi
+                _defi() {
+                  if (( CURRENT == 2 )); then
+                    compadd -- $every
+                    return
+                  fi
+                  case $$words[2] in
+                $cases
+                    help) compadd -- $every ;;
+                    completions) compadd -- zsh bash fish ;;
+                    config) compadd -- path check get set unset edit workspace ;;
+                    service) compadd -- enable disable start stop restart status ;;
+                  esac
+                }
+                compdef _defi defi
+                """
+        }
+        "bash" => {
+            let cases = std.text.join(["    ${v.0}) words=\"${v.1}\" ;;" for v in values], "\n")
+            """
+                _defi() {
+                  local current=$${COMP_WORDS[COMP_CWORD]} words
+                  if (( COMP_CWORD == 1 )); then
+                    words="$every"
+                  else
+                    case $${COMP_WORDS[1]} in
+                $cases
+                    help) words="$every" ;;
+                    completions) words="zsh bash fish" ;;
+                    config) words="path check get set unset edit workspace" ;;
+                    service) words="enable disable start stop restart status" ;;
+                    esac
+                  fi
+                  COMPREPLY=($$(compgen -W "$$words" -- "$$current"))
+                }
+                complete -F _defi defi
+                """
+        }
+        "fish" => {
+            let out: Vec<str> = ["complete -c defi -f"]
+            for v in verb_specs() {
+                out.push("complete -c defi -n __fish_use_subcommand -a ${v.name} -d '${std.text.replace(v.summary, "'", "\\'")}'")
+            }
+            for name in client_commands() { out.push("complete -c defi -n __fish_use_subcommand -a $name") }
+            for v in values { out.push("complete -c defi -n '__fish_seen_subcommand_from ${v.0}' -a '${v.1}'") }
+            out.push("complete -c defi -n '__fish_seen_subcommand_from completions' -a 'zsh bash fish'")
+            out.push("complete -c defi -n '__fish_seen_subcommand_from config' -a 'path check get set unset edit workspace'")
+            out.push("complete -c defi -n '__fish_seen_subcommand_from service' -a 'enable disable start stop restart status'")
+            std.text.join(out, "\n")
+        }
+        _ => { fail usage("expected completions zsh|bash|fish") }
+    }
+}

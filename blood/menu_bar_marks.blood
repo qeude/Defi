@@ -1,0 +1,244 @@
+namespace defi
+
+// The workspaces item: one mark per workspace, in image points.
+
+@derive(Eq)
+pub struct BarWorkspace {
+    pub id: str
+    pub label: str
+    pub icon: Option<str> = .None
+    pub position: u64 = 1
+    pub is_empty: bool = false
+}
+
+@derive(Eq)
+pub struct BarMonitor {
+    pub id: u64
+    pub is_focused: bool
+    pub active: str
+    pub workspaces: Vec<BarWorkspace>
+    /// The active workspace's columns, for the focused display while the columns item shows.
+    pub columns: Vec<BarColumn> = []
+    pub focused_column: Option<u64> = .None
+    pub screen_width: f64 = 0.0
+}
+
+/// What a mark shows. The active workspace cuts it out of the filled capsule.
+@derive(Eq)
+pub struct MarkContent {
+    pub label: Option<str> = .None
+    pub icon: Option<str> = .None
+    pub alpha: f64
+    pub knockout: bool
+}
+
+@derive(Eq)
+pub struct Mark {
+    pub workspace: str
+    pub rect: Rect
+    pub radius: f64
+    pub fill: f64
+    pub stroke: f64
+    pub content: MarkContent
+    /// What the mark showed before a morph, while it fades out.
+    pub outgoing: Option<MarkContent> = .None
+}
+
+@derive(Eq)
+pub struct Marks { pub width: f64, pub marks: Vec<Mark>, pub dividers: Vec<f64> = [] }
+
+/// The width of each text and symbol, as macOS draws them.
+pub struct Glyphs { pub labels: std.Map<str, f64> = std.Map.new(), pub icons: std.Map<str, f64> = std.Map.new() }
+
+pub fn Glyphs.width(g: Glyphs, label: Option<str>, icon: Option<str>) -> f64 {
+    let i = if icon is .Some(name) { g.icons.get_cloned_str(name) ?? 0.0 } else { 0.0 }
+    let l = if label is .Some(text) { g.labels.get_cloned_str(text) ?? 0.0 } else { 0.0 }
+    i + l + (if i > 0.0 && l > 0.0 { 3.0 } else { 0.0 })
+}
+
+/// The mark of an available update; a workspace name cannot contain a space.
+priv const UPDATE_MARK: str = "defi update"
+pub const BAR_HEIGHT: f64 = 18.0
+priv const CAPSULE: f64 = 15.0
+priv const DOT: f64 = 6.0
+priv const SPACING: f64 = 5.0
+priv const GROUP_GAP: f64 = 8.0
+
+/// Increase Contrast darkens faint outlines and labels, staying below the active mark's full alpha.
+pub fn contrast_alpha(alpha: f64, contrast: bool, lift: f64) -> f64 {
+    if contrast && alpha > 0.0 && alpha < 1.0 { std.f64.min(alpha + lift, 0.9) } else { alpha }
+}
+
+priv fn mark_content(w: BarWorkspace, c: MenuBarConfig) -> (Option<str>, Option<str>) {
+    let icon: Option<str> = if c.workspace_style == .Icon || c.workspace_style == .IconAndName { w.icon.clone() } else { .None }
+    let label: Option<str> = match c.workspace_style {
+        .Name | .IconAndName => .Some(w.label.clone())
+        .Icon => if icon.is_none() { .Some(w.label.clone()) } else { .None }
+        .Number => .Some("${w.position}")
+        .Nothing => .None
+    }
+    // A circle fits one glyph: the icon, else the number.
+    if c.indicator == .Circle && label.is_some() { label = if icon.is_some() { .None } else { .Some("${w.position}") } }
+    (label, icon)
+}
+
+pub fn marks_of(monitors: Vec<BarMonitor>, c: MenuBarConfig, g: Glyphs, update: bool, contrast: bool) -> Marks {
+    let widest = 0.0
+    let groups: Vec<Vec<Mark>> = []
+    for m in monitors {
+        let dim = if m.is_focused || monitors.len() == 1 { 1.0 } else { contrast_alpha(0.55, contrast, 0.25) }
+        let group: Vec<Mark> = []
+        for w in m.workspaces {
+            let active = w.id == m.active
+            let (label, icon) = mark_content(w, c)
+            let content = g.width(label, icon)
+            let height = if c.indicator == .Dot && !active { DOT } else { CAPSULE }
+            let width = match c.indicator {
+                .Dot => if active { std.f64.max(CAPSULE + 5.0, content + 12.0) } else { DOT }
+                .Pill => std.f64.max(CAPSULE + 5.0, content + 12.0)
+                .Box => std.f64.max(CAPSULE + 1.0, content + 10.0)
+                .Circle => CAPSULE
+            }
+            widest = std.f64.max(widest, width)
+            let filled = c.inactive_style == .Filled && !(c.indicator == .Dot && w.is_empty)
+            let solid = active || filled
+            let fill = if active { 1.0 } else if filled { if w.is_empty { 0.25 } else { 0.5 } } else { 0.0 }
+            let stroke = if solid { 0.0 } else { contrast_alpha(if w.is_empty { 0.35 } else { 0.65 }, contrast, 0.25) }
+            let alpha = if solid { 1.0 } else { contrast_alpha(if w.is_empty { 0.45 } else { 0.85 }, contrast, 0.25) }
+            group.push(Mark {
+                workspace: w.id.clone(), rect: Rect { x: 0.0, y: (BAR_HEIGHT - height) / 2.0, width, height }
+                radius: if c.indicator == .Box { 4.0 } else { height / 2.0 }, fill: fill * dim, stroke: stroke * dim
+                content: MarkContent { label, icon, alpha: if c.indicator == .Dot && !active { 0.0 } else { alpha * dim }, knockout: solid }
+            })
+        }
+        groups.push(group)
+    }
+    let equal = c.equal_width && (c.indicator == .Box || c.indicator == .Pill)
+    let x = 1.0
+    let out = Marks { width: 0.0, marks: [] }
+    for i in 0..groups.len() {
+        if i > 0 {
+            x += GROUP_GAP - SPACING
+            out.dividers.push(x)
+            x += GROUP_GAP
+        }
+        for mark in groups[i] {
+            let width = if equal { widest } else { mark.rect.width }
+            out.marks.push(Mark { rect: Rect { x, width, ..mark.rect }, ..mark.clone() })
+            x += width + SPACING
+        }
+    }
+    if update && !out.marks.is_empty() {
+        // An arrow, since a badge dot would read as one more workspace.
+        out.marks.push(Mark {
+            workspace: UPDATE_MARK, rect: Rect { x, y: (BAR_HEIGHT - CAPSULE) / 2.0, width: CAPSULE, height: CAPSULE }
+            radius: 0.0, fill: 0.0, stroke: 0.0
+            content: MarkContent { icon: .Some("arrow.down.circle"), alpha: 1.0, knockout: false }
+        })
+        x += CAPSULE + SPACING
+    }
+    out.width = std.f64.max(x - SPACING + 1.0, 2.0)
+    out
+}
+
+/// The span a click at `x` falls in, else the nearest one within `slack` of its edge.
+pub fn hit_at(spans: Vec<Rect>, x: f64, slack: f64) -> Option<u64> {
+    let near: Option<u64> = .None
+    let best = std.f64.INFINITY
+    for i in 0..spans.len() {
+        let r = spans[i]
+        if r.x <= x && x <= r.right() { return .Some(i) }
+        let away = std.f64.abs(r.x + r.width / 2.0 - x)
+        if away < best {
+            best = away
+            near = .Some(i)
+        }
+    }
+    let i = near ?? { return .None }
+    if best <= spans[i].width / 2.0 + slack { .Some(i) } else { .None }
+}
+
+pub fn Marks.workspace_at(m: Marks, x: f64) -> Option<str> {
+    let marks = [k.clone() for k in m.marks if k.workspace != UPDATE_MARK]
+    .Some(marks[hit_at([k.rect for k in marks], x, SPACING) ?? { return .None }].workspace.clone())
+}
+
+pub fn blend(a: f64, b: f64, t: f64) -> f64 { a + (b - a) * t }
+
+pub fn blend_rect(a: Rect, b: Rect, t: f64) -> Rect {
+    Rect { x: blend(a.x, b.x, t), y: blend(a.y, b.y, t), width: blend(a.width, b.width, t), height: blend(a.height, b.height, t) }
+}
+
+pub fn Marks.find(m: Marks, workspace: str) -> Option<view Mark> {
+    for k in m.marks { if k.workspace == workspace { return .Some(k) } }
+    .None
+}
+
+priv fn blend_mark(source: Mark, target: Mark, t: f64) -> Mark {
+    let (from, to) = (source.content.clone(), target.content.clone())
+    let k = Mark {
+        rect: blend_rect(source.rect, target.rect, t), radius: blend(source.radius, target.radius, t)
+        fill: blend(source.fill, target.fill, t), stroke: blend(source.stroke, target.stroke, t), ..target.clone()
+    }
+    if from.label != to.label || from.icon != to.icon {
+        // New content crossfades in place of the old one instead of swapping inside a moving capsule.
+        k.content.alpha = to.alpha * held((t - 0.25) / 0.6, 0.0, 1.0)
+        k.outgoing = .Some(MarkContent { alpha: from.alpha * (1.0 - std.f64.min(1.0, t / 0.35)), ..from })
+        return k
+    }
+    // A shrinking capsule hides its label before it gets narrower than the text.
+    k.content.alpha = blend(from.alpha, to.alpha, if to.alpha < from.alpha { std.f64.min(1.0, t * 2.0) } else { t })
+    if from.alpha > 0.0 && (t < 0.5 || to.alpha == 0.0) { k.content.knockout = from.knockout }
+    k
+}
+
+/// Marks in both layouts move and morph; marks only in `to` appear at their place. The item keeps its widest size
+/// through a morph, so the menu bar lays out once, with its content at the right, the edge a status item keeps.
+pub fn Marks.toward(from: Marks, to: Marks, t: f64) -> Marks {
+    if t <= 0.0 { return from.clone() }
+    if t >= 1.0 { return to.clone() }
+    let width = std.f64.max(from.width, to.width)
+    let dx = width - blend(from.width, to.width, t)
+    let out = Marks { width, marks: Vec.with_capacity(to.marks.len()) }
+    for target in to.marks {
+        let k = if from.find(target.workspace) is .Some(source) { blend_mark(source, target, t) } else { target.clone() }
+        k.rect.x += dx
+        out.marks.push(k)
+    }
+    for i in 0..to.dividers.len() {
+        out.dividers.push(dx + (if from.dividers.len() == to.dividers.len() { blend(from.dividers[i], to.dividers[i], t) } else { to.dividers[i] }))
+    }
+    out
+}
+
+/// Frames as the shim reads them: numbers, and the texts they point at.
+pub struct Ink { pub numbers: Vec<f64> = [], pub texts: Vec<str> = [] }
+
+priv fn Ink.text(mut k: Ink, text: Option<str>) {
+    if text is .Some(t) {
+        if k.texts.find_index({ x => x == t }) is .Some(i) { return k.numbers.push(i.to_f64()) }
+        k.texts.push(t.clone())
+        return k.numbers.push((k.texts.len() - 1).to_f64())
+    }
+    k.numbers.push(-1.0)
+}
+
+pub fn Ink.rect(mut k: Ink, r: Rect) { for n in [r.x, r.y, r.width, r.height] { k.numbers.push(n) } }
+
+priv fn Ink.content(mut k: Ink, c: MarkContent) {
+    k.text(c.label)
+    k.text(c.icon)
+    k.numbers.push(c.alpha)
+    k.numbers.push(if c.knockout { 1.0 } else { 0.0 })
+}
+
+pub fn Ink.marks(mut k: Ink, m: Marks) {
+    for n in [m.width, m.dividers.len().to_f64(), m.marks.len().to_f64()] { k.numbers.push(n) }
+    k.numbers.append_copy(m.dividers)
+    for mark in m.marks {
+        k.rect(mark.rect)
+        for n in [mark.radius, mark.fill, mark.stroke] { k.numbers.push(n) }
+        k.content(mark.outgoing.clone() ?? MarkContent { alpha: 0.0, knockout: false })
+        k.content(mark.content)
+    }
+}

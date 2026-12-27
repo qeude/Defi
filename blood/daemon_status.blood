@@ -1,0 +1,634 @@
+namespace defi
+
+// What scripts ask of the daemon: its state, edits of a window by its number, reserved edges, and waiting.
+
+/// What only the program knows, for `defi status`.
+pub struct Outside {
+    pub version: VersionInfo
+    /// `granted`, `denied` or `partial`.
+    pub accessibility: str
+    pub screen_recording: str
+    pub config_path: str
+    pub menu_bar: bool = false
+    pub hotkeys: bool = false
+    pub bindings: u64 = 0
+    pub cheatsheet: bool = false
+    /// Other window managers that run.
+    pub rivals: Vec<str> = []
+    pub app_names: Vec<(i64, str)> = []
+    /// More counters for `status`, in order.
+    pub counters: Vec<(str, str)> = []
+}
+
+/// Someone waits for windows to stop moving.
+pub struct IdleWait { peer: u64, started: f64, until: f64, quiet: Option<f64> = .None }
+
+/// How long nothing may move before `wait-idle` answers, so a motion about to start has the time to.
+priv const IDLE_SETTLES: f64 = 0.05
+priv const IDLE_LOOKS: f64 = 0.016
+
+/// What keeps Defi busy, by name; empty once windows stopped moving and nothing is on its way.
+pub fn Daemon.pending_work(d: Daemon) -> Vec<str> {
+    if !d.managing { return [] }
+    let out: Vec<str> = []
+    if !d.session_active { out.push("session-inactive") }
+    if d.needs_look || !d.synchronized || (d.focus_event.pending && !d.stage.held_back.is_empty()) { out.push("desktop-sync") }
+    if d.moving { out.push("animation") }
+    // Moves only: a size an app refuses is never paid.
+    if d.stage.writer.is_busy() || !d.stage.owed().is_empty() { out.push("frame-writes") }
+    // Over a panel of another app, the pointer's request waits for a window that may never come.
+    let entered = if d.focus.pending_pointer is .Some(r) { d.state.windows.holds(r.window) } else { false }
+    if d.focuser.is_busy() || d.focus.pending.is_some() || d.focus.workspace.is_some() || entered { out.push("focus") }
+    if d.widths.scheduled.is_some() || d.widths.asked.is_some() || d.widths.waits > 0 || d.alarms.any({ a => a.what == .OpeningWidths }) { out.push("width-retry") }
+    if d.drag.settlement.is_some() || d.zoom.is_some() || d.pan.is_some() { out.push("gesture") }
+    if !d.display_checks.is_empty() { out.push("displays") }
+    if d.desktop.windows.values.any({ w => w.owner_again.is_some() }) { out.push("transient-windows") }
+    out
+}
+
+/// Answers a peer once Defi is idle.
+pub fn Daemon.wait_idle(mut d: Daemon, peer: u64, seconds: f64) {
+    d.idle_waits.push(IdleWait { peer, started: d.now, until: d.now + seconds })
+}
+
+pub fn Daemon.next_idle_look(d: Daemon) -> Option<f64> { if d.idle_waits.is_empty() { .None } else { .Some(d.now + IDLE_LOOKS) } }
+
+pub fn Daemon.answer_idle(mut d: Daemon) {
+    if d.idle_waits.is_empty() { return }
+    let pending = d.pending_work()
+    let left: Vec<IdleWait> = []
+    for w in d.idle_waits {
+        let quiet: Option<f64> = if pending.is_empty() { .Some(w.quiet ?? d.now) } else { .None }
+        let settled = if quiet is .Some(at) { d.now - at >= IDLE_SETTLES } else { false }
+        if settled {
+            d.replies.push(Reply { peer: w.peer, response: Response.success("idle after ${std.f64.round((d.now - w.started) * 1000.0).to_u64()} ms") })
+        } else if d.now >= w.until {
+            let why = if pending.is_empty() { "windows were still settling" } else { std.text.join(pending, ", ") }
+            d.replies.push(Reply { peer: w.peer, response: Response.failure("still busy after ${fixed(d.now - w.started, 1)} s: $why", "timeout") })
+        } else {
+            left.push(IdleWait { peer: w.peer, started: w.started, until: w.until, quiet })
+        }
+    }
+    d.idle_waits = move left
+}
+
+/// The line streams get each time Defi becomes idle or busy.
+pub fn Daemon.idle_line(mut d: Daemon) -> Option<str> {
+    let pending = d.pending_work()
+    let idle = pending.is_empty()
+    if d.told_idle == .Some(idle) { return .None }
+    d.told_idle = .Some(idle)
+    .Some(notice(if idle { "idle" } else { "busy" }, .None, if idle { .None } else { .Some(std.text.join(pending, ",")) }))
+}
+
+pub fn Daemon.reported(d: Daemon, app_names: Vec<(i64, str)>) -> Reported {
+    Reported {
+        state: d.state.clone(), displays: [o.id for o in d.desktop.displays], focused_monitor: d.active, overview_open: d.overview
+        app_names: app_names.clone()
+    }
+}
+
+priv fn Daemon.display_facts(d: Daemon) -> DisplayFacts {
+    let names: Table<str> = Table {}
+    for o in d.desktop.displays { if o.name is .Some(n) { names.put(o.id, n.clone()) } }
+    DisplayFacts { names: move names, frames: [MonitorFrame { id: o.id, frame: o.frame } for o in d.desktop.displays], visible: d.viewports() }
+}
+
+/// Why Defi leaves the windows alone.
+priv fn Daemon.blocker(d: Daemon, accessibility: str) -> Option<str> {
+    if d.welcoming { return .Some("welcome-window") }
+    if d.managing && accessibility == "granted" { .None } else { .Some("accessibility") }
+}
+
+priv fn width_token(w: ColumnWidth) -> str {
+    match w {
+        .Fraction(f) => "fraction:${fixed(f, 3)}"
+        .Pixels(p) => "pixels:${fixed(p, 1)}"
+    }
+}
+
+priv fn Daemon.column_text(d: Daemon) -> str {
+    let m = d.active ?? { return "none" }
+    let w = if d.state.active_workspace(m) is .Some(w) { w } else { return "none" }
+    if w.focused >= w.columns.len() { return "none" }
+    let c = w.columns[w.focused]
+    let before = if c.restore_width is .Some(r) { width_token(r) } else { "none" }
+    let pin = if c.pin is .Some(e) { if e == .Left { "left" } else { "right" } } else { "none" }
+    "${width_token(c.width)}/pre-max:$before/pin:$pin"
+}
+
+/// Windows alone in a column that need more height than their display has.
+priv fn Daemon.oversized(d: Daemon) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let viewports = d.viewports()
+    for m in d.state.monitors {
+        let viewport = frame_of(viewports, m.id) ?? { continue }
+        for w in m.workspaces {
+            for id in oversized_windows(w.columns, d.state.screen(w.columns, viewport, d.state.settings_on(m.id))) {
+                if !d.state.fullscreen.contains(id) { out.push(id) }
+            }
+        }
+    }
+    sorted_ids(out)
+}
+
+priv struct DriftOf { id: u64, app: str, dx: i64, dy: i64, dw: i64, dh: i64 }
+
+priv fn rounded_int(x: f64) -> i64 { std.f64.round(x).to_i64() }
+
+priv fn Daemon.drift(d: Daemon) -> Vec<DriftOf> {
+    let out: Vec<DriftOf> = []
+    for m in d.mismatches.now {
+        let app = if d.state.windows.get(m.id) is .Some(w) { w.subject.app_id.clone() } else { "unknown" }
+        out.push(DriftOf {
+            id: m.id, app, dx: rounded_int(m.actual.x - m.target.x), dy: rounded_int(m.actual.y - m.target.y), dw: rounded_int(m.actual.width - m.target.width)
+            dh: rounded_int(m.actual.height - m.target.height)
+        })
+    }
+    out
+}
+
+/// The windows Defi tiles, and those it lets float.
+priv fn Daemon.window_counts(d: Daemon) -> (u64, u64) {
+    let tiled: u64 = 0
+    for w in d.state.windows.values { if !w.floating || w.force_tiling { tiled += 1 } }
+    (tiled, d.state.windows.keys.len() - tiled)
+}
+
+priv fn number_or_none(id: Option<u64>) -> str { if id is .Some(n) { "$n" } else { "none" } }
+
+/// The tokens of `defi status`: a name, `=`, and a value without spaces.
+priv fn Daemon.counters(d: Daemon, o: Outside) -> Vec<(str, str)> {
+    let (tiled, floating) = d.window_counts()
+    let sizes = std.text.join(["${s.id}:${s.frame.width.to_i64()}x${s.frame.height.to_i64()}" for s in d.desktop.displays], ",")
+    let workspace = "none"
+    if d.active is .Some(m) && d.state.monitor_index(m) is .Some(i) { workspace = d.state.monitors[i].active.clone() }
+    let full = sorted_ids(d.state.fullscreen)
+    let drift = d.drift()
+    let shown: Vec<str> = []
+    for x in drift { if shown.len() < 6 { shown.push("${x.id}@${x.app}:${x.dx},${x.dy},${x.dw},${x.dh}") } }
+    let slow: Vec<str> = []
+    let reads: Vec<str> = []
+    let covered: u64 = 0
+    let read: u64 = 0
+    for a in d.desktop.apps.values {
+        if !a.app.is_read() { continue }
+        read += 1
+        if a.covered { covered += 1 }
+        reads.push("${a.app.pid}:${fixed(a.took_ms, 1)}")
+        if d.stage.writer.is_slow(a.app.pid) { slow.push("${a.app.pid}") }
+    }
+    let over = d.oversized()
+    let blocked = d.blocker(o.accessibility)
+    let w = d.stage.writer
+    let out: Vec<(str, str)> = [
+        ("session", if d.session_active { "active" } else { "inactive" })
+        ("monitors", "${d.desktop.displays.len()}[$sizes]")
+        ("windows", "$tiled")
+        ("floating", "$floating")
+        ("workspace", workspace)
+        ("focused", number_or_none(d.selected()))
+        ("fullscreenSuspended", "${full.len()}[${std.text.join(["$id" for id in full], ",")}]")
+        ("columnWidth", d.column_text())
+        ("menuBar", if o.menu_bar { "installed" } else { "missing" })
+        ("hotkeys", if o.hotkeys { "enabled" } else { "disabled" })
+        ("bindings", "${o.bindings}")
+        ("processed", "${d.counts.hotkeys}")
+        ("cheatsheet", if o.cheatsheet { "open" } else { "closed" })
+        ("overview", if d.overview { "open" } else { "closed" })
+        ("overviewPreviewConfig", "${d.config.overview.window_previews}")
+        ("overviewPermission", o.screen_recording.clone())
+        ("events", "${d.counts.events}")
+        ("focusDedup", "${d.counts.redundant_focus}")
+        ("closeFocusPreserved", "${d.counts.preserved_focus}")
+        ("displayEvents", "${d.counts.displays}")
+        ("displayRetries", "${d.display_checks.len()}")
+        ("drift", "${drift.len()}[${std.text.join(shown, ";")}]")
+        ("resize", number_or_none(d.drag.resizing))
+        ("visibility", "topology-parking")
+        ("hidden", "${d.stage.hidden.len()}")
+        ("parkingChecks", "${w.parking_checks}")
+        ("parkingRepairs", "${w.parking_repairs}")
+        ("initialChecks", "${w.settle_checks}")
+        ("initialRepairs", "${w.settle_repairs}")
+        ("deferredCommits", "${d.stage.late}")
+        ("observedCommits", "${d.stage.settled}")
+        ("observedCommitMaxMs", fixed(d.stage.slowest_ms, 2))
+        ("slowApps", "${slow.len()}")
+        ("slowAppDetails", "[${std.text.join(slow, ",")}]")
+        ("axAppDetails", "[${std.text.join(reads, ",")}]")
+        ("posWrites", "${w.moves}")
+        ("stalePos", "${w.skipped}")
+        ("sizeWrites", "${w.resizes}")
+        ("displayHz", "${rounded_int(d.refresh_rate())}")
+        ("focusPending", "${d.focuser.is_busy()}")
+        ("animating", "${d.moving}")
+        ("commandMs", fixed(d.command_ms, 2))
+        ("oversized-stack-windows", if over.is_empty() { "none" } else { std.text.join(["$id" for id in over], ",") })
+        ("displayArrangement", d.arrangement.clone())
+        ("observerCoverage", "$covered/$read")
+        ("focusFollowsMouse", "${d.config.input.focus_follows_mouse}")
+        ("mouseFollowsFocus", "${d.config.input.mouse_follows_focus}")
+        ("pointerFocus", "${d.counts.pointer_applied}/${d.counts.pointer_seen}")
+        ("pointerIgnored", "${d.counts.pointer_ignored}")
+    ]
+    for c in d.latency.counters() { out.push(c.clone()) }
+    for c in o.counters { out.push((c.0.clone(), c.1.clone())) }
+    out.push(("version", "${o.version.version}+${o.version.build ?? "unknown"}"))
+    out.push(("accessibility", o.accessibility.clone()))
+    out.push(("windowManagement", "${blocked.is_none()}"))
+    if blocked is .Some(why) { out.push(("windowManagementBlockedBy", why)) }
+    out.push(("conflictingWindowManagers", "[${std.text.join(o.rivals, ",")}]"))
+    out
+}
+
+pub fn Daemon.status(d: Daemon, o: Outside) -> str {
+    let tokens = ["${c.0}=${c.1}" for c in d.counters(o)]
+    "running ${std.text.join(tokens, " ")} windowDiscovery{${discovery_status(d.desktop.report, d.now)}}"
+}
+
+pub fn Daemon.status_json(d: Daemon, o: Outside) -> str {
+    let (tiled, floating) = d.window_counts()
+    let pending = d.pending_work()
+    let blocked = d.blocker(o.accessibility)
+    let j = JsonWriter.new()
+    j.open("{")
+    j.text_field("accessibility", .Some(o.accessibility.clone()))
+    if d.active is .Some(m) && d.state.monitor_index(m) is .Some(i) { j.text_field("activeWorkspace", .Some(d.state.monitors[i].active.clone())) }
+    j.int_field("bindings", .Some(o.bindings.to_i64()))
+    j.flag_field("cheatsheetOpen", o.cheatsheet)
+    j.text_field("configError", d.config_error)
+    j.text_field("configPath", .Some(o.config_path.clone()))
+    j.key("configUnknownKeys")
+    j.texts(d.unknown_keys)
+    j.key("conflictingWindowManagers")
+    j.texts(o.rivals)
+    j.text_field("displayArrangement", .Some(d.arrangement.clone()))
+    j.key("drift")
+    j.open("[")
+    for x in d.drift() {
+        j.open("{")
+        j.text_field("appID", .Some(x.app.clone()))
+        j.int_field("dh", .Some(x.dh))
+        j.int_field("dw", .Some(x.dw))
+        j.int_field("dx", .Some(x.dx))
+        j.int_field("dy", .Some(x.dy))
+        j.id_field("windowID", .Some(x.id))
+        j.close("}")
+    }
+    j.close("]")
+    j.int_field("floating", .Some(floating.to_i64()))
+    j.id_field("focusedMonitorID", d.active)
+    j.id_field("focusedWindowID", d.selected())
+    j.flag_field("hotkeys", o.hotkeys)
+    j.flag_field("idle", pending.is_empty())
+    j.key("metrics")
+    j.open("{")
+    let counters = d.counters(o)
+    counters.sort_by { a, b => std.text.cmp(a.0, b.0) }
+    for c in counters { j.text_field(c.0, .Some(c.1.clone())) }
+    j.close("}")
+    j.int_field("monitors", .Some(d.desktop.displays.len().to_i64()))
+    j.flag_field("overviewOpen", d.overview)
+    j.key("pending")
+    j.texts(pending)
+    j.text_field("screenRecording", .Some(o.screen_recording.clone()))
+    j.text_field("session", .Some(if d.session_active { "active" } else { "inactive" }))
+    j.key("version")
+    o.version.write(mut j)
+    j.flag_field("windowManagement", blocked.is_none())
+    j.text_field("windowManagementBlockedBy", blocked)
+    j.int_field("windows", .Some(tiled.to_i64()))
+    j.close("}")
+    j.finish()
+}
+
+// Verbs.
+
+/// Runs a line of `defi`, a shortcut or a menu. No answer means it comes in `replies`, or that the program gives it.
+pub fn Daemon.run_line(mut d: Daemon, call: Call, o: Outside) -> Option<Response> needs { Text } {
+    let verb = match try parse_verb(call.line) {
+        .Ok(v) => v
+        .Err(e) => return .Some(Response.failure(e.message(), e.code()))
+    }
+    match verb {
+        .Layout(c) => {
+            if !d.managing { return command_failed("window management has not started; see defi doctor") }
+            d.command(c, call)
+        }
+        .Daemon(v) => d.run_verb(v, call, o)
+    }
+}
+
+priv fn Daemon.run_verb(mut d: Daemon, v: DaemonVerb, call: Call, o: Outside) -> Option<Response> needs { Text } {
+    match v {
+        .ListWorkspaces { json } => {
+            let r = d.reported(o.app_names).workspaces()
+            if !json { return .Some(Response.success(r.lines())) }
+            let facts = d.display_facts()
+            .Some(Response.success(r.json(.Some(facts))))
+        }
+        .ListWindows { json } => {
+            let list = d.reported(o.app_names).windows()
+            if !json { return .Some(Response.success(window_lines(list))) }
+            let facts = WindowFacts { targets: d.stage.targets.clone(), observed: d.stage.seen.clone(), parked: d.stage.hidden.clone() }
+            .Some(Response.success(window_list_json(list, facts)))
+        }
+        .Status { json } => .Some(Response.success(if json { d.status_json(o) } else { d.status(o) }))
+        .Version => .Some(Response.success(o.version.json()))
+        .WaitIdle(seconds) => {
+            if call.peer is .Some(peer) {
+                d.wait_idle(peer, seconds)
+                return .None
+            }
+            let pending = d.pending_work()
+            .Some(if pending.is_empty() { Response.success("idle") } else { Response.failure("busy: ${std.text.join(pending, ", ")}", "busy") })
+        }
+        .OnWindow { window, command } => {
+            if call.monitor.is_some() { return .Some(Response.failure("--window already picks the display; drop --monitor", "usage")) }
+            .Some(d.on_window(window, command))
+        }
+        .PlaceWindow { window, place } => .Some(d.place_window(window, place, call.monitor))
+        .SetReservedArea { edge, points } => .Some(d.reserve(.Some((edge, points)), call.monitor))
+        .ClearReservedArea => .Some(d.reserve(.None, call.monitor))
+        .Restore => {
+            if d.restoring || d.stopping { return command_failed("window restoration in progress") }
+            d.begin_restoring()
+            d.restore_windows(d.physical())
+            .Some(Response.success("restoration scheduled"))
+        }
+        .Stop { hands_off } => {
+            d.hands_off = hands_off
+            d.orders.push(.Stop)
+            .Some(Response.success("stopping"))
+        }
+        _ => {
+            d.orders.push(.Verb { verb: v.clone(), peer: call.peer })
+            if call.peer.is_some() { .None } else { command_done() }
+        }
+    }
+}
+
+priv fn refused_edit(e: OverviewError) -> str {
+    match e {
+        .ClassificationChanged => "a floating window takes a floating place, and a tiled window a column or stack"
+        .TransientWindow => "a dialog or sheet moves with the window that owns it"
+        .NativeFullscreen => "the window is in native fullscreen"
+        .InvalidTarget => "no such column or row on that workspace"
+        _ => "$e"
+    }
+}
+
+/// A layout edit on a window that need not be selected. The focus stays.
+priv fn Daemon.on_window(mut d: Daemon, id: u64, line: str) -> Response needs { Text } {
+    let c = match try parse_command(line) {
+        .Ok(c) => c
+        .Err(e) => return Response.failure(e.message(), e.code())
+    }
+    let missing = "no managed window $id; see defi list-windows"
+    let spot = d.state.spot_of(id) ?? { return Response.failure(missing, "not-found") }
+    if !d.state.windows.holds(id) { return Response.failure(missing, "not-found") }
+    if c == .CloseWindow(.None) { return d.close_window(.Some(id)) ?? Response.success("ok") }
+    if !c.effects().edits_layout || c == .ToggleScratchpadWindow || d.state.scratchpad.contains(id) {
+        return Response.failure("on-window runs layout edits only; run focus-window-id $id first", "unsupported")
+    }
+    if d.overview { return Response.failure("the Overview is open; edit the window there or close it first", "overview-open") }
+    if d.stopping || d.restoring { return Response.failure("window restoration in progress", "busy") }
+    let monitor = d.state.monitors[spot.monitor].id
+    let workspace = d.state.workspace_at(spot).id.clone()
+    let floated = d.floats(id)
+    let was = d.floating.find(id)
+    let frames = match try d.state.edit_window(c, id, d.viewports(), d.physical(), d.floating) {
+        .Ok(f) => f
+        .Err(.InvalidTarget) => return Response.failure("$line does not apply to this window", "refused")
+        .Err(e) => return Response.failure(refused_edit(e), "refused")
+    }
+    if c == .ToggleFloating && floated && was is .Some(f) { d.state.last_floating.put(id, f) }
+    for i in 0..frames.keys.len() { d.floating.put(frames.keys[i], frames.values[i]) }
+    d.generation += 1
+    d.state.aim_strips(d.viewports())
+    d.note_resized_parked(id, workspace)
+    let monitors: Option<Vec<u64>> = .Some([monitor])
+    if !d.show_reflow(monitors.clone(), frames.keys.clone(), .None) {
+        let _ = d.settle_scroll()
+        d.lay_out(Pass { monitors, floating: frames.keys.clone(), source: "on-window" })
+    }
+    d.save_soon()
+    d.needs_look = true
+    Response.success("ok")
+}
+
+/// A workspace by its ID, its name, or `current`, with its display.
+priv fn Daemon.workspace_called(d: Daemon, name: str, monitor: Option<i64>) -> Option<(u64, str)> {
+    if name == "current" {
+        let m = d.monitor_numbered(monitor) ?? { return .None }
+        let i = d.state.monitor_index(m) ?? { return .None }
+        return .Some((m, d.state.monitors[i].active.clone()))
+    }
+    for m in d.state.monitors {
+        for w in m.workspaces { if w.id == name { return .Some((m.id, w.id.clone())) } }
+        for w in m.workspaces { if w.name == .Some(name.clone()) { return .Some((m.id, w.id.clone())) } }
+    }
+    .None
+}
+
+priv fn unknown_workspace(name: str) -> Response { Response.failure("no workspace '$name'; see defi list-workspaces", "not-found") }
+
+priv fn Daemon.place_window(mut d: Daemon, window: Option<u64>, place: WindowPlace, monitor: Option<i64>) -> Response needs { Text } {
+    if d.stopping || d.restoring { return Response.failure("window restoration in progress", "busy") }
+    if d.overview { return Response.failure("the Overview is open; drag the window there or close it first", "overview-open") }
+    let on = d.monitor_numbered(monitor) ?? { return Response.failure("unknown monitor index: ${monitor ?? 0}", "not-found") }
+    let named = window
+    if named.is_none() { named = d.state.selected_on(on) }
+    let id = named ?? { return Response.failure("no window is selected", "not-found") }
+    let missing = "no managed window $id; see defi list-windows"
+    let spot = d.state.spot_of(id) ?? { return Response.failure(missing, "not-found") }
+    let app = if d.state.windows.get(id) is .Some(w) { w.subject.app_id.clone() } else { return Response.failure(missing, "not-found") }
+    let source = d.state.workspace_at(spot).to_owned()
+    let column = source.column_of(id)
+    let row: Option<u64> = if column is .Some(ci) { source.columns[ci].row_of(id) } else { .None }
+    let together: u64 = if column is .Some(ci) { source.columns[ci].rows.len() } else { 0 }
+    let to: u64 = 0
+    // Drop targets count the gaps before the window leaves its place; the places asked for are final ones.
+    let target: DropTarget = match place {
+        .Column { workspace, index } => {
+            let (m, w) = d.workspace_called(workspace, monitor) ?? { return unknown_workspace(workspace) }
+            to = m
+            let leaves = w == source.id && together == 1 && (column ?? 0) + 1 <= index
+            .NewColumn { workspace: w, column: if leaves { index } else { index - 1 } }
+        }
+        .Stack { workspace, column: number, row: place_in } => {
+            let (m, w) = d.workspace_called(workspace, monitor) ?? { return unknown_workspace(workspace) }
+            to = m
+            let stays = w == source.id && column == .Some(number - 1) && together > 1
+            if stays && source.columns[number - 1].tabbed && row != .Some(place_in - 1) { return Response.failure("place-window cannot reorder tabs", "unsupported") }
+            let below = stays && (row ?? 0) + 1 <= place_in
+            .Stack { workspace: w, column: number - 1, row: if below { place_in } else { place_in - 1 } }
+        }
+        .Floating { workspace, frame } => {
+            let (m, w) = d.workspace_called(workspace, monitor) ?? { return unknown_workspace(workspace) }
+            to = m
+            let v = frame_of(d.viewports(), m) ?? { return unknown_workspace(workspace) }
+            if v.width <= 0.0 || v.height <= 0.0 { return unknown_workspace(workspace) }
+            .Floating { workspace: w, frame: Rect { x: frame.x / v.width, y: frame.y / v.height, width: frame.width / v.width, height: frame.height / v.height } }
+        }
+        .NewWorkspace { display, position } => {
+            if display < 1 || display > d.desktop.displays.len() { return Response.failure("no display $display", "not-found") }
+            to = d.desktop.displays[display - 1].id
+            .NewWorkspace(position - 1)
+        }
+    }
+    let picked = Picked { window: id, app, monitor: d.state.monitors[spot.monitor].id, workspace: source.id.clone() }
+    match try d.place(picked, to, target, "place-window") {
+        .Ok(_) => {
+            d.refresh_overview()
+            Response.success("ok")
+        }
+        .Err(e) => Response.failure(refused_edit(e), "refused")
+    }
+}
+
+/// Keeps an edge of the displays free, or frees them again.
+priv fn Daemon.reserve(mut d: Daemon, area: Option<(ReservedEdge, f64)>, monitor: Option<i64>) -> Response needs { Text } {
+    let targets = [o.id for o in d.desktop.displays]
+    if monitor is .Some(n) { targets = [d.monitor_numbered(monitor) ?? { return Response.failure("unknown monitor index: $n") }] }
+    if targets.is_empty() { return Response.failure("no monitors available") }
+    let before = d.viewports()
+    for m in targets {
+        let (edge, points) = area ?? {
+            d.state.reserved.drop(m)
+            continue
+        }
+        let e = d.reserved_on(m)
+        d.state.reserved.put(m, if edge == .Top { ReservedEdges { top: points, bottom: e.bottom } } else { ReservedEdges { top: e.top, bottom: points } })
+    }
+    let after = d.viewports()
+    if after == before { return Response.success("reserved area unchanged") }
+    d.rebase_all(before, after)
+    d.state.aim_strips(after)
+    let _ = d.settle_scroll()
+    d.lay_out(Pass { all_floating: true, source: "reserved-area" })
+    d.refresh_overview()
+    d.save_soon()
+    Response.success("reserved area updated")
+}
+
+priv fn Daemon.rebase_all(mut d: Daemon, before: Vec<MonitorFrame>, after: Vec<MonitorFrame>) {
+    for id in d.floating.keys.clone() {
+        if d.state.monitor_of(id) is .Some(m) { d.rebase_floating(id, m, before, after) }
+    }
+}
+
+// The configuration.
+
+/// Takes a configuration just read. Returns whether the windows were laid out again.
+pub fn Daemon.configure(mut d: Daemon, next: Config) needs { Text } {
+    let old = d.config.clone()
+    let before = d.viewports()
+    let reflows = d.state.apply_config(next)
+    d.config = next.clone()
+    d.cheatsheet_input(.Dismiss, .None)
+    d.orders.push(.CloseRecent)
+    let after = d.viewports()
+    let resized = before != after
+    let bordered = old.borders != next.borders
+    if reflows || resized || bordered {
+        d.rebase_all(before, after)
+        d.state.aim_strips(after)
+        let travels = d.settle_scroll()
+        if travels && !bordered && !resized && only_recenters(old, next) {
+            d.show_scroll(.None, [], .None)
+        } else {
+            d.lay_out(Pass { all_floating: resized, source: "config-reload" })
+        }
+    }
+    d.refresh_overview()
+    d.save_soon()
+    if old.rules != next.rules { d.read_everything(false) }
+}
+
+/// A change of centering only scrolls the strips.
+priv fn only_recenters(old: Config, next: Config) -> bool {
+    let l = old.layout.clone()
+    l.centering = next.layout.centering
+    l.always_center_single_column = next.layout.always_center_single_column
+    l == next.layout && l != old.layout && old.workspaces == next.workspaces
+}
+
+// Leaving the windows on screen.
+
+/// Nothing asked before may move a window any more.
+pub fn Daemon.begin_restoring(mut d: Daemon) needs { Text } {
+    d.restoring = true
+    d.generation += 1
+    d.drop_requests()
+}
+
+/// Brings every window back on screen, on displays that may have moved back to the user's desk.
+pub fn Daemon.restore_windows(mut d: Daemon, displays: Vec<MonitorFrame>) {
+    let places: Vec<Placement> = []
+    for m in d.state.monitors {
+        let i = display_of(d.desktop.displays, m.id) ?? { continue }
+        let o = d.desktop.displays[i].clone()
+        let physical = frame_of(displays, m.id) ?? { continue }
+        let e = d.reserved_on(m.id)
+        let was = without_reserved_edges(o.frame, e.top, e.bottom)
+        let viewport = Rect {
+            x: was.x + physical.x - o.physical.x, y: was.y + physical.y - o.physical.y, width: was.width + physical.width - o.physical.width
+            height: was.height + physical.height - o.physical.height
+        }
+        for w in m.workspaces {
+            for l in compute_layout(w.columns, 0.0, d.state.screen(w.columns, viewport, d.state.settings_on(m.id))) {
+                if !d.state.fullscreen.contains(l.id) { places.push(l) }
+            }
+            let floating = w.floating.clone()
+            floating.append_copy(w.scratchpad)
+            for id in floating {
+                if d.state.fullscreen.contains(id) { continue }
+                let frame = d.floating.find(id) ?? (if d.state.windows.get(id) is .Some(k) { k.tile.frame } else { continue })
+                places.push(Placement { id, frame: rebased_floating_frame(frame, was, viewport) })
+            }
+        }
+    }
+    let applied = d.stage.apply(Apply { places, timeout: 0.25 }, d.desktop, d.now)
+    if !applied.writes.is_empty() { d.orders.push(.Write(write_message(applied.writes, false, [f.frame for f in displays]))) }
+    d.restored_by = .Some(d.now + 5.0)
+}
+
+/// Whether the windows are back, or their apps had time enough.
+pub fn Daemon.end_restoring(mut d: Daemon) -> bool {
+    let by = d.restored_by ?? { return false }
+    if d.stage.writer.is_busy() && d.now < by { return false }
+    d.restored_by = .None
+    if d.stopping {
+        d.orders.push(.Stopped)
+        return true
+    }
+    d.restoring = false
+    d.read_everything(false)
+    true
+}
+
+/// The state the next daemon starts from. A handoff also keeps the frames of parked floating windows, which nothing
+/// else tells it, and the fullscreen card that holds the keyboard.
+pub fn Daemon.session_text(d: Daemon, session: str, hands_off: bool) -> str {
+    let keyed: Option<u64> = if hands_off && d.intents.active == .Some(d.own) { d.selected() } else { .None }
+    d.state.save(session, if hands_off { .Some(d.floating.clone()) } else { .None }, keyed)
+}
+
+/// The daemon as it starts. `open` holds the windows WindowServer knows, when it can be read: the others closed while
+/// no daemon ran.
+pub fn Daemon.starting(saved: Option<Session>, c: Config, own: u64, open: Option<Vec<u64>>) -> Daemon needs { Text } {
+    let s = saved.clone() ?? { return Daemon { state: State.new(c), config: c.clone(), own } }
+    let floating = s.floating_frames.clone()
+    let keyed_card = s.keyed_fullscreen
+    let d = Daemon { state: Session.resume(move s, c), config: c.clone(), own, floating, keyed_card }
+    if open is .Some(ids) { d.closed_while_stopped = [id for id in d.state.windows.keys if !ids.contains(id)] }
+    for id in d.state.fullscreen {
+        if d.closed_while_stopped.contains(id) { continue }
+        if d.state.windows.get(id) is .Some(w) && w.process is .Some(pid) { d.desktop.fullscreen.put(id, pid.to_u64()) }
+    }
+    d.desktop.hidden = [h.window.tile.id for h in d.state.hidden]
+    d.desktop.resumed = d.state.windows.keys.clone()
+    d
+}

@@ -1,0 +1,150 @@
+namespace defi
+
+// Questions about input, focus echoes and frame writes, in the format of eval_platform.blood.
+
+priv fn source_of(s: str) -> Option<IntentSource> {
+    match s {
+        "-" => .None
+        "key" => .Some(.Keyboard)
+        _ => .Some(.Mouse(if s == "0" { .None } else { .Some(count(s)) }))
+    }
+}
+
+priv fn source_text(f: Option<FocusIntent>) -> str {
+    let i = f ?? { return "-" }
+    match i.source {
+        .Keyboard => "key@${i.at}"
+        .Mouse(w) => "${id_text(w)}@${i.at}"
+    }
+}
+
+fn describe_intents(rows: str) -> str {
+    let t = Intents {}
+    let out: Vec<str> = []
+    for r in rows_of(rows) {
+        let at = decimal(r[1])
+        let said = match r[0] {
+            "record" => {
+                t.record(InputEvent { at, focus: source_of(r[2]), closes: yes(r[3]), typing: yes(r[4]), press: yes(r[5]) })
+                ""
+            }
+            "command" => {
+                t.record_command(at)
+                ""
+            }
+            "invalidate" => {
+                t.invalidate(at)
+                ""
+            }
+            "observe" => {
+                t.observe_focus(maybe_id(r[2]), maybe_id(r[3]))
+                ""
+            }
+            "activation" => {
+                t.record_activation(count(r[2]), at)
+                ""
+            }
+            "active" => {
+                t.activate(count(r[2]), at)
+                ""
+            }
+            "forget" => {
+                t.forget_app(count(r[2]))
+                ""
+            }
+            "pending" => {
+                let a = t.pending_activation(maybe_id(r[2]), at)
+                if a is .Some(v) { "${v.pid}@${v.at}" } else { "-" }
+            }
+            "consume" => {
+                t.consume_activation(Activation { pid: count(r[2]), at })
+                t.consume_focus(at)
+                ""
+            }
+            _ => {
+                let f = Fallback { not_window: maybe_id(r[2]), not_pid: maybe_id(r[3]), window: maybe_id(r[4]), pid: maybe_id(r[5]) }
+                let target = t.recovery(at, f)
+                if target is .Some(v) { "${v.at} ${id_text(v.window)} ${id_text(v.pid)}" } else { "-" }
+            }
+        }
+        let waiting = if t.activation is .Some(a) { "${a.pid}@${a.at}" } else { "-" }
+        out.push("${r[0]} $said ${t.latest} ${t.latest_request} ${t.latest_command} ${source_text(t.focus)} ${t.latest_close} ${t.latest_typing} ${t.latest_press} $waiting ${id_text(t.active)} ${id_text(t.replaced)}")
+    }
+    std.text.join(out, "\n")
+}
+
+priv fn echo_text(e: Echo) -> str { "${e.request} ${e.deadline} ${e.input_at} ${number_text(e.completed_at)}" }
+
+fn describe_echoes(f: Vec<str>) -> str {
+    let echoes: Table<Echo> = Table {}
+    let owners: Table<u64> = Table {}
+    let out: Vec<str> = []
+    let last = std.text.split(f[2], ",")
+    let source = source_of(last[0])
+    let focus: Option<FocusIntent> = if source is .Some(s) { .Some(FocusIntent { at: decimal(last[1]), source: s }) } else { .None }
+    for r in rows_of(f[1]) {
+        let id = count(r[0])
+        let e = Echo { request: count(r[1]), deadline: decimal(r[2]), input_at: decimal(r[3]), completed_at: maybe_decimal(r[4]) }
+        owners.put(id, count(r[5]))
+        echoes.put(id, e)
+        let after = e.after(count(r[6]), result_named(r[7]), 10.0)
+        out.push("$id ${e.consumes(id, focus, false)} ${e.consumes(id, focus, true)} ${echo_text(e.extended(decimal(r[8]), decimal(r[9])))} ${if after is .Some(a) { echo_text(a) } else { "-" }}")
+    }
+    for keep in [true, false] { out.push("kept ${list_text(echoes_after_recovery(echoes, 10.0, keep).keys)}") }
+    for pid in [1u64, 2] { out.push("echo ${activation_is_echo(pid, echoes, owners, focus, 10.0)}") }
+    std.text.join(out, "\n")
+}
+
+priv fn rects(text: str) -> Vec<Rect> { [rect_at(r, 0) for r in rows_of(text)] }
+
+priv fn point_text(p: Point) -> str { "${p.x},${p.y}" }
+
+priv fn sorted_text(ids: Vec<u64>) -> str { list_text(unique_ids(ids)) }
+
+priv fn picked(r: Vec<Rect>, i: u64, want: str) -> Option<Rect> { if yes(want) { .Some(r[i]) } else { .None } }
+
+fn describe_frames(f: Vec<str>) -> str {
+    let displays = rects(f[1])
+    let r = rects(f[2])
+    let s = std.text.split(f[3], ",")
+    let out: Vec<str> = []
+    let reference = Reference {
+        correction: picked(r, 0, s[0]), completed: if yes(s[1]) { .Some(r[1].origin()) } else { .None }, target: picked(r, 2, s[2])
+        prefers_completed: yes(s[3]), unwritten: yes(s[4]), unconfirmed: if yes(s[5]) { .Some(r[3].origin()) } else { .None }, native: picked(r, 4, s[6])
+    }
+    out.push("reference ${maybe_rect_text(reference.frame())}")
+    let i = write_intent(r[0], r[1], yes(s[3]), yes(s[4]))
+    out.push("intent ${i.moves} ${i.resizes} ${point_text(written_spot(r[1].origin(), r[0].origin(), yes(s[4])))} ${share_display(r[0], r[1], displays)} ${resizes_after_move(r[0], r[1], displays)}")
+    out.push("parked ${parked_holds(r[0].origin(), r[1].origin())} ${shows_only_a_sliver(r[5], displays)} ${point_text(sliver_spot(r[5].origin(), r[5].size(), r[0].size(), displays))}")
+    let c = Commit { from: r[0], target: r[1], issued: 9.0, deadline: decimal(s[7]) }
+    out.push("explains ${c.explains(r[2], r[6], 10.0, yes(s[8]))} repair ${needs_repair(r[0], r[6])}")
+    let paces: Vec<str> = []
+    let pace: Option<Pace> = .None
+    for v in std.text.split(f[4], ",") {
+        let next = next_pace(pace, decimal(v))
+        paces.push("${next.predicted} ${next.slow}")
+        pace = .Some(next)
+    }
+    out.push(std.text.join(paces, " "))
+    let targets = placed_of(f[5])
+    let seen = placed_of(f[6])
+    let assigned: Vec<Placement> = [Placement { id: count(v[0]), frame: rect_at(v, 1) } for v in rows_of(f[7])]
+    let some = ids_of(f[8])
+    let other = ids_of(f[9])
+    let third = ids_of(f[10])
+    let after = targets_after(targets, assigned, some)
+    out.push("targets ${std.text.join(["${after.keys[k]}:${maybe_rect_text(.Some(after.values[k]))}" for k in 0..after.keys.len()], " ")}")
+    out.push("owed ${sorted_text(owed_moves(some, other, targets, seen))} pruned ${sorted_text(pruned_debts(other, third, targets, seen))} hidden ${sorted_text(hidden_after(other, third, some))}")
+    out.push("exit ${exit_is_ready([1, 2], other, third, some, targets, seen, displays)}")
+    let answer = WidthAnswer { refused: 500.0, deadline: 10.3 }
+    let drift: Option<Drift> = .None
+    for v in rows_of(f[11]) {
+        let at = decimal(v[0])
+        let frame: Option<Rect> = if v[1] == "-" { .None } else { .Some(Rect { x: 0.0, y: 0.0, width: decimal(v[1]), height: 100.0 }) }
+        let settled = answer.observe(frame, at)
+        let (next, holds) = next_drift(drift, count(v[2]), frame ?? r[0], at)
+        drift = .Some(next)
+        out.push("answer $settled ${maybe_rect_text(answer.frame)} drift ${next.since} $holds")
+    }
+    std.text.join(out, "\n")
+}

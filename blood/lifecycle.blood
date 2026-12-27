@@ -1,0 +1,462 @@
+namespace defi
+
+/// Keeps exactly one empty workspace at the end of every monitor and removes the other empty ones
+/// nobody named, once they no longer show.
+pub fn State.tidy(mut s: State) {
+    // A window tiled again, by `toggle-floating` or a rule, leaves the scratchpad.
+    let kept = [id for id in s.scratchpad if s.floats(id)]
+    s.scratchpad = kept
+    if !s.from_strip.is_empty() {
+        s.from_strip = [id for id in s.from_strip if s.scratchpad.contains(id) || s.hidden.any({ h => h.window.tile.id == id })]
+    }
+    for mi in 0..s.monitors.len() {
+        s.carry_pins(mi)
+        s.carry_scratchpad(mi)
+        for wi in 0..s.monitors[mi].workspaces.len() {
+            s.monitors[mi].workspaces[wi].normalize_pins()
+            let w = s.monitors[mi].workspaces[wi]
+            let left = if w.focus_return is .Some(f) { w.selected_window() != .Some(f.opened) } else { false }
+            let used = w.kind == .Trailing && !s.holds_only_carried(w)
+            if left { s.monitors[mi].workspaces[wi].focus_return = .None }
+            if used { s.monitors[mi].workspaces[wi].kind = .Ordinary }
+        }
+        let active = s.monitors[mi].active.clone()
+        s.monitors[mi].workspaces.retain({ w => w.kind != .Ordinary || !w.is_empty() || w.id == active })
+        s.keep_one_trailing(mi)
+        if s.monitors[mi].index_of(active) is .None {
+            let last = s.monitors[mi].workspaces[s.monitors[mi].workspaces.len() - 1].id.clone()
+            s.monitors[mi].show(last)
+        }
+        s.number_workspaces(mi)
+    }
+}
+
+priv fn State.floats(s: State, id: u64) -> bool { if s.windows.get(id) is .Some(w) { w.floating } else { false } }
+
+priv fn State.keep_one_trailing(mut s: State, mi: u64) {
+    let last: Option<u64> = .None
+    for wi in 0..s.monitors[mi].workspaces.len() {
+        if s.monitors[mi].workspaces[wi].kind == .Trailing { last = .Some(wi) }
+    }
+    if last is .Some(at) {
+        if s.monitors[mi].workspaces.try_remove(at) is .Some(trailing) {
+            s.monitors[mi].workspaces.retain({ w => w.kind != .Trailing })
+            s.monitors[mi].workspaces.push(move trailing)
+        }
+    } else {
+        let position = s.monitors[mi].workspaces.len()
+        let trailing = s.make_workspace(.Trailing, s.monitors[mi].id, position)
+        s.monitors[mi].workspaces.push(move trailing)
+    }
+}
+
+/// Remembers the order of a monitor's own workspaces, for when they come back from another one.
+pub fn State.number_workspaces(mut s: State, mi: u64) {
+    let monitor = s.monitors[mi].id
+    for wi in 0..s.monitors[mi].workspaces.len() {
+        if s.monitors[mi].workspaces[wi].affinity == .Some(monitor) {
+            s.monitors[mi].workspaces[wi].affinity_position = wi.to_i64()
+        }
+    }
+}
+
+priv fn State.make_workspace(mut s: State, kind: WorkspaceKind, affinity: u64, position: u64) -> Workspace {
+    let id = "$DYNAMIC_PREFIX${s.next_workspace}"
+    s.next_workspace += 1
+    Workspace { id, kind, affinity: .Some(affinity), affinity_position: position.to_i64() }
+}
+
+/// Pinned columns belong to their monitor, so they ride the workspace it shows. Any other pin, such
+/// as one migrated after display loss, joins the strip when the edge is taken there.
+priv fn State.carry_pins(mut s: State, mi: u64) {
+    let active = s.monitors[mi].active_index() ?? { return }
+    let settings = s.settings_on(s.monitors[mi].id)
+    for wi in 0..s.monitors[mi].workspaces.len() {
+        if wi == active { continue }
+        for edge in [Edge.Left, Edge.Right] {
+            let at = Pins.of(s.monitors[mi].workspaces[wi].columns).at(edge) ?? { continue }
+            if Pins.of(s.monitors[mi].workspaces[active].columns).at(edge).is_some() {
+                s.monitors[mi].workspaces[wi].columns[at].pin = .None
+            } else if s.monitors[mi].workspaces[wi].remove_pinned(edge) is .Some(column) {
+                s.monitors[mi].workspaces[active].insert_pinned(move column, settings)
+            }
+        }
+    }
+}
+
+/// A shown scratchpad belongs to no workspace either, so it rides the one shown. Parked windows wait
+/// wherever they live: they leave only a workspace about to go.
+priv fn State.carry_scratchpad(mut s: State, mi: u64) {
+    if s.scratchpad.is_empty() { return }
+    let active = s.monitors[mi].active_index() ?? { return }
+    let last_trailing: Option<u64> = .None
+    for wi in 0..s.monitors[mi].workspaces.len() {
+        if s.monitors[mi].workspaces[wi].kind == .Trailing { last_trailing = .Some(wi) }
+    }
+    let screen = Screen.abstract(s.settings_on(s.monitors[mi].id))
+    for wi in 0..s.monitors[mi].workspaces.len() {
+        if wi == active { continue }
+        let w = s.monitors[mi].workspaces[wi]
+        let shown = [id for id in w.floating if s.scratchpad.contains(id)]
+        let leaving = (w.kind == .Ordinary && w.columns.is_empty() && w.floating == shown)
+            || (w.kind == .Trailing && last_trailing != .Some(wi))
+        let hidden: Vec<u64> = if leaving { w.scratchpad.clone() } else { [] }
+        for id in shown { let _ = s.monitors[mi].workspaces[wi].remove_window(id, screen) }
+        for id in hidden { let _ = s.monitors[mi].workspaces[wi].remove_window(id, screen) }
+        s.monitors[mi].workspaces[active].floating.append_copy(shown)
+        s.monitors[mi].workspaces[active].scratchpad.append_copy(hidden)
+    }
+}
+
+/// Whether a workspace holds nothing but what rides the one shown, so it counts as empty.
+pub fn State.holds_only_carried(s: State, w: Workspace) -> bool {
+    for c in w.columns {
+        if c.pin.is_none() { return false }
+    }
+    for id in w.floating {
+        if !s.scratchpad.contains(id) { return false }
+    }
+    true
+}
+
+/// The workspace a command names, seen from a monitor.
+pub fn State.resolve_target(s: State, target: WorkspaceTarget, mi: u64) -> Option<Spot> {
+    if target is .Named(name) { return s.workspace_named(name) }
+    if mi >= s.monitors.len() || s.monitors[mi].workspaces.is_empty() { return .None }
+    let last = s.monitors[mi].workspaces.len() - 1
+    if target is .Position(place) {
+        return if place > 0 { .Some(Spot { monitor: mi, workspace: std.num.min(place - 1, last) }) } else { .None }
+    }
+    let active = s.monitors[mi].active_index() ?? { return .None }
+    let workspace = match target {
+        .Relative(.Up) => active.saturating_sub(1)
+        .Relative(.Down) => std.num.min(active + 1, last)
+        // One that is gone, moved away or already shows means stay.
+        .LastActive => if s.monitors[mi].previous is .Some(id) { s.monitors[mi].index_of(id) ?? active } else { active }
+        _ => { return .None }
+    }
+    .Some(Spot { monitor: mi, workspace })
+}
+
+/// Inserts an ordinary workspace. At or past the trailing one, reuses that instead, so a monitor never
+/// holds two empty workspaces.
+pub fn State.insert_workspace(mut s: State, at: u64, mi: u64) -> str {
+    let trailing = s.monitors[mi].workspaces.find_index({ w => w.kind == .Trailing })
+    if trailing is .Some(t) && at >= t { return s.monitors[mi].workspaces[t].id.clone() }
+    let w = s.make_workspace(.Ordinary, s.monitors[mi].id, at)
+    let id = w.id.clone()
+    insert_at(mut s.monitors[mi].workspaces, at, move w)
+    id
+}
+
+pub fn Monitor.insert_before_trailing(mut m: Monitor, move w: Workspace) {
+    let at = m.workspaces.find_index({ x => x.kind == .Trailing }) ?? m.workspaces.len()
+    insert_at(mut m.workspaces, at, move w)
+}
+
+/// The display a new named workspace belongs to. One that lists displays stays undecided, so every
+/// topology change looks at their priority again.
+priv fn State.configured_affinity(s: State, name: str, primary: u64) -> Option<u64> {
+    if !s.workspaces.host_ids(name).is_empty() { return .None }
+    if (s.workspaces.host_place(name) ?? 1) == 1 { .Some(primary) } else { .None }
+}
+
+/// Connects a monitor, with the workspaces that belong on it.
+pub fn State.attach(mut s: State, id: u64, before: Vec<MonitorFrame>, after: Vec<MonitorFrame>) {
+    if s.monitor_index(id).is_some() { return }
+    let workspaces: Vec<Workspace> = []
+    if s.monitors.is_empty() {
+        for name in s.workspaces.names() {
+            workspaces.push(Workspace {
+                id: name.clone()
+                name: .Some(name.clone())
+                affinity: s.configured_affinity(name, id)
+                affinity_position: workspaces.len().to_i64()
+            })
+        }
+    }
+    let trailing = s.make_workspace(.Trailing, id, workspaces.len())
+    let active = trailing.id.clone()
+    if s.workspaces.default_name is .Some(name) && workspaces.any({ w => w.id == name }) { active = name.clone() }
+    workspaces.push(move trailing)
+    s.monitors.push(Monitor { id, workspaces, active })
+
+    let returning = s.former_ids(id)
+    for old in returning {
+        for mi in 0..s.monitors.len() {
+            if s.monitors[mi].id == id { continue }
+            for wi in 0..s.monitors[mi].workspaces.len() {
+                if s.monitors[mi].workspaces[wi].affinity == .Some(old) { s.monitors[mi].workspaces[wi].affinity = .Some(id) }
+            }
+        }
+    }
+    s.bring_back(id, before, after)
+    s.distribute_named(before, after)
+    let shown = s.disconnected.take(id)
+    for old in returning {
+        if shown.is_none() { shown = s.disconnected.take(old) }
+    }
+    let last = s.monitors.len() - 1
+    if shown is .Some(workspace) && s.monitors[last].index_of(workspace).is_some() {
+        // The restore is no visit: the monitor remembers no earlier workspace.
+        s.monitors[last].active = workspace
+        s.monitors[last].previous = .None
+    }
+    s.tidy()
+}
+
+/// The numbers macOS gave this display before, which its own identity tells.
+priv fn State.former_ids(s: State, id: u64) -> Vec<u64> {
+    let stable = s.stable_ids.get(id) ?? { return [] }
+    let out: Vec<u64> = []
+    for i in 0..s.stable_ids.keys.len() {
+        if s.stable_ids.keys[i] != id && s.stable_ids.values[i] == stable { out.push(s.stable_ids.keys[i]) }
+    }
+    out
+}
+
+/// What a display snapshot reports.
+pub struct Displays {
+    pub ids: Vec<u64>
+    pub before: Vec<MonitorFrame> = []
+    pub after: Vec<MonitorFrame> = []
+    pub stable_ids: Vec<(u64, str)> = []
+    pub names: Vec<(u64, str)> = []
+}
+
+/// Follows the connected displays: workspaces of a missing one wait on the first, and return with it.
+pub fn State.retain_monitors(mut s: State, d: Displays, keyboard: Option<u64>) needs { Text } {
+    if d.ids.is_empty() { return }
+    let next: Vec<str> = []
+    for id in d.ids {
+        if d.names.find_index({ n => n.0 == id }) is .Some(i) {
+            next.push(d.names[i].1.clone())
+        } else if s.names.find(id) is .Some(name) {
+            next.push(name)
+        }
+    }
+    s.note_rule_changes(next)
+    for (id, stable) in d.stable_ids { s.stable_ids.put(id, stable.clone()) }
+    for (id, name) in d.names { s.names.put(id, name.clone()) }
+    s.relayout()
+
+    let transferred = s.move_first_workspaces_to(d.ids)
+    for mi in 0..s.monitors.len() {
+        let id = s.monitors[mi].id
+        if !d.ids.contains(id) { continue }
+        if frame_of(d.before, id) is .Some(old) && frame_of(d.after, id) is .Some(new) {
+            let factor = new.width / std.f64.max(old.width, 1.0)
+            for wi in 0..s.monitors[mi].workspaces.len() {
+                for ci in 0..s.monitors[mi].workspaces[wi].columns.len() {
+                    s.monitors[mi].workspaces[wi].columns[ci].scale_points(factor)
+                }
+            }
+            s.suspended.scale_points(id, factor)
+            s.fullscreen_places.scale_points(id, factor)
+        }
+    }
+    let removed: Vec<Monitor> = []
+    let staying: Vec<Monitor> = []
+    for m in s.monitors {
+        if d.ids.contains(m.id) { staying.push(m.clone()) } else { removed.push(m.clone()) }
+    }
+    s.monitors = staying
+    for m in removed { s.disconnected.put(m.id, m.active.clone()) }
+    if s.monitors.is_empty() {
+        let first = d.ids[0]
+        if removed.is_empty() {
+            s.attach(first, d.before, d.after)
+        } else {
+            let trailing = s.make_workspace(.Trailing, first, 0)
+            let active = trailing.id.clone()
+            s.monitors.push(Monitor { id: first, workspaces: [trailing], active })
+        }
+    }
+    for m in removed { s.shelter(m, frame_of(d.before, m.id), frame_of(d.after, s.monitors[0].id)) }
+    s.order_monitors(d.ids)
+    let known = d.after.clone()
+    for f in d.before {
+        if frame_of(known, f.id).is_none() { known.push(f) }
+    }
+    for id in d.ids { s.attach(id, known, d.after) }
+    s.order_monitors(d.ids)
+    s.distribute_named(d.before, d.after)
+    if transferred is .Some(workspace) && s.monitors[0].index_of(workspace).is_some() { s.monitors[0].show(workspace) }
+    s.apply_pending_rules(keyboard)
+    s.tidy()
+}
+
+/// A Mac that started with one display and gains a new main one: the ordinary workspaces follow the
+/// main display. Returns the workspace to keep showing.
+priv fn State.move_first_workspaces_to(mut s: State, ids: Vec<u64>) -> Option<str> {
+    if s.monitors.len() != 1 || ids.len() <= 1 { return .None }
+    let old = s.monitors[0].id
+    let first = ids[0]
+    if !ids.contains(old) || first == old || s.disconnected.holds(first) { return .None }
+    if s.monitors[0].workspaces.any({ w => w.affinity == .Some(first) }) { return .None }
+    for wi in 0..s.monitors[0].workspaces.len() {
+        let w = s.monitors[0].workspaces[wi]
+        if w.kind == .Trailing || w.affinity != .Some(old) { continue }
+        if s.workspaces.host_place(w.id).is_some() || !s.workspaces.host_ids(w.id).is_empty() { continue }
+        s.monitors[0].workspaces[wi].affinity = .Some(first)
+    }
+    .Some(s.monitors[0].active.clone())
+}
+
+priv fn State.order_monitors(mut s: State, ids: Vec<u64>) {
+    let sorted: Vec<Monitor> = []
+    for id in ids {
+        for m in s.monitors {
+            if m.id == id { sorted.push(m.clone()) }
+        }
+    }
+    s.monitors = sorted
+}
+
+/// Keeps a missing display's workspaces on the first one until it returns.
+priv fn State.shelter(mut s: State, m: Monitor, old: Option<Rect>, new: Option<Rect>) {
+    let host = s.monitors[0].id
+    let scale = s.width_scale(m.id, host, old, new)
+    for source in m.workspaces {
+        if source.kind == .Trailing && source.is_empty() && source.scratchpad.is_empty() { continue }
+        let w = source.clone()
+        if w.affinity.is_none() && s.workspaces.host_ids(w.id).is_empty() { w.affinity = .Some(m.id) }
+        s.rehost(mut w, m.id, host, scale)
+        s.monitors[0].insert_before_trailing(move w)
+    }
+}
+
+/// Fits a workspace, its windows and the places saved on it to another display.
+priv fn State.rehost(mut s: State, mut w: Workspace, from: u64, to: u64, scale: WidthScale) {
+    scale.apply_all(mut w.columns)
+    s.suspended.move_places(w.id, from, to, scale)
+    s.fullscreen_places.move_places(w.id, from, to, scale)
+    for id in w.ids() { s.set_monitor(id, to) }
+}
+
+pub fn State.set_monitor(mut s: State, id: u64, monitor: u64) {
+    if s.windows.at(id) is .Some(i) { s.windows.values[i].monitor = .Some(monitor) }
+}
+
+pub fn Table.scale_points(mut t: Table<SavedPlace>, monitor: u64, factor: f64) {
+    for i in 0..t.values.len() {
+        if t.values[i].monitor == monitor { t.values[i].column.scale_points(factor) }
+    }
+}
+
+pub fn Table.move_places(mut t: Table<SavedPlace>, workspace: str, from: u64, to: u64, scale: WidthScale) {
+    for i in 0..t.values.len() {
+        if t.values[i].monitor != from || t.values[i].workspace != workspace { continue }
+        scale.apply(mut t.values[i].column)
+        t.values[i].monitor = to
+    }
+}
+
+/// Returns the workspaces that belong on a monitor to it, in the order they had there.
+priv fn State.bring_back(mut s: State, id: u64, before: Vec<MonitorFrame>, after: Vec<MonitorFrame>) {
+    let target = s.monitor_index(id) ?? { return }
+    let returning: Vec<(Workspace, u64)> = []
+    for back in 0..s.monitors.len() {
+        let mi = s.monitors.len() - 1 - back
+        if mi == target { continue }
+        let wi = s.monitors[mi].workspaces.len()
+        while wi > 0 {
+            wi -= 1
+            let w = s.monitors[mi].workspaces[wi]
+            if w.affinity != .Some(id) || w.kind == .Trailing { continue }
+            let source = s.monitors[mi].id
+            if s.monitors[mi].workspaces.try_remove(wi) is .Some(taken) { returning.push((taken, source)) }
+        }
+    }
+    returning.sort_by_key({ t => t.0.affinity_position })
+    for (kept, source) in returning {
+        let w = kept.clone()
+        let scale = s.width_scale(source, id, frame_of(before, source), frame_of(after, id))
+        s.rehost(mut w, source, id, scale)
+        s.monitors[target].insert_before_trailing(move w)
+    }
+}
+
+/// Sends each named workspace to the display that hosts it, when that display is connected.
+priv fn State.distribute_named(mut s: State, before: Vec<MonitorFrame>, after: Vec<MonitorFrame>) {
+    for name in s.workspaces.names() {
+        let at = s.workspace_named(name) ?? { continue }
+        let affinity = s.workspace_at(at).affinity
+        let listed = s.workspaces.host_ids(name)
+        let found: Option<u64> = if affinity is .Some(monitor) {
+            s.monitor_index(monitor)
+        } else if !listed.is_empty() {
+            s.first_connected(listed)
+        } else {
+            let place = s.workspaces.host_place(name) ?? 1
+            if place >= 1 && place <= s.monitors.len().to_i64() { .Some((place - 1).to_u64()) } else { .None }
+        }
+        let target = found ?? { continue }
+        let to = s.monitors[target].id
+        if at.monitor != target {
+            let from = s.monitors[at.monitor].id
+            let shown = s.monitors[at.monitor].active == name
+            let source = known_frame(from, after, before)
+            let destination = known_frame(to, after, before)
+            let scale = s.width_scale(from, to, source, destination)
+            if s.monitors[at.monitor].workspaces.try_remove(at.workspace) is .Some(taken) {
+                let w = taken.clone()
+                s.rehost(mut w, from, to, scale)
+                s.monitors[target].insert_before_trailing(move w)
+            }
+            if shown { s.monitors[target].show(name) }
+        }
+        if (affinity.is_some() || listed.is_empty()) && s.workspace_named(name) is .Some(now) {
+            s.monitors[now.monitor].workspaces[now.workspace].affinity = .Some(to)
+        }
+    }
+}
+
+priv fn known_frame(id: u64, after: Vec<MonitorFrame>, before: Vec<MonitorFrame>) -> Option<Rect> {
+    let now = frame_of(after, id)
+    if now.is_some() { now } else { frame_of(before, id) }
+}
+
+priv fn State.first_connected(s: State, listed: Vec<str>) -> Option<u64> {
+    for wanted in listed {
+        for mi in 0..s.monitors.len() {
+            if s.stable_ids.get(s.monitors[mi].id) is .Some(stable) && stable == wanted { return .Some(mi) }
+        }
+    }
+    .None
+}
+
+/// Creates the workspaces the configuration names, and lets go of those it no longer does.
+pub fn State.reconcile_named(mut s: State) {
+    let names = s.workspaces.names()
+    for mi in 0..s.monitors.len() {
+        let active = s.monitors[mi].active.clone()
+        s.monitors[mi].workspaces.retain({ w =>
+            w.kind != .Named || names.any({ n => n == w.id }) || !w.is_empty() || w.id == active
+        })
+        for wi in 0..s.monitors[mi].workspaces.len() {
+            let w = s.monitors[mi].workspaces[wi]
+            if w.kind != .Named || names.any({ n => n == w.id }) { continue }
+            s.monitors[mi].workspaces[wi].kind = .Ordinary
+            s.monitors[mi].workspaces[wi].name = .None
+        }
+    }
+    if !s.monitors.is_empty() {
+        for name in names {
+            if s.workspace_named(name) is .Some(at) {
+                s.monitors[at.monitor].workspaces[at.workspace].kind = .Named
+                s.monitors[at.monitor].workspaces[at.workspace].name = .Some(name.clone())
+                continue
+            }
+            let w = Workspace {
+                id: name.clone()
+                name: .Some(name.clone())
+                affinity: s.configured_affinity(name, s.monitors[0].id)
+                affinity_position: s.monitors[0].workspaces.len().to_i64()
+            }
+            s.monitors[0].insert_before_trailing(move w)
+        }
+    }
+    s.distribute_named([], [])
+    s.tidy()
+}

@@ -1,0 +1,336 @@
+namespace defi
+
+// The two menu bar items: the workspaces, and the columns of the focused display. The daemon keeps one `MenuBar`:
+// - `MenuBar.start` once, at launch.
+// - `MenuBar.refresh` after each change of state or configuration, and after each `UpdateEvent`. It draws only what
+//   changed.
+// - `MenuBar.taken` for each `BarEvent`; it answers the command to run, as `defi` would type it.
+// Every frame of a morph is computed here at once; the render server plays them.
+
+pub shareable extern service BarItems {
+    fn start() = "defi_bar_start"
+    /// 1: Increase Contrast, 2: Reduce Motion, 4: something moves on a display.
+    fn options() -> u64 = "defi_bar_options"
+    /// The frames an item plays in a second, on the display it is on.
+    fn rate(item: u64) -> u64 = "defi_bar_rate"
+    fn label_width(text: [u8]) -> f64 = "defi_bar_label_width"
+    fn icon_width(name: [u8]) -> f64 = "defi_bar_icon_width"
+    /// Item 0 is the workspaces, 1 the columns.
+    fn show(item: u64, visible: u64) = "defi_bar_visible"
+    fn tip(name: [u8], update: u64) = "defi_bar_tip"
+    /// One frame, or the frame kept through a morph, its frames, and the one it ends on.
+    fn draw(item: u64, frames: u64, numbers: [f64], texts: [u8]) = "defi_bar_draw"
+    /// Posts `bar-still` a moment after everything stopped moving.
+    fn wait_still() = "defi_bar_wait_still"
+    /// Rows of a kind, an action, a title, what fills it, and a key.
+    fn menu(item: u64, rows: [u8]) = "defi_bar_menu"
+}
+
+@derive(Eq)
+pub enum BarEvent {
+    /// `x` in the item's image; none for a right or Control click.
+    Click { item: u64, x: Option<f64> }
+    Do(str)
+    Still
+    Options
+}
+
+pub fn bar_event(text: str) -> Option<BarEvent> {
+    let f = (rows_in(text).get(0) ?? { return .None }).clone()
+    match f[0] {
+        "bar-click" => .Some(.Click { item: digits(f[1]), x: some_real(f[2]) })
+        "bar-do" => .Some(.Do(f[1].clone()))
+        "bar-still" => .Some(.Still)
+        "bar-options" => .Some(.Options)
+        _ => .None
+    }
+}
+
+priv const MORPH: f64 = 0.2
+
+priv trait Drawn {
+    fn between(a: Self, b: Self, t: f64) -> Self;
+    fn ink(a: Self, mut k: Ink);
+}
+impl Drawn for Marks {
+    fn between(a: Marks, b: Marks, t: f64) -> Marks { a.toward(b, t) }
+    fn ink(a: Marks, mut k: Ink) { k.marks(a) }
+}
+impl Drawn for Bars {
+    fn between(a: Bars, b: Bars, t: f64) -> Bars { a.toward(b, t) }
+    fn ink(a: Bars, mut k: Ink) { k.bars(a) }
+}
+
+/// An item's drawing on its way from one layout to another.
+pub struct Morph<L> { pub from: L, pub to: L, pub start: f64 }
+
+/// Eased out: most of the way is done at half time.
+pub fn Morph.at<L: Drawn + std.Clone>(m: Morph<L>, progress: f64) -> L {
+    let left = 1.0 - std.f64.max(progress, 0.0)
+    if left <= 0.0 { m.to.clone() } else { m.from.between(m.to, 1.0 - left * left * left) }
+}
+
+pub fn Morph.now<L: Drawn + std.Clone>(m: Morph<L>, now: f64) -> L { m.at((now - m.start) / MORPH) }
+
+priv fn Morph.draw<L: Drawn + std.Eq + std.Clone>(m: Morph<L>, item: u64) needs { BarItems } {
+    let k = Ink {}
+    let count = if m.from == m.to { 0 } else { (std.num.max(BarItems.rate(item), 60) + 2) / 5 }
+    if count > 0 {
+        // The size changes once, after the morph: this frame keeps the widest until then.
+        m.from.between(m.to, 1.0 - 1e-16).ink(mut k)
+        for i in 0..count { m.at((i.to_f64() + 0.5) / count.to_f64()).ink(mut k) }
+    }
+    m.to.ink(mut k)
+    BarItems.draw(item, if count > 0 { count + 2 } else { 1 }, k.numbers, std.text.join(k.texts, ROW))
+}
+
+pub struct MenuBar {
+    monitors: Vec<BarMonitor> = []
+    config: MenuBarConfig = MenuBarConfig {}
+    update: bool = false
+    glyphs: Glyphs = Glyphs {}
+    marks: Option<Morph<Marks>> = .None
+    bars: Option<Morph<Bars>> = .None
+    /// What the items last showed or wait to show.
+    marks_goal: Option<Marks> = .None
+    bars_goal: Option<Bars> = .None
+    shows_marks: bool = true
+    shows_bars: bool = false
+    tip: str = ""
+    waiting: bool = false
+    rivals: Vec<Rival> = []
+}
+
+pub fn MenuBar.focused(b: MenuBar) -> Option<BarMonitor> {
+    for m in b.monitors { if m.is_focused { return .Some(m.clone()) } }
+    if b.monitors.is_empty() { .None } else { .Some(b.monitors[0].clone()) }
+}
+
+fn MenuBar.displayed(b: MenuBar) -> Vec<BarMonitor> {
+    let own = b.focused()
+    match b.config.show {
+        // A display with nothing on it would add a lone mark that reads like a display number.
+        .All => [m.clone() for m in b.monitors if m.is_focused || m.workspaces.any({ w => !w.is_empty })]
+        .Current => if own is .Some(m) { [m.clone()] } else { [] }
+        .Active => if own is .Some(m) {
+            [BarMonitor { is_focused: true, workspaces: [w.clone() for w in m.workspaces if w.id == m.active], columns: [], focused_column: .None, ..m.clone() }]
+        } else { [] }
+    }
+}
+
+/// The active workspace's name, for the tooltip.
+fn MenuBar.active_label(b: MenuBar) -> str {
+    if b.focused() is .Some(m) { for w in m.workspaces { if w.id == m.active { return w.label.clone() } } }
+    "–"
+}
+
+pub fn MenuBar.start(config: MenuBarConfig, now: f64) -> MenuBar needs { BarItems } {
+    BarItems.start()
+    let b = MenuBar { config }
+    b.draw(now)
+    b
+}
+
+/// `frames` are the displays where the user arranged them, `viewports` the areas Defi lays windows out in.
+pub fn MenuBar.refresh(mut b: MenuBar, s: State, focused: Option<u64>, frames: Vec<MonitorFrame>, viewports: Vec<MonitorFrame>, config: MenuBarConfig, updater: Updater, now: f64) needs { BarItems } {
+    let monitors = bar_monitors(s, focused, frames, viewports, config.columns)
+    let update = updater.available().is_some()
+    if monitors == b.monitors && config == b.config && update == b.update { return }
+    b.monitors = monitors
+    b.config = config
+    b.update = update
+    b.draw(now)
+}
+
+pub fn bar_monitors(s: State, focused: Option<u64>, frames: Vec<MonitorFrame>, viewports: Vec<MonitorFrame>, columns: bool) -> Vec<BarMonitor> {
+    let own = focused ?? (if s.monitors.is_empty() { 0 } else { s.monitors[0].id })
+    let order = [((frame_of(frames, s.monitors[i].id) ?? Rect { x: 0.0, y: 0.0, width: 0.0, height: 0.0 }).x, i) for i in 0..s.monitors.len()]
+    order.sort_by({ a, b => if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater } else if a.1 < b.1 { .Less } else { .Greater } })
+    let out: Vec<BarMonitor> = []
+    for o in order {
+        let m = s.monitors[o.1].clone()
+        let bar = BarMonitor { id: m.id, is_focused: m.id == own, active: m.active.clone(), workspaces: [] }
+        for i in 0..m.workspaces.len() {
+            let w = m.workspaces[i].clone()
+            bar.workspaces.push(BarWorkspace {
+                id: w.id.clone(), label: w.name.clone() ?? "${i + 1}", icon: if w.name is .Some(n) { .Some(s.workspaces.icon_of(n)) } else { .None }
+                position: i + 1, is_empty: s.holds_only_carried(w)
+            })
+        }
+        if columns && bar.is_focused { if frame_of(viewports, m.id) is .Some(v) { bar.strip(s, m, v) } }
+        out.push(bar)
+    }
+    out
+}
+
+priv fn WorkspacesConfig.icon_of(c: WorkspacesConfig, name: str) -> str {
+    for n in c.named { if n.name == name { return n.icon.clone() ?? "square.grid.2x2" } }
+    "square.grid.2x2"
+}
+
+/// Where the active workspace's scroll is heading, so the item never redraws per animation frame.
+priv fn BarMonitor.strip(mut b: BarMonitor, s: State, m: Monitor, viewport: Rect) {
+    let w = m.workspaces[m.index_of(m.active) ?? { return }].clone()
+    let settings = s.settings_on(m.id)
+    let screen = s.screen(w.columns, viewport, settings)
+    let slots = Measures.of(w.columns, screen).slots(w.target_scroll)
+    // Slots include the gaps; the menu bar maps the windows onto the screen.
+    let inner = std.f64.max(settings.gaps.inner_horizontal, 0.0)
+    b.screen_width = viewport.width
+    for i in 0..w.columns.len() {
+        let c = w.columns[i].clone()
+        if c.rows.is_empty() { continue }
+        let at = if c.focused < c.rows.len() { c.focused } else { 0 }
+        if i == w.focused && w.layer == .Tiled { b.focused_column = .Some(b.columns.len()) }
+        let shown = c.rows.clone()
+        if c.tabbed { shown = [c.rows[at].clone()] }
+        b.columns.push(BarColumn {
+            x: slots[i].x + inner - viewport.x, width: std.f64.max(slots[i].width - 2.0 * inner, 1.0)
+            windows: [BarWindow { id: r.id, process: if s.windows.get(r.id) is .Some(k) { k.process } else { .None } } for r in shown]
+            focused: if c.tabbed { 0 } else { at }, tabbed: c.tabbed
+        })
+    }
+}
+
+priv fn MenuBar.measure(mut b: MenuBar) needs { BarItems } { b.glyphs.measure(b.monitors) }
+
+pub fn Glyphs.of(monitors: Vec<BarMonitor>) -> Glyphs needs { BarItems } {
+    let g = Glyphs {}
+    g.measure(monitors)
+    g
+}
+
+fn Glyphs.measure(mut g: Glyphs, monitors: Vec<BarMonitor>) needs { BarItems } {
+    for m in monitors {
+        for w in m.workspaces {
+            for text in [w.label.clone(), "${w.position}"] {
+                if !g.labels.contains_str(text) { g.labels.insert(text.clone(), BarItems.label_width(text)) }
+            }
+            if w.icon is .Some(name) { if !g.icons.contains_str(name) { g.icons.insert(name.clone(), BarItems.icon_width(name)) } }
+        }
+    }
+}
+
+priv fn MenuBar.draw(mut b: MenuBar, now: f64) needs { BarItems } {
+    let options = BarItems.options()
+    let (marks, bars) = (b.config.enabled, b.config.enabled && b.config.columns)
+    if marks != b.shows_marks { BarItems.show(0, if marks { 1 } else { 0 }) }
+    if bars != b.shows_bars { BarItems.show(1, if bars { 1 } else { 0 }) }
+    b.shows_marks = marks
+    b.shows_bars = bars
+    let tip = "${b.active_label()}$FIELD${b.update}"
+    if tip != b.tip { BarItems.tip(b.active_label(), if b.update { 1 } else { 0 }) }
+    b.tip = tip
+    b.measure()
+    let waits = b.aim(options, now)
+    if waits && !b.waiting {
+        b.waiting = true
+        BarItems.wait_still()
+    }
+}
+
+/// Draws the goals that changed. Whether one waits for the windows to stop: redrawing an item then would compete
+/// with the compositor.
+priv fn MenuBar.aim(mut b: MenuBar, options: u64, now: f64) -> bool needs { BarItems } {
+    let (contrast, still, moves) = (options & 1 != 0, options & 2 != 0, options & 4 != 0)
+    let waits = false
+    if b.shows_bars {
+        let to = bars_of(b.focused(), b.config, contrast)
+        if b.bars_goal != .Some(to.clone()) {
+            let from: Option<Bars> = if still { .None } else if b.bars is .Some(m) { .Some(m.now(now)) } else { .None }
+            b.bars_goal = .Some(to.clone())
+            if from.is_some() && moves { waits = true } else { b.show_bars(from ?? to.clone(), to, now) }
+        }
+    }
+    let to = marks_of(b.displayed(), b.config, b.glyphs, b.update, contrast)
+    if b.marks_goal == .Some(to.clone()) { return waits }
+    let from: Option<Marks> = if still { .None } else if b.marks is .Some(m) { .Some(m.now(now)) } else { .None }
+    // Without a mark in common there is nothing to follow.
+    if from is .Some(f) { if !f.marks.any({ k => to.find(k.workspace).is_some() }) { from = .None } }
+    b.marks_goal = .Some(to.clone())
+    if from.is_some() && moves { return true }
+    b.show_marks(from ?? to.clone(), to, now)
+    waits
+}
+
+priv fn MenuBar.show_marks(mut b: MenuBar, from: Marks, to: Marks, now: f64) needs { BarItems } {
+    let m = Morph { from: from.clone(), to: to.clone(), start: now }
+    m.draw(0)
+    b.marks = .Some(m)
+}
+
+priv fn MenuBar.show_bars(mut b: MenuBar, from: Bars, to: Bars, now: f64) needs { BarItems } {
+    let m = Morph { from: from.clone(), to: to.clone(), start: now }
+    m.draw(1)
+    b.bars = .Some(m)
+}
+
+/// Draws what waited, unless something moves again.
+priv fn MenuBar.resume(mut b: MenuBar, now: f64) needs { BarItems } {
+    if BarItems.options() & 4 != 0 { return BarItems.wait_still() }
+    b.waiting = false
+    if b.marks_goal is .Some(to) && b.marks is .Some(m) { if m.to != to { b.show_marks(m.now(now), to.clone(), now) } }
+    if b.shows_bars { if b.bars_goal is .Some(to) && b.bars is .Some(m) { if m.to != to { b.show_bars(m.now(now), to.clone(), now) } } }
+}
+
+pub fn MenuBar.taken(mut b: MenuBar, event: BarEvent, mut updater: Updater, now: f64) -> Option<str> needs { BarItems, Permits, Host, Releases, Mac } {
+    match event {
+        .Click { item, x } => {
+            if x is .Some(at) { if b.hit(item, at, now) is .Some(command) { return .Some(command.clone()) } }
+            b.rivals = running_rivals()
+            BarItems.menu(item, menu_rows(accessibility().action(grants_by_hand()), b.rivals, b.focused(), updater))
+        }
+        .Do("accessibility") => Permits.open(ACCESSIBILITY_PANE)
+        .Do("install") => install_update(mut updater)
+        .Do("check") => check_updates(mut updater)
+        .Do("page") => { let _ = update_event_taken(mut updater, .Press(.ReleasePage), true) }
+        .Do("support") => Releases.show_support("")
+        .Do(action) => {
+            if (try std.text.strip_prefix(action, "rival ")) is .Ok(i) {
+                let _ = (b.rivals.get(digits(i)) ?? { return .None }).quit()
+                return .None
+            }
+            return .Some(action.clone())
+        }
+        .Still => b.resume(now)
+        .Options => b.draw(now)
+    }
+    .None
+}
+
+/// The command of a click on a mark or a bar.
+fn MenuBar.hit(b: MenuBar, item: u64, x: f64, now: f64) -> Option<str> {
+    if item == 1 {
+        return if b.bars_goal is .Some(bars) { if bars.window_at(x) is .Some(id) { .Some("focus-window-id $id") } else { .None } } else { .None }
+    }
+    if b.marks is .Some(m) { if m.now(now).workspace_at(x) is .Some(w) { .Some("workspace $w") } else { .None } } else { .None }
+}
+
+priv fn menu_row(kind: str, action: str, title: str, fill: str, key: str) -> str { std.text.join([kind.clone(), action.clone(), title.clone(), fill.clone(), key.clone()], FIELD) }
+
+/// Kinds: `item`, `off`, `line`, `open` and `close` around a submenu, and there `own` and `on`, whose titles are the
+/// user's.
+pub fn menu_rows(repair: Option<str>, rivals: Vec<Rival>, monitor: Option<BarMonitor>, u: Updater) -> str {
+    let line = menu_row("line", "", "", "", "")
+    let rows: Vec<str> = []
+    if repair is .Some(title) { rows.push(menu_row("item", "accessibility", title, "", "")) }
+    for i in 0..rivals.len() { rows.push(menu_row("item", "rival $i", "Quit %@ (Conflicts with Defi)", rivals[i].name, "")) }
+    if !rivals.is_empty() { rows.push(line.clone()) }
+    if monitor is .Some(m) && !m.workspaces.is_empty() {
+        rows.push(menu_row("open", "", "Workspaces", "", ""))
+        for w in m.workspaces { rows.push(menu_row(if w.id == m.active { "on" } else { "own" }, "workspace ${w.id}", w.label, "", "")) }
+        rows.push(menu_row("close", "", "", "", ""))
+    }
+    rows.push(menu_row("item", "open-settings", "Settings…", "", ","))
+    if u.available() is .Some(version) {
+        rows.push(line.clone())
+        rows.push(menu_row(if u.status == .Installing { "off" } else { "item" }, "install", "Update to Defi %@", version, ""))
+        rows.push(menu_row("item", "page", "What's New…", "", ""))
+    } else if u.eligible {
+        rows.push(line.clone())
+        rows.push(menu_row(if u.status == .Checking { "off" } else { "item" }, "check", "Check for Updates…", "", ""))
+    }
+    let last: Vec<str> = [line.clone(), menu_row("item", "support", "Support Defi…", "", ""), line.clone(), menu_row("item", "quit", "Quit Defi", "", "q")]
+    rows.append_move(move last)
+    std.text.join(rows, ROW)
+}
