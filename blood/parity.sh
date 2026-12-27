@@ -3,7 +3,10 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 cases=${1:-40000}
-jobs=8
+# Each process fails when its share misses a rare branch, so a share holds at least 1500 cases.
+jobs=$((cases / 1500))
+((jobs >= 1)) || jobs=1
+((jobs <= 8)) || jobs=8
 mkdir -p build
 ../script/blood.sh build defi --emit staticlib --emit-header build/defi.h -o build/libdefi.a
 # The archive is no build input of the package, so a changed one needs a new link.
