@@ -161,7 +161,7 @@ func windowShowsAsColumn(
       if window.showsAsColumn { return true }
       if said.isEmpty, !launching { deadline = opening + 0.12 }
       // Font Book shows its window 0.5 s after it makes it.
-      if launching, said[window.number] == nil, window.coming != .other { deadline = now() + 0.8 }
+      if launching, said[window.number] == nil, window.coming != .other { deadline = min(now() + 0.8, opening + 2) }
       guard said.updateValue(window.coming, forKey: window.number) != window.coming else { continue }
       report(window.number, window.coming, said.filter { $0.value != .other }.keys.min())
     }

@@ -403,6 +403,9 @@ struct RibbonProxyTests {
     let menuBar = window(1, .other)
     let slow = follow([[menuBar]] + Array(repeating: [menuBar, made], count: 55) + [[shown]], launching: true)
     #expect(slow.shows && slow.said == [.other, .made])
+    // An app that keeps making windows it never shows is not followed for ever.
+    let endless = follow((1...600).map { [window(CGWindowID($0), .made)] }, launching: true)
+    #expect(!endless.shows && (1.9..<2.1).contains(endless.lasted))
   }
 
   @Test func aWindowAccessibilityAnnouncedStillHoldsTheScreenWhenItShows() {
