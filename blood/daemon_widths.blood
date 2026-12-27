@@ -178,8 +178,10 @@ pub fn Daemon.retries_width(mut d: Daemon, r: WidthRetry, c: Command, peer: Opti
 }
 
 priv fn Daemon.can_ask_width(d: Daemon, r: WidthRetry) -> bool {
-    // A window's owner still looked for moves nothing, and the asked window sits out its layout.
-    if d.pending_work().any({ w => w != "width-retry" && w != "desktop-sync" && w != "transient-windows" }) { return false }
+    // A window's owner still looked for moves nothing, and the asked window sits out its layout. So does a size another
+    // app refused, once its writes are done.
+    let written = d.stage.owed().is_empty()
+    if d.pending_work().any({ w => w != "width-retry" && w != "desktop-sync" && w != "transient-windows" && !(w == "frame-writes" && written) }) { return false }
     if d.drag.resizing.is_some() || d.stage.hidden.contains(r.window) { return false }
     let w = d.state.windows.get(r.window) ?? { return false }
     std.f64.abs(w.tile.frame.width - r.refused) < 1.0

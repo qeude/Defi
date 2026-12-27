@@ -34,8 +34,7 @@ pub fn Daemon.pending_work(d: Daemon) -> Vec<str> {
     if !d.session_active { out.push("session-inactive") }
     if d.needs_look || !d.synchronized || (d.focus_event.pending && !d.stage.held_back.is_empty()) { out.push("desktop-sync") }
     if d.moving { out.push("animation") }
-    // Moves only: a size an app refuses is never paid.
-    if d.stage.writer.is_busy() || !d.stage.owed().is_empty() { out.push("frame-writes") }
+    if d.stage.writer.is_busy() || d.stage.is_in_debt() { out.push("frame-writes") }
     // Over a panel of another app, the pointer's request waits for a window that may never come.
     let entered = if d.focus.pending_pointer is .Some(r) { d.state.windows.holds(r.window) } else { false }
     if d.focuser.is_busy() || d.focus.pending.is_some() || d.focus.workspace.is_some() || entered { out.push("focus") }

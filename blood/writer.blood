@@ -162,7 +162,9 @@ pub fn Writer.answer(mut w: Writer, a: Wrote) -> Option<Sent> {
         let kept = a.kept ?? s.to.size()
         w.sizes.put(s.id, kept)
         if kept.is_refused(s.to.size()) {
-            let again = if w.refused.find(s.id) is .Some(r) && !r.asked.differs(s.to.size()) && !r.kept.differs(kept) { r.times + 1 } else { 1 }
+            // An app still opening has refused nothing yet.
+            let opening = if w.settling.find(s.id) is .Some(o) { a.at < o.deadline } else { false }
+            let again: u64 = if opening { 0 } else if w.refused.find(s.id) is .Some(r) && !r.asked.differs(s.to.size()) && !r.kept.differs(kept) { r.times + 1 } else { 1 }
             w.refused.put(s.id, Refused { asked: s.to.size(), kept, times: again })
         } else if w.refused.find(s.id) is .Some(r) && r.kept.differs(s.to.size()) {
             // Taking the size it kept says nothing of the one it refused.
@@ -210,6 +212,11 @@ pub fn Writer.explains(w: Writer, id: u64, actual: Rect, now: f64) -> bool {
 pub fn Writer.refused_width(w: Writer, id: u64, asked: f64, actual: f64) -> bool {
     let r = w.refused.find(id) ?? { return false }
     std.f64.abs(r.asked.width - asked) < 1.0 && std.f64.abs(r.kept.width - actual) <= 1.0
+}
+
+/// A layout wants this size: another one ends the count of refusals, even one the window already has.
+pub fn Writer.wants(mut w: Writer, id: u64, size: Size) {
+    if w.refused.find(id) is .Some(r) && r.asked.differs(size) { w.refused.put(id, Refused { times: 0, ..r }) }
 }
 
 /// Whether the app kept its size each time it was asked for this one: asking on would never end.

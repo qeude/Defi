@@ -156,3 +156,62 @@ test "a width question waits for an app busy with something else" {
         assert s.frame(c.window).width == c.narrow
     }
 }
+
+test "a refused width is asked a few times, then left alone at the width the app kept" {
+    provide { Text } {
+        let s = Sim.desk("[layout]\ngaps = 0\n")
+        let id = s.add()
+        s.run(4.0)
+        s.rest()
+        if s.at(id) is .Some(i) {
+            s.windows[i].least = 850.0
+            s.windows[i].most = 900.0
+            s.windows[i].declares = false
+        }
+        for (line, kept) in [("maximize-column", 900.0f64), ("set-column-width 30%", 850.0)] {
+            let before = s.d.stage.writer.resizes
+            s.key_press(line)
+            s.run(6.0)
+            std.test.assert_eq(line, s.d.stage.writer.resizes - before, 4)
+            assert s.frame(id).width == kept
+            assert s.d.stage.targets.find(id) == .Some(s.frame(id))
+            assert s.d.pending_work() == []
+            s.key_press("maximize-column")
+            s.run(6.0)
+        }
+    }
+}
+
+test "refusals count neither while a window opens nor once another size was wanted" {
+    let small = Size { width: 300.0, height: 700.0 }
+    let kept = Size { width: 850.0, height: 700.0 }
+    for opening in [false, true] {
+        let w = Writer {}
+        let from = framed(Point { x: 0.0, y: 0.0 }, kept)
+        let ask = Sent { id: 1, token: 9, pid: 5, from, to: framed(from.origin(), small), moves: false, resizes: true }
+        if opening {
+            let until: Table<f64> = Table {}
+            until.put(1, 2.5)
+            w.follow([], [ask], until, false, 0.0)
+        }
+        for _ in 0..4 {
+            assert !w.gave_up(1, small, kept)
+            for s in w.submit([ask]) { let _ = w.answer(Wrote { pid: 5, token: 9, generation: s.generation, outcome: .Done, at: 1.0, resized: true, kept: .Some(kept) }) }
+        }
+        assert w.gave_up(1, small, kept) != opening
+        w.wants(1, small)
+        assert w.gave_up(1, small, kept) != opening
+        w.wants(1, kept)
+        assert !w.gave_up(1, small, kept)
+    }
+}
+
+test "a parked window the app widened or narrowed keeps touching its display" {
+    let displays = [Rect { x: 0.0, y: 0.0, width: 1440.0, height: 900.0 }]
+    let planned = Size { width: 1298.0, height: 500.0 }
+    for width in [900.0f64, 1400.0] {
+        let at = sliver_spot(Point { x: -1297.0, y: 0.0 }, planned, Size { width, height: 500.0 }, displays)
+        std.test.assert_eq("left", at.x, 1.0 - width)
+        assert sliver_spot(Point { x: 1439.0, y: 0.0 }, planned, Size { width, height: 500.0 }, displays).x == 1439.0
+    }
+}

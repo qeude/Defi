@@ -1191,6 +1191,31 @@ test "the window under a resting pointer takes the keyboard, not one under a pan
     }
 }
 
+test "a pointer request over a window Defi does not manage leaves nothing to do, and ends with newer input" {
+    provide { Text } {
+        let s = Sim.desk("[layout]\ndefault_column_width = 0.4\n[input]\nfocus_follows_mouse = true\n")
+        let (a, b) = (s.add(), s.add())
+        s.rest()
+        s.d.focus.pending_pointer = .Some(PointerFocus { window: 500, generation: s.d.focus.pointer_generation, at: s.now })
+        s.run(1.0)
+        assert s.d.pending_work() == [] && s.d.focus.pending_pointer.is_some()
+        s.now += 0.1
+        s.d.now = s.now
+        s.d.intents.record(InputEvent { at: s.now, press: true })
+        s.d.finish_pending()
+        assert s.d.focus.pending_pointer.is_none() && s.d.focus.last_pointer.is_none()
+        assert s.key() == .Some(b)
+        // The window it waits for may never settle.
+        s.stuck.push(a)
+        s.key_press("set-column-width 60%")
+        s.d.focus.pending_pointer = .Some(PointerFocus { window: a, generation: s.d.focus.pointer_generation, at: s.now })
+        s.d.stage.writer.submit([Sent { id: a, token: a + 1000, pid: 1, from: s.frame(a), to: s.frame(a), moves: true, resizes: false }])
+        s.d.intents.record(InputEvent { at: s.now + 0.01, press: true })
+        s.d.finish_pending()
+        assert s.d.focus.pending_pointer.is_none()
+    }
+}
+
 test "closing the focused window closes its gap at once, whatever macOS focuses" {
     provide { Text } {
         for late in [0.0f64, 0.02, 0.04] {

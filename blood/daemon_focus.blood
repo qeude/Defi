@@ -350,6 +350,12 @@ pub fn Daemon.finish_pending(mut d: Daemon) needs { Text } {
             d.commit_workspace_focus(r)
         }
     }
+    if d.focus.pending_pointer is .Some(r) && d.intents.latest > r.at {
+        // The window it waits for may never settle.
+        d.forget_pointer(.None)
+        d.rearm_pointer()
+        d.raw_pointer = .None
+    }
     if d.focus.pending_pointer is .Some(r) && d.pointer_is_ready(r.window) {
         if !d.looks.any({ l => l.what is .Resume(_) }) { d.look_under(.Resume(r), .None, .None, .Some(r.window)) }
     }

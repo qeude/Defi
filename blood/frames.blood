@@ -94,11 +94,17 @@ pub fn shows_only_a_sliver(frame: Rect, displays: [Rect]) -> bool {
 }
 
 /// Where a parked window the app sized differently from its spot keeps its sliver: a spot left of a
-/// display shows the window's right edge, so that edge stays put.
+/// display shows the window's right edge, so that edge stays put. macOS pulls a window that touches no display back
+/// in, by more than a sliver.
 pub fn sliver_spot(at: Point, planned: Size, actual: Size, displays: [Rect]) -> Point {
+    if std.f64.abs(actual.width - planned.width) < 1.0 { return at }
     let kept = Point { x: at.x + planned.width - actual.width, y: at.y }
-    if std.f64.abs(actual.width - planned.width) >= 1.0 && !shows_only_a_sliver(framed(at, actual), displays)
-        && shows_only_a_sliver(framed(kept, actual), displays) { kept } else { at }
+    if (!shows_only_a_sliver(framed(at, actual), displays) || !touches(framed(at, actual), displays))
+        && shows_only_a_sliver(framed(kept, actual), displays) && touches(framed(kept, actual), displays) { kept } else { at }
+}
+
+fn touches(f: Rect, displays: [Rect]) -> bool {
+    displays.any({ d => f.x < d.right() && f.right() > d.x && f.y < d.bottom() && f.bottom() > d.y })
 }
 
 /// A frame Defi asked for, until the window is seen there.

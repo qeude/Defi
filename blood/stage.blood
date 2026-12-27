@@ -70,18 +70,35 @@ pub struct Stage {
     pub slowest_ms: f64 = 0.0
 }
 
+/// Where a window goes: at the size its app kept once it refused the one asked for good.
+priv fn Stage.kept_frame(mut s: Stage, p: Placement) -> Option<Rect> {
+    s.writer.wants(p.id, p.frame.size())
+    let seen = s.seen.find(p.id) ?? { return .None }
+    if !s.writer.gave_up(p.id, p.frame.size(), seen.size()) { return .None }
+    let at = p.frame.origin()
+    if shows_only_a_sliver(p.frame, s.displays) { at = sliver_spot(at, p.frame.size(), seen.size(), s.displays) }
+    .Some(framed(at, seen.size()))
+}
+
 /// Compares a layout to what is known and keeps only the writes that change something.
 pub fn Stage.apply(mut s: Stage, a: Apply, d: Desktop, now: f64) -> Applied {
     let hidden = hidden_after(s.hidden, a.hidden, a.skipped)
-    s.held_back = [p.id for p in a.places if a.skipped.contains(p.id) && (s.corrections.holds(p.id) || s.targets.find(p.id) != .Some(p.frame) || hidden.contains(p.id) != a.hidden.contains(p.id))]
+    let places: Vec<Placement> = []
+    let refusing: Vec<u64> = []
+    for p in a.places {
+        let kept = s.kept_frame(p)
+        if kept.is_some() { refusing.push(p.id) }
+        places.push(Placement { frame: kept ?? p.frame, ..p })
+    }
+    s.held_back = [p.id for p in places if a.skipped.contains(p.id) && (s.corrections.holds(p.id) || s.targets.find(p.id) != .Some(p.frame) || hidden.contains(p.id) != a.hidden.contains(p.id))]
     let unwritten = s.writer.pending()
     let out = Applied { staged: a.staged }
     let writes: Vec<Sent> = []
     let parked: Vec<Sent> = []
     let settling: Vec<Sent> = []
     let known = s.targets.clone()
-    s.targets = targets_after(known, a.places, a.skipped)
-    for p in a.places {
+    s.targets = targets_after(known, places, a.skipped)
+    for p in places {
         if a.skipped.contains(p.id) { continue }
         let i = d.windows.at(p.id) ?? { continue }
         let w = d.windows.values[i].clone()
@@ -100,12 +117,13 @@ pub fn Stage.apply(mut s: Stage, a: Apply, d: Desktop, now: f64) -> Applied {
         let start = p.frame
         // A parked window keeps its own size.
         let parks = a.hidden.contains(p.id)
-        if reference.frame() is .Some(known_at) {
+        if reference.frame() is .Some(known) {
+            // Asking for the size it kept would start the refused one over.
+            let known_at = if refusing.contains(p.id) { framed(known.origin(), p.frame.size()) } else { known }
             // A motion moved it first: its size is still the old one, even a point or two away.
             let from = if s.unsized.contains(p.id) && !only && !parks && s.seen.find(p.id) is .Some(f) { framed(known_at.origin(), f.size()) } else { known_at }
             intent = write_intent(from, p.frame, only, horizontal)
             if !only || parks { let _ = take_id(mut s.unsized, p.id) } else if from.size().differs(p.frame.size()) { add_id(mut s.unsized, p.id) }
-            if intent.resizes && s.writer.gave_up(p.id, p.frame.size(), from.size()) { intent = WriteIntent { resizes: false, ..intent } }
             if intent.moves || intent.resizes { start = s.writer.started_from(p.id, from) }
         }
         let is_hidden = a.hidden.contains(p.id)
@@ -146,6 +164,9 @@ pub fn Stage.apply(mut s: Stage, a: Apply, d: Desktop, now: f64) -> Applied {
     if a.updates_hidden { s.hidden = move hidden }
     out
 }
+
+/// Whether a window is still owed its place or its size.
+pub fn Stage.is_in_debt(s: Stage) -> bool { !pruned_debts(s.debts, s.targets.keys, s.targets, s.seen).is_empty() }
 
 /// The windows still owed a move. A size an app refuses is no reason to wait.
 pub fn Stage.owed(s: Stage) -> Vec<u64> { owed_moves(s.writer.pending(), s.debts, s.targets, s.seen) }
