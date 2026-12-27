@@ -437,15 +437,14 @@ struct FloatingWindowTests {
     let all = (94...96).map { window($0) }
     var state = try makeState(all)
     state.monitors[0].workspaces[0].columns = all.map { Column(window: $0.id, width: .pixels(900)) }
-    func reconcile(floating: Set<UInt64>) {
+    func reconcile(floating: Set<UInt64>, fullscreen: Set<WindowID> = []) {
       reconcileWindows(all.map { floating.contains($0.id.rawValue) ? automaticFloater($0) : $0 },
-        config: Config(), state: &state)
+        config: Config(), nativeFullscreenWindowIDs: fullscreen, state: &state)
     }
     reconcile(floating: [94])
-    reconcileNativeFullscreenWindows([all[0].id], state: &state)
-    reconcile(floating: [94, 95])
-    if returnsDuringFullscreen { reconcile(floating: [94]) }
-    reconcileNativeFullscreenWindows([], state: &state)
+    reconcile(floating: [94], fullscreen: [all[0].id])
+    reconcile(floating: [94, 95], fullscreen: [all[0].id])
+    if returnsDuringFullscreen { reconcile(floating: [94], fullscreen: [all[0].id]) }
     reconcile(floating: [94])
     reconcile(floating: [])
     #expect(state.monitors[0].workspaces[0].columns.map(\.windows) == all.map { [$0.id] })
