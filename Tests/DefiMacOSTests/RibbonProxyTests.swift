@@ -374,7 +374,7 @@ struct RibbonProxyTests {
     func follow(_ reads: [[NewestWindow]], number: CGWindowID? = nil, launching: Bool = false, endsAt: Double = .infinity)
       -> (shows: Bool, said: [ComingWindow], next: [CGWindowID?], lasted: Double) {
       var time = 0.0, left = reads[...], said: [ComingWindow] = [], next: [CGWindowID?] = []
-      let shows = windowShowsAsColumn(number, opening: 0, launching: launching, hasEnded: { time >= endsAt }, read: {
+      let shows = windowShowsAsColumn(number, opening: 0, launching: launching, hasEnded: { time >= endsAt }, read: { _ in
         left.count > 1 ? left.removeFirst() : left.first!
       }, report: { said.append($1); next.append($2) }, now: { time }, pause: { _ in time += 0.01 })
       return (shows, said, next, time)
@@ -403,6 +403,9 @@ struct RibbonProxyTests {
     let menuBar = window(1, .other)
     let slow = follow([[menuBar]] + Array(repeating: [menuBar, made], count: 55) + [[shown]], launching: true)
     #expect(slow.shows && slow.said == [.other, .made])
+    // An app that hands over to its running copy closes its window unshown: nothing is left to hold for.
+    let closed = follow([[menuBar, window(6, .made), made], [menuBar, window(6, .made)], []], launching: true)
+    #expect(closed.said == [.other, .made, .made, .other, .other] && closed.next[3] == 6 && closed.next[4] == nil)
     // An app that keeps making windows it never shows is not followed for ever.
     let endless = follow((1...600).map { [window(CGWindowID($0), .made)] }, launching: true)
     #expect(!endless.shows && (1.9..<2.1).contains(endless.lasted))

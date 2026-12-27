@@ -465,9 +465,20 @@ final class PlatformEventMonitor {
     }
   }
 
-  func awaitsWindowDiscovery(_ processID: pid_t) -> Bool {
-    !topologyObservedProcessIDs.contains(processID)
-      && !notificationObservationIsDeferred(.applicationTopology, processID: processID)
+  /// How long to wait for the app to answer before subscribing to it; nil when it is not to be asked now.
+  func windowDiscoveryAnswerTimeout(_ processID: pid_t) -> Float? {
+    guard !topologyObservedProcessIDs.contains(processID),
+      !notificationObservationIsDeferred(.applicationTopology, processID: processID)
+    else { return nil }
+    // One that did not answer hangs rather than launches: the other apps wait less for it.
+    return unansweredProcesses[processID] == nil ? launchAnswerTimeoutSeconds : observerSubscriptionTimeoutSeconds
+  }
+
+  /// An app that let the wait run out counts as asked: subscribing would block the main thread as long again.
+  func recordWindowDiscoveryAnswer(_ result: AXError, waited: TimeInterval, processID: pid_t, application: AXUIElement) {
+    guard isHang(result, waited: waited) else { return }
+    recordHang(of: processID)
+    recordFailure(result, processID: processID, kind: .applicationTopology, element: application)
   }
 
   func prepareForWindowDiscovery(
@@ -542,21 +553,26 @@ final class PlatformEventMonitor {
   }
 
   /// A launching or quitting app refuses with the same error at once; only a wait of the timeout is a hang.
+  private func isHang(_ result: AXError, waited: TimeInterval) -> Bool {
+    result == .cannotComplete && waited >= TimeInterval(observerSubscriptionTimeoutSeconds) / 2
+  }
+
   private func ask(_ processID: pid_t, _ call: () -> AXError) -> AXError {
     let askedAt = now()
     let result = call()
-    let answeredAt = now()
-    guard result == .cannotComplete, answeredAt - askedAt >= TimeInterval(observerSubscriptionTimeoutSeconds) / 2
-    else { return result }
+    if isHang(result, waited: now() - askedAt) { recordHang(of: processID) }
+    return result
+  }
+
+  private func recordHang(of processID: pid_t) {
     let delays = notificationObservationRetryDelays(for: .applicationTopology) + [reliableObservationWatchdogInterval]
     let previous = unansweredProcesses[processID]
     let attempts = min((previous?.attempts ?? 0) + 1, delays.count)
-    unansweredProcesses[processID] = (attempts, answeredAt + delays[attempts - 1], false)
+    unansweredProcesses[processID] = (attempts, now() + delays[attempts - 1], false)
     // An app may answer that request and still time out here: never two early retries in a row.
     if attempts == delays.count, previous?.endedEarly != true {
       awaitAnswer(processID) { [weak self] in self?.applicationAnswered(processID) }
     }
-    return result
   }
 
   private func markFrameObservation(of window: AXUIElement, processID: pid_t, uncertain: Bool) {
@@ -765,20 +781,26 @@ final class PlatformEventMonitor {
       notificationFailures[kind]?[element] = nil
       if unansweredProcesses.removeValue(forKey: processID) != nil { retryTimedOutObservations(of: processID) }
     } else {
-      let maxAttempts = notificationObservationMaxAttempts(for: kind)
-      let permanentlyUnsupported = result == .notificationUnsupported || result == .notImplemented
-      let attempts = permanentlyUnsupported ? maxAttempts : min(
-        (notificationFailures[kind]?[element]?.attempts ?? 0) + 1,
-        maxAttempts
-      )
-      notificationFailures[kind, default: [:]][element] = NotificationObservationFailure(
-        processID: processID, attempts: attempts, error: result,
-        retryAfter: attempts < maxAttempts
-          ? now() + notificationObservationRetryDelays(for: kind)[attempts - 1]
-          : (permanentlyUnsupported ? .infinity : now() + reliableObservationWatchdogInterval)
-      )
+      recordFailure(result, processID: processID, kind: kind, element: element)
     }
     return result == .success
+  }
+
+  private func recordFailure(
+    _ result: AXError, processID: pid_t, kind: NotificationObservationKind, element: AXUIElement
+  ) {
+    let maxAttempts = notificationObservationMaxAttempts(for: kind)
+    let permanentlyUnsupported = result == .notificationUnsupported || result == .notImplemented
+    let attempts = permanentlyUnsupported ? maxAttempts : min(
+      (notificationFailures[kind]?[element]?.attempts ?? 0) + 1,
+      maxAttempts
+    )
+    notificationFailures[kind, default: [:]][element] = NotificationObservationFailure(
+      processID: processID, attempts: attempts, error: result,
+      retryAfter: attempts < maxAttempts
+        ? now() + notificationObservationRetryDelays(for: kind)[attempts - 1]
+        : (permanentlyUnsupported ? .infinity : now() + reliableObservationWatchdogInterval)
+    )
   }
 
   /// Elements that used up their attempts during the hang need not wait for the watchdog.

@@ -207,7 +207,9 @@ extension MacOSPlatform {
       let previousWindowCount = processID.flatMap {
         self?.applicationWindowCounts[$0]
       }
-      if kind == .application, let processID, processID != getpid(), (previousWindowCount ?? 0) == 0 {
+      if kind == .application, let processID, processID != getpid(), (previousWindowCount ?? 0) == 0,
+        // The launch is still reported once the permission is revoked, when no layout can follow.
+        AccessibilityPermission.isTrusted() {
         self?.followNewWindow(of: processID, opening: ProcessInfo.processInfo.systemUptime, launching: true)
       }
       // An app hidden (Command-H) or shown again: its windows' borders and dims follow at once.

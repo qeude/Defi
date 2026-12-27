@@ -78,7 +78,9 @@ still shows a frame.
 
 Subscribing to an app that launches waits for it to answer: 0.1 s for Preview, 0.5 s for
 Font Book. Discovery waits for a first answer on its own queue before it subscribes on
-the main thread, which otherwise missed the window and took no key meanwhile.
+the main thread, which otherwise missed the window and took no key meanwhile. An app that
+lets that wait run out counts as asked: the main thread does not ask it again before the
+retry, and each retry holds the discovery of the other apps for 0.25 s at most.
 
 A hold that starts early uses the pictures it has: taking new ones waits 30 to 40 ms on
 the same busy WindowServer. It is refused when the user typed or scrolled since those

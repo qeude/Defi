@@ -77,9 +77,9 @@ extension MacOSPlatform {
     let siblings = processIDs.filter { $0.value == processID }.compactMap { CGWindowID(exactly: $0.key.rawValue) }
     let guesses = !siblings.contains { SkyLight.windowTraits($0).map { showsSheetOrZooms(tags: $0.tags) } ?? false }
     DispatchQueue.global(qos: .userInteractive).async { [weak self] in
-      let shows = windowShowsAsColumn(number, opening: opening, launching: launching, hasEnded: { follow.hasEnded }, read: {
+      let shows = windowShowsAsColumn(number, opening: opening, launching: launching, hasEnded: { follow.hasEnded }, read: { followed in
         // WindowServer's list is read on the main thread only: see docs/internals/runtime-isolation.md.
-        DispatchQueue.main.sync { newestWindows(of: processID, including: number) }
+        DispatchQueue.main.sync { newestWindows(of: processID, including: followed) }
       }, report: { window, coming, next in
         guard guesses || coming != .made else { return }
         NavigationActor.enqueue { [weak self] in
@@ -148,7 +148,7 @@ struct NewestWindow {
 /// Reports each change of what is known of it meanwhile, with another window that can still become one:
 /// AppKit makes a helper that never shows next to the first window of an app.
 func windowShowsAsColumn(
-  _ number: CGWindowID?, opening: TimeInterval, launching: Bool = false, hasEnded: () -> Bool, read: () -> [NewestWindow],
+  _ number: CGWindowID?, opening: TimeInterval, launching: Bool = false, hasEnded: () -> Bool, read: ([CGWindowID]) -> [NewestWindow],
   report: (CGWindowID, ComingWindow, CGWindowID?) -> Void,
   now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }, pause: (TimeInterval) -> Void = { usleep(UInt32($0 * 1_000_000)) }
 ) -> Bool {
@@ -156,8 +156,14 @@ func windowShowsAsColumn(
   // An announced window is there within 20 ms. A link bubble shown again never is.
   var deadline = opening + (launching ? 1 : number == nil ? 0.04 : 0.12)
   while !hasEnded(), now() < deadline {
+    let windows = read([number].compactMap(\.self) + said.keys)
+    // Closed before it showed, as when an app hands over to its running copy and quits.
+    for gone in said.keys where said[gone] != .other && !windows.contains(where: { $0.number == gone }) {
+      said[gone] = .other
+      report(gone, .other, said.filter { $0.value != .other }.keys.min())
+    }
     // One with a size was shown before, or is parked elsewhere.
-    for window in read() where window.number == number || said[window.number] != nil || window.hasNoSizeYet {
+    for window in windows where window.number == number || said[window.number] != nil || window.hasNoSizeYet {
       if window.showsAsColumn { return true }
       if said.isEmpty, !launching { deadline = opening + 0.12 }
       // Font Book shows its window 0.5 s after it makes it.
@@ -198,10 +204,10 @@ private let windowListCreate: (@convention(c) (UInt32, CGWindowID) -> Unmanaged<
 
 /// Window numbers only grow, and describing every window takes 10 ms.
 @MainActor
-private func newestWindows(of processID: pid_t, including number: CGWindowID?) -> [NewestWindow] {
+private func newestWindows(of processID: pid_t, including followed: [CGWindowID]) -> [NewestWindow] {
   let all = windowListCreate?(CGWindowListOption.optionAll.rawValue, kCGNullWindowID)?.takeRetainedValue()
   let numbers = (0..<(all.map(CFArrayGetCount) ?? 0)).map { CGWindowID(UInt(bitPattern: CFArrayGetValueAtIndex(all, $0))) }
-  let newest = ribbonProxyWindowDescriptions(Array(Set(numbers.sorted().suffix(12) + [number].compactMap(\.self))))
+  let newest = ribbonProxyWindowDescriptions(Array(Set(numbers.sorted().suffix(12) + followed)))
   return newest.compactMap { info in
     guard info.cgWindowOwnerPID == processID, let window = info.cgWindowID, let frame = info.cgWindowRect else { return nil }
     let traits = SkyLight.windowTraits(window), onScreen = info.cgWindowIsOnscreen
