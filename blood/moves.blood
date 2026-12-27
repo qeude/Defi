@@ -264,7 +264,7 @@ fn State.move_selection(mut s: State, trip: Trip, frames: Vec<MonitorFrame>, vie
             after = .Some(at + 1)
             if carried[i].column.contains(selected) { w.focused = at }
         } else if !carried.any({ c => c.column.contains(id) }) {
-            w.insert_window(id, .Fraction(target_settings.default_width), id == selected, target_settings)
+            w.insert_window(id, .Fraction(target_settings.default_width), id == selected, target_settings, [])
         }
     }
     if order.contains(selected) && !along.contains(selected) {

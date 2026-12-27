@@ -471,7 +471,7 @@ pub fn State.tile_floating(mut s: State, id: u64, mut w: Workspace, settings: Se
     }
     s.suspended.drop(id)
     let _ = w.remove_window(id, Screen.abstract(settings))
-    w.insert_window(id, .Fraction(settings.default_width), true, settings)
+    w.insert_window(id, .Fraction(settings.default_width), true, settings, [])
     s.set_floating(id, false, .User)
     w.layer = .Tiled
 }

@@ -248,7 +248,7 @@ priv fn State.put_on(mut s: State, id: u64, workspace: str, pin: Option<Edge>, w
             // Widths follow each display's default, as when a command moves the column.
             let column = Column.of(id, current, false)
             s.width_scale(from, monitor, .None, .None).apply(mut column)
-            s.monitors[at.monitor].workspaces[at.workspace].insert_window(id, width ?? column.width, focus, settings)
+            s.monitors[at.monitor].workspaces[at.workspace].insert_window(id, width ?? column.width, focus, settings, [])
         } else {
             s.monitors[at.monitor].workspaces[at.workspace].floating.push(id)
         }

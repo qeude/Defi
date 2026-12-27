@@ -91,6 +91,8 @@ pub struct State {
     pub recent: Vec<u64> = []
     /// Windows opened moments ago whose rules may still match a title the app sets late.
     pub late_titles: Table<LateTitle> = Table {}
+    /// When the windows opened moments ago were found: they count as opened together with the next one of their app.
+    pub lately: Table<f64> = Table {}
     /// The highest window number of this login session. WindowServer counts up, so a window returning
     /// from minimize, hide or a restart is never above it.
     pub latest_window: Option<u64> = .None

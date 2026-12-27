@@ -247,7 +247,7 @@ priv fn edit(mut r: Reader, mut o: Vec<f64>) {
             let id = r.id()
             let size = r.width()
             let focus = r.flag()
-            w.insert_window(id, size, focus, s.settings)
+            w.insert_window(id, size, focus, s.settings, [])
         }
         1 => { status = try { w.focus_column(r.direction(), s)?; 0.0 } catch { e => refused(e) } }
         2 => { status = try { w.move_focused(r.direction(), s.settings)?; 0.0 } catch { e => refused(e) } }

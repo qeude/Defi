@@ -23,7 +23,7 @@ pub fn State.follow_owner(mut s: State, id: u64, viewports: Vec<MonitorFrame>) -
         s.monitors[to.monitor].workspaces[to.workspace].floating.push(id)
         if selected { s.monitors[to.monitor].workspaces[to.workspace].select(.Some(id)) }
     } else {
-        s.monitors[to.monitor].workspaces[to.workspace].insert_window(id, column.width, selected, settings)
+        s.monitors[to.monitor].workspaces[to.workspace].insert_window(id, column.width, selected, settings, [])
         if s.workspace_at(to).column_of(id) is .Some(ci) {
             s.monitors[to.monitor].workspaces[to.workspace].columns[ci].restore_width = column.restore_width
         }
@@ -122,7 +122,7 @@ pub fn State.settle_automatic(mut s: State, id: u64, floating: bool) {
         let at = if p.order is .Some(order) { place_among(id, s.strip_order(w), order) } else { std.num.min(p.column_index, w.columns.len()) }
         w.put_back(id, p, at)
     } else {
-        w.insert_window(id, .Fraction(settings.default_width), true, settings)
+        w.insert_window(id, .Fraction(settings.default_width), true, settings, [])
     }
     if focused {
         w.layer = .Tiled

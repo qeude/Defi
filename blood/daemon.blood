@@ -275,8 +275,7 @@ pub struct Daemon {
     pub click_consumed: f64 = 0.0
     pub guard: Option<RemovalGuard> = .None
     pub unfocused: Table<f64> = Table {}
-    /// The background app whose window just took the keyboard, and since when: it counts as the app in front.
-    pub taken: Option<(i64, f64)> = .None
+    pub opened: Option<OpenedFocus> = .None
     pub removed_at: Option<f64> = .None
 
     pub drag: Drag = Drag {}

@@ -220,3 +220,100 @@ test "the windows an app opens together line up in their order, and the last one
         }
     }
 }
+
+/// Opens these windows of one app at the given turns, in the background, then brings the app forward with the keyboard
+/// in `keyed`. `pressed`: a key was pressed meanwhile, such as Command-`.
+priv fn Sim.open_together(mut s: Sim, turns: Vec<Vec<SimWindow>>, keyed: Option<u64>, pressed: bool) needs { Text, std.test.Asserts } {
+    let front = s.front
+    for turn in turns {
+        for w in turn {
+            s.open(w.clone())
+            s.later.retain({ l => if l.what is .Mac(e) && e is .App { change, .. } { change != .Active } else { true } })
+            s.front = front
+        }
+        s.run(0.15)
+    }
+    if keyed is .Some(id) {
+        if pressed { s.d.intents.record(InputEvent { at: s.now, focus: .Some(.Keyboard), press: true }) }
+        s.keyed.put(4242, id)
+        s.activate(4242)
+        // The app takes its time to put the keyboard where it was asked to.
+        s.run(0.1)
+    }
+    s.rest()
+}
+
+test "windows found out of order, a few at a time, line up in their opening order with the keyboard on the last" {
+    provide { Text } {
+        // The empty workspace takes the keyboard to them, a strip in use keeps it.
+        for beside in [false, true] {
+            let orders: Vec<Vec<Vec<u64>>> = [[[5, 0, 1, 2, 3, 4]], [[1, 0], [5, 4, 3, 2]], [[5, 4, 3, 1, 0], [2]]]
+            for order in orders {
+                let s = Sim.desk("$NEAR")
+                let other = s.add()
+                if !beside { s.tell("workspace b") }
+                let shown = s.shown()
+                let made: Vec<SimWindow> = []
+                for _ in 0..6 { made.push(SimWindow { pid: 4242, ..s.next_window() }) }
+                s.open_together([[made[n].clone() for n in turn] for turn in order], .None, false)
+                let expected: Vec<Vec<u64>> = if beside { [[other]] } else { [] }
+                for w in made { expected.push([w.id]) }
+                assert s.columns_of(shown) == expected
+                assert s.d.selected() == .Some(if beside { other } else { made[5].id })
+                assert s.settled() == []
+            }
+        }
+    }
+}
+
+test "a window opened together with others by a rule elsewhere opens there unseen" {
+    provide { Text } {
+        let s = Sim.desk("[workspaces]\nnames = [\"a\", \"b\", \"c\"]\n[[rules]]\ntitle = \"Side\"\nworkspace = \"b\"\n")
+        s.tell("workspace a")
+        let _ = s.add()
+        s.tell("workspace c")
+        let shown = s.shown()
+        let first = SimWindow { pid: 4242, ..s.next_window() }
+        let side = SimWindow { pid: 4242, title: "Side", ..s.next_window() }
+        s.open_together([[first.clone(), side.clone()]], .None, false)
+        assert s.columns_of("b").contains([side.id])
+        assert s.shown() == shown && s.d.selected() == .Some(first.id)
+    }
+}
+
+test "a late report of the first window opened together leaves the keyboard on the last, unless a key was pressed" {
+    provide { Text } {
+        for pressed in [false, true] {
+            let s = Sim.desk("$NEAR")
+            s.tell("workspace a")
+            let made: Vec<SimWindow> = []
+            for _ in 0..3 { made.push(SimWindow { pid: 4242, ..s.next_window() }) }
+            let first = made[0].id
+            s.open_together([[w.clone() for w in made]], .Some(first), pressed)
+            let expected = if pressed { first } else { made[2].id }
+            assert s.d.selected() == .Some(expected) && s.key() == .Some(expected)
+        }
+    }
+}
+
+test "a dialog opened with a document keeps the keyboard" {
+    provide { Text } {
+        for another in [false, true] {
+            let s = Sim.desk("$NEAR")
+            let _ = s.add()
+            // Defi is still giving the keyboard to a first document when the dialog opens.
+            if another {
+                s.tell("workspace b")
+                s.slow.put(4242, 0.4)
+            }
+            let turns: Vec<Vec<SimWindow>> = []
+            if another { turns.push([SimWindow { pid: 4242, ..s.next_window() }]) }
+            let dialog = SimWindow { pid: 4242, subrole: "AXDialog", ..s.next_window() }
+            let document = SimWindow { pid: 4242, ..s.next_window() }
+            turns.push([dialog.clone(), document.clone()])
+            s.open_together(turns, .Some(dialog.id), false)
+            assert s.d.selected() == .Some(dialog.id)
+            assert s.key() == .Some(dialog.id)
+        }
+    }
+}

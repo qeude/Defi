@@ -250,6 +250,7 @@ priv fn Daemon.rename_windows(mut d: Daemon, renamed: Vec<(u64, u64)>) needs { T
         d.floating.rename(from, to)
         d.mismatches.rename(from, to)
         d.unfocused.rename(from, to)
+        if d.opened is .Some(o) && o.window == from { d.opened = .Some(OpenedFocus { window: to, ..o }) }
         rename_id(mut d.display_moved, from, to)
         rename_id(mut d.laid_tabs, from, to)
         rename_id(mut d.raised_scratchpad, from, to)
@@ -270,34 +271,27 @@ priv fn Daemon.selects(d: Daemon, id: u64) -> bool {
 /// display than the one they opened on, with that display.
 struct Openings { focused: Option<u64> = .None, moved: Table<u64> = Table {} }
 
-/// Windows an app opens together line up in their order. Each goes right after the selected column, so those that
-/// are not selected in turn come newest first.
-priv fn Daemon.line_up(mut d: Daemon, mut seen: Snapshot, latest: u64, idle: bool, active: Option<u64>) needs { Text } {
-    let front = d.intents.active
-    if d.taken is .Some(t) && ((if front is .Some(p) { p.to_i64() == t.0 } else { false }) || d.now - t.1 > REFUSES_FOCUS) { d.taken = .None }
+/// The opened window Defi last gave the keyboard: until its app comes to the front, that app's next windows follow it,
+/// and take the keyboard from a request still on its way to this one.
+pub struct OpenedFocus { pub window: u64, process: Option<i64>, at: f64, input_at: f64 }
+
+/// The background app whose window opens alone into the active workspace, and so takes the keyboard, as Niri focuses it:
+/// the windows it opens along with it follow, as they would in the app in front.
+priv fn Daemon.app_opening_alone(d: Daemon, seen: Snapshot, known: Vec<u64>, latest: u64, active: Option<u64>) -> Option<i64> needs { Text } {
     let names: Vec<str> = []
     for o in d.desktop.displays { if o.name is .Some(n) { names.push(n.clone()) } }
-    let new: Vec<u64> = []
-    for i in 0..seen.windows.len() {
-        let w = seen.windows[i].clone()
-        if d.state.windows.holds(w.tile.id) || w.floating || w.owner.is_some() || seen.fullscreen.contains(w.tile.id) { continue }
-        new.push(i)
-        if !idle || w.tile.id <= latest || w.process == seen.front_process || w.monitor != active { continue }
+    let first: Option<Managed> = .None
+    for w in seen.windows {
+        let id = w.tile.id
+        if known.contains(id) || id <= latest || w.floating || w.process == seen.front_process || w.monitor != active { continue }
+        if first is .Some(f) && f.tile.id < id { continue }
         let rule = decide(d.config.rules, w.subject, names)
-        // Its window will be alone, and take the keyboard before the app comes to the front.
-        if rule.workspace.is_none() && rule.monitor.is_none() && rule.open_focused != .Some(false) && !rule.floating && w.process is .Some(p) { d.taken = .Some((p, d.now)) }
+        if rule.workspace.is_none() && rule.monitor.is_none() && rule.open_focused != .Some(false) && !rule.floating { first = .Some(w.clone()) }
     }
-    if d.taken is .Some(t) { seen.front_process = .Some(t.0) }
-    let opened = [seen.windows[i].clone() for i in new]
-    let front_process = seen.front_process
-    opened.sort_by { a, b =>
-        let (x, y) = (a.process == front_process, b.process == front_process)
-        if x != y { if x { Ordering.Less } else { Ordering.Greater } } else if (a.tile.id < b.tile.id) == x { Ordering.Less } else { Ordering.Greater }
-    }
-    for n in 0..new.len() { seen.windows[new[n]] = opened[n].clone() }
+    if first is .Some(f) { f.process } else { .None }
 }
 
-priv fn Daemon.welcome(mut d: Daemon, seen: Vec<Managed>, known: Vec<u64>, late: Vec<u64>, latest: u64, idle: bool, was_active: Option<u64>) -> Openings needs { Text } {
+priv fn Daemon.welcome(mut d: Daemon, seen: Vec<Managed>, known: Vec<u64>, late: Vec<u64>, latest: u64, idle: bool, was_active: Option<u64>, opener: Option<i64>) -> Openings needs { Text } {
     let out = Openings {}
     let names: Vec<str> = []
     for o in d.desktop.displays { if o.name is .Some(n) { names.push(n.clone()) } }
@@ -314,10 +308,11 @@ priv fn Daemon.welcome(mut d: Daemon, seen: Vec<Managed>, known: Vec<u64>, late:
         // Alone in the active workspace, a background app's window is selected while the keyboard still sits in a
         // window parked elsewhere: it takes the keyboard, as in Niri.
         let alone = idle && id > latest && now.process != (if d.intents.active is .Some(p) { .Some(p.to_i64()) } else { .None }) && home == was_active
-        let focused = rule.open_focused ?? { if alone { true } else { continue } }
+        let follows = opener.is_some() && now.process == opener && !now.floating && home == was_active
+        let focused = rule.open_focused ?? { if alone || follows { true } else { continue } }
         if !focused {
             d.unfocused.put(id, d.now)
-        } else if d.native != .Some(id) && home is .Some(m) && d.state.selected_on(m) == .Some(id) {
+        } else if (d.native != .Some(id) || d.opened.is_some()) && home is .Some(m) && d.state.selected_on(m) == .Some(id) {
             out.focused = .Some(id)
             d.active = .Some(m)
         }
@@ -518,7 +513,12 @@ pub fn Daemon.look(mut d: Daemon, g: Glance) needs { Text } {
     seen.viewports = d.viewports()
     seen.focused = native.window
     seen.front_process = if d.intents.active is .Some(p) { .Some(p.to_i64()) } else { .None }
-    if d.synchronized { d.line_up(mut seen, latest, selected.is_none(), was_active) }
+    let settled = known.clone()
+    for id in restored_ids { add_id(mut settled, id) }
+    if d.opened is .Some(o) && (selected != .Some(o.window) || d.intents.latest > o.input_at || d.now - o.at > REFUSES_FOCUS) { d.opened = .None }
+    let opener: Option<i64> = if d.opened is .Some(o) { o.process } else { .None }
+    if opener.is_none() && d.synchronized && selected.is_none() { opener = d.app_opening_alone(seen, settled, latest, was_active) }
+    if opener is .Some(p) && was_active is .Some(m) { seen.joins = .Some((p, m)) }
     seen.opening = d.synchronized
     seen.active_monitor = opens_on
     seen.now = d.now
@@ -532,9 +532,7 @@ pub fn Daemon.look(mut d: Daemon, g: Glance) needs { Text } {
         if !d.state.windows.holds(id) || d.now - (d.unfocused.find(id) ?? 0.0) > REFUSES_FOCUS { d.unfocused.drop(id) }
     }
     let late = [id for id in relocated if late_before.contains(id)]
-    let settled = known.clone()
-    for id in restored_ids { add_id(mut settled, id) }
-    let openings = d.welcome(seen.windows, settled, late, latest, selected.is_none(), was_active)
+    let openings = d.welcome(seen.windows, settled, late, latest, selected.is_none(), was_active, opener)
     if d.keyed_card is .Some(id) {
         // A restart hands the keyboard back to the card that held it.
         let holds = d.state.fullscreen.contains(id) && !sight.shown_fullscreen.contains(id)
@@ -603,6 +601,7 @@ pub fn Daemon.look(mut d: Daemon, g: Glance) needs { Text } {
     let left = d.resolve_removal(native, selected, selected_pid, was_active, was_workspace, sight.gone, geometry, g.quitting)
     let focus_display: Option<u64> = .None
     let taken = d.take_native(native, selected, left.preserves, left.takes, restored_ids, interaction_over, settling, keyed_at)
+    if taken.opened.is_some() { openings.focused = taken.opened }
     if left.contested.is_some() { if taken.accepted { d.guard = .None } else { left.focus = left.contested } }
     if left.focus is .Some(f) {
         d.trace("close-focus-reveal window=${f.0} monitor=${f.1}")
@@ -759,6 +758,7 @@ priv fn Daemon.settle_look(mut d: Daemon, l: SettledLook) needs { Text } {
     }
     if next is .Some(id) {
         d.trace("opening-focus window=$id")
+        if l.openings.focused == next { d.opened = .Some(OpenedFocus { window: id, process: if d.pid_of(id) is .Some(p) { .Some(p.to_i64()) } else { .None }, at: d.now, input_at: d.intents.latest }) }
         let _ = d.seek(id, Wish { input_at: .Some(d.intents.latest), stops: if next == l.left.refused { .Requests } else { .Any }, back_on_failure: false })
     } else if d.display_left && l.left.focus.is_none() && d.synchronized {
         d.leave_parked_keyboard(l.native.window)
@@ -885,6 +885,19 @@ struct Taken {
     warp: Option<(u64, f64)> = .None
     /// The selection that keeps the keyboard from a window a rule opened unfocused.
     refused: Option<u64> = .None
+    /// The last window an app just opened, when macOS still reports an earlier one.
+    opened: Option<u64> = .None
+}
+
+/// The selection, when its app opened it after this window a moment ago and nothing was pressed since. A dialog the app
+/// opened is where the keyboard belongs.
+priv fn Daemon.outlives(d: Daemon, id: u64) -> Option<u64> {
+    let last = d.selected() ?? { return .None }
+    let w = d.state.windows.get(id) ?? { return .None }
+    let own = d.state.windows.get(last) ?? { return .None }
+    let at = d.state.lately.find(id) ?? { return .None }
+    if w.floating || w.modal || last <= id || !d.state.lately.holds(last) || w.process != own.process || d.intents.latest_press > at { return .None }
+    .Some(last)
 }
 
 priv fn Daemon.take_native(
@@ -903,6 +916,11 @@ priv fn Daemon.take_native(
             out.refused = .Some(own)
             holds = true
         }
+    }
+    // An app that comes to the front can still report an earlier window of those it just opened.
+    if !holds && native.changed && !clicked && d.outlives(id) is .Some(last) {
+        out.opened = .Some(last)
+        holds = true
     }
     let observed = if d.click is .Some(c) { c.observed } else { false }
     let wants = if d.click is .Some(c) { click_wants(id, c.window, .Some(c.at), command, observed) } else { false }

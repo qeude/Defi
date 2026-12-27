@@ -7,6 +7,10 @@ pub struct Opening {
     pub active_monitor: Option<u64> = .None
     pub focused: bool = false
     pub from_front_app: bool = false
+    /// The windows its app opened moments ago.
+    pub lately: Vec<u64> = []
+    /// The display whose empty workspace its app opens into from the background: it is followed only there.
+    pub joins: Option<u64> = .None
     pub fullscreen: bool = false
 }
 
@@ -34,14 +38,17 @@ pub fn State.discover(mut s: State, seen: Managed, d: Decision, o: Opening) fail
     let wi = s.monitors[monitor].index_of(workspace) ?? { fail .UnknownWorkspace(workspace) }
     // A managed window of the app in front follows its workspace and takes focus: the native focus
     // event can lag its creation, so it alone must not decide.
-    let follows = d.open_focused ?? ((d.follow_focus && o.focused) || (o.from_front_app && !window.floating))
+    let joins = o.joins == .Some(s.monitors[monitor].id) && workspace == s.monitors[monitor].active
+    // Found after a window its app opened later, it leaves the focus there, unless a rule asks for it.
+    let last = s.monitors[monitor].workspaces[wi].opened_later(id, o.lately).is_none()
+    let follows = d.open_focused ?? (last && ((d.follow_focus && o.focused) || ((o.from_front_app || joins) && !window.floating)))
     let settings = s.settings_on(s.monitors[monitor].id)
     if window.floats() {
         s.monitors[monitor].workspaces[wi].floating.push(id)
         if follows { s.monitors[monitor].workspaces[wi].select(.Some(id)) }
     } else {
         let previous = s.monitors[monitor].workspaces[wi].selected_window()
-        s.monitors[monitor].workspaces[wi].insert_window(id, .Fraction(d.initial_width ?? settings.default_width), follows, settings)
+        s.monitors[monitor].workspaces[wi].insert_window(id, .Fraction(d.initial_width ?? settings.default_width), follows, settings, o.lately)
         // One pinned column per edge: a rule pins only while its edge is free.
         if d.pin is .Some(edge) && !s.monitors[monitor].pinned_at(edge) && s.monitors[monitor].workspaces[wi].column_of(id) is .Some(ci) {
             s.monitors[monitor].workspaces[wi].columns[ci].pin = .Some(edge)
@@ -103,12 +110,17 @@ pub struct Snapshot {
     pub viewports: Vec<MonitorFrame> = []
     pub focused: Option<u64> = .None
     pub front_process: Option<i64> = .None
+    /// The background app that opens windows into the empty workspace in use, and its display.
+    pub joins: Option<(i64, u64)> = .None
     pub displays: Vec<NamedDisplay> = []
     /// False when Defi starts: windows already open are not opening.
     pub opening: bool = true
     pub active_monitor: Option<u64> = .None
     pub now: f64 = 0.0
 }
+
+/// How long windows still count as opened together: an app's burst can take several looks.
+priv const TOGETHER: f64 = 1.0
 
 /// How long after opening a window's first new title may still apply its rules, so a title that changes
 /// during use, such as a browser tab's, never moves it.
@@ -133,7 +145,18 @@ pub fn State.reconcile(mut s: State, seen: Snapshot) -> Vec<u64> needs { Text } 
         let late = s.late_titles.get(id) ?? { continue }
         if !s.windows.holds(id) || seen.now > late.expires_at || fullscreen.contains(id) { s.late_titles.drop(id) }
     }
-    for w in seen.windows {
+    for id in s.lately.keys.clone() {
+        if !s.windows.holds(id) || seen.now - (s.lately.find(id) ?? 0.0) > TOGETHER { s.lately.drop(id) }
+    }
+    // macOS lists windows front to back or in no order at all; their numbers grow as they open.
+    let ordered = seen.windows.clone()
+    let found = [w.clone() for w in seen.windows if seen.opening && !s.windows.holds(w.tile.id)]
+    if found.len() > 1 {
+        ordered = [w.clone() for w in seen.windows if s.windows.holds(w.tile.id)]
+        found.sort_by_key({ w => w.tile.id })
+        for w in found { ordered.push(w.clone()) }
+    }
+    for w in ordered {
         let id = w.tile.id
         if s.windows.holds(id) {
             s.update(w, seen, fullscreen)
@@ -154,7 +177,10 @@ pub fn State.reconcile(mut s: State, seen: Snapshot) -> Vec<u64> needs { Text } 
             focused: seen.focused == .Some(id)
             from_front_app
             fullscreen: fullscreen.contains(id)
+            lately: [o for o in s.lately.keys if s.windows.get(o) is .Some(other) && other.process == w.process]
+            joins: if seen.joins is .Some(j) && w.process == .Some(j.0) { .Some(j.1) } else { .None }
         })
+        if seen.opening { s.lately.put(id, seen.now) }
     }
     // Owners can move too, so palettes of palettes take a pass each.
     for _ in seen.windows {

@@ -10,8 +10,9 @@ pub enum Refusal {
     Overfull(Overfull)
 }
 
-/// Adds a window in a new column after the focused one, never past a column pinned to the right.
-pub fn Workspace.insert_window(mut w: Workspace, id: u64, width: ColumnWidth, focus: bool, settings: Settings) {
+/// Adds a window in a new column after the focused one, never past a column pinned to the right. `lately`: the windows
+/// its app just opened, which it lines up with in their opening order, even found after a later one.
+pub fn Workspace.insert_window(mut w: Workspace, id: u64, width: ColumnWidth, focus: bool, settings: Settings, lately: Vec<u64>) {
     let column = Column.of(id, width, settings.tabbed)
     if w.columns.is_empty() {
         w.columns.push(move column)
@@ -21,6 +22,9 @@ pub fn Workspace.insert_window(mut w: Workspace, id: u64, width: ColumnWidth, fo
     let focused = w.focused
     let at_right_pin = focused < w.columns.len() && (if w.columns[focused].pin is .Some(e) { e == .Right } else { false })
     let index = if at_right_pin { focused } else { std.num.min(focused + 1, w.columns.len()) }
+    if w.opened_later(id, lately) is .Some(later) { index = later } else if !focus {
+        while index < w.columns.len() && w.columns[index].pin.is_none() && w.columns[index].ids().any({ o => lately.contains(o) }) { index += 1 }
+    }
     insert_at(mut w.columns, index, move column)
     if !focus {
         if index <= focused { w.focused += 1 }
@@ -28,6 +32,11 @@ pub fn Workspace.insert_window(mut w: Workspace, id: u64, width: ColumnWidth, fo
     }
     w.focused = index
     w.repair_scroll(settings)
+}
+
+/// The first column of the strip with a window of `lately` that opened after this one: their numbers grow as they open.
+pub fn Workspace.opened_later(w: Workspace, id: u64, lately: Vec<u64>) -> Option<u64> {
+    w.columns.find_index({ c => c.pin.is_none() && c.ids().any({ o => o > id && lately.contains(o) }) })
 }
 
 pub fn Workspace.focus_column(mut w: Workspace, direction: Direction, s: Screen) fails { Refusal } {
