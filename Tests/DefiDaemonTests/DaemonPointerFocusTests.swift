@@ -61,6 +61,57 @@ struct DaemonPointerFocusTests {
     }
   }
 
+  @Test @NavigationActor
+  func aRestOverAWindowDefiDoesNotManageLeavesNothingToDo() async throws {
+    try await withPointerDaemon { daemon in
+      daemon.windowManagementStarted = true
+      daemon.needsDesktopSync = false
+      let panel = WindowID(rawValue: 9)
+      daemon.applyPointerMotion(
+        PointerMotionInvocation(windowID: panel, timestamp: .greatestFiniteMagnitude), pointerWindowID: panel)
+      #expect(daemon.pendingWork == [])
+      let later = ProcessInfo.processInfo.systemUptime + 60
+      daemon.nextPeriodicWindowRefreshAt = later
+      daemon.nextWindowListRefreshAt = later
+      daemon.nextApplicationInventoryRefreshAt = later
+      daemon.tick()
+      #expect(daemon.timerFrequencyHz == 0)
+
+      // A window that has just opened takes the keyboard once Defi manages it.
+      let monitorID = try #require(daemon.activeMonitorID)
+      let opened = Window(id: panel, appID: "app-9", title: "Window 9",
+        frame: Rect(x: 0, y: 0, width: 500, height: 700), monitorID: monitorID)
+      daemon.scheduleIdleTick()
+      daemon.tickScheduled = false
+      daemon.applyDesktopSnapshot(
+        DesktopSnapshot(monitors: daemon.latestMonitors, windows: daemon.state.windows.values + [opened], focusedWindowID: nil),
+        nativeFocusWasPending: false, forceFullWindowRefresh: false, forceWindowListRefresh: false,
+        forceApplicationInventoryRefresh: false, targetedWindowRetryRefresh: false,
+        consumePeriodicWindowRefresh: false)
+      #expect(daemon.pendingWork.contains("focus") && daemon.tickScheduled)
+    }
+  }
+
+  @Test @NavigationActor
+  func aWaitingPointerFocusEndsWithNewerInput() async throws {
+    try await withPointerDaemon { daemon in
+      let target = WindowID(rawValue: 2), platform = daemon.platform
+      let restedAt = ProcessInfo.processInfo.systemUptime
+      platform.targetFrames[target] = Rect(x: 500, y: 0, width: 500, height: 700)
+      platform.pendingFrameDebtWindowIDs = [target]
+      daemon.applyPointerMotion(
+        PointerMotionInvocation(windowID: target, timestamp: restedAt), pointerWindowID: target)
+      #expect(daemon.focus.pendingPointerFocus?.windowID == target)
+
+      // The window it waits for may never settle.
+      platform.userInputTracker.record(timestamp: restedAt + 1)
+      daemon.finishPendingPointerFocusIfReady()
+      await daemon.pointerResumeTask?.value
+      #expect(daemon.focus.pendingPointerFocus == nil && daemon.lastPointerWindowID == nil)
+      #expect(platform.userInputTracker.latestEventTimestamp == restedAt + 1)
+    }
+  }
+
   /// The rest timer fires before a later deadline.
   @NavigationActor
   private func pointerRests() async {
