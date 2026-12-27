@@ -120,30 +120,27 @@ func moveFocusedSelection(
       $0.windows.contains(selectedWindowID)
     }
     : nil
-  let primaryWindowIDs: Set<WindowID>
   var transferredColumn: Column?
   if let movedColumnIndex {
     transferredColumn = sourceWorkspace.columns[movedColumnIndex]
-    primaryWindowIDs = Set(transferredColumn?.windows ?? [])
-  } else {
-    primaryWindowIDs = [rootWindowID]
-    if let rootColumnIndex {
-      transferredColumn = sourceWorkspace.columns[rootColumnIndex].splittingOff(rootWindowID, settings: targetSettings)
-    }
+  } else if let rootColumnIndex {
+    transferredColumn = sourceWorkspace.columns[rootColumnIndex].splittingOff(rootWindowID, settings: targetSettings)
   }
-  let ownerWindowIDs = Set(
-    primaryWindowIDs.map {
-      transientRootWindowID($0, windows: state.windows)
-    }
+  let transferredWindowIDs = Set(transferredColumn?.windows ?? [])
+  let chainWindowIDs = transferredWindowIDs.union(
+    transferredWindowIDs.map { transientRootWindowID($0, windows: state.windows) } + [rootWindowID]
   )
-  let chainWindowIDs = primaryWindowIDs.union(ownerWindowIDs)
+  // An owner or a dialog already there keeps its place, as in Niri.
+  let targetWorkspace = state.monitors[targetMonitorIndex].workspaces[targetWorkspaceIndex]
+  let settledWindowIDs = targetWorkspace.columns.flatMap(\.windows) + targetWorkspace.floatingWindows
+    + (targetWorkspace.scratchpadWindows ?? [])
   let movedWindowIDs = transientDescendants(
     of: chainWindowIDs,
     windows: state.windows
-  ).union(chainWindowIDs)
+  ).union(chainWindowIDs).subtracting(settledWindowIDs)
   let auxiliaryTiledColumns = groupedTiledColumns(
     moving: movedWindowIDs,
-    excluding: primaryWindowIDs,
+    excluding: transferredWindowIDs,
     to: targetMonitorID,
     viewports: viewports.merging(monitorFrames) { viewport, _ in viewport },
     state: state
@@ -175,14 +172,14 @@ func moveFocusedSelection(
       &state.monitors[sourceMonitorIndex].workspaces[sourceWorkspaceIndex],
       settings: sourceSettings
     )
-  } else {
+  } else if rootColumnIndex != nil {
     removeWindow(
       rootWindowID,
       from: &state.monitors[sourceMonitorIndex].workspaces[sourceWorkspaceIndex],
       settings: sourceSettings
     )
   }
-  for windowID in orderedMovedWindowIDs where !primaryWindowIDs.contains(windowID) {
+  for windowID in orderedMovedWindowIDs where !transferredWindowIDs.contains(windowID) {
     removeWindowFromEveryWorkspace(windowID, state: &state)
   }
 
@@ -215,7 +212,6 @@ func moveFocusedSelection(
     transferredColumnIndex = insertionIndex
   }
 
-  let transferredWindowIDs = transferredColumn.map { Set($0.windows) } ?? []
   let auxiliaryWindowIDs = orderedMovedWindowIDs.filter {
     !transferredWindowIDs.contains($0)
   }
