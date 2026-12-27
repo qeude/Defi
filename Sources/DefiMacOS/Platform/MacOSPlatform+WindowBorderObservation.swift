@@ -208,6 +208,8 @@ extension MacOSPlatform {
         self?.applicationWindowCounts[$0]
       }
       if kind == .application, let processID, processID != getpid(), (previousWindowCount ?? 0) == 0,
+        // Without the overlay nothing can be hidden, and following reads WindowServer on this thread.
+        RibbonProxyStore.shared.isAuthorized, !RibbonProxyStore.shared.reduceMotion,
         // The launch is still reported once the permission is revoked, when no layout can follow.
         AccessibilityPermission.isTrusted() {
         self?.followNewWindow(of: processID, opening: ProcessInfo.processInfo.systemUptime, launching: true)
