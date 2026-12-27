@@ -70,14 +70,32 @@ fn start(config: Option<str>, socket: Option<str>) -> Boot needs { defi.Machine 
     Boot { brain: b, first_launch }
 }
 
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+bundle Shims = {
+    defi.Announcer, defi.BarItems, defi.Borders, defi.Captures, defi.Cursor, defi.FullscreenCards, defi.Host, defi.Input, defi.Mac, defi.Overlays, defi.Overviews,
+    defi.Panels, defi.Permits, defi.Prefs, defi.Program, defi.Releases, defi.SettingsWindow, defi.Stairs, defi.Swipes, defi.TabRails, defi.Text, defi.Tour
+}
+
+struct Handed { brain: defi.Brain, environment: std.sys.EnvMap }
+
+/// The thread that owns the state. A thread of its own, not a task: Blood checks a busy worker several times a second.
+fn think(move given: Handed) needs { Shims, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Stdio } {
+    let Handed { brain, environment } = move given
+    provide { std.sys.Env.Fixed(move environment), std.sys.Unix.Live } {
+        let b = move brain
+        b.run()
+        // AppKit's thread may be drawing: what had to be written is.
+        defi.Program.exit(0)
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Threads } {
     let arguments = std.os.args()
     // The brain's thread may not read the live environment.
     let environment = std.sys.Env.snapshot()
     provide {
         std.sys.Env.Fixed(move environment), defi.Announcer, defi.BarItems, defi.Borders, defi.Captures, defi.Cursor, defi.FullscreenCards, defi.Host, defi.Input, defi.Mac, defi.Overlays
         defi.Overviews, defi.Panels, defi.Permits, defi.Prefs, defi.Program, defi.Releases, defi.SettingsWindow, defi.Stairs, defi.Swipes, defi.TabRails
-        defi.Text, defi.Tour, std.sys.SystemFs, std.sys.Unix.Live, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.tasks.PoolTasks
+        defi.Text, defi.Tour, std.sys.SystemFs, std.sys.Unix.Live, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live
     } {
         let (config, socket) = match defi.read_daemon_options(arguments) {
             .Run { config, socket } => (config.clone(), socket.clone())
@@ -99,18 +117,15 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
                 return 1
             }
         }
-        // Only the brain's thread ever takes this lock: it is how the state changes thread.
-        let brain = std.sync.Mutex.new(move b)
-        scope {
-            let t = fork {
-                brain.with { mut b => b.run() }
-                // AppKit's thread may be drawing: what had to be written is.
-                defi.Program.exit(0)
+        let thread = match std.sys.Thread.spawn(Handed { brain: move b, environment: std.sys.Env.snapshot() }, { move given => think(move given) }) {
+            .Ok(t) => move t
+            .Err(_) => {
+                std.sys.Stdio.eprintln("defi-daemon: cannot start its thread")
+                return 1
             }
-            defi.Mac.run()
-            std.tasks.Task.join_ok(move t)
         }
-        let _ = std.sync.Mutex.into_inner(move brain)
+        defi.Mac.run()
+        std.sys.Thread.join(move thread)
     }
     0
 }

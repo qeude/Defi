@@ -12,7 +12,7 @@ and a new version needs a full test, parity, and glitch run before it is taken.
 
 ## Shape
 
-- One thread, forked in `programs/daemon.blood`, owns the whole state. The main
+- One thread, started in `programs/daemon.blood`, owns the whole state. The main
   thread runs AppKit, event taps, and the overlay, as in
   [runtime isolation](./runtime-isolation.md).
 - `Daemon` never calls macOS. It receives events and readings, and pushes values
