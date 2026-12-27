@@ -35,7 +35,7 @@ Some reasons to pick another one than Defi:
 
 ## PaperWM for macOS
 
-<!-- search: paperwm macos, paperwm mac, paperwm alternative, gnome -->
+<!-- search: paperwm, paperwm macos, paperwm mac, paperwm alternative, gnome -->
 
 [PaperWM](https://github.com/paperwm/PaperWM) is an extension for GNOME Shell, so it does not run on macOS. Two of the free apps above, side by side:
 
