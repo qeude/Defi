@@ -20,11 +20,21 @@ too, but crossed the shadows and lost the gain. macOS takes a layer at 0.999 for
 opaque, so the layers over the backing stay at 0.997, without group opacity. The
 Swift overlay still uses an alpha of 0.999.
 
-On a virtual 120 Hz display (M6), column moves were on time 97.0 % before and
-99.1 % after, against 95.9 % in Swift. Workspace switches stayed near 97 %: they
-reach 100 % only when the native writes and the focus wait for the end of the
-motion, which would send keys to the previous window. An app switch alone costs
-an animation 0.12 frame under an opaque panel, so Defi's own work is the rest.
+The gain depends on the display (M6, share of frames on time):
+
+| Display | Motion | Swift | Alpha 0.999 | Pierced |
+| --- | --- | --- | --- | --- |
+| Virtual, 1920x1080 at 120 Hz | columns | 95.9 % | 97.0 % | 99.1 % |
+| | workspaces | 96.3 % | 96.5 % | 97.0 % |
+| 5120x2880 pixels at 120 Hz | columns | 97.9 % | 97.8 % | 97.8 % |
+| | workspaces (12 each) | 93.8 % | 92.7 % | 94.4 % |
+
+On the real display the pierced overlay gains nothing on columns: judge a motion
+there, not on a virtual display. Three window-sized pictures springing from rest
+without Defi kept 95.5 to 100 % on time from one minute to the next, so columns
+are already at what macOS gives. Workspaces are below it. Keeping a small layer
+animating, or starting one 50 ms before the motion, lost 0.36 frame per motion
+against 0.68, ranges overlapping, for a permanent cost or a later start.
 
 ## Ordered at rest
 
