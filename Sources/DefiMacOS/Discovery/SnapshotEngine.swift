@@ -113,6 +113,19 @@ final class SnapshotEngine: @unchecked Sendable {
   }
 
   /// Like `onMain` without waiting; inline on the main thread (synchronous test path).
+  /// Subscribing to an app waits for it to answer, and one being launched can take half a second: that
+  /// wait belongs here, or the main thread takes no key meanwhile and misses the app's first window.
+  func prepareForWindowDiscovery(processID: pid_t, application: AXUIElement) {
+    if onMain({ $0.eventMonitor?.awaitsWindowDiscovery(processID) }) == true {
+      AXMessagingTimeoutAccess.shared.withTimeout(launchAnswerTimeoutSeconds, elements: [application]) {
+        var role: CFTypeRef?
+        _ = AXUIElementCopyAttributeValue(application, kAXRoleAttribute as CFString, &role)
+      }
+    }
+    let application = AssumedThreadSafe(application)
+    onMain { $0.eventMonitor?.prepareForWindowDiscovery(processID: processID, application: application.value) }
+  }
+
   func onMainAsync(_ work: @escaping @MainActor @Sendable (MacOSPlatform) -> Void) {
     guard let host else { preconditionFailure("SnapshotEngine.host must be assigned before snapshotting") }
     if Thread.isMainThread {

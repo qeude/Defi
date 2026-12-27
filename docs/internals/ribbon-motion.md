@@ -72,7 +72,13 @@ Nothing announces the first windows of an app being launched, whose Accessibilit
 does not exist yet. Defi looks for them in WindowServer for a second after macOS reports the
 launch: they are there about 0.1 s before they show. AppKit makes a helper window next to
 them that never shows, so the hold passes to another window still coming when one proves
-to be no column. A Mac too busy to report the launch in time still shows a frame.
+to be no column. Font Book shows its window 0.5 s after
+it makes it: the hold lasts up to 0.8 s. A Mac too busy to report the launch in time
+still shows a frame.
+
+Subscribing to an app that launches waits for it to answer: 0.1 s for Preview, 0.5 s for
+Font Book. Discovery waits for a first answer on its own queue before it subscribes on
+the main thread, which otherwise missed the window and took no key meanwhile.
 
 A hold that starts early uses the pictures it has: taking new ones waits 30 to 40 ms on
 the same busy WindowServer. It is refused when the user typed or scrolled since those

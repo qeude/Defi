@@ -399,6 +399,10 @@ struct RibbonProxyTests {
       launching: true)
     #expect(launch.shows && launch.said == [.made, .made, .other, .likely] && launch.next[2] == 7)
     #expect((0.9..<1.1).contains(follow([[]], launching: true).lasted))
+    // Font Book: menu bar windows first, then its own, shown 0.5 s after it is made.
+    let menuBar = window(1, .other)
+    let slow = follow([[menuBar]] + Array(repeating: [menuBar, made], count: 55) + [[shown]], launching: true)
+    #expect(slow.shows && slow.said == [.other, .made])
   }
 
   @Test func aWindowAccessibilityAnnouncedStillHoldsTheScreenWhenItShows() {

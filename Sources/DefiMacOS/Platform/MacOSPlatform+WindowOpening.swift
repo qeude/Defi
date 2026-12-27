@@ -115,6 +115,7 @@ extension MacOSPlatform {
     guard RibbonProxyPresenter.isHoldingAny else { return }
     latestOpening = opening
     openingGuess = (opening, number, processID)
+    if launching { RibbonProxyPresenter.extendHolds(to: 0.8) }
   }
 
   /// The window the screen holds for has no column. An app that keeps making such windows, as
@@ -156,10 +157,11 @@ func windowShowsAsColumn(
   var deadline = opening + (launching ? 1 : number == nil ? 0.04 : 0.12)
   while !hasEnded(), now() < deadline {
     // One with a size was shown before, or is parked elsewhere.
-    let windows = read()
-    for window in windows where window.number == number || said[window.number] != nil || window.hasNoSizeYet {
+    for window in read() where window.number == number || said[window.number] != nil || window.hasNoSizeYet {
       if window.showsAsColumn { return true }
-      if said.isEmpty { deadline = launching ? now() + 0.5 : opening + 0.12 }
+      if said.isEmpty, !launching { deadline = opening + 0.12 }
+      // Font Book shows its window 0.5 s after it makes it.
+      if launching, said[window.number] == nil, window.coming != .other { deadline = now() + 0.8 }
       guard said.updateValue(window.coming, forKey: window.number) != window.coming else { continue }
       report(window.number, window.coming, said.filter { $0.value != .other }.keys.min())
     }

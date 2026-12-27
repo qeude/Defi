@@ -33,6 +33,7 @@ func delayedApplicationActivationIsCurrent(
 /// Bounds each main-thread subscription so a stopped app cannot hold it for the system default.
 /// Looser than reads: a timed-out subscription counts toward the attempts that mark an app unobservable.
 let observerSubscriptionTimeoutSeconds: Float = 0.25
+let launchAnswerTimeoutSeconds: Float = 0.5
 
 @MainActor
 final class PlatformEventMonitor {
@@ -462,6 +463,11 @@ final class PlatformEventMonitor {
       topologyObservedWindows[processID] = topologyObserved.filter { windowSet.contains($0) }
       frameObservedWindows[processID] = frameObserved.filter { requiredFrameSet.contains($0) }
     }
+  }
+
+  func awaitsWindowDiscovery(_ processID: pid_t) -> Bool {
+    !topologyObservedProcessIDs.contains(processID)
+      && !notificationObservationIsDeferred(.applicationTopology, processID: processID)
   }
 
   func prepareForWindowDiscovery(
