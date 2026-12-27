@@ -795,6 +795,11 @@ public final class MacOSPlatform {
     frameCoordinator.latestWriteSucceeded(for: windowID) == false
   }
 
+  /// Whether the last frame asked of this window is still in flight, or failed.
+  public func frameWriteIsUnanswered(for windowID: WindowID) -> Bool {
+    frameCoordinator.pendingWindowIDs.contains(windowID) || latestFrameWriteFailed(for: windowID)
+  }
+
   public func requestFrameRefresh(for windowID: WindowID) {
     snapshotEngine.recordObservation(
       .frame,

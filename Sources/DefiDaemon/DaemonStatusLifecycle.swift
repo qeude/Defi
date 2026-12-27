@@ -431,7 +431,9 @@ extension Daemon {
       state: state,
       monitors: latestMonitors,
       restoredDisplayFrames: restoredDisplayFrames,
-      floatingFrames: floatingWindowFrames
+      floatingFrames: floatingWindowFrames,
+      originalFrameEdges: restoringDisplays
+        ? Dictionary(uniqueKeysWithValues: latestMonitors.map { ($0.id, effectiveReservedEdges(for: $0.id)) }) : nil
     )
     platform.apply(assignments, skipping: state.nativeFullscreenWindowIDs)
     // Drain terminal effects before the process exits; do not occupy the navigation executor.
@@ -439,6 +441,10 @@ extension Daemon {
     while platform.hasPendingFrameWrites && ProcessInfo.processInfo.systemUptime < deadline {
       try? await Task.sleep(for: .milliseconds(10))
     }
+    guard restoringDisplays else { return }
+    // A window its application did not move is still tiled: the next daemon needs its own frame.
+    state.forgetOriginalFrames(of: assignments.map(\.windowID).filter { !platform.frameWriteIsUnanswered(for: $0) })
+    saveTopology(sessionTopology)
   }
 
   func requestShutdown() {
@@ -460,6 +466,10 @@ extension Daemon {
     if platform.frontmostProcessID == getpid() {
       topology.keyedNativeFullscreenWindowID = activeMonitorID.flatMap { state.selectedWindowID(on: $0) }
     }
+    saveTopology(topology)
+  }
+
+  private func saveTopology(_ topology: WorkspaceTopology) {
     do { try topologyStore.save(topology, sessionID: topologySessionID) } catch {
       log("workspace topology persistence failed: \(error)")
     }
@@ -521,11 +531,13 @@ func desktopTimerFrequency(requested: Double, sessionActive: Bool) -> Double {
 
 /// Use CoreGraphics' observed post-restore origins; NSScreen may still cache the
 /// technical arrangement until its next notification. Preserve the known insets.
+/// With `originalFrameEdges`, tiled windows return to the frames they had before Defi.
 func windowRestorationAssignments(
   state: RuntimeState,
   monitors: [MonitorSnapshot],
   restoredDisplayFrames: [MonitorID: Rect],
-  floatingFrames: [WindowID: Rect]
+  floatingFrames: [WindowID: Rect],
+  originalFrameEdges: [MonitorID: ReservedEdges]? = nil
 ) -> [FrameAssignment] {
   var assignments: [FrameAssignment] = []
   for monitor in state.monitors {
@@ -538,13 +550,19 @@ func windowRestorationAssignments(
     viewport.width += physical.width - previous.physicalFrame.width
     viewport.height += physical.height - previous.physicalFrame.height
     let settings = state.layout(on: monitor.id)
+    let originalViewport = originalFrameEdges.map {
+      viewportByApplyingReservedEdges(viewport, edges: $0[monitor.id] ?? ReservedEdges())
+    }
     for var workspace in monitor.workspaces {
       workspace.scrollOffset = 0
       let windows = workspace.columns.flatMap(\.windows).compactMap { state.windows[$0] }
       assignments.append(contentsOf: computeLayout(
         workspace: workspace, viewport: viewport, windows: windows,
         settings: settings
-      ).filter { !state.nativeFullscreenWindowIDs.contains($0.windowID) })
+      ).filter { !state.nativeFullscreenWindowIDs.contains($0.windowID) }.map { tiled in
+        guard let originalViewport, let original = state.originalFrames[tiled.windowID] else { return tiled }
+        return FrameAssignment(windowID: tiled.windowID, frame: original.frame(in: originalViewport))
+      })
       for windowID in workspace.floatingWindows + (workspace.scratchpadWindows ?? []) {
         guard !state.nativeFullscreenWindowIDs.contains(windowID),
           let frame = floatingFrames[windowID] ?? state.windows[windowID]?.frame

@@ -101,7 +101,7 @@ When a new release is out, an arrow appears in the menu bar item. Click it and c
 
 <!-- search: quit, exit, stop, close defi, turn off -->
 
-Right-click Defi in the menu bar and choose **Quit Defi**. Every window comes back on screen, on its display. No icon in the menu bar? [Quit it another way](/docs/troubleshooting/#i-cannot-quit-defi-from-the-menu-bar).
+Right-click Defi in the menu bar and choose **Quit Defi**. Every window goes back to the size and place it had before Defi tiled it. No icon in the menu bar? [Quit it another way](/docs/troubleshooting/#i-cannot-quit-defi-from-the-menu-bar).
 
 ## Uninstall Defi
 

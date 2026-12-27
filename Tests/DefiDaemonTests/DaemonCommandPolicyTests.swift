@@ -2,7 +2,7 @@ import DefiConfig
 import DefiCore
 import DefiMacOS
 import DefiModel
-import DefiRuntime
+@testable import DefiRuntime
 import Testing
 
 @testable import DefiDaemon
@@ -388,19 +388,31 @@ struct DaemonCommandPolicyTests {
       floatingWindows: [floating], scrollOffset: 0.6
     )], activeWorkspace: workspaceID)]
     let floatingFrame = Rect(x: 1_400, y: -570, width: 200, height: 200)
+    let monitors = [MonitorSnapshot(
+      id: monitorID, frame: Rect(x: 1_000, y: -670, width: 1_000, height: 650),
+      physicalFrame: Rect(x: 1_000, y: -700, width: 1_000, height: 700)
+    )]
+    let restored = [monitorID: Rect(x: 1_000, y: restoredY, width: 1_000, height: 700)]
     let assignments = windowRestorationAssignments(
-      state: state,
-      monitors: [MonitorSnapshot(
-        id: monitorID, frame: Rect(x: 1_000, y: -670, width: 1_000, height: 650),
-        physicalFrame: Rect(x: 1_000, y: -700, width: 1_000, height: 700)
-      )],
-      restoredDisplayFrames: [monitorID: Rect(x: 1_000, y: restoredY, width: 1_000, height: 700)],
-      floatingFrames: [floating: floatingFrame]
+      state: state, monitors: monitors, restoredDisplayFrames: restored, floatingFrames: [floating: floatingFrame]
     )
     #expect(assignments.first { $0.windowID == tiled }?.frame
       == Rect(x: 1_004, y: restoredY + 34, width: 792, height: 642))
     #expect(assignments.first { $0.windowID == floating }?.frame
       == Rect(x: 1_400, y: restoredY + 130, width: 200, height: 200))
+
+    // First seen under a 40-point reserved edge: back at the same place on the moved display.
+    let edges = ReservedEdges(top: 40)
+    state.recordOriginalFrames(
+      of: [Window(id: tiled, appID: "app", title: "", frame: Rect(x: 1_300, y: -600, width: 500, height: 400), monitorID: monitorID)],
+      viewports: [monitorID: viewportByApplyingReservedEdges(monitors[0].frame, edges: edges)])
+    let originals = windowRestorationAssignments(
+      state: state, monitors: monitors, restoredDisplayFrames: restored, floatingFrames: [floating: floatingFrame],
+      originalFrameEdges: [monitorID: edges]
+    )
+    #expect(originals.first { $0.windowID == tiled }?.frame
+      == Rect(x: 1_300, y: restoredY + 100, width: 500, height: 400))
+    #expect(originals.first { $0.windowID == floating } == assignments.first { $0.windowID == floating })
     #expect(state.monitors[0].workspaces[0].scrollOffset == 0.6)
   }
 
