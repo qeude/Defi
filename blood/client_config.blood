@@ -105,12 +105,23 @@ priv fn change_config(path: str, subject: str, edit: |mut Document, Option<Confi
 fn save_text(path: str, text: str) needs { std.sys.Fs } fails { Failure } {
     // Written over a link, it would replace the link with a plain file.
     let real = std.sys.Fs.resolve(path) ?? path.clone()
-    let next = "$real.defi-new"
+    let next = ""
     let done: Option<std.sys.IoError> = try {
         if (try std.path.parent(real)) is .Ok(folder) { std.sys.Fs.make_dir_all(folder)? }
         let mode = if (try std.sys.Fs.stat(real)) is .Ok(s) && s.mode != 0 { s.mode.to_u32() & 4095 } else { 420u32 }
-        let _ = try std.sys.Fs.remove(next)
-        let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(next), .CreateNew, mode)?
+        // Settings and the CLI can save at once: each writes a file only it made.
+        let n: u64 = 0
+        let fd = loop {
+            let name = "$real.defi-new-$n"
+            match try std.sys.Fs.open_mode_os(std.path.OsPath.from_str(name), .CreateNew, mode) {
+                .Ok(fd) => {
+                    next = move name
+                    break fd
+                }
+                .Err(e) => { if n == 99 { fail e } }
+            }
+            n += 1
+        }
         let wrote = try std.sys.Fs.write_all(fd, text)
         std.sys.Fs.close(move fd)?
         if wrote is .Err(e) { fail e }
@@ -120,7 +131,7 @@ fn save_text(path: str, text: str) needs { std.sys.Fs } fails { Failure } {
         e => .Some(e)
     }
     if done is .Some(e) {
-        let _ = try std.sys.Fs.remove(next)
+        if next != "" { let _ = try std.sys.Fs.remove(next) }
         fail failure("failed", "cannot write $path: $e")
     }
 }

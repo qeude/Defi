@@ -259,3 +259,14 @@ test "a slow app with a surface nobody knows does not keep the daemon awake" {
         assert s.steps - before < 100
     }
 }
+
+test "a script that listens after another left hears that defi is idle" {
+    provide { Text } {
+        let s = Sim.desk("")
+        s.rest()
+        assert s.d.idle_line().is_some()
+        assert s.d.idle_line().is_none()
+        s.d.nobody_listens()
+        assert s.d.idle_line().is_some()
+    }
+}

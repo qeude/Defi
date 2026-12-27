@@ -433,6 +433,8 @@ pub fn Brain.stop(mut b: Brain) needs { Machine } {
 }
 
 priv fn Brain.end(mut b: Brain, line: str) needs { Machine } {
+    // An app whose own animations a write turned off gets them back.
+    Mac.settle_writes()
     b.server.close()
     tell(line)
     b.running = false

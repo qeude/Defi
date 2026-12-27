@@ -72,6 +72,9 @@ pub fn Daemon.answer_idle(mut d: Daemon) {
     d.idle_waits = move left
 }
 
+/// The next one to listen hears whether Defi is idle, even if nothing changed.
+pub fn Daemon.nobody_listens(mut d: Daemon) { d.told_idle = .None }
+
 /// The line streams get each time Defi becomes idle or busy.
 pub fn Daemon.idle_line(mut d: Daemon) -> Option<str> {
     let pending = d.pending_work()

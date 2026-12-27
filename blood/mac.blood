@@ -22,7 +22,6 @@ pub shareable extern service Mac {
     fn trusted() -> u64 = "defi_mac_trusted"
     fn read(pid: u64) = "defi_mac_read"
     fn forget(pid: u64) = "defi_mac_forget"
-    fn keep(pid: u64, tokens: [u8]) = "defi_mac_keep"
     fn read_focus(front: u64) = "defi_mac_read_focus"
     fn identify(pid: u64) = "defi_mac_identify"
     fn write(text: [u8]) = "defi_mac_write"

@@ -312,6 +312,7 @@ priv fn Brain.publish(mut b: Brain) needs { Machine } {
     }
     if !b.server.has_subscribers() {
         b.server.forget()
+        b.d.nobody_listens()
         return
     }
     b.server.publish(stream, nanoseconds(now))

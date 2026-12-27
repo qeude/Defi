@@ -5,6 +5,8 @@
 #import <stdatomic.h>
 
 static const float SUBSCRIBE_SECONDS = 0.25;
+/// A closed window is still told of until Blood has surely dropped it: it keeps one for a few seconds.
+static const double FORGOTTEN_AFTER = 10;
 
 @implementation Element
 - (void)dealloc { if (ref) CFRelease(ref); }
@@ -252,6 +254,7 @@ static void readApp(App *app) {
     if ([live containsObject:@(e->token)]) continue;
     [live addObject:@(e->token)];
     e->listed = YES;
+    e->invalidSince = 0;
     if (silent) {
       [rows addObject:[NSString stringWithFormat:@"%llu\x1f%d\x1f%u\x1f\x1f\x1f\x1f\x1f\x1f\x1f\x1f\x1f" "0" "\x1f\x1f" "1", e->token, kAXErrorCannotComplete, e->window]];
     } else {
@@ -267,6 +270,15 @@ static void readApp(App *app) {
     AXError one = kAXErrorCannotComplete;
     id minimized = silent ? nil : defi_value(e->ref, kAXMinimizedAttribute, &one);
     if (one == kAXErrorCannotComplete) silent = YES;
+    if (one != kAXErrorInvalidUIElement) e->invalidSince = 0;
+    else if (!e->invalidSince) e->invalidSince = started;
+    else if (started - e->invalidSince > FORGOTTEN_AFTER) {
+      @synchronized(app) {
+        [app->tokens removeObjectForKey:@(e->token)];
+        CFDictionaryRemoveValue(app->elements, e->ref);
+      }
+      continue;
+    }
     [rows addObject:[NSString stringWithFormat:@"%llu\x1f%d\x1f%u\x1f%@\x1f\x1f\x1f\x1f\x1f\x1f\x1f\x1f" "0" "\x1f\x1f" "0", e->token, one, e->window, asFlag(minimized)]];
   }
   id focused = silent || error ? nil : defi_value(app->ref, kAXFocusedWindowAttribute, NULL);
@@ -287,21 +299,6 @@ void defi_mac_read(uint64_t pid) {
 /// Forgets an app that quit.
 void defi_mac_forget(uint64_t pid) {
   @synchronized(apps) { [apps removeObjectForKey:@((pid_t)pid)]; }
-}
-
-/// Keeps only the elements `tokens` (comma separated) of an app.
-void defi_mac_keep(uint64_t pid, const uint8_t *tokens, size_t count) {
-  App *app = defi_app((pid_t)pid, NO);
-  if (!app) return;
-  NSMutableSet *kept = [NSMutableSet new];
-  for (NSString *token in [defi_string(tokens, count) componentsSeparatedByString:@","]) [kept addObject:@(token.longLongValue)];
-  @synchronized(app) {
-    for (NSNumber *token in app->tokens.allKeys) {
-      if ([kept containsObject:token]) continue;
-      CFDictionaryRemoveValue(app->elements, app->tokens[token]->ref);
-      [app->tokens removeObjectForKey:token];
-    }
-  }
 }
 
 /// `focus`: the app Accessibility says has the keyboard, its focused window's token, subrole, whether it is modal, and its frame.

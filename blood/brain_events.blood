@@ -78,6 +78,7 @@ priv fn Brain.follow_session(mut b: Brain) needs { Machine } {
         return
     }
     invalidate_displays(mut b.arrangement)
+    Stairs.route_active(1)
     b.d.arrangement_stale = true
     if !b.keys.works { b.start_input() }
 }

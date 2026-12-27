@@ -46,6 +46,8 @@ static const float READ_SECONDS = 0.05;
   BOOL watched;
   /// Its app listed it once.
   BOOL listed;
+  /// Since when it no longer exists for macOS, or 0.
+  double invalidSince;
   /// Buttons and resizability, read once: "" until an app answered.
   NSString *controls;
   NSString *tabs;

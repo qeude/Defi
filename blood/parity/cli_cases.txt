@@ -61,7 +61,7 @@ config --file c.toml get .a
 config --file c.toml get 'keys."mod-shift-y"'
 config --file c.toml get keys.mod-shift-y --json
 config --file c.toml set layout.gaps 12
-config --file c.toml set layout.gaps wide
+~config --file c.toml set layout.gaps wide
 config --file c.toml set mod ctrl-alt
 config --file c.toml set keys.alt-h focus-column left
 config --file c.toml set keys.alt-h set-column-width 50% --help
