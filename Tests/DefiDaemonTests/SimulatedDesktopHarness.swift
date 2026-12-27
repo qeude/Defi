@@ -199,7 +199,6 @@ final class SimulatedDesktop: SimulatedPlatformBackend {
     next.restorationInFlight = false
     next.windowManagementStarted = true
     next.latestMonitors = monitors
-    next.activeMonitorID = monitors.first?.id
     for monitor in monitors {
       next.state.attachMonitor(monitor.id)
     }

@@ -116,8 +116,15 @@ func persistentWidthMismatch(
 
 @NavigationActor
 extension Daemon {
+  /// What the next daemon of this session starts from.
+  var sessionTopology: WorkspaceTopology {
+    var topology = state.topology
+    topology.activeMonitorID = activeMonitorID
+    return topology
+  }
+
   func persistTopology() {
-    let topology = state.topology
+    let topology = sessionTopology
     guard topology != lastPersistedTopology else { return }
     lastPersistedTopology = topology
     topologySaveWorkItem?.cancel()
@@ -158,7 +165,7 @@ extension Daemon {
     topologySaveWorkItem = nil
     do {
       try topologySaveQueue.sync {
-        try topologyStore.save(state.topology, sessionID: topologySessionID)
+        try topologyStore.save(sessionTopology, sessionID: topologySessionID)
       }
     } catch {
       log("workspace topology persistence failed: \(error)")

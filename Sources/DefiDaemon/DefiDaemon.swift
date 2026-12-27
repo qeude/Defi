@@ -332,6 +332,7 @@ final class Daemon {
     }
     state = RuntimeState(config: config, topology: restoredTopology)
     lastPersistedTopology = restoredTopology
+    activeMonitorID = restoredTopology?.activeMonitorID
     floatingWindowFrames = restoredTopology?.floatingWindowFrames ?? [:]
     handedOffKeyedNativeFullscreenWindowID = restoredTopology?.keyedNativeFullscreenWindowID
     windowsClosedWhileStopped = platform.closedWindowIDs(among: Set(state.windows.keys))

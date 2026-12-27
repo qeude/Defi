@@ -85,7 +85,7 @@ struct DaemonDesktopSynchronizationTests {
       #expect(daemon.state.monitors[0].workspaces[0].scrollOffset == expectedOffset)
       #expect(publications.withLock { $0.count } == 1)
       daemon.flushPendingTopologyWrite()
-      #expect(try topologyStore.load(sessionID: daemon.topologySessionID) == daemon.state.topology)
+      #expect(try topologyStore.load(sessionID: daemon.topologySessionID) == daemon.sessionTopology)
     }
 
     try exerciseSnapshot()
