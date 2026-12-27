@@ -248,7 +248,7 @@ public func reconcileWindows(
     state.windows[$0.key] != nil && now <= $0.value.expiresAt && !fullscreenWindowIDs.contains($0.key)
   }
 
-  state.recentOpenings = state.recentOpenings.filter { state.windows[$0.key] != nil && now <= $0.value }
+  state.recentOpenings = state.recentOpenings.filter { state.windows[$0.key] != nil && now - $0.value <= recentOpeningGrace }
   // macOS lists windows front to back or in no order at all; their IDs grow as they open.
   let opened = appliesOpenFocus ? discovered.filter { state.windows[$0.id] == nil } : []
   let ordered = opened.count < 2 ? discovered
@@ -278,7 +278,7 @@ public func reconcileWindows(
         recentlyOpened: Set(state.recentOpenings.keys),
         state: &state
       )
-      if appliesOpenFocus { state.recentOpenings[window.id] = now + recentOpeningGrace }
+      if appliesOpenFocus { state.recentOpenings[window.id] = now }
     } else {
       var updated = window
       if let existing = state.windows[window.id] {

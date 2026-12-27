@@ -192,7 +192,7 @@ public struct RuntimeState: Equatable, Sendable {
   public var recentWindowIDs: [WindowID] = []
   /// Windows opened moments ago whose rules may still match a title the app sets late.
   public var lateTitleRuleCandidates: [WindowID: LateTitleRuleCandidate] = [:]
-  /// Windows opened moments ago, by when they stop counting as opened together with the next one.
+  /// When the windows opened moments ago were discovered: they count as opened together with the next one.
   public var recentOpenings: [WindowID: Double] = [:]
   /// The highest window ID discovered this login session. WindowServer numbers windows in
   /// increasing order, so a window returning from minimize, hide, or a restart is never above it.

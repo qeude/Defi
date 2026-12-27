@@ -477,9 +477,9 @@ struct DaemonDesktopSynchronizationTests {
   }
 
   /// The app comes to the front while macOS still reports the keyboard in the first window of the burst.
-  /// A click on that window is no late report.
+  /// After a key press or a click, such as Command-`, it is no late report.
   @Test(arguments: [false, true]) @NavigationActor
-  func windowsOpenedTogetherOutliveALateReportOfTheFirst(clicked: Bool) async throws {
+  func windowsOpenedTogetherOutliveALateReportOfTheFirst(pressed: Bool) async throws {
     try await withTestDaemon(prefix: "defi-opened-late-report", config: "[animation]\nenabled = false\n") { daemon in
       daemon.restorationInFlight = true
       let monitor = attachSingleMonitor(daemon)
@@ -493,12 +493,18 @@ struct DaemonDesktopSynchronizationTests {
       tracker.recordApplicationActivation(processID: 2)
       daemon.platform.presentationStatus.frontmostProcessID = 2
       let activation = try #require(tracker.snapshot.applicationActivation)
-      daemon.applySnapshot(DesktopSnapshot(monitors: [monitor], windows: windows, focusedWindowID: windows[0].id,
-        nativeFocusChanged: true, nativeFocusIsApplicationActivation: true,
-        applicationActivationTimestamp: activation.timestamp,
-        mouseFocusIntentWindowID: clicked ? windows[0].id : nil, frontmostProcessID: 2))
-      #expect(daemon.state.selectedWindowID(on: monitor.id) == windows[clicked ? 0 : 2].id)
-      #expect(daemon.platform.frameCoordinatorTrace.contains("opening-focus window=3") != clicked)
+      @NavigationActor func apply(focused: Window) {
+        daemon.applySnapshot(DesktopSnapshot(monitors: [monitor], windows: windows, focusedWindowID: focused.id,
+          nativeFocusChanged: true, nativeFocusIsApplicationActivation: true,
+          applicationActivationTimestamp: activation.timestamp, frontmostProcessID: 2))
+      }
+      if pressed {
+        apply(focused: windows[2])
+        tracker.record(timestamp: ProcessInfo.processInfo.systemUptime, press: true)
+      }
+      apply(focused: windows[0])
+      #expect(daemon.state.selectedWindowID(on: monitor.id) == windows[pressed ? 0 : 2].id)
+      #expect(daemon.platform.frameCoordinatorTrace.contains("opening-focus window=3") != pressed)
     }
   }
 
