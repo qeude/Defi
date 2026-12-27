@@ -949,6 +949,12 @@ public struct RuntimeState: Equatable, Sendable {
     windows[windowID]?.frame = frame
   }
 
+  /// A width command still waiting for its answer then resizes around the new place.
+  public mutating func placeFloatingWindow(_ windowID: WindowID, at frame: Rect) {
+    updateWindowFrame(frame, for: windowID)
+    windows[windowID]?.floatingWidthRequest?.centerX = frame.x + frame.width / 2
+  }
+
   /// Records the width a floating window took after a width command asked for one.
   public mutating func settleFloatingWidth(of windowID: WindowID, at width: Double, userResized: Bool) {
     guard let request = windows[windowID]?.floatingWidthRequest, request.accepted == nil else { return }

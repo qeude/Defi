@@ -126,6 +126,7 @@ extension Daemon {
   func dispatchWorkspaceVerticalTransition(
     _ transition: WorkspaceVerticalTransition,
     affectedMonitorIDs: Set<MonitorID>,
+    forcingFloatingFrameWritesFor forcedFloatingWindowIDs: Set<WindowID>,
     postCommitFocus: PostCommitFocus,
     commandPerformance: CommandPerformanceContext
   ) {
@@ -138,6 +139,7 @@ extension Daemon {
       animated: true,
       positionsOnly: true,
       postCommitFocus: postCommitFocus,
+      forcingFloatingFrameWritesFor: forcedFloatingWindowIDs,
       workspaceTransition: transition,
       commandPerformance: commandPerformance,
       source: "workspace-transition"

@@ -977,6 +977,110 @@ struct SimulatedDaemonJourneyTests {
     }
   }
 
+  struct DialogLanding: CustomTestStringConvertible, Sendable {
+    let command: String
+    let owner: Int
+    let size: (width: Double, height: Double)
+    var ownerFloats = false
+    var inOverview = false
+    var startsInside = false
+    var testDescription: String {
+      "\(command), owner \(owner)\(ownerFloats ? " floating" : ""), \(size)\(inOverview ? ", in the Overview" : "")\(startsInside ? ", from inside the display" : "")"
+    }
+
+    static let all = ["move-window-to-monitor right", "move-window-to-workspace b", "send-window-to-workspace-name b"]
+      .flatMap { command in
+        [
+          DialogLanding(command: command, owner: 0, size: (400, 300)),
+          DialogLanding(command: command, owner: 3, size: (400, 300)),
+          DialogLanding(command: command, owner: 1, size: (1_200, 300)),
+          DialogLanding(command: command, owner: 0, size: (1_600, 1_000)),
+          DialogLanding(command: command, owner: 0, size: (400, 300), ownerFloats: true),
+          DialogLanding(command: command, owner: 0, size: (400, 300), inOverview: true),
+          DialogLanding(command: command, owner: 0, size: (400, 300), startsInside: true),
+        ]
+      }
+  }
+
+  @Test(arguments: DialogLanding.all, [false, true]) @NavigationActor
+  func `A floating dialog lands over its owner, inside the display`(landing: DialogLanding, animated: Bool) async throws {
+    let left = monitor(1, name: "Left"), right = monitor(2, x: 1_440, name: "Right")
+    try await withDesktop(
+      config: "[workspaces]\nnames = [\"a\", \"b\"]\n[layout]\ndefault_column_width = 0.4\n[animation]\nenabled = \(animated)\n",
+      monitors: [left, right]
+    ) { desktop in
+      let display = landing.command.contains("monitor") ? right : left
+      if display.id == left.id { try desktop.run("workspace b") } else { desktop.daemon.activeMonitorID = right.id }
+      let strip = (0..<4).map { _ in desktop.openWindow(on: display.id) }
+      let owner = strip[landing.owner]
+      @NavigationActor func float(_ id: WindowID, at frame: Rect) throws {
+        try desktop.run("focus-window-id \(id.rawValue)")
+        try desktop.run("toggle-floating")
+        desktop.windows[id]?.frame = frame
+        desktop.sync(externallyChangedFrames: [id: frame])
+      }
+      if landing.ownerFloats { try float(owner, at: Rect(x: display.frame.x + 900, y: 500, width: 500, height: 350)) }
+      // The owner starts scrolled out of view.
+      try desktop.run("focus-window-id \(strip[landing.owner == 0 ? 3 : 0].rawValue)")
+
+      desktop.daemon.activeMonitorID = left.id
+      try desktop.run("workspace a")
+      let dialog = desktop.openWindow(on: left.id)
+      try float(dialog, at: Rect(x: landing.startsInside ? 900 : 1_300, y: landing.startsInside ? 500 : 700, width: landing.size.width, height: landing.size.height))
+      let nested = desktop.openWindow(on: left.id)
+      try float(nested, at: Rect(x: 700, y: 60, width: 300, height: 200))
+      desktop.windows[dialog]?.transientOwnerID = owner
+      desktop.windows[nested]?.transientOwnerID = dialog
+      desktop.sync()
+      try desktop.run("focus-window-id \(dialog.rawValue)")
+
+      // The animated switch only takes windows it can write to.
+      for window in desktop.windows.values {
+        desktop.daemon.platform.processIDs[window.id] = window.processID
+        desktop.daemon.platform.elements[window.id] = AXUIElementCreateApplication(-window.processID)
+        desktop.daemon.platform.applications[window.processID] = AXUIElementCreateApplication(-window.processID)
+      }
+      if landing.inOverview { try desktop.run("toggle-overview") }
+      try desktop.run(landing.command)
+      if landing.inOverview { try desktop.run("toggle-overview") }
+      if landing.command.hasPrefix("send") { try desktop.run("workspace b") }
+
+      let area = display.frame
+      let shown = try #require(desktop.frame(of: owner))
+      #expect(desktop.selectedWindowID(on: display.id) == dialog)
+      #expect(shown.x >= area.x && shown.maxX <= area.maxX, "owner in view: \(shown)")
+      for (id, ownerID, size) in [(dialog, owner, landing.size), (nested, dialog, (width: 300, height: 200))] {
+        let over = try #require(desktop.frame(of: ownerID)), frame = try #require(desktop.frame(of: id))
+        #expect(frame.width == size.width && frame.height == size.height)
+        #expect(abs(frame.x - max(min(over.midX - frame.width / 2, area.maxX - frame.width), area.x)) <= 1, "\(frame) over \(over)")
+        #expect(abs(frame.y - max(min(over.midY - frame.height / 2, area.maxY - frame.height), area.y)) <= 1, "\(frame) over \(over)")
+      }
+      let settled = desktop.writes.count
+      for _ in 0..<3 { desktop.sync() }
+      #expect(desktop.writeCount(to: dialog, since: settled) == 0)
+    }
+  }
+
+  @Test @NavigationActor
+  func `A dialog joining an owner in the hidden scratchpad keeps its place`() async throws {
+    try await withDesktop(config: "[workspaces]\nnames = [\"a\", \"b\"]\n") { desktop in
+      try desktop.run("workspace b")
+      let owner = desktop.openWindow()
+      try desktop.run("toggle-scratchpad-window")
+      try desktop.run("workspace a")
+      let dialog = desktop.openWindow()
+      try desktop.run("toggle-floating")
+      let frame = Rect(x: 1_000, y: 550, width: 400, height: 300)
+      desktop.windows[dialog]?.frame = frame
+      desktop.sync(externallyChangedFrames: [dialog: frame])
+      desktop.windows[dialog]?.transientOwnerID = owner
+      desktop.sync()
+      #expect(desktop.isParked(owner))
+      try desktop.run("move-window-to-workspace b")
+      #expect(desktop.frame(of: dialog) == frame && desktop.members(of: "b").contains(dialog))
+    }
+  }
+
   @Test @NavigationActor
   func `Focus, move, and center commands act on the focused floating window`() async throws {
     try await withDesktop(config: "[layout]\ndefault_column_width = 0.5\n") { desktop in

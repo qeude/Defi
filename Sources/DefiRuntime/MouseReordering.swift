@@ -270,8 +270,10 @@ private func transferWindowToActiveWorkspace(
       $0.id == (targetWorkspaceID ?? state.monitors[targetMonitorIndex].activeWorkspace)
     })
   else { return nil }
+  // The pointer decides where a dragged dialog lands.
   moveFocusedSelection(
     movesWholeColumn: false, follow: true, preservesUserFloatingPlacement: true,
+    revealsOwner: false,
     sourceMonitorIndex: source.monitorIndex, sourceWorkspaceIndex: source.workspaceIndex,
     targetMonitorIndex: targetMonitorIndex, targetWorkspaceIndex: targetWorkspaceIndex,
     monitorFrames: monitorFrames, viewports: viewports, state: &state
