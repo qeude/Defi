@@ -120,8 +120,11 @@ extension Daemon {
 
   private func canAskWidth(_ retry: WidthRetry) -> Bool {
     // A snapshot being read or a search for a window's owner is fine: neither moves a window, and the
-    // asked one sits out its layout.
-    pendingWork.allSatisfy { ["width-retry", "desktop-sync", "transient-windows"].contains($0) }
+    // asked one sits out its layout. So is a size another app refused, once its writes are done.
+    let writesDone = !platform.hasPendingFrameWrites && platform.pendingFrameWindowIDs.isEmpty
+    return pendingWork.allSatisfy {
+      ["width-retry", "desktop-sync", "transient-windows"].contains($0) || $0 == "frame-writes" && writesDone
+    }
       && activelyResizedWindowID == nil
       && !platform.isWindowHidden(retry.windowID)
       && state.windows[retry.windowID].map { abs($0.frame.width - retry.refusedWidth) < 1 } == true

@@ -66,8 +66,9 @@ extension Daemon {
     if !desktopSessionActive { work.append("session-inactive") }
     if needsDesktopSync || desktopSnapshotInFlight { work.append("desktop-sync") }
     if platform.windowProxiesMoving { work.append("animation") }
-    // Position debt only: a size an app refuses stays debt but never settles.
-    if platform.hasPendingFrameWrites || !platform.pendingFrameWindowIDs.isEmpty { work.append("frame-writes") }
+    if platform.hasPendingFrameWrites || !platform.pendingFrameWindowIDs.isEmpty || platform.hasPendingFrameDebt {
+      work.append("frame-writes")
+    }
     if platform.hasPendingFocusWrite || focus.pendingAnimatedFocus != nil || focus.pendingWorkspaceFocus != nil
       || pointerFocusPending
     {

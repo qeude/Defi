@@ -125,6 +125,22 @@ extension MacOSPlatform {
       }.map { String($0.rawValue) }.joined(separator: ",")
       frameCoordinator.recordTrace("initial-apply ids=[\(discoveredIDs)]")
     }
+    // Read once: each accessor below takes a lock and copies its whole table.
+    let writeHistory = frameCoordinator.writeHistory()
+    let actualFrames = sizeInsistences.isEmpty ? [:] : latestObservedFrames
+    var keptSizeWindowIDs = Set<WindowID>()
+    let assignments = sizeInsistences.isEmpty ? assignments : assignments.map {
+      let asked = CGSize(width: $0.frame.width, height: $0.frame.height)
+      // Another size ends the question, even one the window already has.
+      if let last = sizeInsistences[$0.windowID]?.asked, !sizesMatch(last, asked) {
+        sizeInsistences[$0.windowID] = nil
+      }
+      guard !writeHistory.unansweredSizes.contains($0.windowID),
+        let frame = frameKeepingRefusedSize($0.frame, insistence: sizeInsistences[$0.windowID],
+          actual: actualFrames[$0.windowID], monitorFrames: displayFrames) else { return $0 }
+      keptSizeWindowIDs.insert($0.windowID)
+      return FrameAssignment(windowID: $0.windowID, frame: frame)
+    }
     let previousTargetFrames = targetFrames
     let effectiveHiddenWindowIDs = hiddenWindowsPreservingSkippedWindows(
       previous: lastHiddenWindowIDs,
@@ -141,8 +157,7 @@ extension MacOSPlatform {
     var positionOnlyWrites = Set<WindowID>()
     var referenceFrames: [WindowID: Rect] = [:]
     let now = snapshotEngine.discoveryNow
-    // Read once: each accessor below takes a lock and copies its whole table.
-    let writeHistory = frameCoordinator.writeHistory()
+    let openingDeadlines = initialFrameSettlementDeadlines
     let (corrections, observedFrames, snapshotFrames, commitExpectations, enhancedUI) =
       snapshotEngine.withLockedStorage { storage in
         (storage.pendingFrameCorrections, storage.latestObservedFrames,
@@ -166,7 +181,12 @@ extension MacOSPlatform {
         unconfirmedPosition: writeHistory.unconfirmedPositions[assignment.windowID],
         nativeReference: observedFrames[assignment.windowID] ?? snapshotFrames[assignment.windowID]
       )
-      guard let reference else { continue }
+      guard var reference else { continue }
+      if keptSizeWindowIDs.contains(assignment.windowID) {
+        // Already there: asking for the kept size would start the refused one over.
+        reference.width = assignment.frame.width
+        reference.height = assignment.frame.height
+      }
       let writesPositionOnly = positionsOnly
         && (!requestsSlide || slid && slidingWindowIDs.contains(assignment.windowID))
       if writesPositionOnly { positionOnlyWrites.insert(assignment.windowID) }
@@ -180,6 +200,16 @@ extension MacOSPlatform {
         writeIntents[assignment.windowID] = (intent.position, intent.size)
         referenceFrames[assignment.windowID] = reference
       }
+      if intent.size {
+        let asked = CGSize(width: assignment.frame.width, height: assignment.frame.height)
+        // An app that is still opening, or did not answer, has refused nothing yet.
+        let seen = !writeHistory.unansweredSizes.contains(assignment.windowID)
+          && openingDeadlines[assignment.windowID].map { $0 > now } != true
+          ? corrections[assignment.windowID].map { CGSize(width: $0.width, height: $0.height) } : nil
+        if sizeInsistences[assignment.windowID]?.askAgain(seen: seen) == nil {
+          sizeInsistences[assignment.windowID] = SizeInsistence(asked: asked)
+        }
+      }
     }
     let positionOnlyWindowIDs = positionOnlyWrites
     if !writeIntents.isEmpty {
@@ -191,6 +221,10 @@ extension MacOSPlatform {
         assignments: assignments,
         skippedWindowIDs: skippedWindowIDs
       )
+    }
+    if !sizeInsistences.isEmpty {
+      let targets = targetFrames
+      sizeInsistences = sizeInsistences.filter { targets[$0.key] != nil }
     }
     if let commandPerformance {
       let performancePlan = commandPerformanceFramePlan(

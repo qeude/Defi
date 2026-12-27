@@ -1505,7 +1505,7 @@ It shares most fields with the windows above, and adds:
 | `monitorID`, `display` | The display it is on. |
 | `focused` | Whether it has the focus. |
 | `visible` | `false` while it is hidden off screen. |
-| `frame` | Where Defi wants the window. |
+| `frame` | Where Defi wants the window, at the size its app kept if it refused another one. |
 | `observedFrame` | Where macOS last reported it. |
 
 `list-windows` and the event stream include window titles. Only your own user
