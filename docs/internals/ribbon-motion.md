@@ -49,7 +49,8 @@ motion against 23 to 39 ms.
 
 On an M1 Pro's built-in display Metal loses frames too: 98.4 % on time at rest
 and 87.7 % with every core busy, with the first frame about 83 ms after the
-request.
+request. Drawing from a real-time thread raises the loaded figure from 86-90 % to
+96-97 %, still under plain layers, and does nothing reliable at rest.
 
 ## Under load
 
@@ -58,11 +59,15 @@ stay 99.2 % on time in Blood (two runs) and 99.1 % in Swift; plain layers
 without Defi give 99 to 100 %. A run where other work shared the Mac fell to
 91.4 % and did not repeat, so log what else runs before comparing two builds.
 
-An M1 Pro loses no more frames with its cores or its GPU busy than at rest.
-Its column moves are about 99 % on time in Blood (32 moves, 8 lost frames).
-`fluidity_probe` reads 91 to 94 % on the same moves because it counts two gaps
-nobody sees: the still lead, and the last one of the landing's 70 ms fade, which
-the end of the signpost cuts short. Mission Control's opening reads 90 % there.
+On an M1 Pro's built-in display, over 32 column moves each, alternating, frames
+on time after the first one: Blood 98.6 % (0.34 lost per move), Swift 94.3 %
+(1.47). Plain layers of the same size, without Defi, give 97.5 % at rest and
+about 98.5 % with every core busy over 16 moves: Blood is at the level of Core Animation
+itself there, so what remains is not Defi's to remove. `fluidity_probe`'s own
+share of smooth gaps hides this, reading 91 to 95 % for both, because it counts
+two gaps nobody sees: the still lead, and the last one of the landing's 70 ms
+fade, which the end of the signpost cuts short. Mission Control's opening reads
+90 % there.
 
 ## Ordered at rest
 
