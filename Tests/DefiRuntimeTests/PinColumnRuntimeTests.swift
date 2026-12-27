@@ -343,6 +343,54 @@ struct PinColumnRuntimeTests {
     #expect(state.monitors[0].workspaces.map(\.kind) == [.ordinary, .trailing])
   }
 
+  private static let dialogReturns = [ColumnPin.left, .right].flatMap { edge in
+    (0...2).flatMap { others in [false, true].map { (edge: edge, others: others, restarts: $0) } }
+  }
+
+  /// Window 1, pinned to `edge`, becomes a dialog and then a normal window again. Window 2 may take the edge meanwhile.
+  private func windowsPinnedAfterDialog(
+    edge: ColumnPin, others: Int, restarts: Bool, edgeTaken: Bool
+  ) throws -> [ColumnPin: [WindowID]] {
+    var state = try makeState(windowCount: 2 + others)
+    let windows = (1...UInt64(2 + others)).compactMap { state.windows[wid($0)] }
+    _ = focusWindow(wid(1), state: &state)
+    try reduce(.pinColumn(edge), on: monitorID, state: &state, viewports: viewports)
+    var asDialog = windows
+    asDialog[0].floating = true
+    asDialog[0].floatingOrigin = .automatic
+    reconcileWindows(asDialog, config: Config(), state: &state)
+    #expect(state.monitors[0].workspaces[0].floatingWindows == [wid(1)])
+    if edgeTaken {
+      _ = focusWindow(wid(2), state: &state)
+      try reduce(.pinColumn(edge), on: monitorID, state: &state, viewports: viewports)
+    }
+    if restarts {
+      state = RuntimeState(config: Config(), topology: state.topology)
+      reconcileWindows(asDialog, config: Config(), state: &state)
+    }
+    reconcileWindows(windows, config: Config(), state: &state)
+    #expect(state.monitors[0].workspaces[0].floatingWindows.isEmpty)
+    let columns = state.monitors[0].workspaces[0].columns
+    #expect(columns.count == windows.count)
+    return Dictionary(uniqueKeysWithValues: columns.compactMap { column in column.pin.map { ($0, column.windows) } })
+  }
+
+  @Test(arguments: dialogReturns)
+  func `A window back from being a dialog leaves its edge to the one pinned since`(
+    edge: ColumnPin, others: Int, restarts: Bool
+  ) throws {
+    let pinned = try windowsPinnedAfterDialog(edge: edge, others: others, restarts: restarts, edgeTaken: true)
+    #expect(pinned == [edge: [wid(2)]])
+  }
+
+  @Test(arguments: dialogReturns)
+  func `A window back from being a dialog pins again when its edge is free`(
+    edge: ColumnPin, others: Int, restarts: Bool
+  ) throws {
+    let pinned = try windowsPinnedAfterDialog(edge: edge, others: others, restarts: restarts, edgeTaken: false)
+    #expect(pinned == [edge: [wid(1)]])
+  }
+
   private func makeState(windowCount: Int) throws -> RuntimeState {
     try makeRuntimeState(windowCount: windowCount, monitorID: monitorID)
   }
