@@ -267,11 +267,14 @@ static CGContextRef drawn(CGImageRef image, size_t width, size_t height, CGColor
   return c;
 }
 
+/// Rows read along a side.
+static const size_t ROWS = 61;
+
 /// Few pixels along a border, still in the picture's own space: Core Graphics converts every pixel of what it draws
 /// into another one. Every pixel across it, or a one-pixel frame line would weigh several times its share.
 static CGImageRef borderOf(CGImageRef image, CGRect part, BOOL upright) {
   // Prime, so it rarely falls in step with lines of text.
-  static const size_t SAMPLES = 251, ROWS = 61;
+  static const size_t SAMPLES = 251;
   CGImageRef border = CGImageCreateWithImageInRect(image, part);
   if (!border) return NULL;
   CGColorSpaceRef space = CGImageGetColorSpace(border);
@@ -883,18 +886,37 @@ static NSArray *captured(NSArray<NSNumber *> *ids, BOOL quick) {
   });
 }
 
+/// Whether these 4 points across are clear from top to bottom. Its middle answers for nearly every window.
+static BOOL isClear(CGImageRef image, CGRect side) {
+  size_t height = (size_t)side.size.height, rows = MIN(ROWS, height);
+  CGColorSpaceRef space = CGImageGetColorSpace(image), own = NULL;
+  if (!space || CGColorSpaceGetModel(space) != kCGColorSpaceModelRGB || !CGColorSpaceSupportsOutput(space)) space = own = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+  uint8_t pixels[16];
+  CGContextRef c = CGBitmapContextCreate(pixels, 4, 1, 8, sizeof pixels, space, BGRA);
+  CGColorSpaceRelease(own);
+  if (!c) return NO;
+  CGContextSetBlendMode(c, kCGBlendModeCopy);
+  size_t sum = 0;
+  BOOL clear = YES;
+  for (size_t i = 0; clear && i < rows; i++) {
+    size_t row = (i + rows / 2) % rows;
+    CGImageRef slice = CGImageCreateWithImageInRect(image, CGRectMake(side.origin.x, side.origin.y + (2 * row + 1) * height / (2 * rows), 4, 1));
+    if (slice) {
+      CGContextDrawImage(c, CGRectMake(0, 0, 4, 1), slice);
+      sum += pixels[3] + pixels[7] + pixels[11] + pixels[15];
+    }
+    clear = slice && sum < 2 * rows;
+    CGImageRelease(slice);
+  }
+  CGContextRelease(c);
+  return clear;
+}
+
 /// Whether one side of the image is empty from top to bottom, rounded corners aside.
 BOOL defi_image_is_cut(CGImageRef image) {
   long width = CGImageGetWidth(image), height = CGImageGetHeight(image), corner = MIN(80, height / 4);
   if (width < 16 || height < 16) return NO;
-  for (int side = 0; side < 2; side++) {
-    CGImageRef border = borderOf(image, CGRectMake(side ? width - 4 : 0, corner, 4, height - 2 * corner), YES);
-    double mean[4];
-    BOOL empty = border && meanColor(border, mean) && mean[3] * 255 < 0.5;
-    CGImageRelease(border);
-    if (empty) return YES;
-  }
-  return NO;
+  return isClear(image, CGRectMake(0, corner, 4, height - 2 * corner)) || isClear(image, CGRectMake(width - 4, corner, 4, height - 2 * corner));
 }
 
 /// A slide between Spaces lasts less; a window empty along a side for longer is made that way.
@@ -1071,30 +1093,33 @@ static BOOL hasContent(CGImageRef image, CGRect part) {
   enum { COLUMNS = 64, ROWS = 24 };
   if (CGRectIsNull(part) || part.size.width < 4 || part.size.height < 4) return YES;
   static uint8_t const flat = 6;
-  uint8_t pixels[COLUMNS * ROWS * 4] = {0};
+  uint8_t pixels[COLUMNS * 4];
   CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-  CGContextRef c = CGBitmapContextCreate(pixels, COLUMNS, ROWS, 8, COLUMNS * 4, space, (uint32_t)kCGImageAlphaPremultipliedLast);
+  CGContextRef c = CGBitmapContextCreate(pixels, COLUMNS, 1, 8, COLUMNS * 4, space, (uint32_t)kCGImageAlphaPremultipliedLast);
   CGColorSpaceRelease(space);
   if (!c) return YES;
   CGContextSetInterpolationQuality(c, kCGInterpolationLow);
+  // An empty row must not keep the one before it.
+  CGContextSetBlendMode(c, kCGBlendModeCopy);
   // Thin slices: Core Graphics converts every pixel it is given, 16 ms for half a 5K screen.
-  for (int row = 0; row < ROWS; row++) {
+  uint8_t low[3] = {255, 255, 255}, high[3] = {0};
+  BOOL varied = NO;
+  for (int row = 0; row < ROWS && !varied; row++) {
     double y = part.origin.y + round((part.size.height - 2) * row / (ROWS - 1));
     CGImageRef slice = CGImageCreateWithImageInRect(image, CGRectMake(part.origin.x, y, part.size.width, 2));
-    if (!slice) { CGContextRelease(c); return YES; }
-    CGContextDrawImage(c, CGRectMake(0, row, COLUMNS, 1), slice);
+    varied = !slice;
+    if (slice) CGContextDrawImage(c, CGRectMake(0, 0, COLUMNS, 1), slice);
     CGImageRelease(slice);
+    for (int i = 0; i < COLUMNS * 4 && !varied; i++) {
+      int k = i % 4;
+      if (k == 3) continue;
+      low[k] = MIN(low[k], pixels[i]);
+      high[k] = MAX(high[k], pixels[i]);
+      varied = high[k] - low[k] > flat;
+    }
   }
   CGContextRelease(c);
-  uint8_t low[3] = {255, 255, 255}, high[3] = {0};
-  for (int i = 0; i < COLUMNS * ROWS * 4; i++) {
-    int k = i % 4;
-    if (k == 3) continue;
-    low[k] = MIN(low[k], pixels[i]);
-    high[k] = MAX(high[k], pixels[i]);
-  }
-  for (int k = 0; k < 3; k++) if (high[k] - low[k] > flat) return YES;
-  return NO;
+  return varied;
 }
 
 /// Whether a resized window is painted: AppKit grows its buffer about 30 ms before Chromium paints the new strip, flat

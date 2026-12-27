@@ -248,48 +248,66 @@ uint64_t defi_mac_displays(void) {
   }
 }
 
-/// The windows on screen from front to back, then the others: macOS lists them all in no order of its own.
-static NSArray<NSDictionary *> *stacked(NSArray<NSDictionary *> *list) {
-  CFArrayRef front = CGWindowListCreate(kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID);
-  if (!front) return list;
-  NSMutableDictionary<NSNumber *, NSDictionary *> *rest = [NSMutableDictionary dictionaryWithCapacity:list.count];
-  for (NSDictionary *w in list) if (w[(id)kCGWindowNumber]) rest[w[(id)kCGWindowNumber]] = w;
-  NSMutableArray<NSDictionary *> *out = [NSMutableArray arrayWithCapacity:list.count];
-  for (CFIndex i = 0; i < CFArrayGetCount(front); i++) {
-    NSNumber *window = @((uint32_t)(uintptr_t)CFArrayGetValueAtIndex(front, i));
-    if (!rest[window]) continue;
-    [out addObject:rest[window]];
-    [rest removeObjectForKey:window];
-  }
-  CFRelease(front);
-  for (NSDictionary *w in list) if (w[(id)kCGWindowNumber] && rest[w[(id)kCGWindowNumber]]) [out addObject:w];
+static double numberOf(CFDictionaryRef w, CFStringRef key, double missing) {
+  CFTypeRef value = CFDictionaryGetValue(w, key);
+  double out = missing;
+  if (value && CFGetTypeID(value) == CFBooleanGetTypeID()) return CFBooleanGetValue(value);
+  if (value && CFGetTypeID(value) == CFNumberGetTypeID()) CFNumberGetValue(value, kCFNumberDoubleType, &out);
   return out;
 }
 
-/// A row for each window WindowServer lists, as `stacked` orders them: number, process, layer, on screen, alpha, frame, owner, title.
-/// Empty when the list cannot be read.
+/// `defi_field` of a name, as bytes.
+static void appendField(NSMutableData *out, CFStringRef text) {
+  if (!text) return;
+  uint8_t bytes[512];
+  CFIndex length = CFStringGetLength(text), used = 0;
+  if (CFStringGetBytes(text, CFRangeMake(0, length), kCFStringEncodingUTF8, 0, false, bytes, sizeof bytes, &used) != length) {
+    [out appendData:[defi_field((__bridge NSString *)text) dataUsingEncoding:NSUTF8StringEncoding]];
+    return;
+  }
+  for (CFIndex i = 0; i < used; i++) if (bytes[i] == 0x1e || bytes[i] == 0x1f) bytes[i] = ' ';
+  [out appendBytes:bytes length:used];
+}
+
+static void appendWindow(NSMutableData *out, CFDictionaryRef w, uint32_t number) {
+  CGRect frame;
+  CFDictionaryRef bounds = CFDictionaryGetValue(w, kCGWindowBounds);
+  if (!bounds || !CGRectMakeWithDictionaryRepresentation(bounds, &frame)) return;
+  double numbers[] = {number, numberOf(w, kCGWindowOwnerPID, 0), numberOf(w, kCGWindowLayer, 0), numberOf(w, kCGWindowIsOnscreen, 0) != 0, numberOf(w, kCGWindowAlpha, 1)};
+  char row[320], *at = row;
+  if (out.length) *at++ = '\x1e';
+  for (int i = 0; i < 5; i++) { at = putNumber(at, numbers[i]); *at++ = '\x1f'; }
+  at = putFrame(at, frame);
+  *at++ = '\x1f';
+  [out appendBytes:row length:at - row];
+  appendField(out, CFDictionaryGetValue(w, kCGWindowOwnerName));
+  [out appendBytes:"\x1f" length:1];
+  appendField(out, CFDictionaryGetValue(w, kCGWindowName));
+}
+
+/// A row for each window WindowServer lists: number, process, layer, on screen, alpha, frame, owner, title. Those on
+/// screen come first, from front to back: macOS lists them all in no order of its own. Empty when the list cannot be read.
 static NSData *surfaceRows(void) {
   @autoreleasepool {
-    NSArray<NSDictionary *> *list = defi_window_list(kCGWindowListOptionAll | kCGWindowListExcludeDesktopElements, kCGNullWindowID);
-    if (!list) return nil;
-    NSMutableData *out = [NSMutableData dataWithCapacity:list.count * 96];
-    for (NSDictionary *w in stacked(list)) {
-      CGRect frame = CGRectZero;
-      CFDictionaryRef bounds = (__bridge CFDictionaryRef)w[(id)kCGWindowBounds];
-      if (!w[(id)kCGWindowNumber] || !bounds || !CGRectMakeWithDictionaryRepresentation(bounds, &frame)) continue;
-      NSNumber *alpha = w[(id)kCGWindowAlpha] ?: @1;
-      double numbers[] = {[w[(id)kCGWindowNumber] doubleValue], [w[(id)kCGWindowOwnerPID] doubleValue], [w[(id)kCGWindowLayer] doubleValue],
-                          [w[(id)kCGWindowIsOnscreen] boolValue], alpha.doubleValue};
-      char row[320], *at = row;
-      if (out.length) *at++ = '\x1e';
-      for (int i = 0; i < 5; i++) { at = putNumber(at, numbers[i]); *at++ = '\x1f'; }
-      at = putFrame(at, frame);
-      *at++ = '\x1f';
-      [out appendBytes:row length:at - row];
-      [out appendData:[defi_field(w[(id)kCGWindowOwnerName]) dataUsingEncoding:NSUTF8StringEncoding]];
-      [out appendBytes:"\x1f" length:1];
-      [out appendData:[defi_field(w[(id)kCGWindowName]) dataUsingEncoding:NSUTF8StringEncoding]];
+    NSArray *windows = defi_window_list(kCGWindowListOptionAll | kCGWindowListExcludeDesktopElements, kCGNullWindowID);
+    if (!windows) return nil;
+    CFArrayRef list = (__bridge CFArrayRef)windows;
+    CFIndex count = CFArrayGetCount(list);
+    NSMutableData *out = [NSMutableData dataWithCapacity:count * 96], *known = [NSMutableData dataWithLength:(count + 1) * sizeof(uint32_t)];
+    // 0 once written, and for a window without a number.
+    uint32_t *numbers = known.mutableBytes;
+    for (CFIndex i = 0; i < count; i++) numbers[i] = (uint32_t)numberOf(CFArrayGetValueAtIndex(list, i), kCGWindowNumber, 0);
+    CFArrayRef front = CGWindowListCreate(kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID);
+    for (CFIndex k = 0; front && k < CFArrayGetCount(front); k++) {
+      uint32_t window = (uint32_t)(uintptr_t)CFArrayGetValueAtIndex(front, k);
+      CFIndex i = 0;
+      while (i < count && numbers[i] != window) i++;
+      if (!window || i == count) continue;
+      appendWindow(out, CFArrayGetValueAtIndex(list, i), window);
+      numbers[i] = 0;
     }
+    if (front) CFRelease(front);
+    for (CFIndex i = 0; i < count; i++) if (numbers[i]) appendWindow(out, CFArrayGetValueAtIndex(list, i), numbers[i]);
     return out;
   }
 }

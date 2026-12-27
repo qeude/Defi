@@ -1,5 +1,6 @@
 // The two menu bar items. Blood sends every frame as numbers; the render server plays them.
 #import "chrome.h"
+#import <objc/runtime.h>
 
 static const CGFloat HEIGHT = 18;
 
@@ -73,6 +74,22 @@ static void drawMarks(Reader *in, int dividers, int marks) {
   }
 }
 
+static const char PAINT;
+
+/// An image that `paint` draws. It keeps the block: AppKit draws an image into a picture of its own first, which
+/// costs a frame of a morph more than what it shows.
+static NSImage *painted(CGSize size, BOOL flipped, dispatch_block_t paint) {
+  NSImage *image = [NSImage imageWithSize:size flipped:flipped drawingHandler:^BOOL(NSRect whole) { paint(); return YES; }];
+  dispatch_block_t upright = ^{
+    CGContextRef context = NSGraphicsContext.currentContext.CGContext;
+    CGContextTranslateCTM(context, 0, size.height);
+    CGContextScaleCTM(context, 1, -1);
+    paint();
+  };
+  objc_setAssociatedObject(image, &PAINT, flipped ? upright : paint, OBJC_ASSOCIATION_COPY);
+  return image;
+}
+
 static NSImage *marksImage(Reader *in) {
   const double *start = in->at;
   double width = next(in);
@@ -86,11 +103,10 @@ static NSImage *marksImage(Reader *in) {
   }
   NSData *own = [NSData dataWithBytes:start length:(size_t)(in->at - start) * sizeof(double)];
   NSArray *texts = in->texts;
-  NSImage *image = [NSImage imageWithSize:CGSizeMake(width, HEIGHT) flipped:NO drawingHandler:^BOOL(NSRect whole) {
+  NSImage *image = painted(CGSizeMake(width, HEIGHT), NO, ^{
     Reader frame = {(const double *)own.bytes + 3, texts};
     drawMarks(&frame, dividers, marks);
-    return YES;
-  }];
+  });
   image.template = YES;
   return image;
 }
@@ -101,10 +117,12 @@ static NSImage *marksImage(Reader *in) {
 @interface BarIcon : NSObject {
  @public
   id source;
-  NSImage *image;
+  id image;
   NSColor *color;
   /// How light the icon is overall, from 0 to 1.
   double luminance;
+  /// Blending colours costs more than drawing the bar.
+  NSColor *plates[8];
 }
 @end
 @implementation BarIcon
@@ -144,15 +162,19 @@ static NSImage *marksImage(Reader *in) {
     CGRect square = CGRectIntegral(CGRectMake(left + width / 2 - length / 2, top + height / 2 - length / 2, length, length));
     cut = CGImageCreateWithImageInRect(full, CGRectIntersection(square, CGRectMake(0, 0, SIDE, SIDE)));
   }
-  image = [[NSImage alloc] initWithCGImage:cut ?: icon size:NSZeroSize];
+  image = (__bridge id)(cut ?: icon);
   CGImageRelease(cut);
   CGImageRelease(full);
   CGContextRelease(context);
   CGColorSpaceRelease(space);
   return self;
 }
-/// The color for the bar behind the icon. A focused bar is opaque, so it moves away from the icon's own color.
 - (NSColor *)plate:(BOOL)dark focused:(BOOL)focused contrast:(BOOL)contrast {
+  int which = (dark ? 1 : 0) | (focused ? 2 : 0) | (contrast ? 4 : 0);
+  return plates[which] = plates[which] ?: [self blended:dark focused:focused contrast:contrast];
+}
+/// The color for the bar behind the icon. A focused bar is opaque, so it moves away from the icon's own color.
+- (NSColor *)blended:(BOOL)dark focused:(BOOL)focused contrast:(BOOL)contrast {
   // A black or white icon would vanish into its own color.
   if (color.saturationComponent < 0.2) {
     CGFloat white = !focused ? (dark ? 0.8 : 0.4) : dark ? (contrast ? 1 : 0.92) : (contrast ? 0.3 : 0.33);
@@ -226,19 +248,22 @@ static NSColor *plate(double process, const Cell *cell, const Bars *bars, BOOL d
 static void drawIcon(double process, CGFloat alpha, const Cell *cell, const Bars *bars, BOOL dark, CGFloat scale) {
   BarIcon *icon = alpha > 0 ? barIcon(process) : nil;
   if (!icon) return;
-  [NSGraphicsContext saveGraphicsState];
+  CGContextRef context = NSGraphicsContext.currentContext.CGContext;
+  CGContextSaveGState(context);
   // A black icon on a dark bar, or a white one on a light bar, keeps its outline through a faint halo.
   BOOL onDark = dark != (cell->focus > 0.5);
   if (onDark ? icon->luminance < 0.3 : icon->luminance > 0.7) {
-    NSShadow *halo = [NSShadow new];
+    CGColorRef halo = CGColorCreateGenericGray(onDark ? 1 : 0, onDark ? 0.7 : 0.35);
     // Shadows ignore the drawing scale.
-    halo.shadowBlurRadius = 1.2 * scale;
-    halo.shadowOffset = CGSizeZero;
-    halo.shadowColor = [NSColor colorWithWhite:onDark ? 1 : 0 alpha:onDark ? 0.7 : 0.35];
-    [halo set];
+    CGContextSetShadowWithColor(context, CGSizeZero, 1.2 * scale, halo);
+    CGColorRelease(halo);
   }
-  [icon->image drawInRect:iconRect(cell, bars, scale) fromRect:CGRectZero operation:NSCompositingOperationSourceOver fraction:alpha respectFlipped:YES hints:nil];
-  [NSGraphicsContext restoreGraphicsState];
+  CGRect rect = iconRect(cell, bars, scale);
+  CGContextSetAlpha(context, alpha);
+  CGContextTranslateCTM(context, rect.origin.x, CGRectGetMaxY(rect));
+  CGContextScaleCTM(context, 1, -1);
+  CGContextDrawImage(context, (CGRect){CGPointZero, rect.size}, (__bridge CGImageRef)icon->image);
+  CGContextRestoreGState(context);
 }
 
 static void drawIconCell(const Cell *cell, const Bars *bars, BOOL dark, CGFloat scale) {
@@ -250,7 +275,7 @@ static void drawIconCell(const Cell *cell, const Bars *bars, BOOL dark, CGFloat 
   [[color colorWithAlphaComponent:alpha] setFill];
   [path fill];
   [NSGraphicsContext saveGraphicsState];
-  NSGraphicsContext.currentContext.imageInterpolation = NSImageInterpolationHigh;
+  CGContextSetInterpolationQuality(NSGraphicsContext.currentContext.CGContext, kCGInterpolationHigh);
   [path addClip];
   if (cell->progress >= 0) drawIcon(cell->oldProcess, cell->oldAlpha, cell, bars, dark, scale);
   drawIcon(cell->process, cell->iconAlpha, cell, bars, dark, scale);
@@ -294,7 +319,7 @@ static NSImage *barsImage(Reader *in) {
   // Loaded here: the handler may draw while the menu bar waits.
   const Cell *first = (const Cell *)((const double *)own.bytes + cellsAt);
   if (bars.icons) for (int i = 0; i < bars.cells; i++) { barIcon(first[i].process); barIcon(first[i].oldProcess); }
-  NSImage *image = [NSImage imageWithSize:CGSizeMake(bars.width, HEIGHT) flipped:YES drawingHandler:^BOOL(NSRect whole) {
+  NSImage *image = painted(CGSizeMake(bars.width, HEIGHT), YES, ^{
     Reader frame = {own.bytes, nil};
     const Cell *cells = (const Cell *)(frame.at + cellsAt);
     CGFloat scale = MAX(fabs(CGContextGetUserSpaceToDeviceSpaceTransform(NSGraphicsContext.currentContext.CGContext).a), 1);
@@ -314,8 +339,7 @@ static NSImage *barsImage(Reader *in) {
       [[NSBezierPath bezierPathWithRoundedRect:cells[i].rect xRadius:cells[i].top yRadius:cells[i].top] fill];
     }
     if (!bars.icons) strokeFrame(cells, &bars, ink, scale);
-    return YES;
-  }];
+  });
   image.template = !bars.icons;
   return image;
 }
@@ -371,13 +395,21 @@ NSArray *defi_bar_frames(NSButton *button, NSArray<NSImage *> *images) {
   NSMutableArray *frames = [NSMutableArray new];
   for (NSImage *image in images) {
     CGImageRef frame = bitmapOf(button, ^{
+      CGContextRef context = NSGraphicsContext.currentContext.CGContext;
       if (button.flipped) {
         // The cell turns its image over for a flipped view.
-        CGContextRef context = NSGraphicsContext.currentContext.CGContext;
         CGContextTranslateCTM(context, 0, 2 * CGRectGetMidY(place));
         CGContextScaleCTM(context, 1, -1);
       }
-      [image drawInRect:place];
+      dispatch_block_t paint = objc_getAssociatedObject(image, &PAINT);
+      if (paint) {
+        CGContextSaveGState(context);
+        CGContextClipToRect(context, place);
+        CGContextTranslateCTM(context, place.origin.x, place.origin.y);
+        CGContextScaleCTM(context, place.size.width / size.width, place.size.height / size.height);
+        paint();
+        CGContextRestoreGState(context);
+      } else [image drawInRect:place];
       if (!image.template) return;
       [tint setFill];
       NSRectFillUsingOperation(place, NSCompositingOperationSourceIn);
