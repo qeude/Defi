@@ -321,6 +321,18 @@ struct RibbonProxyTests {
     #expect(byID[opened]?.to == column(762))
   }
 
+  @Test func `A window entering without a left neighbour rides the same motion on every launch`() {
+    func column(_ x: Double) -> Rect { Rect(x: x, y: 40, width: 100, height: 800) }
+    let entering = WindowID(rawValue: 100), known = (1...20).map { WindowID(rawValue: $0) }
+    let previous = Dictionary(uniqueKeysWithValues: known.map { ($0, column(Double($0.rawValue) * 200)) })
+    // Each neighbour moves by its own number of points.
+    var targets = Dictionary(uniqueKeysWithValues: known.map { ($0, column(Double($0.rawValue) * 201)) })
+    targets[entering] = column(0)
+    let plan = windowProxyMotion(ribbonTargets: targets, otherTargets: [:], previousLogical: previous,
+      observed: previous.merging([entering: column(2_559)]) { $1 })
+    #expect(plan.first { $0.id == entering }?.from == column(-1))
+  }
+
   // Tags and parents read from macOS 27.3 as each window showed.
   @Test(arguments: [
     (0x300_0001_0048_2001, 0, true),  // a window

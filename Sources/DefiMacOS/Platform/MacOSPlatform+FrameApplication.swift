@@ -613,9 +613,11 @@ func windowProxyMotion(ribbonTargets: [WindowID: Rect], otherTargets: [WindowID:
   opened: Set<WindowID> = [], movedFloats: Set<WindowID> = [], sent: [WindowID: Double] = [:],
   viewport: Rect? = nil) -> [(id: WindowID, from: Rect, to: Rect)] {
   let targets = otherTargets.merging(ribbonTargets) { _, ribbon in ribbon }
-  let shared = verticalShift.map { CGPoint(x: 0, y: $0) } ?? targets.lazy.compactMap { id, to in
-    sent[id] != nil ? nil : previousLogical[id].map { CGPoint(x: to.x - $0.x, y: to.y - $0.y) }
-  }.first ?? .zero
+  let shared = verticalShift.map { CGPoint(x: 0, y: $0) } ?? targets.filter { id, _ in
+    sent[id] == nil && previousLogical[id] != nil
+  }.min { $0.key.rawValue < $1.key.rawValue }.flatMap { id, to in
+    previousLogical[id].map { CGPoint(x: to.x - $0.x, y: to.y - $0.y) }
+  } ?? .zero
   // The pointer, not the app, placed the dropped window: it settles where its
   // neighbours on this display do (a notched display clamps them all alike).
   let siblingClamps = dropped == nil ? [] : ribbonTargets.compactMap { id, to -> Double? in
