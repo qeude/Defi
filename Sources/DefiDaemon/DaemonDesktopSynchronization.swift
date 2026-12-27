@@ -657,7 +657,9 @@ extension Daemon {
       preservesSelectionOverNativeFocus = true
     }
     // An app coming to the front can still report an earlier window of those it just opened.
+    // A dialog it opened is where the keyboard belongs.
     if !preservesSelectionOverNativeFocus, snapshot.nativeFocusChanged, let focusedWindowID = snapshot.focusedWindowID,
+      state.windows[focusedWindowID].map({ !$0.floating && !$0.isModal }) == true,
       let selectedWindowID = activeMonitorID.flatMap({ state.selectedWindowID(on: $0) }),
       selectedWindowID.rawValue > focusedWindowID.rawValue,
       let openedAt = state.recentOpenings[focusedWindowID], state.recentOpenings[selectedWindowID] != nil,

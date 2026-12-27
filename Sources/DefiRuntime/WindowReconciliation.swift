@@ -63,10 +63,11 @@ public func discoverWindow(
   // A background app that opens into an empty workspace is followed only there.
   let joinsOpeningFocus = openingFocusMonitorID == state.monitors[monitorIndex].id
     && workspaceID == state.monitors[monitorIndex].activeWorkspace
-  // One found after a window its app opened later leaves the focus there.
-  let followsFocus = firstColumnOpenedLater(
+  // One found after a window its app opened later leaves the focus there, unless a rule asks for it.
+  let openedLast = firstColumnOpenedLater(
     than: window.id, among: recentlyOpened, in: state.monitors[monitorIndex].workspaces[workspaceIndex]) == nil
-    && (decision.openFocused ?? (followFocusIntent || ((isFrontmostAppSpawn || joinsOpeningFocus) && !window.floating)))
+  let followsFocus = decision.openFocused
+    ?? (openedLast && (followFocusIntent || ((isFrontmostAppSpawn || joinsOpeningFocus) && !window.floating)))
 
   if window.floating && !window.forceTiling {
     state.monitors[monitorIndex].workspaces[workspaceIndex].floatingWindows.append(window.id)

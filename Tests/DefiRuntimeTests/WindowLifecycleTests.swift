@@ -62,6 +62,18 @@ struct WindowLifecycleTests {
     #expect(state.monitors[0].workspaces[0].columns[1].windows == [wid(7)])
   }
 
+  /// Its siblings opened later, but a rule asks for the focus of the one found after them.
+  @Test(arguments: [true, false])
+  func `A rule focuses its window even found after the others its app opened`(ruled: Bool) {
+    let config = Config(rules: ruled ? [Rule(titleRegex: "^2$", openFocused: true)] : [])
+    var state = makeSingleMonitorState(monitorID, config: config)
+    for (index, ids) in ([[3, 4], [2, 3, 4]] as [[UInt64]]).enumerated() {
+      reconcileWindows(ids.map { testWindow($0, appID: "app", title: "\($0)", frame: defaultFrame, processID: 7, monitorID: monitorID) },
+        config: config, frontmostProcessID: 7, now: 10 + Double(index) / 10, state: &state)
+    }
+    #expect(state.selectedWindowID(on: monitorID) == wid(ruled ? 2 : 4))
+  }
+
   private func lateTitleFixture() -> (Config, RuntimeState, (String) -> Window) {
     let config = Config(
       workspaces: WorkspacesConfig(names: ["dev", "web"]),

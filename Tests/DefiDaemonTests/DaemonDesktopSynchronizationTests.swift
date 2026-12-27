@@ -557,6 +557,34 @@ struct DaemonDesktopSynchronizationTests {
     }
   }
 
+  /// An app opens a dialog, then a document, and comes to the front with the keyboard in the dialog: it stays there.
+  @Test(arguments: [false, true]) @NavigationActor
+  func aDialogOpenedWithADocumentKeepsTheKeyboard(together: Bool) async throws {
+    try await withTestDaemon(prefix: "defi-opened-dialog", config: "[animation]\nenabled = false\n") { daemon in
+      daemon.restorationInFlight = true
+      let monitor = attachSingleMonitor(daemon)
+      @NavigationActor func window(_ id: UInt64, dialog: Bool = false) -> Window {
+        Window(id: WindowID(rawValue: id), appID: id == 1 ? "editor" : "app", title: "Window \(id)",
+          frame: Rect(x: 0, y: 0, width: 500, height: 700), processID: id == 1 ? 1 : 2,
+          monitorID: monitor.id, floating: dialog, floatingOrigin: dialog ? .automatic : nil)
+      }
+      let editor = window(1), dialog = window(2, dialog: true), document = window(3)
+      for windows in together ? [[editor]] : [[editor], [editor, dialog]] {
+        daemon.applySnapshot(DesktopSnapshot(monitors: [monitor], windows: windows, focusedWindowID: editor.id, frontmostProcessID: 1))
+      }
+      let tracker = daemon.platform.userInputTracker
+      tracker.activeProcessID = 2
+      tracker.recordApplicationActivation(processID: 2)
+      daemon.platform.presentationStatus.frontmostProcessID = 2
+      let activation = try #require(tracker.snapshot.applicationActivation)
+      daemon.applySnapshot(DesktopSnapshot(monitors: [monitor], windows: [editor, dialog, document], focusedWindowID: dialog.id,
+        nativeFocusChanged: true, nativeFocusIsApplicationActivation: true,
+        applicationActivationTimestamp: activation.timestamp, frontmostProcessID: 2))
+      #expect(daemon.state.selectedWindowID(on: monitor.id) == dialog.id)
+      #expect(!daemon.platform.frameCoordinatorTrace.contains("opening-focus window=3"))
+    }
+  }
+
   /// Reads left for later wait out the overlay motion on the timer: a tick at once would find
   /// them still barred and ask again, over and over until the motion ends.
   @Test(arguments: [true, false])
