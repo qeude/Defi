@@ -350,6 +350,51 @@ struct RibbonProxyTests {
     #expect(!shownWindowOpensColumn(layer: 0, frame: frame, alpha: 1, traits: nil))
   }
 
+  // Tags read from macOS 27.3 between when an app makes a window and when it shows.
+  @Test(arguments: [
+    (0x1_0000_0000, 0, false, .made),
+    (0x1_0000_0000, 118_166, false, .other),
+    (0x300_0001_0048_0001, 0, false, .likely),  // a window, before it is ordered in
+    (0x300_0001_0048_2001, 0, false, .likely),  // the same, ordered in
+    (0x300_0001_0048_0001, 0, true, .other),  // a new tab, over its group's window
+    (0x1_0048_6001, 0, false, .other),  // a panel
+    (0x84_0401_000c_2000, 0, false, .other),  // the surface of a fullscreen zoom
+  ] as [(UInt64, UInt32, Bool, ComingWindow)])
+  func aWindowNotDrawnYetTellsWhatItIs(tags: UInt64, parentID: UInt32, sized: Bool, expected: ComingWindow) {
+    let frame = Rect(x: 120, y: 160, width: sized ? 640 : 0, height: sized ? 440 : 0)
+    #expect(ComingWindow(layer: 0, frame: frame, traits: (tags, parentID)) == expected)
+    #expect(ComingWindow(layer: 3, frame: frame, traits: (tags, parentID)) == .other)
+    #expect(ComingWindow(layer: 0, frame: frame, traits: nil) == .other)
+  }
+
+  @Test func aNewWindowIsFollowedUntilItShowsEndsOrIsLate() {
+    func window(_ number: CGWindowID, _ coming: ComingWindow, sized: Bool = false, shows: Bool = false) -> NewestWindow {
+      NewestWindow(number: number, coming: coming, hasNoSizeYet: !sized, showsAsColumn: shows)
+    }
+    func follow(_ reads: [[NewestWindow]], number: CGWindowID? = nil, endsAt: Double = .infinity)
+      -> (shows: Bool, said: [ComingWindow], lasted: Double) {
+      var time = 0.0, left = reads[...], said: [ComingWindow] = []
+      let shows = windowShowsAsColumn(number, opening: 0, hasEnded: { time >= endsAt }, read: {
+        left.count > 1 ? left.removeFirst() : left.first!
+      }, report: { said.append($1) }, now: { time }, pause: { _ in time += 0.01 })
+      return (shows, said, time)
+    }
+    let made = window(7, .made), likely = window(7, .likely, sized: true)
+    let shown = window(7, .other, sized: true, shows: true), panel = window(7, .other, sized: true)
+
+    let opened = follow([[], [made], [made], [likely], [shown]])
+    #expect(opened.shows && opened.said == [.made, .likely])
+    #expect(follow([[made], [panel]]).said == [.made, .other])
+    let stuck = follow([[made]])
+    #expect(!stuck.shows && stuck.said == [.made] && (0.12..<0.14).contains(stuck.lasted))
+    let ended = follow([[made]], endsAt: 0.03)
+    #expect(!ended.shows && ended.lasted < 0.05)
+    // Windows shown before have a size: nothing is being made, and the wait is shorter.
+    let others = follow([[window(3, .likely, sized: true), window(4, .other, sized: true, shows: true)]])
+    #expect(!others.shows && others.said.isEmpty && others.lasted < 0.06)
+    #expect(follow([[likely], [shown]], number: 7).shows)
+  }
+
   @Test func aWindowAccessibilityAnnouncedStillHoldsTheScreenWhenItShows() {
     let announcedFirst: CGWindowID = 4_000_001, shownFirst: CGWindowID = 4_000_002
     #expect(!windowOpenedBefore(announcedFirst, processID: 1))

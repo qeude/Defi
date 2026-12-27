@@ -384,6 +384,10 @@ public final class MacOSPlatform {
   public internal(set) var heldBackWindowIDs: Set<WindowID> = []
   /// When the latest window opening began holding the screen: only its check releases the hold.
   var latestOpening: TimeInterval = 0
+  /// The window the screen holds for before anything tells what it is.
+  var openingGuess: (opening: TimeInterval, number: CGWindowID, processID: pid_t)?
+  /// The apps whose latest guessed window opened no column.
+  var wrongOpeningGuesses: Set<pid_t> = []
   var widthAskedAt: TimeInterval = 0
   nonisolated let snapshotEngine: SnapshotEngine
 
