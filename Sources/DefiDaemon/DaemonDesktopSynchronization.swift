@@ -527,13 +527,13 @@ extension Daemon {
       snapshot.frontmostProcessID,
       leaving: selectedAppQuit ? previousSelectedProcessID : removalInput.replacedProcessID,
       snapshot: snapshot, input: removalInput, state: state)
-    var keepsQuitFocus = selectedAppQuit && !switchesApplication
     let newRemovalFocusGuard = displayGeometryChanged ? nil : windowRemovalFocusGuard(
       previousMonitorID: previousActiveMonitorID, previousWorkspaceID: previousActiveWorkspaceID,
       previousSelectedWindowID: previousSelectedWindowID, removedWindowIDs: snapshot.removedWindowIDs,
       // After a quit, typing or the click on a menu's Quit is no request to leave.
       userInputAfterWindowTopology: selectedAppQuit ? switchesApplication : snapshot.userInputAfterWindowTopology,
-      latestUserInputTimestamp: snapshot.latestUserInputTimestamp
+      latestUserInputTimestamp: snapshot.latestUserInputTimestamp,
+      now: snapshotCompletedAt
     )
     if let newRemovalFocusGuard { pendingWindowRemovalFocusGuard = newRemovalFocusGuard }
     var preservesSelectionOverNativeFocus = false
@@ -542,10 +542,12 @@ extension Daemon {
       let decision = windowRemovalFocusDecision(
         guard: focusGuard, nativeFocusedWindowID: snapshot.focusedWindowID,
         nativeFocusChanged: snapshot.nativeFocusChanged,
-        latestUserInputTimestamp: snapshot.latestUserInputTimestamp, state: state
+        latestUserInputTimestamp: snapshot.latestUserInputTimestamp,
+        latestSwitchInputTimestamp: snapshot.latestSwitchInputTimestamp, state: state
       )
       guardedRemovalFocus = guardedWindowRemovalFocusAction(
-        decision: decision, focusGuard: focusGuard, newlyCreated: newRemovalFocusGuard != nil
+        decision: decision, focusGuard: focusGuard, newlyCreated: newRemovalFocusGuard != nil,
+        latestUserInputTimestamp: snapshot.latestUserInputTimestamp
       )
       if let guardedRemovalFocus {
         nativelyFocusedMonitorID = guardedRemovalFocus.monitorID
@@ -578,7 +580,6 @@ extension Daemon {
       removalInput.replacedProcessID.map(processIsExiting) == true
     {
       preservesSelectionOverNativeFocus = true
-      keepsQuitFocus = true
       platform.recordPerformanceTrace("quit-focus-refused target=\(focusedWindowID.rawValue)")
       if guardedRemovalFocus == nil, let selected = activeMonitorID.flatMap({ state.selectedWindowID(on: $0) }),
         state.windows[selected]?.processID.map(processIsExiting) != true
@@ -1208,7 +1209,7 @@ extension Daemon {
       platform.focus(
         guardedRemovalFocus.windowID,
         unlessUserInputAfter: guardedRemovalFocus.inputTimestamp,
-        onlyRequestsCancel: keepsQuitFocus,
+        onlyRequestsCancel: true,
         restoresPreviousFocusOnFailure: false
       )
     }

@@ -1887,6 +1887,29 @@ struct SimulatedDaemonJourneyTests {
     case opening, mouseHeld, workspaceSwitch, fullscreenExit
   }
 
+  /// macOS may answer a close with a window of the other display, even while the user types or scrolls.
+  @Test(arguments: [false, true]) @NavigationActor
+  func `Closing a window keeps its display while the user types`(sameApp: Bool) async throws {
+    let config = "[layout]\ndefault_column_width = 0.4\n"
+    try await withDesktop(config: config, monitors: [monitor(1, name: "main"), monitor(2, x: 1_440, name: "side")]) { desktop in
+      try desktop.run("focus-monitor right")
+      let side = desktop.openWindow(processID: getpid())
+      try desktop.run("focus-monitor left")
+      let neighbour = desktop.openWindow(processID: sameApp ? getpid() : getppid())
+      let closed = desktop.openWindow(processID: getpid())
+      desktop.syncNative(focused: closed, focusEvent: false)
+      desktop.daemon.suppressNativeFocusUntil = 0
+      let tracker = desktop.daemon.platform.userInputTracker
+      tracker.record(timestamp: ProcessInfo.processInfo.systemUptime, closeIntent: true, press: true)
+      desktop.syncNative(focused: nil, removing: [closed], focusPending: true, focusEvent: false)
+      tracker.record(timestamp: ProcessInfo.processInfo.systemUptime, typing: true, press: true)
+      desktop.syncNative(focused: side)
+      desktop.syncNative(focused: desktop.focusedWindowID, focusEvent: false)
+      #expect(desktop.daemon.activeMonitorID == MonitorID(rawValue: 1))
+      #expect(desktop.selectedWindowID() == neighbour && desktop.focusedWindowID == neighbour)
+    }
+  }
+
   /// Between macOS announcing a focus change and naming the window, no window may move twice.
   @Test(arguments: [false, true], LifecycleJourney.allCases) @NavigationActor
   func `Windows move once while native focus is pending`(animated: Bool, journey: LifecycleJourney) async throws {
