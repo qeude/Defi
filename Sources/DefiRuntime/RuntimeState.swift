@@ -1068,6 +1068,8 @@ public struct SuspendedTiledPlacement: Equatable, Codable, Sendable {
   public let column: Column
   /// The strip's scroll before a native full-screen entry, so the exit lands on the same desk.
   public var scrollOffset: Double? = nil
+  /// The strip's columns, lifted windows included: a place holds while neighbours come and go.
+  public var columnOrder: [[WindowID]]? = nil
 
   /// Moves this placement without losing the state that belongs to it, such as the
   /// scroll offset a native fullscreen exit returns to.
@@ -1084,7 +1086,8 @@ public struct SuspendedTiledPlacement: Equatable, Codable, Sendable {
       columnIndex: columnIndex ?? self.columnIndex,
       windowIndex: windowIndex ?? self.windowIndex,
       column: column ?? self.column,
-      scrollOffset: scrollOffset
+      scrollOffset: scrollOffset,
+      columnOrder: columnOrder
     )
   }
 

@@ -411,6 +411,26 @@ struct FloatingWindowTests {
     #expect(columns.monitors[0].workspaces[0].columns.map(\.windows) == standalone.map { [$0.id] })
   }
 
+  @Test(arguments: [[95, 96], [96, 95]], [[95, 96], [96, 95]]) func `Neighbouring columns lifted as dialogs return in their order`(
+    lifted: [UInt64], returning: [UInt64]
+  ) throws {
+    let all = (94...97).map { window($0) }
+    for closing: UInt64? in [nil, 94] {
+      var state = try makeState(all)
+      state.monitors[0].workspaces[0].columns = all.map { Column(window: $0.id, width: .pixels(900)) }
+      var floating = Set<UInt64>(), open = all
+      func reconcile() {
+        reconcileWindows(open.map { floating.contains($0.id.rawValue) ? automaticFloater($0) : $0 },
+          config: Config(), state: &state)
+      }
+      floating.insert(lifted[0]); reconcile()
+      open.removeAll { $0.id.rawValue == closing }; reconcile()
+      floating.insert(lifted[1]); reconcile()
+      for id in returning { floating.remove(id); reconcile() }
+      #expect(state.monitors[0].workspaces[0].columns.map(\.windows) == open.map { [$0.id] }, "closing \(closing ?? 0)")
+    }
+  }
+
   @Test
   func `A restored modal keeps the focus that is current when it returns`() throws {
     let config = Config()

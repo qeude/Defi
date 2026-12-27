@@ -217,7 +217,7 @@ extension HiddenWindow {
 
 /// Where `element` goes among `groups`, given the order it was last seen in: after its nearest
 /// left neighbour still there, else before its nearest right one.
-private func insertionIndex<Element: Equatable>(
+func insertionIndex<Element: Equatable>(
   of element: Element, in groups: [[Element]], order: [[Element]]
 ) -> Int {
   let place = order.firstIndex { $0.contains(element) } ?? order.count
