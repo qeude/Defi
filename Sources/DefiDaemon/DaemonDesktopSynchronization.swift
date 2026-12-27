@@ -649,7 +649,11 @@ extension Daemon {
     if let focusedWindowID = snapshot.focusedWindowID,
       unfocusedOpenings.removeValue(forKey: focusedWindowID) != nil,
       snapshot.mouseFocusIntentWindowID != focusedWindowID,
-      snapshot.keyboardFocusIntentTimestamp == nil,
+      !keyboardFocusIntentIsCurrent(
+        keyboardFocusIntentTimestamp: snapshot.keyboardFocusIntentTimestamp,
+        latestCommandInputTimestamp: max(
+          latestCommandInputTimestamp, platform.userInputTracker.snapshot.latestCapturedCommandTimestamp)
+      ),
       let previousSelectedWindowID, previousSelectedWindowID != focusedWindowID,
       state.windows[previousSelectedWindowID] != nil
     {

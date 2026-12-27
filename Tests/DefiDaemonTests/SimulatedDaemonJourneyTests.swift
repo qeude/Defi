@@ -2868,6 +2868,45 @@ struct SimulatedDaemonJourneyTests {
     }
   }
 
+  enum FocusRequest: CaseIterable { case none, switchBeforeCommand, switchBeforeHotkey, switchAfterCommand, click }
+
+  @Test(arguments: FocusRequest.allCases) @NavigationActor
+  func `A window opened with open_focused false takes the focus only when asked for since the last command`(
+    request: FocusRequest
+  ) async throws {
+    let config = "[[rules]]\napp_id = \"com.example.bg\"\nopen_focused = false\n"
+    try await withDesktop(config: config) { desktop in
+      desktop.openWindow()
+      let selected = desktop.openWindow()
+      let input = desktop.daemon.platform.userInputTracker
+      func now() -> TimeInterval { ProcessInfo.processInfo.systemUptime }
+      // A Command-Tab back to the same app moves no focus, so nothing consumes it.
+      if request == .switchBeforeCommand || request == .switchBeforeHotkey {
+        input.record(timestamp: now(), focusIntent: .keyboard, press: true)
+      }
+      if request == .switchBeforeHotkey {
+        input.recordCapturedCommand(at: now())
+      } else {
+        try desktop.run("focus-window-id \(selected.rawValue)")
+      }
+
+      let background = desktop.openWindow(appID: "com.example.bg", focus: false)
+      #expect(desktop.selectedWindowID() == selected && desktop.focusedWindowID == selected)
+      switch request {
+      case .switchAfterCommand: input.record(timestamp: now(), focusIntent: .keyboard, press: true)
+      case .click: input.record(timestamp: now(), focusIntent: .mouse(windowID: background), press: true)
+      case .none, .switchBeforeCommand, .switchBeforeHotkey: break
+      }
+      input.recordApplicationActivation(processID: try #require(desktop.windows[background]?.processID))
+      if request == .click { desktop.syncNative(focused: background, leftMouseButtonDown: true) }
+      desktop.syncNative(focused: background)
+
+      let expected = request == .switchAfterCommand || request == .click ? background : selected
+      #expect(desktop.selectedWindowID() == expected, "selection")
+      #expect(desktop.focusedWindowID == expected, "keyboard")
+    }
+  }
+
   @Test @NavigationActor
   func `Minimized window returns to its workspace, column, and width, and the view follows it`() async throws {
     try await withDesktop(config: "[workspaces]\nnames = [\"a\", \"b\"]\n") { desktop in
