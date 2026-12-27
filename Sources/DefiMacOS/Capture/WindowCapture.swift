@@ -733,9 +733,6 @@ final package class WindowCaptureCache {
   /// The last pass found a motion running: retry shortly, never in a tight loop.
   private var refreshBlockedByMotion = false
   private var slowCapturesRunning = false
-  /// Overview cards in view: without the WindowServer capture, ScreenCaptureKit refreshes
-  /// them once per opening, as it refreshes nothing else that is merely old.
-  private var overviewRefreshes: Set<WindowID> = []
   /// ScreenCaptureKit failures by the frame they failed at: skipped until the window
   /// changes or an Overview opening retries it, so a backlog never stalls behind them.
   private var fallbackFailures: [WindowID: Rect] = [:]
@@ -744,7 +741,7 @@ final package class WindowCaptureCache {
   private var refreshing = false
   private var refreshQueued = false
   private var refreshAfterLanding = false
-  private var pendingRefresh: [RibbonProxyRefresh] = []
+  private var queue = WindowCaptureQueue(canCaptureDirect: windowCaptureService.canCaptureDirect)
   private var pendingStills: [RibbonProxyRefresh] = []
   private var pendingDisplays: [CGDirectDisplayID: RibbonProxyScreen] = [:]
   private var forcedBackgrounds: Set<CGDirectDisplayID> = []
@@ -795,10 +792,7 @@ final package class WindowCaptureCache {
     store.markShown(neighbours, at: CACurrentMediaTime() - 1)
     store.markShown(windows.filter { $0.distance == 0 }.map(\.id))
     store.restore(neighbours)
-    // Layouts carry only the windows they move: merge, so every window stays known
-    // (and warm) until it closes.
-    let ids = Set(windows.map(\.id))
-    pendingRefresh = windows + pendingRefresh.filter { !ids.contains($0.id) }
+    queue.note(windows)
     for window in windows where window.distance == 0 {
       if let screen = RibbonProxyStore.shared.screen(containing: window.frame) {
         pendingDisplays[screen.displayID] = screen
@@ -848,7 +842,7 @@ final package class WindowCaptureCache {
         let shown = Set(RibbonProxyStore.shared.onScreen.filter { ribbonProxyVisibleOnScreen($0.frame) }.map(\.id))
         // The app worked in keeps fresh pictures; static windows beside it age longer.
         let frontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier
-        let due = pendingRefresh.filter { window in
+        let due = queue.windows.filter { window in
           let maximumAge: CFTimeInterval = window.processID == frontmost ? 2.5 : 6
           return shown.contains(window.id) && store.picture(window.id).map { now - $0.capturedAt > maximumAge } == true
         }.map(\.id)
@@ -867,15 +861,9 @@ final package class WindowCaptureCache {
     guard RibbonProxyStore.shared.isAuthorized else { return }
     WindowCaptureStore.shared.markShown(windows.filter { $0.distance == 0 }.map(\.id))
     if landing, !windowCaptureService.canCaptureDirect {
-      let shown = windows.filter { $0.distance == 0 }.map(\.id)
-      overviewRefreshes.formUnion(shown)
-      for id in shown { fallbackFailures[id] = nil }
+      for window in windows where window.distance == 0 { fallbackFailures[window.id] = nil }
     }
-    let ids = Set(windows.map(\.id))
-    // Idle warming adds only windows the ribbon has not noted: its distances (in view or
-    // not) decide every landing's refresh, and a blanket 1 left windows in view stale.
-    pendingRefresh = landing ? windows + pendingRefresh.filter { !ids.contains($0.id) }
-      : pendingRefresh + windows.filter { window in !pendingRefresh.contains { $0.id == window.id } }
+    queue.requestOverview(windows, landing: landing)
     for screen in RibbonProxyStore.shared.allScreens where displays.contains(screen.displayID) {
       pendingDisplays[screen.displayID] = screen
     }
@@ -892,9 +880,8 @@ final package class WindowCaptureCache {
 
   package func captureSoon(_ windows: [RibbonProxyRefresh]) {
     guard RibbonProxyStore.shared.isAuthorized else { return }
-    let ids = Set(windows.map(\.id))
-    urgent.formUnion(ids)
-    pendingRefresh = windows + pendingRefresh.filter { !ids.contains($0.id) }
+    urgent.formUnion(windows.map(\.id))
+    queue.note(windows)
     for processID in Set(windows.map(\.processID)) { prepareIcon(processID) }
     scheduleRefresh(after: 0.03, afterLanding: false)
   }
@@ -971,15 +958,15 @@ final package class WindowCaptureCache {
     // One WindowServer list per pass gives native frames, stacking and liveness at once.
     let warm = warmIDs
     warmIDs = []
-    let known = store.pictureIDs.union(pendingRefresh.map(\.id))
+    let known = store.pictureIDs.union(queue.windows.map(\.id))
     let onScreen = ribbonProxyOnScreenWindows(), shown = Set(onScreen.map(\.id))
     // Hidden and minimized windows are alive but absent from the on-screen list.
     let alive = shown.union(ribbonProxyNativeFrames(known.subtracting(shown)).keys)
     ribbon.onScreen = onScreen
     store.retainPictures(alive)
-    pendingRefresh.removeAll { !alive.contains($0.id) }
+    queue.retain(alive)
     // A sheet opened since the last landing gets its picture before it first slides.
-    let managed = Set(pendingRefresh.map(\.id)), processes = Set(pendingRefresh.map(\.processID))
+    let managed = Set(queue.windows.map(\.id)), processes = Set(queue.windows.map(\.processID))
     let unpictured = onScreen.filter { window in
       window.layer == 0 && processes.contains(window.processID) && !managed.contains(window.id)
         && ribbonProxyVisibleOnScreen(window.frame) && store.picture(window.id) == nil
@@ -995,23 +982,7 @@ final package class WindowCaptureCache {
       }
     }
     let now = CACurrentMediaTime()
-    // Missing or resized windows are captured at once; after a landing, windows in view
-    // are recaptured too, others when older than a minute.
-    // shortcut: unchanged windows are recaptured too; a per-window damage signal would skip them.
-    var requests = pendingRefresh.filter { window in
-      guard let picture = store.picture(window.id),
-        ribbonProxyPictureMatches(captured: picture.size, native: window.frame)
-      else { return true }
-      // Expired by an appearance change: recaptured at once.
-      if picture.capturedAt == 0 { return true }
-      // Reduced to fit the byte cap: recaptured once shown, not on every landing.
-      if picture.isReduced && window.distance > 0 { return false }
-      // Aged pictures refresh only with a landing, or on screen while the user is active.
-      // Outstanding Overview refreshes stay selected across passes until attempted.
-      return overviewRefreshes.contains(window.id)
-        || (afterLanding && now - picture.capturedAt > (window.distance == 0 ? ribbonProxyPictureFreshness : 60))
-        || warm.contains(window.id)
-    }.sorted { $0.distance < $1.distance }
+    var requests = queue.due(at: now, afterLanding: afterLanding, warm: warm, picture: store.picture)
     // The wallpaper gates every presentation, so it is captured first, once per
     // display geometry. A display gone or reshaped since its request uses its current geometry.
     let screens = Dictionary(ribbon.allScreens.map { ($0.displayID, $0) }) { first, _ in first }
@@ -1072,7 +1043,7 @@ final package class WindowCaptureCache {
     // change), or expired by an appearance change; a cropped picture made each landing wait.
     requests = requests.filter { request in
       if fallbackFailures[request.id] == request.frame { return false }
-      if !windowCaptureService.canCaptureDirect, overviewRefreshes.contains(request.id) { return true }
+      if !windowCaptureService.canCaptureDirect, queue.overviewRefreshes.contains(request.id) { return true }
       return (!windowCaptureService.canCaptureDirect || !visibleIDs.contains(request.id)) && store.picture(request.id).map {
         $0.capturedAt == 0 || !ribbonProxyPictureMatches(captured: $0.size, native: native[request.id] ?? request.frame)
       } ?? true
@@ -1094,6 +1065,7 @@ final package class WindowCaptureCache {
       await withTaskGroup(of: (RibbonProxyRefresh, WindowPicture?).self) { group in
         for request in pressing {
           guard let id = CGWindowID(exactly: request.id.rawValue) else { continue }
+          if queue.canCaptureDirect { queue.attempted(request.id) }
           group.addTask(priority: .userInitiated) {
             let result = windowCaptureService.capture(number: id, id: request.id,
               processID: request.processID, fallbackFrame: request.frame)
@@ -1112,6 +1084,8 @@ final package class WindowCaptureCache {
       for request in visible where !pressed.contains(request.id) {
         guard !ribbon.isMoving else { requeueForMotion(afterLanding: afterLanding); break }
         guard let id = CGWindowID(exactly: request.id.rawValue) else { continue }
+        // Else ScreenCaptureKit, below, makes the attempt.
+        if queue.canCaptureDirect { queue.attempted(request.id) }
         let started = CACurrentMediaTime()
         let outcome = await Task.detached(priority: .utility) { () -> (WindowPicture?, Bool) in
           let result = windowCaptureService.capture(number: id, id: request.id,
@@ -1213,7 +1187,7 @@ final package class WindowCaptureCache {
     let windows = Dictionary(content.windows.map { ($0.windowID, $0) }) { first, _ in first }
     for request in requests where !Task.isCancelled && !ribbon.isMoving {
       // One attempt per opening, captured or not.
-      overviewRefreshes.remove(request.id)
+      queue.attempted(request.id)
       attempted += 1
       guard let id = CGWindowID(exactly: request.id.rawValue), let window = windows[id],
         window.owningApplication?.bundleIdentifier == request.appID
