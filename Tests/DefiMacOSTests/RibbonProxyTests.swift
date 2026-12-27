@@ -371,13 +371,13 @@ struct RibbonProxyTests {
     func window(_ number: CGWindowID, _ coming: ComingWindow, sized: Bool = false, shows: Bool = false) -> NewestWindow {
       NewestWindow(number: number, coming: coming, hasNoSizeYet: !sized, showsAsColumn: shows)
     }
-    func follow(_ reads: [[NewestWindow]], number: CGWindowID? = nil, endsAt: Double = .infinity)
-      -> (shows: Bool, said: [ComingWindow], lasted: Double) {
-      var time = 0.0, left = reads[...], said: [ComingWindow] = []
-      let shows = windowShowsAsColumn(number, opening: 0, hasEnded: { time >= endsAt }, read: {
+    func follow(_ reads: [[NewestWindow]], number: CGWindowID? = nil, launching: Bool = false, endsAt: Double = .infinity)
+      -> (shows: Bool, said: [ComingWindow], next: [CGWindowID?], lasted: Double) {
+      var time = 0.0, left = reads[...], said: [ComingWindow] = [], next: [CGWindowID?] = []
+      let shows = windowShowsAsColumn(number, opening: 0, launching: launching, hasEnded: { time >= endsAt }, read: { _ in
         left.count > 1 ? left.removeFirst() : left.first!
-      }, report: { said.append($1) }, now: { time }, pause: { _ in time += 0.01 })
-      return (shows, said, time)
+      }, report: { said.append($1); next.append($2) }, now: { time }, pause: { _ in time += 0.01 })
+      return (shows, said, next, time)
     }
     let made = window(7, .made), likely = window(7, .likely, sized: true)
     let shown = window(7, .other, sized: true, shows: true), panel = window(7, .other, sized: true)
@@ -393,6 +393,22 @@ struct RibbonProxyTests {
     let others = follow([[window(3, .likely, sized: true), window(4, .other, sized: true, shows: true)]])
     #expect(!others.shows && others.said.isEmpty && others.lasted < 0.06)
     #expect(follow([[likely], [shown]], number: 7).shows)
+
+    // An app being launched takes longer, and AppKit makes a helper next to its window: the hold passes on.
+    let launch = follow(Array(repeating: [], count: 30) + [[window(6, .made), made], [window(6, .other), likely], [shown]],
+      launching: true)
+    #expect(launch.shows && launch.said == [.made, .made, .other, .likely] && launch.next[2] == 7)
+    #expect((0.9..<1.1).contains(follow([[]], launching: true).lasted))
+    // Font Book: menu bar windows first, then its own, shown 0.5 s after it is made.
+    let menuBar = window(1, .other)
+    let slow = follow([[menuBar]] + Array(repeating: [menuBar, made], count: 55) + [[shown]], launching: true)
+    #expect(slow.shows && slow.said == [.other, .made])
+    // An app that hands over to its running copy closes its window unshown: nothing is left to hold for.
+    let closed = follow([[menuBar, window(6, .made), made], [menuBar, window(6, .made)], []], launching: true)
+    #expect(closed.said == [.other, .made, .made, .other, .other] && closed.next[3] == 6 && closed.next[4] == nil)
+    // An app that keeps making windows it never shows is not followed for ever.
+    let endless = follow((1...600).map { [window(CGWindowID($0), .made)] }, launching: true)
+    #expect(!endless.shows && (1.9..<2.1).contains(endless.lasted))
   }
 
   @Test func aWindowAccessibilityAnnouncedStillHoldsTheScreenWhenItShows() {
@@ -905,8 +921,8 @@ struct RibbonProxyTests {
   }
 
   @Test func resizeCommitReadyRejectsUnpaintedBackingBufferOnWiden() throws {
-    func makeImage(width: Int, height: Int, paintRightStrip: Bool, titleBar: Int = 0) -> CGImage {
-      var pixels = [UInt8](repeating: 20, count: width * height * 4)
+    func makeImage(width: Int, height: Int, paintRightStrip: Bool, titleBar: Int = 0, shade: UInt8 = 20) -> CGImage {
+      var pixels = [UInt8](repeating: shade, count: width * height * 4)
       for i in 0..<(titleBar * width * 4) { pixels[i] = 60 }
       for i in stride(from: 3, to: pixels.count, by: 4) { pixels[i] = 255 }
       if paintRightStrip {
@@ -936,6 +952,10 @@ struct RibbonProxyTests {
     #expect(!ribbonProxyResizeCommitReady(unchanged, from: from, to: wider, scale: 1, resizedFor: 0.06))
     #expect(!ribbonProxyResizeCommitReady(unchanged, from: from, to: wider, scale: 1))
     #expect(ribbonProxyResizeCommitReady(shrunk, from: from, to: CGSize(width: 120, height: 200), scale: 1))
+    let light = makeImage(width: 400, height: 200, paintRightStrip: false, titleBar: 28, shade: 255)
+    let written = makeImage(width: 400, height: 200, paintRightStrip: true, shade: 255)
+    #expect(ribbonProxyLightAndEmpty(light, scale: 1))
+    #expect(!ribbonProxyLightAndEmpty(written, scale: 1) && !ribbonProxyLightAndEmpty(blankWiden, scale: 1))
     // macOS zooms a window it opens: 900x632 first reads as 892x627.
     #expect(!ribbonProxyResizeCommitReady(makeImage(width: 892, height: 627, paintRightStrip: true),
       from: CGSize(width: 900, height: 632), to: CGSize(width: 1260, height: 1328), scale: 1, opening: true))

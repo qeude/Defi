@@ -55,8 +55,9 @@ neighbours make room at once, and the window opens inside its slot when its app
 has drawn it at the slot's size: 34 to 131 ms after the neighbours start, over ten
 openings. Opening it at once instead showed its first size in a corner of the slot,
 over a flat colour, for up to 200 ms. An app that has not drawn within 250 ms opens
-with the picture it has. An app blocked while it launches keeps the screen still
-for up to 0.8 s; lifting the hold at 0.5 s showed macOS's placement.
+with the picture it has, and dissolves into the next one. In dark mode, a light and
+empty window counts as not drawn: Dictionary draws one before it turns dark. An
+app blocked while it launches keeps the screen still for up to 0.8 s; lifting the hold at 0.5 s showed macOS's placement.
 
 WindowServer answers nobody for 5 to 15 ms while it prepares a window, so a hold that
 starts when the window shows came late for one opening in four: macOS's placement
@@ -66,8 +67,21 @@ lets go when the window proves to be no column. The app is asked for the window'
 off the main thread: it answers only once the window is made, and the main thread reads
 WindowServer's list meanwhile, 21 ms in all for an opening. Popovers and sheets are never
 announced this way. An app that keeps making other windows, as Photoshop its task bar at
-every zoom, gets no early hold until it opens a column. Neither does an app being
-launched: nothing announces its first windows, which can still show for a frame or more.
+every zoom, gets no early hold until it opens a column.
+
+Nothing announces the first windows of an app being launched, whose Accessibility observer
+does not exist yet. Defi looks for them in WindowServer for a second after macOS reports the
+launch: they are there about 0.1 s before they show. AppKit makes a helper window next to
+them that never shows, so the hold passes to another window still coming when one proves
+to be no column. Font Book shows its window 0.5 s after
+it makes it: the hold lasts up to 0.8 s. A Mac too busy to report the launch in time
+still shows a frame.
+
+Subscribing to an app that launches waits for it to answer: 0.1 s for Preview, 0.5 s for
+Font Book. Discovery waits for a first answer on its own queue before it subscribes on
+the main thread, which otherwise missed the window and took no key meanwhile. An app that
+lets that wait run out counts as asked: the main thread does not ask it again before the
+retry, and each retry holds the discovery of the other apps for 0.25 s at most.
 
 A hold that starts early uses the pictures it has: taking new ones waits 30 to 40 ms on
 the same busy WindowServer. It is refused when the user typed or scrolled since those
