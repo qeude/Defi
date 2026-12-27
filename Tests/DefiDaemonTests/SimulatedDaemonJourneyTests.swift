@@ -2461,6 +2461,24 @@ struct SimulatedDaemonJourneyTests {
     }
   }
 
+  @Test @NavigationActor
+  func `Losing the active display activates a fullscreen window whose Space is showing`() async throws {
+    let displays = [monitor(1, name: "main"), monitor(2, x: 1_440, name: "side")]
+    try await withDesktop(monitors: displays) { desktop in
+      let fullscreen = desktop.openWindow(on: displays[0].id), left = desktop.openWindow(on: displays[1].id)
+      desktop.nativeFullscreenWindowIDs = [fullscreen]
+      desktop.activeNativeFullscreenWindowIDs = [fullscreen]
+      desktop.syncNative(focused: left, focusEvent: false)
+      try desktop.run("focus-window-id \(left.rawValue)")
+
+      desktop.monitors.removeLast()
+      desktop.syncNative(focused: left, focusEvent: false)
+      #expect(desktop.focusedWindowID == fullscreen)
+      // Without it the focus goes to the placeholder, which leaves a showing Space alone.
+      #expect(desktop.daemon.platform.nativeFullscreenActivationWindowID == fullscreen)
+    }
+  }
+
   @Test(arguments: Desk.all) @NavigationActor
   func `Display disconnect migrates workspaces and reconnect returns them cleanly`(desk: Desk) async throws {
     try await withDesktop(desk) { desktop in

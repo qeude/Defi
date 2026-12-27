@@ -1232,7 +1232,7 @@ extension Daemon {
       platform.focus(
         windowID,
         unlessUserInputAfter: snapshot.latestUserInputTimestamp,
-        onlyRequestsCancel: true,
+        cancelledBy: .switching,
         restoresPreviousFocusOnFailure: false)
     }
     persistTopology()

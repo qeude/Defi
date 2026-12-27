@@ -106,6 +106,8 @@ final class SimulatedDesktop: SimulatedPlatformBackend {
   var hiddenWindowIDs: Set<WindowID> = []
   var focusedWindowID: WindowID?
   var nativeFullscreenWindowIDs: Set<WindowID> = []
+  /// Those whose fullscreen Space is showing.
+  var activeNativeFullscreenWindowIDs: Set<WindowID> = []
 
   var writes: [SimulatedFrameWrite] = []
   var applyLog: [(animated: Bool, source: String, changedCount: Int)] = []
@@ -524,6 +526,7 @@ final class SimulatedDesktop: SimulatedPlatformBackend {
         windows[id]?.asModelWindow(monitorID: daemon.state.monitorID(containing: id) ?? monitors[0].id)
       },
       nativeFullscreenWindowIDs: nativeFullscreenWindowIDs,
+      activeNativeFullscreenWindowIDs: activeNativeFullscreenWindowIDs,
       focusedWindowID: focused,
       nativeFocusChanged: focusEvent || activation != nil,
       nativeFocusIsApplicationActivation: activation != nil,
