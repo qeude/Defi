@@ -709,6 +709,11 @@ public final class MacOSPlatform {
     snapshotEngine.hiddenWindowIDs.formUnion(windowIDs)
   }
 
+  /// Managed windows the session store knew: they stay managed however narrow their column is.
+  public func resumeWindows(_ windowIDs: Set<WindowID>) {
+    snapshotEngine.resumedWindowIDs.formUnion(windowIDs)
+  }
+
   /// Accessibility lists a fullscreen window only while its Space shows, so a restart keeps
   /// the ones the session store knew; snapshots drop those whose surface no longer covers a display.
   public func restoreNativeFullscreenWindows(_ processIDsByWindowID: [WindowID: pid_t]) {

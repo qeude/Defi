@@ -895,6 +895,7 @@ struct WindowSnapshotStabilityTests {
     #expect(windowGeometryDiscovery(minimized: true) { reads += 1; return frame } == .ignored)
     #expect(reads == 0, "A minimized window does not read its geometry")
     #expect(windowGeometryDiscovery(minimized: false) { Rect(x: 0, y: 0, width: 79, height: 60) } == .ignored)
+    #expect(windowGeometryDiscovery(minimized: false, managed: { _ in true }) { Rect(x: 0, y: 0, width: 79, height: 59) } == .ignored)
     #expect(windowGeometryDiscovery(minimized: false) { nil } == .unavailable)
     #expect(windowGeometryDiscovery(minimized: false) { frame } == .usable(frame))
   }

@@ -117,6 +117,9 @@ struct PinnedColumnTests {
     let ws = makeWorkspace([col(1, 0.5, pin: .left), col(2, 1), col(3, 0.5, pin: .right)], focused: 1)
     let all = frames(ws)
     for id: UInt64 in [1, 2, 3] { #expect(abs(all[id]!.width - (992.0 / 3 - 8)) < 0.001) }
+    // Unless their apps refuse to be that narrow: the column between them takes what is left.
+    let wide = [1, 3].map { coreWindow($0, frame: viewport, minWidth: 450) }
+    #expect(frames(ws, windows: wide)[2]!.width < 80)
   }
 
   @Test

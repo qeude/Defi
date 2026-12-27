@@ -628,8 +628,20 @@ extension SnapshotEngine {
     let attributes =
       preparedAttributes
       ?? windowAttributes(element, processID: processID)
+    // Managed before a restart or before it was hidden, so without a cached element.
+    let returningWindowIDs = preferredWindowID == nil ? self.resumedWindowIDs.union(self.hiddenWindowIDs) : []
+    var narrowReturningIDs: Set<WindowID>?
     let geometry = windowGeometryDiscovery(
       minimized: attributes.minimized,
+      managed: { frame in
+        guard preferredWindowID == nil else { return true }
+        guard !returningWindowIDs.isEmpty else { return false }
+        let candidates = (publicCGWindows() ?? []).filter {
+          $0.processID == processID && approximatelyEqual($0.frame, frame)
+        }.map { WindowID(rawValue: UInt64($0.id)) }
+        narrowReturningIDs = returningWindowIDs.intersection(candidates)
+        return narrowReturningIDs?.isEmpty == false
+      },
       frame: { attributes.frame }
     )
     let frame: Rect
@@ -713,6 +725,9 @@ extension SnapshotEngine {
       return .unmatched(title: title)
     }
     let windowID = WindowID(rawValue: UInt64(resolvedWindowID))
+    if let narrowReturningIDs, !narrowReturningIDs.contains(windowID) {
+      return .ignored(reason: frameBelowMinimumAreaReason, title: title)
+    }
     let previousWindow = self.lastSnapshotWindows.first {
       $0.id == windowID && $0.processID == processID
     }

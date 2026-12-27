@@ -639,8 +639,10 @@ func axAttributeValue(_ value: AnyObject) -> CFTypeRef? {
   return rawValue
 }
 
+/// A column between two pinned ones can be narrower than a new window may be: `managed` keeps it.
 func windowGeometryDiscovery(
   minimized: Bool?,
+  managed: (Rect) -> Bool = { _ in false },
   frame: () -> Rect?
 ) -> WindowGeometryDiscovery {
   if minimized == true {
@@ -649,7 +651,7 @@ func windowGeometryDiscovery(
   guard let frame = frame() else {
     return .unavailable
   }
-  guard frame.width >= 80, frame.height >= minimumManagedWindowHeight else {
+  guard frame.height >= minimumManagedWindowHeight, frame.width >= 80 || managed(frame) else {
     return .ignored
   }
   return .usable(frame)
