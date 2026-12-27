@@ -1223,6 +1223,35 @@ struct PlatformEventTests {
     #expect(monitor.incompatibleNotificationProcessIDs.isEmpty)
   }
 
+  /// Discovery waits off the main thread for a launching app to answer. One that never does must not make
+  /// the main thread wait too, nor hold the other apps' discovery for the full launch wait each time.
+  @Test @MainActor
+  func applicationThatLetTheLaunchWaitRunOutIsNotAskedOnTheMainThread() {
+    let pid = ProcessInfo.processInfo.processIdentifier
+    let application = AXUIElementCreateApplication(pid)
+    var time: TimeInterval = 0
+    var calls = 0
+    let monitor = PlatformEventMonitor(
+      handler: { _, _ in }, now: { time },
+      addNotification: { _, _, _, _ in calls += 1; return .success },
+      removeNotification: { _, _, _ in .success }, awaitAnswer: { _, _ in })
+    defer { monitor.stop() }
+    @MainActor func discover(_ answer: AXError, waited: TimeInterval) {
+      monitor.recordWindowDiscoveryAnswer(answer, waited: waited, processID: pid, application: application)
+      monitor.prepareForWindowDiscovery(processID: pid, application: application)
+    }
+    #expect(monitor.windowDiscoveryAnswerTimeout(pid) == launchAnswerTimeoutSeconds)
+    time = 0.5
+    discover(.cannotComplete, waited: 0.5)
+    #expect(calls == 0 && monitor.windowDiscoveryAnswerTimeout(pid) == nil)
+    time += notificationObservationRetryDelays(for: .applicationTopology)[0]
+    #expect(monitor.windowDiscoveryAnswerTimeout(pid) == observerSubscriptionTimeoutSeconds)
+    // It answers at last; an app refusing at once only launches, and is subscribed to as before.
+    discover(.cannotComplete, waited: 0.01)
+    #expect(calls == 3 && monitor.observationCoverage.applicationObservers == 1)
+    #expect(monitor.notificationObservationFailureCountsValue.isEmpty)
+  }
+
   @Test @MainActor
   func applicationThatHangsOnceObservedIsNotAskedForItsOtherWindows() {
     let pid = ProcessInfo.processInfo.processIdentifier
