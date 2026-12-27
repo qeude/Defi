@@ -45,6 +45,8 @@ public struct WorkspaceTopology: Equatable, Codable, Sendable {
   public var pendingDisplayRuleWindowIDs: Set<WindowID>?
   /// Written only by a restart's handoff: the fullscreen placeholder that held the keyboard.
   public var keyedNativeFullscreenWindowID: WindowID?
+  // A new key: stores written before the active display was kept start on the first one.
+  public var activeMonitorID: MonitorID?
 
   enum CodingKeys: String, CodingKey {
     case monitorStableIDs
@@ -70,6 +72,7 @@ public struct WorkspaceTopology: Equatable, Codable, Sendable {
     case displayRuleMemories
     case pendingDisplayRuleWindowIDs
     case keyedNativeFullscreenWindowID
+    case activeMonitorID
   }
 
   public init(from decoder: Decoder) throws {
@@ -117,6 +120,7 @@ public struct WorkspaceTopology: Equatable, Codable, Sendable {
       Set<WindowID>.self, forKey: .pendingDisplayRuleWindowIDs)
     keyedNativeFullscreenWindowID = try values.decodeIfPresent(
       WindowID.self, forKey: .keyedNativeFullscreenWindowID)
+    activeMonitorID = try values.decodeIfPresent(MonitorID.self, forKey: .activeMonitorID)
   }
 
   public init(state: RuntimeState) {

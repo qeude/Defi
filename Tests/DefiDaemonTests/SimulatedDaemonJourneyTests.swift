@@ -2224,6 +2224,23 @@ struct SimulatedDaemonJourneyTests {
     }
   }
 
+  @Test(arguments: [false, true]) @NavigationActor
+  func `Daemon restart keeps the active display`(emptyWorkspace: Bool) async throws {
+    let displays = [monitor(1, name: "main"), monitor(2, x: 1_440, name: "side")]
+    try await withDesktop(monitors: displays) { desktop in
+      _ = desktop.openWindow()
+      try desktop.run("focus-monitor right")
+      let selected = emptyWorkspace ? nil : desktop.openWindow()
+      try desktop.restart()
+      #expect(desktop.daemon.activeMonitorID == displays[1].id && desktop.selectedWindowID() == selected)
+
+      // The active display left while Defi was stopped.
+      desktop.monitors = [displays[0]]
+      try desktop.restart()
+      #expect(desktop.daemon.activeMonitorID == displays[0].id)
+    }
+  }
+
   @Test @NavigationActor
   func `Daemon restart preserves workspaces, stacks, pinned column, scratchpad, and focus`() async throws {
     let config = "[layout]\ndefault_column_width = 0.4\ngaps = 8\n[workspaces]\nnames = [\"code\", \"chat\"]\n"
