@@ -131,6 +131,8 @@ public struct WindowRemovalFocusGuard: Equatable, Sendable {
 
 public enum WindowRemovalFocusDecision: Equatable, Sendable {
   case accept
+  /// macOS chose another window of the same workspace: Defi takes the keyboard back unless it selects that one.
+  case contested(localFallback: WindowID?)
   case wait(localFallback: WindowID?)
   case preserve(localFallback: WindowID?)
 }
@@ -161,7 +163,7 @@ public func guardedWindowRemovalFocusAction(
   switch decision {
   case .accept:
     return nil
-  case .wait(let fallback):
+  case .wait(let fallback), .contested(let fallback):
     guard newlyCreated else { return nil }
     localFallback = fallback
   case .preserve(let fallback):
@@ -229,5 +231,5 @@ public func windowRemovalFocusDecision(
   else {
     return .preserve(localFallback: localFallback)
   }
-  return .accept
+  return nativeFocusedWindowID == localFallback ? .accept : .contested(localFallback: localFallback)
 }
