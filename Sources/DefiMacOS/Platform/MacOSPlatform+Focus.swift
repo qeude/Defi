@@ -90,7 +90,7 @@ extension MacOSPlatform {
   public func focus(
     _ windowID: WindowID,
     unlessUserInputAfter maximumUserInputTimestamp: TimeInterval? = nil,
-    onlyRequestsCancel: Bool = false,
+    cancelledBy: FocusCancellingInput = .any,
     focusRecoveryFallbackWindowID: WindowID? = nil,
     cursorWarpUnlessPointerMovedAfter cursorWarpInputTimestamp: TimeInterval? = nil,
     cursorWarpPrefersTargetFrame: Bool = false,
@@ -101,7 +101,7 @@ extension MacOSPlatform {
     if let simulatedBackend {
       if let maximumUserInputTimestamp,
         !FocusInputGuard(tracker: userInputTracker, maximumTimestamp: maximumUserInputTimestamp,
-          onlyRequestsCancel: onlyRequestsCancel).isCurrent
+          cancelledBy: cancelledBy).isCurrent
       {
         completion?(.superseded)
         return nil
@@ -164,7 +164,7 @@ extension MacOSPlatform {
     return submitFocus(
       windowID,
       unlessUserInputAfter: maximumUserInputTimestamp,
-      onlyRequestsCancel: onlyRequestsCancel,
+      cancelledBy: cancelledBy,
       suppressesNativeFocusEvent: true,
       focusRecoveryFallbackWindowID: focusRecoveryFallbackWindowID,
       cursorWarpUnlessPointerMovedAfter: cursorWarpInputTimestamp,
@@ -289,7 +289,7 @@ extension MacOSPlatform {
   private func submitFocus(
     _ windowID: WindowID,
     unlessUserInputAfter maximumUserInputTimestamp: TimeInterval?,
-    onlyRequestsCancel: Bool = false,
+    cancelledBy: FocusCancellingInput = .any,
     suppressesNativeFocusEvent: Bool,
     focusRecoveryFallbackWindowID: WindowID? = nil,
     cursorWarpUnlessPointerMovedAfter cursorWarpInputTimestamp: TimeInterval? = nil,
@@ -392,7 +392,7 @@ extension MacOSPlatform {
           FocusInputGuard(
             tracker: userInputTracker,
             maximumTimestamp: $0,
-            onlyRequestsCancel: onlyRequestsCancel
+            cancelledBy: cancelledBy
           )
         },
         recoveryRequest: focusRecoveryRequest,
