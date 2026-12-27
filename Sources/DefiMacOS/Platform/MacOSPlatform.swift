@@ -710,8 +710,8 @@ public final class MacOSPlatform {
   }
 
   /// Managed windows the session store knew: they stay managed however narrow their column is.
-  public func resumeWindows(_ windowIDs: Set<WindowID>) {
-    snapshotEngine.resumedWindowIDs.formUnion(windowIDs)
+  public func resumeWindows(_ processIDsByWindowID: [WindowID: pid_t]) {
+    snapshotEngine.resumedWindowProcessIDs.merge(processIDsByWindowID) { current, _ in current }
   }
 
   /// Accessibility lists a fullscreen window only while its Space shows, so a restart keeps

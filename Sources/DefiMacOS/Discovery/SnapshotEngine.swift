@@ -628,8 +628,11 @@ extension SnapshotEngine {
     let attributes =
       preparedAttributes
       ?? windowAttributes(element, processID: processID)
-    // Managed before a restart or before it was hidden, so without a cached element.
-    let returningWindowIDs = preferredWindowID == nil ? self.resumedWindowIDs.union(self.hiddenWindowIDs) : []
+    // Managed before a restart, or before it was hidden or left behind another tab: no cached element.
+    let returningWindowIDs = preferredWindowID == nil
+      ? self.hiddenWindowIDs.union(self.nativeTabHiddenMembersByWindowID.values.joined())
+        .union(self.resumedWindowProcessIDs.filter { $0.value == processID }.keys)
+      : []
     var narrowReturningIDs: Set<WindowID>?
     let geometry = windowGeometryDiscovery(
       minimized: attributes.minimized,
@@ -637,7 +640,7 @@ extension SnapshotEngine {
         guard preferredWindowID == nil else { return true }
         guard !returningWindowIDs.isEmpty else { return false }
         let candidates = (publicCGWindows() ?? []).filter {
-          $0.processID == processID && approximatelyEqual($0.frame, frame)
+          $0.processID == processID && frameDistance($0.frame, frame) <= 80
         }.map { WindowID(rawValue: UInt64($0.id)) }
         narrowReturningIDs = returningWindowIDs.intersection(candidates)
         return narrowReturningIDs?.isEmpty == false

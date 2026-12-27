@@ -651,7 +651,7 @@ func windowGeometryDiscovery(
   guard let frame = frame() else {
     return .unavailable
   }
-  guard frame.height >= minimumManagedWindowHeight, frame.width >= 80 || managed(frame) else {
+  guard validatedWindowFrame(frame) != nil, frame.height >= minimumManagedWindowHeight, frame.width >= 80 || managed(frame) else {
     return .ignored
   }
   return .usable(frame)
