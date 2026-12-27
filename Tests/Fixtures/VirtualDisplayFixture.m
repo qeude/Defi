@@ -1,6 +1,7 @@
 // Test-only: holds one extra virtual display until TERM, for the two-display tests. Prints "ready" once it is
 // active, and exits only once the desktop has lost it. With "auto", a Mac that has two displays gets none.
 // A Mac without any display gets two: macOS drops the placeholder it draws there once another display appears.
+// DEFI_DISPLAY_HZ=120 makes it a 1920x1080 display at that rate, and only one on a Mac without any.
 #import <Foundation/Foundation.h>
 #import <AppKit/AppKit.h>
 #import <CoreGraphics/CoreGraphics.h>
@@ -37,14 +38,15 @@ static BOOL waitUntilListed(BOOL expected, CGDirectDisplayID display) {
   }
   return YES;
 }
-static CGVirtualDisplay *makeDisplay(unsigned int serial) {
+static CGVirtualDisplay *makeDisplay(unsigned int serial, int hz) {
+  unsigned int width = hz ? 1920 : 1280, height = hz ? 1080 : 800;
   CGVirtualDisplayDescriptor *d = [CGVirtualDisplayDescriptor new];
   d.queue = dispatch_get_main_queue(); d.name = @"Defi Test Display";
-  d.maxPixelsWide = 1280; d.maxPixelsHigh = 800; d.sizeInMillimeters = CGSizeMake(340, 210);
+  d.maxPixelsWide = width; d.maxPixelsHigh = height; d.sizeInMillimeters = CGSizeMake(340, 210);
   d.vendorID = 0xDEF1; d.productID = 1; d.serialNum = serial;
   CGVirtualDisplay *v = [[CGVirtualDisplay alloc] initWithDescriptor:d];
   CGVirtualDisplaySettings *s = [CGVirtualDisplaySettings new];
-  s.hiDPI = 0; s.modes = @[[[CGVirtualDisplayMode alloc] initWithWidth:1280 height:800 refreshRate:60]];
+  s.hiDPI = 0; s.modes = @[[[CGVirtualDisplayMode alloc] initWithWidth:width height:height refreshRate:hz ?: 60]];
   return [v applySettings:s] ? v : nil;
 }
 int main(int argc, char **argv) { @autoreleasepool {
@@ -62,8 +64,9 @@ int main(int argc, char **argv) { @autoreleasepool {
   BOOL placeholder = CGDisplayVendorNumber(CGMainDisplayID()) == 'unkn';
   NSMutableArray<CGVirtualDisplay *> *held = [NSMutableArray new];
   NSMutableArray<NSNumber *> *ids = [NSMutableArray new];
-  for (unsigned int serial = 1; serial <= (placeholder ? 2 : 1); serial++) {
-    CGVirtualDisplay *v = makeDisplay(serial);
+  int hz = atoi(getenv("DEFI_DISPLAY_HZ") ?: "0");
+  for (unsigned int serial = 1; serial <= (placeholder && !hz ? 2 : 1); serial++) {
+    CGVirtualDisplay *v = makeDisplay(serial, hz);
     if (!v || !waitUntilListed(YES, v.displayID)) return 1;
     [held addObject:v]; [ids addObject:@(v.displayID)];
   }

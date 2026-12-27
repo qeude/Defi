@@ -213,11 +213,13 @@ var recorders: [Recorder] = []
   // Half resolution leaves the CPU to Defi; runs are scaled back to points.
   configuration.width = display.width / 2
   configuration.height = display.height / 2
-  configuration.minimumFrameInterval = CMTime(value: 1, timescale: 60)
+  // Half the interval of a faster display: the capture drops frames when asked for exactly its rate.
+  let hz = Int32(ProcessInfo.processInfo.environment["DEFI_DISPLAY_HZ"] ?? "") ?? 0
+  configuration.minimumFrameInterval = CMTime(value: 1, timescale: hz > 0 ? 2 * hz : 60)
   configuration.pixelFormat = kCVPixelFormatType_32BGRA
   configuration.colorSpaceName = CGColorSpace.sRGB
   configuration.showsCursor = false
-  configuration.queueDepth = 4
+  configuration.queueDepth = hz > 0 ? 8 : 4
   let stream = SCStream(filter: SCContentFilter(display: display, excludingApplications: alerts, exceptingWindows: []), configuration: configuration, delegate: recorder)
   try stream.addStreamOutput(recorder, type: .screen, sampleHandlerQueue: recorder.queue)
   try await stream.startCapture()

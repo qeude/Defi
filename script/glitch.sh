@@ -3,7 +3,8 @@
 # Usage: script/glitch.sh [--wait] OUT LABEL=BUNDLE... [-- BENCH ARGS]
 #        script/glitch.sh --build   builds the bench tools only, as a caller holding the reservation needs
 # BENCH ARGS choose scenarios: name only those the change reaches, the desktop stays reserved meanwhile.
-# DEFI_SECOND_DISPLAY=1 adds a virtual display. DEFI_GLITCH_FILM=1 films each bundle to OUT/LABEL/film.mov.
+# DEFI_SECOND_DISPLAY=1 adds a virtual display; DEFI_DISPLAY_HZ=120 with it makes that a 120 Hz one, filmed at 120 Hz.
+# DEFI_GLITCH_FILM=1 films each bundle to OUT/LABEL/film.mov.
 # DEFI_GLITCH_WIDTH sets default_column_width (0.6); DEFI_GLITCH_CONFIG appends TOML, e.g. "[animation]\nenabled = false\n".
 # DEFI_GLITCH_CACHE=LABEL:COMMIT keeps LABEL's results in ~/Library/Caches/defi-dev/glitch/COMMIT-SETTINGS, shared by
 # every worktree, and reuses them instead of running LABEL again with the same commit, settings and bench arguments:
@@ -45,7 +46,7 @@ CACHE_LABEL="" CACHE_DIR=""
 if [[ -n "${DEFI_GLITCH_CACHE:-}" ]]; then
   [[ "$DEFI_GLITCH_CACHE" =~ ^[A-Za-z0-9_-]+:[0-9a-f]{7,40}$ ]] || { echo "DEFI_GLITCH_CACHE must be LABEL:SHA" >&2; exit 2; }
   CACHE_LABEL="${DEFI_GLITCH_CACHE%%:*}"
-  settings="$(printf '%s|' desktop "${DEFI_GLITCH_WIDTH:-0.6}" "${DEFI_GLITCH_CONFIG:-}" "${DEFI_SECOND_DISPLAY:-0}" "${DEFI_GLITCH_FILM:-0}" "${BENCH_ARGS[*]:-}" \
+  settings="$(printf '%s|' desktop "${DEFI_GLITCH_WIDTH:-0.6}" "${DEFI_GLITCH_CONFIG:-}" "${DEFI_SECOND_DISPLAY:-0}@${DEFI_DISPLAY_HZ:-0}" "${DEFI_GLITCH_FILM:-0}" "${BENCH_ARGS[*]:-}" \
     "$(cat script/tools/glitch_bench/*.swift Tests/Fixtures/PerformanceFixture.swift Tests/Fixtures/GlitchCamera.swift | shasum)" | shasum | cut -c1-8)"
   CACHE_DIR="$HOME/Library/Caches/defi-dev/glitch/${DEFI_GLITCH_CACHE#*:}-$settings"
   if [[ -f "$CACHE_DIR/summary.json" ]]; then
