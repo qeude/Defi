@@ -66,8 +66,13 @@ lets go when the window proves to be no column. The app is asked for the window'
 off the main thread: it answers only once the window is made, and the main thread reads
 WindowServer's list meanwhile, 21 ms in all for an opening. Popovers and sheets are never
 announced this way. An app that keeps making other windows, as Photoshop its task bar at
-every zoom, gets no early hold until it opens a column. Neither does an app being
-launched: nothing announces its first windows, which can still show for a frame or more.
+every zoom, gets no early hold until it opens a column.
+
+Nothing announces the first windows of an app being launched, whose Accessibility observer
+does not exist yet. Defi looks for them in WindowServer for a second after macOS reports the
+launch: they are there about 0.1 s before they show. AppKit makes a helper window next to
+them that never shows, so the hold passes to another window still coming when one proves
+to be no column. A Mac too busy to report the launch in time still shows a frame.
 
 A hold that starts early uses the pictures it has: taking new ones waits 30 to 40 ms on
 the same busy WindowServer. It is refused when the user typed or scrolled since those

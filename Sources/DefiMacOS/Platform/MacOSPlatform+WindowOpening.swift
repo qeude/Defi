@@ -66,21 +66,24 @@ extension MacOSPlatform {
   /// An app has a window made 20 to 50 ms before it shows it. WindowServer reports it too late to
   /// hide the first frame, and answers nobody for 5 to 15 ms while it prepares one: the hold starts
   /// from what it says of the window meanwhile. `number` is nil until the app names its window.
+  /// `launching`: nothing announces the first windows of an app whose Accessibility observer does not
+  /// exist yet. WindowServer has them about 0.1 s before they show.
   @discardableResult
   func followNewWindow(of processID: pid_t, number: CGWindowID? = nil, opening: TimeInterval,
+    launching: Bool = false,
     shown: @escaping @MainActor @Sendable () -> Void = {}) -> NewWindowFollow? {
     guard RibbonProxyRenderer.shared.enabled else { return nil }
     let follow = NewWindowFollow()
     let siblings = processIDs.filter { $0.value == processID }.compactMap { CGWindowID(exactly: $0.key.rawValue) }
     let guesses = !siblings.contains { SkyLight.windowTraits($0).map { showsSheetOrZooms(tags: $0.tags) } ?? false }
     DispatchQueue.global(qos: .userInteractive).async { [weak self] in
-      let shows = windowShowsAsColumn(number, opening: opening, hasEnded: { follow.hasEnded }, read: {
+      let shows = windowShowsAsColumn(number, opening: opening, launching: launching, hasEnded: { follow.hasEnded }, read: {
         // WindowServer's list is read on the main thread only: see docs/internals/runtime-isolation.md.
         DispatchQueue.main.sync { newestWindows(of: processID, including: number) }
-      }, report: { window, coming in
+      }, report: { window, coming, next in
         guard guesses || coming != .made else { return }
         NavigationActor.enqueue { [weak self] in
-          self?.guessOpening(from: coming, window, processID: processID, opening: opening)
+          self?.guessOpening(from: coming, window, next: next, processID: processID, opening: opening, launching: launching)
         }
       })
       // Its own event reports it from here.
@@ -88,7 +91,7 @@ extension MacOSPlatform {
       // Its event takes the hold over; one refused there must not leave it.
       if shows { usleep(100_000) }
       NavigationActor.enqueue { [weak self] in
-        if self?.openingGuess?.opening == opening { self?.dropOpeningGuess() }
+        if self?.openingGuess?.opening == opening { self?.dropOpeningGuess(launching: launching) }
       }
     }
     return follow
@@ -97,9 +100,12 @@ extension MacOSPlatform {
 
 extension MacOSPlatform {
   @NavigationActor
-  private func guessOpening(from coming: ComingWindow, _ number: CGWindowID, processID: pid_t, opening: TimeInterval) {
+  private func guessOpening(from coming: ComingWindow, _ number: CGWindowID, next: CGWindowID?, processID: pid_t,
+    opening: TimeInterval, launching: Bool) {
     ribbonProxyLogger.notice("open-coming pid=\(processID) window=\(number) \(String(describing: coming), privacy: .public)")
-    if coming == .other, openingGuess?.number == number { dropOpeningGuess() }
+    if coming == .other, openingGuess?.number == number {
+      if let next { openingGuess?.number = next } else { dropOpeningGuess(launching: launching) }
+    }
     guard coming == .made, opening >= latestOpening, !wrongOpeningGuesses.contains(processID),
       !RibbonProxyPresenter.isHoldingAny else { return }
     // Let go for a dialog, a hold on older pictures would blink out what was typed or scrolled since.
@@ -115,12 +121,13 @@ extension MacOSPlatform {
   /// Photoshop its task bar at every zoom, would freeze the screen each time: it gets no other
   /// guess until it opens a column.
   @NavigationActor
-  private func dropOpeningGuess() {
+  private func dropOpeningGuess(launching: Bool) {
     guard let guess = openingGuess else { return }
     openingGuess = nil
     // The layout opened it already, and took the hold over.
     guard !lastSnapshotWindows.contains(where: { $0.id.rawValue == UInt64(guess.number) && !$0.floating }) else { return }
-    wrongOpeningGuesses.insert(guess.processID)
+    // An app launches once: its helper windows say nothing of the ones it makes later.
+    if !launching { wrongOpeningGuesses.insert(guess.processID) }
     RibbonProxyPresenter.releaseHolds()
   }
 }
@@ -137,23 +144,27 @@ struct NewestWindow {
 }
 
 /// Follows an app's new window until it shows as a column: false once ended or too late.
-/// Reports each change of what is known of it meanwhile.
+/// Reports each change of what is known of it meanwhile, with another window that can still become one:
+/// AppKit makes a helper that never shows next to the first window of an app.
 func windowShowsAsColumn(
-  _ number: CGWindowID?, opening: TimeInterval, hasEnded: () -> Bool, read: () -> [NewestWindow],
-  report: (CGWindowID, ComingWindow) -> Void,
+  _ number: CGWindowID?, opening: TimeInterval, launching: Bool = false, hasEnded: () -> Bool, read: () -> [NewestWindow],
+  report: (CGWindowID, ComingWindow, CGWindowID?) -> Void,
   now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }, pause: (TimeInterval) -> Void = { usleep(UInt32($0 * 1_000_000)) }
 ) -> Bool {
   var said: [CGWindowID: ComingWindow] = [:]
   // An announced window is there within 20 ms. A link bubble shown again never is.
-  while !hasEnded(), now() - opening < (said.isEmpty && number == nil ? 0.04 : 0.12) {
+  var deadline = opening + (launching ? 1 : number == nil ? 0.04 : 0.12)
+  while !hasEnded(), now() < deadline {
     // One with a size was shown before, or is parked elsewhere.
-    for window in read() where window.number == number || said[window.number] != nil || window.hasNoSizeYet {
+    let windows = read()
+    for window in windows where window.number == number || said[window.number] != nil || window.hasNoSizeYet {
       if window.showsAsColumn { return true }
+      if said.isEmpty { deadline = launching ? now() + 0.5 : opening + 0.12 }
       guard said.updateValue(window.coming, forKey: window.number) != window.coming else { continue }
-      report(window.number, window.coming)
+      report(window.number, window.coming, said.filter { $0.value != .other }.keys.min())
     }
-    // Each read takes the main thread: only the first sign of a window is urgent.
-    pause(said.isEmpty ? 0.002 : 0.008)
+    // Each read takes the main thread: only the first sign of an announced window is urgent.
+    pause(said.isEmpty && !launching ? 0.002 : 0.008)
   }
   return false
 }

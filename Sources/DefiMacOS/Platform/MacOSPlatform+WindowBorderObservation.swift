@@ -207,6 +207,9 @@ extension MacOSPlatform {
       let previousWindowCount = processID.flatMap {
         self?.applicationWindowCounts[$0]
       }
+      if kind == .application, let processID, processID != getpid(), (previousWindowCount ?? 0) == 0 {
+        self?.followNewWindow(of: processID, opening: ProcessInfo.processInfo.systemUptime, launching: true)
+      }
       // An app hidden (Command-H) or shown again: its windows' borders and dims follow at once.
       if kind == .application || kind == .applicationVisibility {
         self?.enqueuePresentation { $0.presentRefreshWindowBorders() }

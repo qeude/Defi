@@ -371,13 +371,13 @@ struct RibbonProxyTests {
     func window(_ number: CGWindowID, _ coming: ComingWindow, sized: Bool = false, shows: Bool = false) -> NewestWindow {
       NewestWindow(number: number, coming: coming, hasNoSizeYet: !sized, showsAsColumn: shows)
     }
-    func follow(_ reads: [[NewestWindow]], number: CGWindowID? = nil, endsAt: Double = .infinity)
-      -> (shows: Bool, said: [ComingWindow], lasted: Double) {
-      var time = 0.0, left = reads[...], said: [ComingWindow] = []
-      let shows = windowShowsAsColumn(number, opening: 0, hasEnded: { time >= endsAt }, read: {
+    func follow(_ reads: [[NewestWindow]], number: CGWindowID? = nil, launching: Bool = false, endsAt: Double = .infinity)
+      -> (shows: Bool, said: [ComingWindow], next: [CGWindowID?], lasted: Double) {
+      var time = 0.0, left = reads[...], said: [ComingWindow] = [], next: [CGWindowID?] = []
+      let shows = windowShowsAsColumn(number, opening: 0, launching: launching, hasEnded: { time >= endsAt }, read: {
         left.count > 1 ? left.removeFirst() : left.first!
-      }, report: { said.append($1) }, now: { time }, pause: { _ in time += 0.01 })
-      return (shows, said, time)
+      }, report: { said.append($1); next.append($2) }, now: { time }, pause: { _ in time += 0.01 })
+      return (shows, said, next, time)
     }
     let made = window(7, .made), likely = window(7, .likely, sized: true)
     let shown = window(7, .other, sized: true, shows: true), panel = window(7, .other, sized: true)
@@ -393,6 +393,12 @@ struct RibbonProxyTests {
     let others = follow([[window(3, .likely, sized: true), window(4, .other, sized: true, shows: true)]])
     #expect(!others.shows && others.said.isEmpty && others.lasted < 0.06)
     #expect(follow([[likely], [shown]], number: 7).shows)
+
+    // An app being launched takes longer, and AppKit makes a helper next to its window: the hold passes on.
+    let launch = follow(Array(repeating: [], count: 30) + [[window(6, .made), made], [window(6, .other), likely], [shown]],
+      launching: true)
+    #expect(launch.shows && launch.said == [.made, .made, .other, .likely] && launch.next[2] == 7)
+    #expect((0.9..<1.1).contains(follow([[]], launching: true).lasted))
   }
 
   @Test func aWindowAccessibilityAnnouncedStillHoldsTheScreenWhenItShows() {
