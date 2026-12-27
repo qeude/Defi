@@ -198,24 +198,44 @@ priv fn unreachable(e: std.sys.IoError) -> Failure {
     failure("failed", "$e")
 }
 
+/// Nanoseconds left of `patience` seconds, none once they are over.
+priv fn time_left(start: u64, patience: f64) -> Option<u64> needs { std.sys.Clock } {
+    let gone = std.sys.Clock.now() - start
+    let all = (patience * 1000000000.0).to_u64()
+    if gone >= all { .None } else { .Some(all - gone) }
+}
+
 /// Sends one line and hands the answer over as it arrives, until `take` has enough or the daemon hangs up.
 /// Without a patience it listens for ever. Returns why it stopped early, if it did.
 priv fn listen_after(fd: std.os.Fd, line: str, patience: Option<f64>, take: |mut std.bytes.Bytes| -> bool) -> Option<Failure> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
-    std.sys.Net.send(fd, line)?
+    let start = std.sys.Clock.now()
+    let late = failure_with("timeout", "Defi did not answer in time", "defi doctor")
+    let events: Vec<std.sys.PollEvent> = []
+    std.sys.Net.set_nonblocking(fd, true)?
+    let request = std.bytes.Bytes.new()
+    request.push_str(line)
+    let sent: u64 = 0
+    {
+        let writes = std.sys.Poll.open()?
+        defer { std.sys.Poll.close(mut writes) ?? () }
+        std.sys.Poll.register_fd(mut writes, fd.borrow(), token(0), std.sys.Interest.of(.Writable))?
+        while sent < request.len() {
+            let left = time_left(start, patience ?? 2.0) ?? { return .Some(late) }
+            if std.sys.Poll.wait(mut writes, mut events, .Some(left))? == 0 { continue }
+            match try std.sys.Net.send_from(fd, request, sent) {
+                .Ok(n) => { sent += n }
+                .Err(e) => { if !(e.kind is .WouldBlock) { fail e } }
+            }
+        }
+    }
+    std.sys.Net.set_nonblocking(fd, false)?
     let poller = std.sys.Poll.open()?
     defer { std.sys.Poll.close(mut poller) ?? () }
     std.sys.Poll.register_fd(mut poller, fd.borrow(), token(0), std.sys.Interest.of(.Readable))?
-    let start = std.sys.Clock.now()
-    let events: Vec<std.sys.PollEvent> = []
     let heard = std.bytes.Bytes.new()
     while true {
         let left: Option<u64> = .None
-        if patience is .Some(p) {
-            let gone = std.sys.Clock.now() - start
-            let all = (p * 1000000000.0).to_u64()
-            if gone >= all { return .Some(failure_with("timeout", "Defi did not answer in time", "defi doctor")) }
-            left = .Some(all - gone)
-        }
+        if patience is .Some(p) { left = .Some(time_left(start, p) ?? { return .Some(late) }) }
         if std.sys.Poll.wait(mut poller, mut events, left)? == 0 { continue }
         if std.sys.Net.recv_upto(fd, mut heard, 65536)? == 0 || take(mut heard) { return .None }
         if heard.len() > RESPONSE_ROOM { return .Some(failure("failed", "invalid daemon response")) }

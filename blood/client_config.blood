@@ -65,7 +65,8 @@ priv fn config_text(path: str, bytes: Option<Vec<u8>>) -> str fails { Failure } 
 }
 
 priv fn need_file(path: str) needs { std.sys.Fs } fails { Failure } {
-    if !(std.sys.Fs.exists(path) ?? false) { fail failure("not-found", "$path does not exist") }
+    // A link to nothing is no file.
+    if (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))) is .Err(_) { fail failure("not-found", "$path does not exist") }
 }
 
 /// The configuration a file holds; the defaults when there is none.
@@ -101,38 +102,15 @@ priv fn change_config(path: str, subject: str, edit: |mut Document, Option<Confi
     answer
 }
 
-/// Replaces a file at once, so no reader sees half of it.
+/// Replaces a file at once, so no reader sees half of it, and keeps its permissions.
 fn save_text(path: str, text: str) needs { std.sys.Fs } fails { Failure } {
     // Written over a link, it would replace the link with a plain file.
     let real = std.sys.Fs.resolve(path) ?? path.clone()
-    let next = ""
-    let done: Option<std.sys.IoError> = try {
+    try {
         if (try std.path.parent(real)) is .Ok(folder) { std.sys.Fs.make_dir_all(folder)? }
-        let mode = if (try std.sys.Fs.stat(real)) is .Ok(s) && s.mode != 0 { s.mode.to_u32() & 4095 } else { 420u32 }
-        // Settings and the CLI can save at once: each writes a file only it made.
-        let n: u64 = 0
-        let fd = loop {
-            let name = "$real.defi-new-$n"
-            match try std.sys.Fs.open_mode_os(std.path.OsPath.from_str(name), .CreateNew, mode) {
-                .Ok(fd) => {
-                    next = move name
-                    break fd
-                }
-                .Err(e) => { if n == 99 { fail e } }
-            }
-            n += 1
-        }
-        let wrote = try std.sys.Fs.write_all(fd, text)
-        std.sys.Fs.close(move fd)?
-        if wrote is .Err(e) { fail e }
-        std.sys.Fs.rename(next, real)?
-        .None
+        std.sys.Fs.write(real, bytes_of(text))?
     } catch {
-        e => .Some(e)
-    }
-    if done is .Some(e) {
-        if next != "" { let _ = try std.sys.Fs.remove(next) }
-        fail failure("failed", "cannot write $path: $e")
+        e => { fail failure("failed", "cannot write $path: $e") }
     }
 }
 

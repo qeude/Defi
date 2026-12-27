@@ -96,12 +96,12 @@ priv fn Brain.obey(mut b: Brain, o: Order) needs { Machine } {
                 b.reply(peer, .Some(Response.failure("spawn-sh failed: error $failed")), 0.0)
             }
         }
-        .ReadFrames { ids, call } => {
+        .ReadFrames { ids, command, call } => {
             let frames = read_bounds(ids)
             for i in 0..frames.keys.len() {
                 if !b.d.stage.hidden.contains(frames.keys[i]) { b.d.floating.put(frames.keys[i], frames.values[i]) }
             }
-            let r = b.d.run_line(call, b.outside(false))
+            let r = b.d.command(command, call)
             b.reply(call.peer, r, ANSWER_SECONDS)
         }
         .BeginPan(p) => b.begin_pan(p)

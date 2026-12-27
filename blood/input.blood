@@ -22,6 +22,8 @@ pub shareable extern service Input {
     fn rearm_pointer() = "defi_input_rearm_pointer"
     /// Whether every tap runs, then the keys captured, the taps macOS turned off and back on, and the motions told.
     fn counts(mut out: [u64]) = "defi_input_counts"
+    /// Whether the left button is down now, whatever the taps missed.
+    fn left_is_down() -> u64 = "defi_input_left_is_down"
     /// Whether an input method, such as Japanese, is enabled: switching from one shows its marker even when not selected.
     fn has_method() -> u64 = "defi_input_has_method"
 }

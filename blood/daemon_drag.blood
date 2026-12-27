@@ -343,6 +343,7 @@ pub fn Daemon.drop_on_release(mut d: Daemon, by_macos: bool) needs { Text } {
     if by_macos { d.orders.push(.TilingNotice(d.drag.pointer)) }
     d.state.aim_strips(d.viewports())
     d.hold_strip(id)
+    let _ = d.settle_scroll()
     let animated = d.animates()
     if animated { d.dropped = .Some(id) }
     d.end_gesture(false)

@@ -70,6 +70,16 @@ test "an update installs once and quits when the swap waits" {
     assert u.staged(.None) == [.Quit]
 }
 
+test "a check during an installation starts nothing and says which version comes" {
+    let u = updater_at("0.5.0")
+    let _ = u.check(true)
+    let _ = u.fetched(200, release_json("Defi-v0.6.0.zip", ARCHIVE), true)
+    let _ = u.install()
+    assert u.status == .Installing
+    assert u.check(true) == []
+    assert u.reply() == .Ok("Defi 0.6.0 is available; run defi install-update")
+}
+
 test "the highlights are the bullets a release page opens with" {
     let page = "**v0.17.0** · 5 changes from 3 contributors\n\n- **Display priority.** Workspaces follow a list of `monitor_ids`. <!-- #497 -->\n- **Swipe to focus.** Swipe down in the Overview.\n- A bullet without a short name. <!-- #1 -->\n\n### Plus 2 more bug fixes.\n\n### Configuration changes\n\n- New `workspaces.monitor_ids` list.\n\n<details>\n"
     let found = Highlights { version: "0.17.0", titles: ["Display priority", "Swipe to focus", "A bullet without a short name."], more: .Some("Plus 2 more bug fixes.") }

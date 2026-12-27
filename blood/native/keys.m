@@ -68,6 +68,8 @@ void defi_on_taps(dispatch_block_t work) {
 static atomic_bool keptPress;
 BOOL defi_left_is_down(void) { return atomic_load(&keptPress) || CGEventSourceButtonState(kCGEventSourceStateCombinedSessionState, kCGMouseButtonLeft); }
 
+uint64_t defi_input_left_is_down(void) { return defi_left_is_down() ? 1 : 0; }
+
 /// A held modifier drag: where its events say the pointer is, and where macOS left it once the button is up.
 static struct { BOOL on, frozen; CGPoint at, from; } heldPointer;
 static os_unfair_lock heldLock = OS_UNFAIR_LOCK_INIT;

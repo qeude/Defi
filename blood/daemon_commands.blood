@@ -178,7 +178,7 @@ pub fn Daemon.command(mut d: Daemon, c: Command, call: Call) -> Option<Response>
         // The pointer may just have moved a floating window: the command takes it from where it is.
         let ids = if d.state.active_workspace(monitor) is .Some(w) { w.floating.clone() } else { [] }
         if !ids.is_empty() {
-            d.orders.push(.ReadFrames { ids, call: Call { frames_read: true, ..call.clone() } })
+            d.orders.push(.ReadFrames { ids, command: c.clone(), call: Call { frames_read: true, ..call.clone() } })
             return .None
         }
     }

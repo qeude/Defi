@@ -20,14 +20,25 @@ pub fn Brain.request(mut b: Brain, r: Request) needs { Machine } {
 
 priv const UPDATE_SECONDS: f64 = 29.5
 
+pub fn Brain.update_answer(b: Brain) -> Response {
+    match b.updater.reply() {
+        .Ok(text) => Response.success(text)
+        .Err(why) => Response.failure(why)
+    }
+}
+
 pub fn Brain.run_verb(mut b: Brain, v: DaemonVerb, peer: Option<u64>) needs { Machine } {
     let answer: Option<Response> = match v {
         .CheckForUpdates => {
             if !b.updater.eligible { .Some(Response.failure("updates are off for development builds")) } else {
-                if peer is .Some(p) { b.update_peers.push(p) }
                 check_updates(mut b.updater)
                 b.touched = true
-                return
+                if b.updater.status == .Checking {
+                    if peer is .Some(p) { b.update_peers.push(p) }
+                    return
+                }
+                // Nothing to wait for while an update installs.
+                .Some(b.update_answer())
             }
         }
         .InstallUpdate => {

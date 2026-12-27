@@ -226,7 +226,7 @@ priv fn Brain.told(mut b: Brain, t: Told) needs { Machine } {
             b.d.mod_drag(what)
         }
         .Pointed(p) => { if listens { b.d.pointer_moved(p) } }
-        .Lost { at } => b.d.input_was_lost(at)
+        .Lost { at } => b.d.input_was_lost(at, Input.left_is_down() != 0)
         // The shim of Settings hears these itself.
         .Recorded { .. } => {}
         .RecordedButton { .. } => {}
@@ -247,16 +247,10 @@ priv fn Brain.swiped(mut b: Brain, s: Swiped) needs { Machine } {
         .Column { right, at } => b.d.step_from_swipe(false, right, at)
         .Workspace { down, at } => b.d.step_from_swipe(true, down, at)
         .OverviewBegan { opening, at } => {
-            let _ = at
             if opening && !b.d.is_open() { return }
-            if opening && !b.overview.open {
-                b.read_surfaces()
-                b.d.cancel_pan()
-                b.sheet_input(.Dismiss, .None)
-                b.overview.refresh(b.d.overview_world(), b.d.overview_options(Program.captures() != 0), .None, now)
-            }
             b.overview.swipe_began(opening, now)
             b.carry_overview_out()
+            if opening { b.d.swipe_opens_overview(at) }
         }
         .OverviewMoved { progress } => {
             b.overview.swipe_moved(progress)
@@ -362,10 +356,7 @@ priv fn Brain.update_said(mut b: Brain, e: UpdateEvent) needs { Machine } {
     let quits = update_event_taken(mut b.updater, e, b.d.config.menu_bar.enabled)
     b.touched = true
     if b.updater.status != .Checking {
-        let r = match b.updater.reply() {
-            .Ok(text) => Response.success(text)
-            .Err(why) => Response.failure(why)
-        }
+        let r = b.update_answer()
         for peer in std.mem.take(mut b.update_peers) { b.answer(peer, r) }
     }
     if quits { b.stop() }

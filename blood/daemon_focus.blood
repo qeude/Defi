@@ -620,8 +620,11 @@ pub fn Daemon.app_returns(mut d: Daemon, pid: u64, at: f64) needs { Text } {
     d.needs_look = true
 }
 
-/// Input events were lost: nothing asked before may act.
-pub fn Daemon.input_was_lost(mut d: Daemon, at: f64) needs { Text } {
+/// Input events were lost: nothing asked before may act. `held` says whether the left button is still down.
+pub fn Daemon.input_was_lost(mut d: Daemon, at: f64, held: bool) needs { Text } {
+    if d.button_down && !held {
+        d.mouse(MouseEvent { at, press: .LeftUp, button: 0, window: .None, x: d.drag.pointer.x, y: d.drag.pointer.y, modified: false, trackpad: d.drag.trackpad })
+    }
     // Scrolls were lost: a pan may never see its fingers lift.
     d.cancel_pan()
     d.intents.invalidate(at)

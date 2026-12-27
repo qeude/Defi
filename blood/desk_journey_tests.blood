@@ -270,3 +270,141 @@ test "a script that listens after another left hears that defi is idle" {
         assert s.d.idle_line().is_some()
     }
 }
+
+test "a window chosen after a drag has the keyboard once the dragged window was read again" {
+    provide { Text } {
+        let s = Sim.desk("")
+        let away = s.add()
+        s.tell("focus-workspace down")
+        let _ = s.add()
+        let floating = s.add()
+        s.tell("toggle-floating")
+        s.d.drag.unread = true
+        // As the switcher asks: its own words would open it again.
+        let _ = s.d.command(.FocusWindowId(away), Call { line: "recent-windows confirm", received_at: .Some(s.now) })
+        s.carry()
+        s.rest()
+        assert s.d.selected() == .Some(away)
+        assert s.key() == .Some(away)
+        assert s.floats(floating)
+    }
+}
+
+test "a drop that scrolls the strip moves each window once" {
+    provide { Text } {
+        let s = Sim.desk("[layout]\ndefault_column_width = 0.6\ngaps = 8\n")
+        let a = s.add()
+        let b = s.add()
+        let c = s.add()
+        s.tell("focus-column first")
+        let f = s.frame(a)
+        let moves = s.moves.len()
+        s.mods(.Pressed { window: a, at: Point { x: f.x + 100.0, y: 300.0 }, input_at: s.now })
+        s.mods(.Began)
+        s.point(Point { x: 1300.0, y: 300.0 })
+        s.run(0.1)
+        s.mods(.Ended(Point { x: 1300.0, y: 300.0 }))
+        s.rest()
+        assert s.columns_of(s.shown()) != [[a], [b], [c]]
+        for id in [a, b, c] { assert s.moves_of(id, moves) <= 1 }
+        assert s.settled() == []
+    }
+}
+
+test "fingers that open the Overview open it once, and not over itself" {
+    provide { Text } {
+        let s = Sim.desk("")
+        let _ = s.add()
+        for _ in 0..2 {
+            s.d.swipe_opens_overview(s.now)
+            s.carry()
+            s.rest()
+            assert s.d.overview
+        }
+    }
+}
+
+test "windows parked under the Overview come back when it no longer parks as it closes" {
+    provide { Text } {
+        let s = Sim.desk("")
+        let a = s.add()
+        let shown = s.frame(a)
+        s.d.overview_opened(true)
+        s.d.overview_covered()
+        s.carry()
+        s.run(0.5)
+        assert s.parked(a)
+        s.d.overview_closed(false)
+        s.carry()
+        s.rest()
+        assert !s.parked(a)
+        assert s.frame(a) == shown
+    }
+}
+
+test "giving the windows back to a silent app does not keep the daemon awake" {
+    provide { Text } {
+        let s = Sim.desk("")
+        let _ = s.add()
+        let away = s.add()
+        s.tell("move-window-to-workspace down")
+        s.tell("focus-workspace up")
+        s.mute.push(s.windows[s.at(away) ?? 0].pid)
+        s.d.begin_restoring()
+        s.d.restore_windows(s.d.physical())
+        s.carry()
+        let steps = s.steps
+        s.run(4.0)
+        assert s.steps - steps < 100
+    }
+}
+
+priv fn host_config(display: u64) -> str { "[workspaces]\nnames = [\"code\"]\nmonitors = { code = $display }\n" }
+
+test "a reload that sends a named workspace to another display takes its floating windows along" {
+    provide { Text } {
+        let s = Sim.desk(host_config(1), two_displays())
+        s.tell("workspace code")
+        let floating = s.add()
+        s.tell("toggle-floating")
+        let was = s.frame(floating)
+        s.reload(host_config(2))
+        assert s.host(floating) == .Some(2)
+        s.tell("workspace code")
+        assert s.frame(floating) == Rect { x: was.x + 1440.0, ..was }
+    }
+}
+
+test "a rule that focuses an opening holds before any input" {
+    provide { Text } {
+        let s = Sim.desk("[[rules]]\napp_id = \"eager\"\nopen_focused = true\n")
+        s.open(sim_window(1, 11))
+        s.rest()
+        s.open(SimWindow { bundle: "eager", ..sim_window(2, 12) })
+        // macOS leaves the keyboard where it was.
+        s.keyed.put(11, 1)
+        s.activate(11)
+        s.rest()
+        assert s.d.selected() == .Some(2)
+        assert s.key() == .Some(2)
+    }
+}
+
+test "a release lost with the input ends the resize" {
+    provide { Text } {
+        let s = Sim.desk("")
+        let a = s.add()
+        let f = s.frame(a)
+        s.mouse(.LeftDown, .Some(a), Point { x: f.right() - 1.0, y: 300.0 })
+        s.run(0.05)
+        s.mouse(.LeftDragged, .Some(a), Point { x: f.right() - 200.0, y: 300.0 })
+        s.resize(a, Rect { width: f.width - 200.0, ..f })
+        s.run(0.1)
+        assert s.d.button_down
+        s.d.input_was_lost(s.now, false)
+        s.carry()
+        s.rest()
+        assert !s.d.button_down
+        assert s.d.drag.resizing.is_none()
+    }
+}

@@ -23,6 +23,13 @@ pub fn Daemon.toggle_overview(mut d: Daemon) -> Option<Response> needs { Text } 
     command_done()
 }
 
+/// The fingers began to open the Overview: it opens under them.
+pub fn Daemon.swipe_opens_overview(mut d: Daemon, at: f64) needs { Text } {
+    if !d.is_open() || d.overview { return }
+    d.cancel_pan()
+    let _ = d.command(.ToggleOverview, Call { line: "toggle-overview", input_at: .Some(at), gesture: true })
+}
+
 pub fn Daemon.overview_opened(mut d: Daemon, parks: bool) {
     d.overview = true
     d.overview_parks = parks
@@ -38,6 +45,8 @@ pub fn Daemon.overview_covered(mut d: Daemon) {
 }
 
 pub fn Daemon.overview_closed(mut d: Daemon, parks: bool) {
+    // A reload meanwhile may have changed it.
+    let parked = parks || d.overview_parks
     let edited = d.overview_edited.clone()
     let floating = d.overview_floating.clone()
     d.overview = false
@@ -46,8 +55,8 @@ pub fn Daemon.overview_closed(mut d: Daemon, parks: bool) {
     d.overview_edited = []
     d.overview_floating = []
     d.leaving = .None
-    if !parks && edited.is_empty() { return }
-    d.lay_out(Pass { monitors: if parks { .None } else { .Some(edited) }, staged: true, floating, source: "overview-restore" })
+    if !parked && edited.is_empty() { return }
+    d.lay_out(Pass { monitors: if parked { .None } else { .Some(edited) }, staged: true, floating, source: "overview-restore" })
 }
 
 pub fn Daemon.overview_scrolled(mut d: Daemon, offsets: Vec<StripOffset>) {

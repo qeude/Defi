@@ -50,7 +50,7 @@ pub enum Order {
     OpenSettings
     Spawn { script: str, peer: Option<u64> }
     /// Reads where these windows are, then runs the call again.
-    ReadFrames { ids: Vec<u64>, call: Call }
+    ReadFrames { ids: Vec<u64>, command: Command, call: Call }
     /// Leaves a fullscreen window for its card.
     ReturnToCard(u64)
     /// The strip follows the fingers from now on. The program answers with `Daemon.pan_started`, then takes `pan_detents`.
@@ -228,6 +228,8 @@ pub struct Daemon {
     pub overlay_on: bool = false
     pub overlay_displays: Vec<u64> = []
     pub button_down: bool = false
+    /// An opening took the keyboard since Defi started.
+    pub gave_focus: bool = false
     /// The overlay draws a motion, or carries a window.
     pub moving: bool = false
     pub carrying: bool = false
@@ -350,10 +352,13 @@ pub fn Daemon.after(mut d: Daemon, delay: f64, what: Alarm) {
 
 /// When the daemon must run again even if nothing happens.
 pub fn Daemon.next_due(d: Daemon) -> Option<f64> {
-    let out: Option<f64> = if d.managing && d.session_active { .Some(watchdog_ready_at(d.watchdog_at, WATCHDOG, d.intents.latest)) } else { .None }
+    let out = d.next_idle_look()
+    if d.restored_by is .Some(at) { out = sooner(at, out) }
     for a in d.alarms { out = sooner(a.at, out) }
-    let desk = d.desktop.next_due(d.now)
-    for t in [d.restored_by, d.next_idle_look(), desk, d.stage.next_proof(), d.stage.writer.next_check(), d.drag.next_check()] {
+    // `tick` leaves the rest alone meanwhile.
+    if !d.is_open() { return out }
+    out = sooner(watchdog_ready_at(d.watchdog_at, WATCHDOG, d.intents.latest), out)
+    for t in [d.desktop.next_due(d.now), d.stage.next_proof(), d.stage.writer.next_check(), d.drag.next_check()] {
         if t is .Some(at) { out = sooner(at, out) }
     }
     out

@@ -497,6 +497,7 @@ priv fn Daemon.reserve(mut d: Daemon, area: Option<(ReservedEdge, f64)>, monitor
     if monitor is .Some(n) { targets = [d.monitor_numbered(monitor) ?? { return Response.failure("unknown monitor index: $n") }] }
     if targets.is_empty() { return Response.failure("no monitors available") }
     let before = d.viewports()
+    let homes = d.floating_homes()
     for m in targets {
         let (edge, points) = area ?? {
             d.state.reserved.drop(m)
@@ -507,7 +508,7 @@ priv fn Daemon.reserve(mut d: Daemon, area: Option<(ReservedEdge, f64)>, monitor
     }
     let after = d.viewports()
     if after == before { return Response.success("reserved area unchanged") }
-    d.rebase_all(before, after)
+    let _ = d.rebase_all(homes, before, after)
     d.state.aim_strips(after)
     let _ = d.settle_scroll()
     d.lay_out(Pass { all_floating: true, source: "reserved-area" })
@@ -516,10 +517,25 @@ priv fn Daemon.reserve(mut d: Daemon, area: Option<(ReservedEdge, f64)>, monitor
     Response.success("reserved area updated")
 }
 
-priv fn Daemon.rebase_all(mut d: Daemon, before: Vec<MonitorFrame>, after: Vec<MonitorFrame>) {
-    for id in d.floating.keys.clone() {
-        if d.state.monitor_of(id) is .Some(m) { d.rebase_floating(id, m, before, after) }
+/// The display of each floating window.
+pub fn Daemon.floating_homes(d: Daemon) -> Table<u64> {
+    let out: Table<u64> = Table {}
+    for id in d.state.windows.keys {
+        if d.floats(id) && d.state.monitor_of(id) is .Some(m) { out.put(id, m) }
     }
+    out
+}
+
+/// Keeps the floating windows where they were on their display. Returns those that changed displays since `homes`.
+priv fn Daemon.rebase_all(mut d: Daemon, homes: Table<u64>, before: Vec<MonitorFrame>, after: Vec<MonitorFrame>) -> Vec<u64> {
+    let moved: Vec<u64> = []
+    for id in d.floating.keys.clone() {
+        let now = d.state.monitor_of(id) ?? { continue }
+        let was = homes.find(id) ?? now
+        if was != now { moved.push(id) }
+        d.rebase_floating(id, was, before, after)
+    }
+    moved
 }
 
 // The configuration.
@@ -528,6 +544,7 @@ priv fn Daemon.rebase_all(mut d: Daemon, before: Vec<MonitorFrame>, after: Vec<M
 pub fn Daemon.configure(mut d: Daemon, next: Config) needs { Text } {
     let old = d.config.clone()
     let before = d.viewports()
+    let homes = d.floating_homes()
     let reflows = d.state.apply_config(next)
     d.config = next.clone()
     d.cheatsheet_input(.Dismiss, .None)
@@ -536,13 +553,13 @@ pub fn Daemon.configure(mut d: Daemon, next: Config) needs { Text } {
     let resized = before != after
     let bordered = old.borders != next.borders
     if reflows || resized || bordered {
-        d.rebase_all(before, after)
+        let floating = d.rebase_all(homes, before, after)
         d.state.aim_strips(after)
         let travels = d.settle_scroll()
         if travels && !bordered && !resized && only_recenters(old, next) {
             d.show_scroll(.None, [], .None)
         } else {
-            d.lay_out(Pass { all_floating: resized, source: "config-reload" })
+            d.lay_out(Pass { all_floating: resized, floating, source: "config-reload" })
         }
     }
     d.refresh_overview()

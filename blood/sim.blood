@@ -307,7 +307,7 @@ fn Sim.carry(mut s: Sim) needs { Text, std.test.Asserts } {
                 .Present { view, layout } => { if view.displays.any({ m => m.slide.is_some() }) { s.slides.push(layout.source.clone()) } }
                 .Show(scene) => { s.scenes.push(scene.clone()) }
                 .Sheet { input, .. } => { s.sheets.push(input.clone()) }
-                .ReadFrames { call, .. } => { if s.d.run_line(call.clone(), s.outside) is .Some(r) && call.peer is .Some(p) { s.replies.push(Reply { peer: p, response: r }) } }
+                .ReadFrames { command, call, .. } => { if s.d.command(command.clone(), call.clone()) is .Some(r) && call.peer is .Some(p) { s.replies.push(Reply { peer: p, response: r }) } }
                 .TrackDrag => {
                     let pointer = s.d.drag.pointer
                     s.d.drag_frame(pointer, s.now)

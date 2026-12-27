@@ -473,10 +473,7 @@ pub fn Daemon.look(mut d: Daemon, g: Glance) needs { Text } {
         if d.state.is_returning(w.tile.id, w.process) && d.state.hidden.find_index({ h => h.window.tile.id == w.tile.id }) is .Some(i) { restored.push(d.state.hidden[i].clone()) }
     }
     let restored_ids = [h.window.tile.id for h in restored]
-    let floating_before: Table<u64> = Table {}
-    for id in d.state.windows.keys {
-        if d.floats(id) && d.state.monitor_of(id) is .Some(m) { floating_before.put(id, m) }
-    }
+    let floating_before = d.floating_homes()
     seen.moved = judged.changed.keys.clone()
     seen.closed.append_copy(d.closed_while_stopped)
     seen.viewports = d.viewports()
@@ -575,7 +572,8 @@ pub fn Daemon.look(mut d: Daemon, g: Glance) needs { Text } {
     if taken.frames is .Some(m) { focus_display = .Some(m) }
     if d.active is .Some(m) && d.state.monitor_index(m).is_none() { d.active = .None }
     // After a restart, the shown window that kept the keyboard is the selected one. Nobody asked for more yet.
-    let untouched = d.latest_command == 0.0 && d.intents.latest_press == 0.0
+    if openings.focused.is_some() { d.gave_focus = true }
+    let untouched = d.latest_command == 0.0 && d.intents.latest_press == 0.0 && !d.gave_focus
     if untouched && native.window is .Some(id) && d.state.spot_of(id) is .Some(at) && d.state.monitors[at.monitor].active == d.state.workspace_at(at).id {
         let _ = d.state.focus(id)
         d.active = d.state.monitor_of(id)
