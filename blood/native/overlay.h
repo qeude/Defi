@@ -114,6 +114,8 @@ void defi_request_background(OverlayScreen screen, BOOL force);
 id defi_app_icon(pid_t pid, BOOL load);
 BOOL defi_image_is_cut(CGImageRef image);
 BOOL defi_was_resized(CGSize old, CGSize now, BOOL opening);
+/// Not drawn yet, for an app launched in dark mode.
+BOOL defi_drawn_light(CGImageRef image, double scale);
 BOOL defi_resize_painted(CGImageRef image, CGSize from, CGSize to, double scale, double resizedFor, BOOL opening);
 BOOL defi_capture_allowed(void);
 BOOL defi_can_capture(void);

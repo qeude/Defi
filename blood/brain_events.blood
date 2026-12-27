@@ -27,6 +27,7 @@ pub fn Brain.hear(mut b: Brain, e: MacEvent) needs { Machine } {
                 b.read_surfaces()
                 b.rings.restack(b.d.now)
             }
+            if change == .Launched && b.d.is_open() && !b.d.state.windows.values.any({ w => w.process == .Some(app.pid.to_i64()) }) { Overlays.launched(app.pid) }
             b.d.happened(e)
         }
         .Mouse(m) => {

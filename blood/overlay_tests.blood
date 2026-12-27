@@ -50,7 +50,39 @@ test "a held window's width stays in its own limits and its pin's reach" {
 }
 
 priv fn coming(opening: u64, window: u64, busy: bool, tags: u64) -> OverlayEvent {
-    OverlayEvent.Coming { opening, pid: 999999, window, at: 10.0, busy, input_method: false, traits: .Some(SurfaceTraits { tags }) }
+    OverlayEvent.Coming { opening, pid: 999999, window, at: 10.0, busy, input_method: false, launching: false, traits: .Some(SurfaceTraits { tags }) }
+}
+
+priv fn launching(window: u64, tags: Option<u64>) -> OverlayEvent {
+    OverlayEvent.Coming { opening: 1, pid: 999999, window, at: 10.0, busy: false, input_method: false, launching: true, traits: tags.map({ move t => SurfaceTraits { tags: t } }) }
+}
+
+test "the hold for an app being launched passes on to the window that can still show" {
+    let made: u64 = 0x100000000
+    let likely: u64 = 0x300000100482001
+    let panel: u64 = 0x100486001
+    let v = OverlayView { now: 10.0, displays: [], windows: Table {} }
+    provide { Overlays, Mac } {
+        // AppKit makes a helper that never shows next to the window.
+        let o = Overlay {}
+        let _ = o.heard(launching(6, .Some(made)), v, Intents {})
+        let _ = o.heard(launching(7, .Some(made)), v, Intents {})
+        assert o.openings.guess == 1 && o.openings.guessed == 6
+        let _ = o.heard(launching(6, .Some(panel)), v, Intents {})
+        assert o.openings.guess == 1 && o.openings.guessed == 7
+        // Nothing asks its app about it before it shows: it is still busy launching.
+        let _ = o.heard(launching(7, .Some(likely)), v, Intents {})
+        assert o.openings.guess == 1 && !o.openings.repeats(7, 999999, true)
+        // An app that hands over to its running copy closes its window unshown.
+        let _ = o.heard(launching(7, .None), v, Intents {})
+        assert o.openings.guess == 0 && o.openings.misled.is_empty()
+        // The next window of the same launch is held for again.
+        let _ = o.heard(launching(8, .Some(made)), v, Intents {})
+        assert o.openings.guess == 1 && o.openings.guessed == 8
+        // It ran out of time: what an app makes at launch says nothing of its later windows.
+        let _ = o.heard(.Checked { opening: 1, window: 0, pid: 999999, what: .Never }, v, Intents {})
+        assert o.openings.guess == 0 && o.openings.misled.is_empty()
+    }
 }
 
 test "the screen holds for a window its app makes, until it proves to be no column" {

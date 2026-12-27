@@ -59,20 +59,24 @@ static void tellShown(uint64_t opening, uint32_t window, NSDictionary *w, BOOL t
                                        defi_now(), defi_frame(frame), [w[(id)kCGWindowLayer] intValue], [w[(id)kCGWindowAlpha] doubleValue], types, defi_traits_rows(@[@(window)])]);
 }
 
-/// The new windows of this app that never showed: one that is being made has no size yet.
-static NSArray<NSDictionary *> *notShown(pid_t pid, uint32_t window) {
+static void tellComing(uint64_t opening, pid_t pid, NSNumber *window, BOOL busy, BOOL types, BOOL launching, NSString *traits) {
+  defi_post([NSString stringWithFormat:@"overlay-coming" FIELD @"%llu" FIELD @"%d" FIELD @"%@" FIELD @"%.6f" FIELD @"%d" FIELD @"%d" FIELD @"%d" FIELD @"%@", opening, pid, window, defi_now(), busy, types, launching, traits]);
+}
+
+/// The new windows of this app, which have no size yet, and those `followed`.
+static NSArray<NSDictionary *> *newWindows(pid_t pid, NSArray<NSNumber *> *followed) {
   NSArray *all = CFBridgingRelease(CGWindowListCreate(kCGWindowListOptionAll, kCGNullWindowID));
   NSMutableArray<NSNumber *> *newest = [NSMutableArray new];
   for (CFIndex i = 0; i < (CFIndex)all.count; i++) [newest addObject:@((uint32_t)(uintptr_t)CFArrayGetValueAtIndex((__bridge CFArrayRef)all, i))];
   // Numbers only grow. Describing every window takes 10 ms.
   [newest sortUsingSelector:@selector(compare:)];
   if (newest.count > 12) [newest removeObjectsInRange:NSMakeRange(0, newest.count - 12)];
-  if (window && ![newest containsObject:@(window)]) [newest addObject:@(window)];
+  for (NSNumber *window in followed) if (![newest containsObject:window]) [newest addObject:window];
   NSMutableArray *out = [NSMutableArray new];
   for (NSDictionary *w in defi_describe(newest)) {
     CGRect frame;
-    if ([w[(__bridge NSString *)kCGWindowOwnerPID] intValue] != pid || [w[(__bridge NSString *)kCGWindowIsOnscreen] boolValue] || !boundsOf(w, &frame)) continue;
-    if (CGRectIsEmpty(frame) || [w[(__bridge NSString *)kCGWindowNumber] unsignedIntValue] == window) [out addObject:w];
+    if ([w[(__bridge NSString *)kCGWindowOwnerPID] intValue] != pid || !boundsOf(w, &frame)) continue;
+    if ([followed containsObject:w[(__bridge NSString *)kCGWindowNumber]] || (![w[(__bridge NSString *)kCGWindowIsOnscreen] boolValue] && CGRectIsEmpty(frame))) [out addObject:w];
   }
   return out;
 }
@@ -87,32 +91,56 @@ static BOOL isBusy(pid_t pid) {
   return NO;
 }
 
+/// The app whose window Blood asked about last: it is followed no more.
+static _Atomic pid_t opened;
+
 /// An app has a window made 20 to 50 ms before it shows it. WindowServer tells of that too late to hide the first frame,
 /// and answers nobody while it prepares one, so Blood hears of each step. `window`: the one an event told of, or 0.
-static void followNew(uint64_t opening, pid_t pid, uint32_t window, BOOL types) {
+/// `launching`: nothing announces the first windows of an app that has no Accessibility observer yet.
+static void followNew(uint64_t opening, pid_t pid, uint32_t window, BOOL types, BOOL launching) {
+  if (launching) opened = 0;
   dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
     NSMutableDictionary<NSNumber *, NSString *> *said = [NSMutableDictionary new];
-    BOOL busy = isBusy(pid);
-    for (double until = defi_now() + 0.12; defi_now() < until; usleep(1000)) {
+    NSMutableSet<NSNumber *> *shown = [NSMutableSet new];
+    BOOL busy = !launching && isBusy(pid);
+    double began = defi_now(), until = began + (launching ? 1 : 0.12);
+    for (; defi_now() < until && !(launching && opened == pid); usleep(launching ? 8000 : 1000)) {
       @autoreleasepool {
-        NSMutableSet *gone = [NSMutableSet setWithArray:said.allKeys];
-        for (NSDictionary *w in notShown(pid, window)) {
+        NSMutableSet *closed = [NSMutableSet setWithArray:said.allKeys];
+        for (NSDictionary *w in newWindows(pid, window ? [said.allKeys arrayByAddingObject:@(window)] : said.allKeys)) {
           NSNumber *id = w[(__bridge NSString *)kCGWindowNumber];
+          [closed removeObject:id];
+          if ([w[(__bridge NSString *)kCGWindowIsOnscreen] boolValue]) {
+            if ([shown containsObject:id]) continue;
+            [shown addObject:id];
+            said[id] = said[id] ?: @"";
+            tellShown(opening, id.unsignedIntValue, w, types);
+            if (!launching) return;
+            continue;
+          }
           NSString *traits = defi_traits_rows(@[id]);
-          [gone removeObject:id];
           if ([said[id] isEqual:traits]) continue;
+          BOOL strip = ![w[(__bridge NSString *)kCGWindowLayer] intValue];
+          // Font Book shows its window half a second after it makes it.
+          if (launching && strip && !said[id]) until = MIN(defi_now() + 0.8, began + 2);
           said[id] = traits;
-          if (![w[(__bridge NSString *)kCGWindowLayer] intValue])
-            defi_post([NSString stringWithFormat:@"overlay-coming" FIELD @"%llu" FIELD @"%d" FIELD @"%@" FIELD @"%.6f" FIELD @"%d" FIELD @"%d" FIELD @"%@", opening, pid, id, defi_now(), busy, types, traits]);
+          if (strip) tellComing(opening, pid, id, busy, types, launching, traits);
         }
-        for (NSDictionary *w in gone.count ? defi_describe(gone.allObjects) : @[]) {
-          if (![w[(__bridge NSString *)kCGWindowIsOnscreen] boolValue]) continue;
-          tellShown(opening, [w[(__bridge NSString *)kCGWindowNumber] unsignedIntValue], w, types);
-          return;
+        // Closed before it showed, as when an app hands over to its running copy and quits.
+        for (NSNumber *id in closed) {
+          [said removeObjectForKey:id];
+          if (![shown containsObject:id]) tellComing(opening, pid, id, busy, types, launching, @"");
         }
       }
     }
     defi_post([NSString stringWithFormat:@"overlay-opening" FIELD @"%llu" FIELD @"never" FIELD @"0" FIELD FIELD @"%d", opening, pid]);
+  });
+}
+
+/// An app starts: its first windows are looked for in WindowServer, which has them about 0.1 s before they show.
+void defi_opening_launched(uint64_t pid) {
+  dispatch_async(dispatch_get_main_queue(), ^{
+    if (defi_overlay_enabled() && (pid_t)pid != getpid() && AXIsProcessTrusted()) followNew(++openings, (pid_t)pid, 0, typesWithInputMethod(), YES);
   });
 }
 
@@ -131,7 +159,7 @@ void defi_opening_created(pid_t pid, AXUIElementRef ref) {
     defi_post([NSString stringWithFormat:@"overlay-created" FIELD @"%llu" FIELD @"%d" FIELD @"%u" FIELD @"%.6f" FIELD @"%d" FIELD @"%d" FIELD @"%d", opening, pid, window, at, tiles, floatsAbove(window), types]);
   };
   if (pid == getpid()) return tellBlood();
-  if (tiles) followNew(++openings, pid, 0, types);
+  if (tiles) followNew(++openings, pid, 0, types, NO);
   // Aside: the app names its window once it is done making it, some 50 ms later, and WindowServer shows it meanwhile.
   CFRetain(ref);
   dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
@@ -153,7 +181,7 @@ void defi_opening_shown(uint32_t window) {
   // The event can also come as the window is made. One that never shows is on a Space that is not showing: nothing here
   // moves for it.
   pid_t pid = [w[(id)kCGWindowOwnerPID] intValue];
-  if (w && pid != getpid() && isRegular(pid) && AXIsProcessTrusted()) followNew(opening, pid, window, types);
+  if (w && pid != getpid() && isRegular(pid) && AXIsProcessTrusted()) followNew(opening, pid, window, types, NO);
 }
 
 static NSArray *attributes(AXUIElementRef ref, NSArray *names) {
@@ -244,6 +272,7 @@ void defi_opening_ignore(uint64_t opening) { dispatch_async(dispatch_get_main_qu
 
 /// Asks the app what the window it shows is, until it answers.
 void defi_opening_watch(uint64_t opening, uint64_t pid, uint64_t window) {
+  opened = (pid_t)pid;
   dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
     @autoreleasepool {
       id app = CFBridgingRelease(AXUIElementCreateApplication((pid_t)pid));

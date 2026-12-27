@@ -494,6 +494,10 @@ static NSArray<NSNumber *> *idsOf(NSArray<OverlayProxy *> *windows) {
 
 static double moved(CGRect a, CGRect b) { return hypot(CGRectGetMidX(b) - CGRectGetMidX(a), CGRectGetMidY(b) - CGRectGetMidY(a)); }
 static double resized(CGRect a, CGRect b) { return fabs(b.size.width - a.size.width) + fabs(b.size.height - a.size.height); }
+static BOOL drawnLight(WindowPicture *p) {
+  return p && CFGetTypeID((__bridge CFTypeRef)p->contents) == CGImageGetTypeID() && defi_drawn_light((__bridge CGImageRef)p->contents, p->scale);
+}
+
 static BOOL resizes(CGRect a, CGRect b) { return fabs(b.size.width - a.size.width) >= 2 || fabs(b.size.height - a.size.height) >= 2; }
 
 static double stopOf(CGRect from, CGRect to, Launch launch, Spring s) {
@@ -852,7 +856,8 @@ static BOOL shows(WindowPicture *p, CGSize size) { return p && defi_sizes_match(
     for (OverlayProxy *w in shown) {
       NSNumber *window = @(w->id);
       if (![self seen:[self local:w->to]]) continue;
-      NSValue *old = openings[window] ?: w->hasPlaced && !defi_sizes_match(w->placed, w->to.size) ? @(w->placed) : nil;
+      NSValue *old = openings[window];
+      if (!old && w->hasPlaced && (!defi_sizes_match(w->placed, w->to.size) || drawnLight(defi_picture(w->id)))) old = @(w->placed);
       if (!old) continue;
       [opening addObject:w];
       waiting[window] = waiting[window] ?: old;
@@ -1082,6 +1087,7 @@ static BOOL shows(WindowPicture *p, CGSize size) { return p && defi_sizes_match(
       NSSet *opened = [NSSet setWithArray:self->openings.allKeys];
       [self->openings removeAllObjects];
       [self reveal:opened];
+      for (OverlayProxy *w in late) if ([opened containsObject:@(w->id)]) [self->refreshing addObject:@(w->id)];
       if (late.count) defi_overlay_later(self, motion, 0.17, ^{ for (OverlayProxy *w in late) defi_capture_soon(w); });
       settle(MAX(stop - waited, 0.2));
     }];

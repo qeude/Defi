@@ -1088,16 +1088,17 @@ BOOL defi_was_resized(CGSize old, CGSize new, BOOL opening) {
   return fabs(across - 1) > 0.05 || fabs(across - down) > 0.004;
 }
 
-static BOOL hasContent(CGImageRef image, CGRect part) {
+/// The darkest component of `part` when it is one flat colour, -1 when something is drawn there.
+static int flatColor(CGImageRef image, CGRect part) {
   part = CGRectIntegral(CGRectIntersection(part, CGRectMake(0, 0, CGImageGetWidth(image), CGImageGetHeight(image))));
   enum { COLUMNS = 64, ROWS = 24 };
-  if (CGRectIsNull(part) || part.size.width < 4 || part.size.height < 4) return YES;
+  if (CGRectIsNull(part) || part.size.width < 4 || part.size.height < 4) return -1;
   static uint8_t const flat = 6;
   uint8_t pixels[COLUMNS * 4];
   CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
   CGContextRef c = CGBitmapContextCreate(pixels, COLUMNS, 1, 8, COLUMNS * 4, space, (uint32_t)kCGImageAlphaPremultipliedLast);
   CGColorSpaceRelease(space);
-  if (!c) return YES;
+  if (!c) return -1;
   CGContextSetInterpolationQuality(c, kCGInterpolationLow);
   // An empty row must not keep the one before it.
   CGContextSetBlendMode(c, kCGBlendModeCopy);
@@ -1119,7 +1120,18 @@ static BOOL hasContent(CGImageRef image, CGRect part) {
     }
   }
   CGContextRelease(c);
-  return varied;
+  return varied ? -1 : MIN(low[0], MIN(low[1], low[2]));
+}
+
+/// Judged below its toolbar.
+BOOL defi_light_and_empty(CGImageRef image, double scale) {
+  size_t half = CGImageGetHeight(image) / 2;
+  return flatColor(image, CGRectInset(CGRectMake(0, half, CGImageGetWidth(image), half), 12 * scale, 12 * scale)) > 200;
+}
+
+/// Launched in dark mode, an app can draw its window light and empty before its dark content.
+BOOL defi_drawn_light(CGImageRef image, double scale) {
+  return [[NSUserDefaults.standardUserDefaults stringForKey:@"AppleInterfaceStyle"] isEqual:@"Dark"] && defi_light_and_empty(image, scale);
 }
 
 /// Whether a resized window is painted: AppKit grows its buffer about 30 ms before Chromium paints the new strip, flat
@@ -1133,11 +1145,11 @@ BOOL defi_resize_painted(CGImageRef image, CGSize from, CGSize to, double scale,
     double x = MIN(from.width, to.width) * scale + inset, w = pixelsWide - inset - x;
     // Below the title bar, which AppKit widens before the app paints under it.
     double top = MAX(inset, MIN(64 * scale, pixelsHigh / 4)), h = pixelsHigh - inset - top;
-    if (w >= 8 && h >= 8 && !hasContent(image, CGRectMake(x, top, w, h))) return NO;
+    if (w >= 8 && h >= 8 && flatColor(image, CGRectMake(x, top, w, h)) >= 0) return NO;
   }
   if (height > from.height + 8) {
     double y = MIN(from.height, to.height) * scale + inset, h = pixelsHigh - inset - y, w = pixelsWide - 2 * inset;
-    if (w >= 8 && h >= 8 && !hasContent(image, CGRectMake(inset, y, w, h))) return NO;
+    if (w >= 8 && h >= 8 && flatColor(image, CGRectMake(inset, y, w, h)) >= 0) return NO;
   }
   return YES;
 }
@@ -1158,7 +1170,9 @@ NSSet<NSNumber *> *defi_capture_redrawn(NSArray<WindowNote *> *windows, NSArray<
         if ([painted containsObject:ids[i]]) continue;
         CGRect frame = frames[ids[i]].rectValue;
         CGSize old = olds[i].sizeValue;
-        if (!frames[ids[i]] || !defi_was_resized(old, frame.size, opening)) { waiting = YES; continue; }
+        // Opened at its slot's size, it only waits for its app's drawing.
+        BOOL sized = opening && defi_sizes_match(old, slots[i].sizeValue);
+        if (!frames[ids[i]] || !(sized || defi_was_resized(old, frame.size, opening))) { waiting = YES; continue; }
         OverlayScreen screen;
         id image = defi_overlay_screen(frame, &screen) ? capturedOne(w->id, NO) : nil;
         // Without WindowServer's capture, the new size alone ends the wait.
@@ -1166,7 +1180,8 @@ NSSet<NSNumber *> *defi_capture_redrawn(NSArray<WindowNote *> *windows, NSArray<
         CGImageRef pixels = (__bridge CGImageRef)image;
         NSValue *size = @(CGSizeMake(CGImageGetWidth(pixels), CGImageGetHeight(pixels)));
         if (![sizes[ids[i]][0] isEqual:size]) sizes[ids[i]] = @[size, @(now())];
-        if (!defi_resize_painted(pixels, old, slots[i].sizeValue, screen.scale, now() - [sizes[ids[i]][1] doubleValue], opening)) { waiting = YES; continue; }
+        if ((opening && defi_drawn_light(pixels, screen.scale))
+            || !(sized || defi_resize_painted(pixels, old, slots[i].sizeValue, screen.scale, now() - [sizes[ids[i]][1] doubleValue], opening))) { waiting = YES; continue; }
         BOOL kept;
         CapturedShot *shot = takeWindow(w->id, w->pid, frame, image, NO, &kept);
         if (shot) keepShot(shot, w, screen.scale);

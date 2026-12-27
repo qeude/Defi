@@ -46,6 +46,8 @@ pub shareable extern service Overlays {
     fn land_drop(display: u64, window: u64, target: [f64]) = "defi_overlay_land_drop"
     fn pan(text: [u8], strip: [u64], numbers: [f64]) -> f64 = "defi_overlay_pan"
     fn end_pan(display: u64, velocity: f64, vertical: u64) = "defi_overlay_end_pan"
+    /// Follows the first windows of an app being launched.
+    fn launched(pid: u64) = "defi_opening_launched"
     fn check(opening: u64, pid: u64, typing: u64, known: u64, held: u64) = "defi_opening_check"
     fn ignore(opening: u64) = "defi_opening_ignore"
     fn watch(opening: u64, pid: u64, window: u64) = "defi_opening_watch"
@@ -493,6 +495,12 @@ pub struct Opened {
     /// The opening and the window the screen holds for before what the window is shows, or 0.
     guess: u64 = 0
     guessed: u64 = 0
+    /// Its app is being launched.
+    launching: bool = false
+    /// The windows of that opening that can still show as a column.
+    still: Vec<u64> = []
+    /// The app whose window showed last: it is not launching any more.
+    opened: u64 = 0
     /// Apps whose last guess was no column: one that keeps making other windows, as Photoshop its task bar at every
     /// zoom, would freeze the screen each time.
     misled: Vec<u64> = []
@@ -514,7 +522,7 @@ pub enum OverlayEvent {
     /// An app says it made a window. `tiles`: it could have a column, by its app and its kind.
     Created { opening: u64, pid: u64, window: u64, at: f64, tiles: bool, floats: bool, input_method: bool }
     /// WindowServer has a window it does not draw yet.
-    Coming { opening: u64, pid: u64, window: u64, at: f64, busy: bool, input_method: bool, traits: Option<SurfaceTraits> }
+    Coming { opening: u64, pid: u64, window: u64, at: f64, busy: bool, input_method: bool, launching: bool, traits: Option<SurfaceTraits> }
     /// WindowServer shows a window.
     Shown { opening: u64, pid: u64, window: u64, at: f64, frame: Rect, layer: i64, alpha: f64, input_method: bool, traits: Option<SurfaceTraits> }
     /// What a window that opens turned out to be.
@@ -552,7 +560,8 @@ pub fn overlay_event(text: str) -> Option<OverlayEvent> {
         }
         "overlay-created" => .Some(.Created { opening: digits(f[1]), pid: digits(f[2]), window: digits(f[3]), at: real(f[4]), tiles: f[5] == "1", floats: f[6] == "1", input_method: f[7] == "1" })
         "overlay-coming" => .Some(.Coming {
-            opening: digits(f[1]), pid: digits(f[2]), window: digits(f[3]), at: real(f[4]), busy: f[5] == "1", input_method: f[6] == "1", traits: traits_row([f[i].clone() for i in 7..f.len()])
+            opening: digits(f[1]), pid: digits(f[2]), window: digits(f[3]), at: real(f[4]), busy: f[5] == "1", input_method: f[6] == "1", launching: f[7] == "1"
+            traits: traits_row([f[i].clone() for i in 8..f.len()])
         })
         "overlay-shown" => .Some(.Shown {
             opening: digits(f[1]), pid: digits(f[2]), window: digits(f[3]), at: real(f[4]), frame: some_rect(f[5]) ?? { return .None }
@@ -597,16 +606,24 @@ pub fn Overlay.heard(mut o: Overlay, e: OverlayEvent, v: OverlayView, input: Int
             if holds { o.hold_opening(v, opening, window, at, 0.0) }
             Overlays.check(opening, pid, bit_of(typing), bit_of(known), bit_of(holds))
         }
-        .Coming { opening, pid, window, at, busy, input_method, traits } => {
+        .Coming { opening, pid, window, at, busy, input_method, launching, traits } => {
             if (input_method && at - input.latest_typing < 0.5) || at < o.openings.at || v.windows.holds(window) { return .None }
-            if coming_window_opens_column(traits) {
+            let likely = coming_window_opens_column(traits)
+            let made = is_being_made(traits)
+            if o.openings.guess == opening && (likely || made) { add_id(mut o.openings.still, window) }
+            if likely && !launching {
                 if !o.openings.repeats(window, pid, true) { o.hold_shown(v, opening, pid, window, at) }
-            } else if is_being_made(traits) {
-                if busy || o.openings.guess == opening || o.openings.latest == opening || o.openings.misled.contains(pid) { return .None }
+            } else if likely || made {
+                let done = if launching { o.openings.opened == pid } else { o.openings.latest == opening }
+                if busy || done || o.openings.guess == opening || o.openings.misled.contains(pid) { return .None }
                 // A dialog lifts the hold again: what was typed since the pictures would blink out.
                 o.hold_opening(v, opening, 0, at, input.latest_typing)
                 o.openings.guess = opening
                 o.openings.guessed = window
+                o.openings.launching = launching
+                o.openings.still = [window]
+                // Font Book shows its window half a second after it makes it.
+                if launching { Overlays.extend_holds(0.8) }
             } else { o.guessed_wrong(window, pid) }
         }
         .Shown { opening, pid, window, at, frame, layer, alpha, input_method, traits } => {
@@ -627,7 +644,10 @@ pub fn Overlay.heard(mut o: Overlay, e: OverlayEvent, v: OverlayView, input: Int
                 return .None
             }
             if what is .Never {
-                if o.openings.guess == opening { o.guessed_wrong(o.openings.guessed, pid) }
+                if o.openings.guess == opening {
+                    o.openings.still = []
+                    o.guessed_wrong(o.openings.guessed, pid)
+                }
                 return .None
             }
             if opening != o.openings.latest { return .None }
@@ -653,17 +673,25 @@ pub fn Overlay.app_quit(mut o: Overlay, pid: u64) {
     for i in 0..o.openings.before.keys.len() { if o.openings.before.values[i].0 != pid { kept.push(o.openings.before.keys[i]) } }
     o.openings.before.keep(kept)
     let _ = take_id(mut o.openings.misled, pid)
+    if o.openings.opened == pid { o.openings.opened = 0 }
 }
 
 /// The window the screen holds for has no column.
 priv fn Overlay.guessed_wrong(mut o: Overlay, window: u64, pid: u64) needs { Overlays } {
+    let _ = take_id(mut o.openings.still, window)
     if window == 0 || o.openings.guessed != window { return }
+    // AppKit makes a helper that never shows next to the first window of an app.
+    if !o.openings.still.is_empty() {
+        o.openings.guessed = o.openings.still.fold(o.openings.still[0], { a, b => std.num.min(a, b) })
+        return
+    }
     let latest = o.openings.guess == o.openings.latest
     o.openings.guess = 0
     o.openings.guessed = 0
     // The layout opened it already, and took the hold over.
     if o.strip.holds(window) { return }
-    add_id(mut o.openings.misled, pid)
+    // An app launches once: its helpers say nothing of the windows it makes later.
+    if !o.openings.launching { add_id(mut o.openings.misled, pid) }
     if latest { Overlays.release_hold(0) }
 }
 
@@ -674,6 +702,7 @@ priv fn Overlay.hold_shown(mut o: Overlay, v: OverlayView, opening: u64, pid: u6
     let _ = take_id(mut o.openings.misled, pid)
     o.openings.guess = 0
     o.openings.guessed = 0
+    o.openings.opened = pid
     // An app busy launching can take longer than a hold lasts to name its window.
     Overlays.extend_holds(0.8)
     Overlays.watch(opening, pid, window)
