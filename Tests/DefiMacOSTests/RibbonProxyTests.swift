@@ -952,12 +952,10 @@ struct RibbonProxyTests {
     #expect(!ribbonProxyResizeCommitReady(unchanged, from: from, to: wider, scale: 1, resizedFor: 0.06))
     #expect(!ribbonProxyResizeCommitReady(unchanged, from: from, to: wider, scale: 1))
     #expect(ribbonProxyResizeCommitReady(shrunk, from: from, to: CGSize(width: 120, height: 200), scale: 1))
-    // In dark mode, a new window drawn light and empty is not its app's final picture yet.
     let light = makeImage(width: 400, height: 200, paintRightStrip: false, titleBar: 28, shade: 255)
-    for (image, dark, ready) in [(light, true, false), (light, false, true), (blankWiden, true, true)] {
-      #expect(ribbonProxyResizeCommitReady(image, from: from, to: wider, scale: 1, resizedFor: 0.06, opening: true,
-        dark: dark) == ready)
-    }
+    let written = makeImage(width: 400, height: 200, paintRightStrip: true, shade: 255)
+    #expect(ribbonProxyLightAndEmpty(light, scale: 1))
+    #expect(!ribbonProxyLightAndEmpty(written, scale: 1) && !ribbonProxyLightAndEmpty(blankWiden, scale: 1))
     // macOS zooms a window it opens: 900x632 first reads as 892x627.
     #expect(!ribbonProxyResizeCommitReady(makeImage(width: 892, height: 627, paintRightStrip: true),
       from: CGSize(width: 900, height: 632), to: CGSize(width: 1260, height: 1328), scale: 1, opening: true))

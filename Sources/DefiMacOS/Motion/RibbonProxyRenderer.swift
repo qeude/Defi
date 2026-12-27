@@ -564,7 +564,11 @@ final class RibbonProxyPresenter {
     let opening = held || holds || deferResize ? [] : shown.compactMap { window -> (window: RibbonProxyWindow, old: CGSize)? in
       guard ribbonProxyShows(local(window.to, area), in: layers.root.bounds) else { return nil }
       if let old = openings[window.id] { return (window, old) }
-      return window.placed.flatMap { ribbonProxyPictureMatches(captured: $0, native: window.to) ? nil : (window, $0) }
+      guard let placed = window.placed else { return nil }
+      let drawn = ribbonProxyPictureMatches(captured: placed, native: window.to)
+        && pictures.picture(window.id).map { picture in
+          picture.image.map { ribbonProxyDrawnLight($0, scale: picture.pixelScale) } == true } != true
+      return drawn ? nil : (window, placed)
     }
     let awaiting = unopened.union(openings.keys)
     openings = Dictionary(opening.map { ($0.window.id, $0.old) }) { first, _ in first }
@@ -2181,17 +2185,26 @@ func ribbonProxyFlatColor(_ image: CGImage, in rect: CGRect) -> UInt8? {
   return darkest
 }
 
+/// Launched in dark mode, an app can draw its window light and empty before its dark content.
+func ribbonProxyDrawnLight(_ image: CGImage, scale: Double) -> Bool {
+  guard UserDefaults.standard.string(forKey: "AppleInterfaceStyle") == "Dark" else { return false }
+  return ribbonProxyLightAndEmpty(image, scale: scale)
+}
+
+/// Judged below its toolbar.
+func ribbonProxyLightAndEmpty(_ image: CGImage, scale: Double) -> Bool {
+  let below = CGRect(x: 0, y: image.height / 2, width: image.width, height: image.height / 2)
+  return ribbonProxyFlatColor(image, in: below.insetBy(dx: 12 * scale, dy: 12 * scale)).map { $0 > 200 } ?? false
+}
+
 /// Returns true once a resized capture is no longer an unpainted backing buffer:
 /// when a window grows, AppKit resizes its backing store ~30 ms before Chromium/Electron
 /// paints the newly exposed strip, leaving that strip a flat solid colour.
 /// Flat for twice that long is content: an empty margin must not hold the motion, then be recaptured during it.
 func ribbonProxyResizeCommitReady(_ image: CGImage, from: CGSize, to: CGSize, scale: Double,
-  resizedFor: CFTimeInterval = 0, opening: Bool = false, dark: Bool = false) -> Bool {
+  resizedFor: CFTimeInterval = 0, opening: Bool = false) -> Bool {
   let width = Double(image.width) / scale, height = Double(image.height) / scale
   guard ribbonProxyResized(from, to: CGSize(width: width, height: height), opening: opening) else { return false }
-  // Launched in dark mode, an app can draw its window light first.
-  if opening, dark, let flat = ribbonProxyFlatColor(image, in: CGRect(x: 0, y: image.height / 2,
-    width: image.width, height: image.height / 2).insetBy(dx: 12 * scale, dy: 12 * scale)), flat > 200 { return false }
   if resizedFor >= 0.06 { return true }
   func stripHasContent(_ rect: CGRect) -> Bool { ribbonProxyFlatColor(image, in: rect) == nil }
   let inset = 12.0 * scale
@@ -2234,20 +2247,21 @@ private func ribbonProxyCaptureRedrawn(_ windows: [(window: RibbonProxyWindow, o
   var painted = Set<WindowID>()
   var sizes: [WindowID: (size: CGSize, since: CFTimeInterval)] = [:]
   let capture = windowCaptureService.direct
-  let dark = opening && UserDefaults.standard.string(forKey: "AppleInterfaceStyle") == "Dark"
   while CACurrentMediaTime() < deadline, isCurrent() {
     let frames = await MainActor.run { ribbonProxyNativeFrames(ids) }
     var waiting = false
     for (window, old) in windows where !painted.contains(window.id) {
-      guard let frame = frames[window.id], ribbonProxyResized(old, to: frame.cgSize, opening: opening) else { waiting = true; continue }
+      // Opened at its slot's size, it only waits for its app's drawing.
+      let sized = opening && ribbonProxyPictureMatches(captured: old, native: window.to)
+      guard let frame = frames[window.id], sized || ribbonProxyResized(old, to: frame.cgSize, opening: opening) else { waiting = true; continue }
       // Without the direct capture, the resize alone ends the wait.
       guard let capture, let number = CGWindowID(exactly: window.id.rawValue),
         let scale = RibbonProxyStore.shared.screen(containing: frame)?.scale, let image = capture([number])?.first else { continue }
       let now = CACurrentMediaTime(), size = CGSize(width: image.width, height: image.height)
       if sizes[window.id]?.size != size { sizes[window.id] = (size, now) }
       let since = sizes[window.id]?.since ?? now
-      guard ribbonProxyResizeCommitReady(image, from: old,
-        to: CGSize(width: window.to.width, height: window.to.height), scale: scale, resizedFor: now - since, opening: opening, dark: dark)
+      guard !(opening && ribbonProxyDrawnLight(image, scale: scale)), sized || ribbonProxyResizeCommitReady(image, from: old,
+        to: CGSize(width: window.to.width, height: window.to.height), scale: scale, resizedFor: now - since, opening: opening)
       else { waiting = true; continue }
       switch windowCaptureService.capture(number: number, id: window.id,
         processID: window.processID, fallbackFrame: frame, taken: image) {
