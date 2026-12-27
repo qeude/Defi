@@ -540,6 +540,13 @@ still loading. Defi then learns a minimum only from an app that answered the
 resize with it, and asks once more, without holding the picture still, when the
 opening period of 2.5 s ends.
 
+Some refused widths can never be learned: an app with both a minimum and a
+maximum, or a maximized column. Defi asks for the same size four times in a row,
+then leaves the window at the size it kept and only moves it, until the layout
+asks for another size or the app changes its own. Niri sends a size
+[once](https://github.com/niri-wm/niri/blob/main/src/window/mapped.rs), but a busy
+Mac app can drop a resize. Refusals while a window opens do not count.
+
 `expand-column-to-available-width` resizes no other column. The fully visible
 columns stay in view, the ones after it sliding over by its growth, and partly
 visible columns move out of view. It does nothing when the focused column is not

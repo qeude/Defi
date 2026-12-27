@@ -28,7 +28,7 @@ extension Daemon {
   func handlePointerMotion(_ invocation: PointerMotionInvocation) {
     // The strip is drawn panned over windows that have not moved yet.
     guard !shouldShutdown, !restorationInFlight, scrollPan == nil else { return }
-    defer { if focus.pendingPointerFocus != nil { scheduleTick() } }
+    defer { if pointerFocusPending { scheduleTick() } }
     if pointerRawWindowTransitionRequiresRefresh(
       previousRawWindowID: lastRawPointerWindowID,
       currentRawWindowID: invocation.windowID
@@ -95,7 +95,7 @@ extension Daemon {
   }
 
   func applyPointerMotion(_ invocation: PointerMotionInvocation, pointerWindowID: WindowID?) {
-    defer { if focus.pendingPointerFocus != nil { scheduleTick() } }
+    defer { if pointerFocusPending { scheduleTick() } }
     // Left unrecorded, so the window under the pointer focuses on the next motion
     // once the popup closes.
     if config.input.focusFollowsMouse, platform.nativeFocusIsAppPopup {
@@ -258,20 +258,38 @@ extension Daemon {
     updateMenuBar()
   }
 
+  /// The pointer's window waits for the keyboard. One Defi does not manage, such as another
+  /// app's panel, may never take it: that request waits without keeping the daemon awake.
+  var pointerFocusPending: Bool {
+    focus.pendingPointerFocus.map { state.monitorID(containing: $0.windowID) != nil } == true
+  }
+
   func finishPendingPointerFocusIfReady() {
     guard let pendingPointerFocus = focus.pendingPointerFocus, pointerResumeTask == nil,
+      !dropStalePointerFocus(pendingPointerFocus),
       pointerFocusIsReady(for: pendingPointerFocus.windowID) else { return }
     pointerResumeTask = Task { [weak self] in
       guard let self else { return }
       defer { if !Task.isCancelled { pointerResumeTask = nil } }
       let hit = await platform.managedWindowIDUnderPointer(retaining: pendingPointerFocus.windowID)
       guard !Task.isCancelled, desktopSessionActive, !shouldShutdown, !restorationInFlight,
-        pointerFocusIntentIsCurrent(pointerTimestamp: pendingPointerFocus.timestamp,
-          latestUserInputTimestamp: platform.userInputTracker.latestEventTimestamp,
-          latestPointerMotionTimestamp: platform.pointerMotionTracker.latestTimestamp),
-        self.focus.pendingPointerFocus == pendingPointerFocus else { return }
+        self.focus.pendingPointerFocus == pendingPointerFocus,
+        !dropStalePointerFocus(pendingPointerFocus) else { return }
       resumePointerFocus(windowUnderPointerID: hit)
     }
+  }
+
+  /// Newer input or motion never becomes older: asking again each tick would not end.
+  private func dropStalePointerFocus(_ request: PendingPointerFocus) -> Bool {
+    guard !pointerFocusIntentIsCurrent(pointerTimestamp: request.timestamp,
+      latestUserInputTimestamp: platform.userInputTracker.latestEventTimestamp,
+      latestPointerMotionTimestamp: platform.pointerMotionTracker.latestTimestamp)
+    else { return false }
+    invalidatePointerFocusIntent()
+    // Not the event tap's own state: the newer motion may still wait there.
+    focus.rearmPointer()
+    lastRawPointerWindowID = nil
+    return true
   }
 
   private func resumePointerFocus(windowUnderPointerID: WindowID?) {

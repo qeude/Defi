@@ -165,7 +165,10 @@ extension Daemon {
     defer {
       desktopSnapshotInFlight = false
       // Recompute the idle deadline without recursively requesting another snapshot.
-      if timerFrequencyHz == 0 { scheduleIdleTick() }
+      if timerFrequencyHz == 0 {
+        // The window under the pointer may be one this snapshot has just made Defi's.
+        if pointerFocusPending { scheduleTick() } else { scheduleIdleTick() }
+      }
       if let pending = supersededDesktopSnapshotRequest {
         supersededDesktopSnapshotRequest = nil
         synchronizeDesktop(

@@ -623,10 +623,51 @@ func parkedPointKeepingSliver(
       frame: Rect(x: x, y: point.y, width: actualSize.width, height: actualSize.height),
       monitorFrames: monitorFrames)
   }
+  // macOS pulls a window that touches no display back in, by more than a sliver.
+  func touchesADisplay(_ x: Double) -> Bool {
+    monitorFrames.contains {
+      targetIntersects(Rect(x: x, y: point.y, width: actualSize.width, height: actualSize.height), monitor: $0)
+    }
+  }
   let keptRightEdge = point.x + spotSize.width - actualSize.width
-  guard abs(actualSize.width - spotSize.width) >= 1, !hidden(point.x), hidden(keptRightEdge)
+  guard abs(actualSize.width - spotSize.width) >= 1, !hidden(point.x) || !touchesADisplay(point.x),
+    hidden(keptRightEdge), touchesADisplay(keptRightEdge)
   else { return point }
   return CGPoint(x: keptRightEdge, y: point.y)
+}
+
+func sizesMatch(_ first: CGSize, _ second: CGSize) -> Bool {
+  abs(first.width - second.width) < 1 && abs(first.height - second.height) < 1
+}
+
+/// How many times in a row a window was asked for a size, and the one it was seen at each time after.
+struct SizeInsistence {
+  static let limit = 4
+  let asked: CGSize
+  var kept: CGSize?
+  var times = 1
+
+  /// `seen` is the window's size once an earlier ask had its time; nil when that is not known.
+  mutating func askAgain(seen: CGSize?) {
+    guard let seen else { return }
+    let same = kept.map { sizesMatch($0, seen) } ?? true
+    kept = seen
+    times = same ? times + 1 : 1
+  }
+}
+
+/// Where a window goes once its app refused the size asked for good, at the size it kept; nil until then.
+func frameKeepingRefusedSize(
+  _ frame: Rect, insistence: SizeInsistence?, actual: Rect?, monitorFrames: [Rect]
+) -> Rect? {
+  guard let insistence, insistence.times >= SizeInsistence.limit, let kept = insistence.kept, let actual,
+    sizesMatch(kept, CGSize(width: actual.width, height: actual.height))
+  else { return nil }
+  let point = requiresVerifiedOffscreenWrite(frame: frame, monitorFrames: monitorFrames)
+    ? parkedPointKeepingSliver(CGPoint(x: frame.x, y: frame.y), spotSize: insistence.asked,
+      actualSize: kept, monitorFrames: monitorFrames)
+    : CGPoint(x: frame.x, y: frame.y)
+  return Rect(x: point.x, y: point.y, width: actual.width, height: actual.height)
 }
 
 func parkedFrameHolds(_ actual: Rect, target: Rect) -> Bool {

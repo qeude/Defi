@@ -597,6 +597,8 @@ struct SimulatedDaemonJourneyTests {
     try await withDesktop { desktop in
       let column = try openRefusingWindow(in: desktop)
       desktop.windows[column.window]?.enforcedMinimumWidth = nil
+      // Another app that keeps refusing its size must not hold this one's question back.
+      desktop.daemon.platform.pendingFrameDebtWindowIDs = [column.neighbour]
       let reply = DeferredCommandReply()
       _ = desktop.daemon.handle("set-column-width 30%", deferredResponse: reply)
       #expect(reply.wasDeferred && desktop.frame(of: column.window)?.width == 700)
@@ -642,6 +644,17 @@ struct SimulatedDaemonJourneyTests {
         #expect(desktop.frame(of: column.window)?.width == 700)
         #expect(desktop.daemon.state.windows[column.window]?.minimumTiledWidth == 700)
       }
+    }
+  }
+
+  @Test @NavigationActor
+  func `A size still asked of an app keeps Defi busy`() async throws {
+    try await withDesktop { desktop in
+      let window = desktop.openWindow(), platform = desktop.daemon.platform
+      #expect(!desktop.daemon.pendingWork.contains("frame-writes"))
+      platform.latestObservedFrames[window]?.width += 100
+      platform.pendingFrameDebtWindowIDs = [window]
+      #expect(desktop.daemon.pendingWork.contains("frame-writes"))
     }
   }
 
