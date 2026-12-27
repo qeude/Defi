@@ -640,7 +640,7 @@ final class Daemon {
         || !pendingDisplaySyncDeadlines.isEmpty
         || focus.pendingAnimatedFocus != nil
         || focus.pendingWorkspaceFocus != nil
-        || focus.pendingPointerFocus != nil
+        || pointerFocusPending
         || platform.hasPendingFocusWrite
         || platform.hasPendingFrameWrites
         || platform.hasPendingFrameDebt
@@ -649,9 +649,9 @@ final class Daemon {
       // decay while the pending set is unchanged, reset on any movement.
       if followUpPending {
         let focusPending = focus.pendingAnimatedFocus != nil || focus.pendingWorkspaceFocus != nil
-          || focus.pendingPointerFocus != nil || platform.hasPendingFocusWrite
+          || pointerFocusPending || platform.hasPendingFocusWrite
         let signature =
-          "\(needsDesktopSync)|\(mouseGestureSettlement != nil)|\(pendingDisplaySyncDeadlines.count)|\(focus.pendingAnimatedFocus != nil)|\(focus.pendingWorkspaceFocus != nil)|\(focus.pendingPointerFocus != nil)|\(platform.hasPendingFocusWrite)|\(platform.hasPendingFrameWrites)|\(platform.hasPendingFrameDebt)|\(platform.hasDueTransientOwnerResolution)|\(observedPlatformEventCount)|\(platform.successfulPositionWriteCount)"
+          "\(needsDesktopSync)|\(mouseGestureSettlement != nil)|\(pendingDisplaySyncDeadlines.count)|\(focus.pendingAnimatedFocus != nil)|\(focus.pendingWorkspaceFocus != nil)|\(pointerFocusPending)|\(platform.hasPendingFocusWrite)|\(platform.hasPendingFrameWrites)|\(platform.hasPendingFrameDebt)|\(platform.hasDueTransientOwnerResolution)|\(observedPlatformEventCount)|\(platform.successfulPositionWriteCount)"
         if signature == followUpTickSignature {
           followUpBackoffSteps = min(followUpBackoffSteps + 1, 2)
         } else {

@@ -69,7 +69,7 @@ extension Daemon {
     // Position debt only: a size an app refuses stays debt but never settles.
     if platform.hasPendingFrameWrites || !platform.pendingFrameWindowIDs.isEmpty { work.append("frame-writes") }
     if platform.hasPendingFocusWrite || focus.pendingAnimatedFocus != nil || focus.pendingWorkspaceFocus != nil
-      || focus.pendingPointerFocus != nil
+      || pointerFocusPending
     {
       work.append("focus")
     }
