@@ -2450,6 +2450,11 @@ struct SimulatedDaemonJourneyTests {
       #expect(desktop.focusedWindowID == left)
 
       desktop.monitors.removeAll { $0.id.rawValue == lost }
+      if focusEvent {
+        // The focus macOS still announces may be the user's click.
+        desktop.syncNative(focused: left, focusPending: true, focusEvent: false)
+        #expect(desktop.focusedWindowID == left)
+      }
       desktop.syncNative(focused: left, focusEvent: focusEvent)
       #expect(desktop.isParked(left))
       #expect(desktop.selectedWindowID() == kept && desktop.focusedWindowID == kept)

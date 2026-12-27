@@ -1223,7 +1223,11 @@ extension Daemon {
         cancelledBy: windowID == refusedQuitFocusWindowID ? .requests : .any,
         restoresPreviousFocusOnFailure: false)
     }
-    if let windowID = keyboardWindowAfterDisplayLoss(snapshot, previousActiveMonitorID: previousActiveMonitorID) {
+    if let previousActiveMonitorID, !state.monitors.contains(where: { $0.id == previousActiveMonitorID }) {
+      checksKeyboardAfterDisplayLoss = true
+    }
+    if let windowID = keyboardWindowAfterDisplayLoss(snapshot) {
+      if snapshot.activeNativeFullscreenWindowIDs.contains(windowID) { platform.nativeFullscreenActivationWindowID = windowID }
       platform.recordPerformanceTrace("display-loss-focus window=\(windowID.rawValue)")
       platform.focus(
         windowID,
@@ -1242,20 +1246,17 @@ extension Daemon {
   }
 
   /// The workspace of a lost display parks on another one, and macOS leaves the keyboard in its window.
-  private func keyboardWindowAfterDisplayLoss(
-    _ snapshot: DesktopSnapshot, previousActiveMonitorID: MonitorID?
-  ) -> WindowID? {
-    guard let previousActiveMonitorID, !state.monitors.contains(where: { $0.id == previousActiveMonitorID }),
-      focus.pendingAnimatedFocus == nil, focus.submittedCommandFocus == nil, focus.pendingWorkspaceFocus == nil,
+  private func keyboardWindowAfterDisplayLoss(_ snapshot: DesktopSnapshot) -> WindowID? {
+    // A focus still being announced may be the user's own: the next snapshot decides.
+    guard checksKeyboardAfterDisplayLoss, !platform.hasPendingNativeFocusEvent else { return nil }
+    checksKeyboardAfterDisplayLoss = false
+    guard focus.pendingAnimatedFocus == nil, focus.submittedCommandFocus == nil, focus.pendingWorkspaceFocus == nil,
       let keyboardWindowID = snapshot.focusedWindowID,
       !snapshot.activeNativeFullscreenWindowIDs.contains(keyboardWindowID),
       let location = state.location(containing: keyboardWindowID),
-      state.monitors.first(where: { $0.id == location.monitorID })?.activeWorkspace != location.workspaceID,
-      let selected = activeMonitorID.flatMap({ state.selectedWindowID(on: $0) }),
-      // Focusing a fullscreen window whose Space is hidden would switch Spaces.
-      !state.nativeFullscreenWindowIDs.contains(selected) || snapshot.activeNativeFullscreenWindowIDs.contains(selected)
+      state.monitors.first(where: { $0.id == location.monitorID })?.activeWorkspace != location.workspaceID
     else { return nil }
-    return selected
+    return activeMonitorID.flatMap { state.selectedWindowID(on: $0) }
   }
 
   /// A click, Command-Tab, an activation, or a key press in the app that just closed a window can
