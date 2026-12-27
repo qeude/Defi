@@ -12,6 +12,7 @@ public func discoverWindow(
   isNativeFullscreen: Bool = false,
   activeMonitorID: MonitorID? = nil,
   recentlyOpened: Set<WindowID> = [],
+  openingFocusMonitorID: MonitorID? = nil,
   state: inout RuntimeState
 ) throws {
   guard !state.monitors.isEmpty else {
@@ -59,10 +60,13 @@ public func discoverWindow(
   // Policy: a managed window spawned by the frontmost application follows
   // its assigned workspace and takes focus. The native focused-window event
   // can legitimately lag window creation, so it alone must not gate this.
+  // A background app that opens into an empty workspace is followed only there.
+  let joinsOpeningFocus = openingFocusMonitorID == state.monitors[monitorIndex].id
+    && workspaceID == state.monitors[monitorIndex].activeWorkspace
   // One found after a window its app opened later leaves the focus there.
   let followsFocus = firstColumnOpenedLater(
     than: window.id, among: recentlyOpened, in: state.monitors[monitorIndex].workspaces[workspaceIndex]) == nil
-    && (decision.openFocused ?? (followFocusIntent || (isFrontmostAppSpawn && !window.floating)))
+    && (decision.openFocused ?? (followFocusIntent || ((isFrontmostAppSpawn || joinsOpeningFocus) && !window.floating)))
 
   if window.floating && !window.forceTiling {
     state.monitors[monitorIndex].workspaces[workspaceIndex].floatingWindows.append(window.id)
@@ -189,6 +193,7 @@ public func reconcileWindows(
   viewports: [MonitorID: Rect] = [:],
   nativeFocusedWindowID: WindowID? = nil,
   frontmostProcessID: pid_t? = nil,
+  openingFocus: (processID: pid_t, monitorID: MonitorID)? = nil,
   displays: [(id: MonitorID, name: String?)] = [],
   appliesOpenFocus: Bool = true,
   activeMonitorID: MonitorID? = nil,
@@ -277,6 +282,7 @@ public func reconcileWindows(
           ? activeMonitorID.flatMap { applicationReaches($0, opening: window, among: discovered, state: state) ? $0 : nil }
           : nil,
         recentlyOpened: Set(state.recentOpenings.keys.filter { state.windows[$0]?.processID == window.processID }),
+        openingFocusMonitorID: openingFocus.flatMap { $0.processID == window.processID ? $0.monitorID : nil },
         state: &state
       )
       if appliesOpenFocus { state.recentOpenings[window.id] = now }

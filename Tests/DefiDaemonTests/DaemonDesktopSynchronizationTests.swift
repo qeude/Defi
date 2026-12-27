@@ -476,10 +476,58 @@ struct DaemonDesktopSynchronizationTests {
     }
   }
 
+  /// A rule sends one window of the burst to an inactive workspace, on either display: it opens there unseen.
+  @Test(arguments: [true, false]) @NavigationActor
+  func windowsOpenedTogetherLeaveOtherWorkspacesInactive(onActiveDisplay: Bool) async throws {
+    let config = "[animation]\nenabled = false\n[workspaces]\nnames = [\"side\"]\n[[rules]]\ntitle = \"Window 3\"\nworkspace = \"side\"\n"
+    try await withTestDaemon(prefix: "defi-opened-ruled", config: config) { daemon in
+      daemon.restorationInFlight = true
+      let monitors = [1, 2].map { MonitorSnapshot(id: MonitorID(rawValue: $0), frame: Rect(x: Double($0 - 1) * 1_000, y: 0, width: 1_000, height: 700)) }
+      daemon.applySnapshot(DesktopSnapshot(monitors: monitors, windows: [], focusedWindowID: nil, frontmostProcessID: 1))
+      let side = WorkspaceID(rawValue: "side")
+      let owner = try #require(daemon.state.monitors.firstIndex { $0.workspaces.contains { $0.id == side } })
+      daemon.state.monitors[owner].activeWorkspace = try #require(daemon.state.monitors[owner].workspaces.last?.id)
+      let used = onActiveDisplay ? owner : 1 - owner
+      @NavigationActor func window(_ id: UInt64, on monitor: Int) -> Window {
+        Window(id: WindowID(rawValue: id), appID: "app\(id)", title: "Window \(id)", frame: monitors[monitor].frame,
+          processID: id == 1 ? 1 : 2, monitorID: monitors[monitor].id)
+      }
+      let editor = window(1, on: 1 - used)
+      daemon.applySnapshot(DesktopSnapshot(monitors: monitors, windows: [editor], focusedWindowID: editor.id, frontmostProcessID: 1))
+      daemon.activeMonitorID = monitors[used].id
+      let shown = daemon.state.monitors.map(\.activeWorkspace)
+      daemon.applySnapshot(DesktopSnapshot(monitors: monitors, windows: [editor, window(2, on: used), window(3, on: used)],
+        focusedWindowID: editor.id, frontmostProcessID: 1))
+      #expect(daemon.state.location(containing: WindowID(rawValue: 3))?.workspaceID == side)
+      #expect(daemon.state.monitors.map(\.activeWorkspace) == shown)
+      #expect(daemon.state.selectedWindowID(on: monitors[used].id)?.rawValue == 2)
+    }
+  }
+
+  /// macOS replaces the first window by a tab of it before the app comes to the front: the next one still follows.
+  @Test @NavigationActor
+  func windowsOpenedTogetherFollowAWindowReplacedByItsTab() async throws {
+    try await withTestDaemon(prefix: "defi-opened-tab", config: "[animation]\nenabled = false\n") { daemon in
+      daemon.restorationInFlight = true
+      let monitor = attachSingleMonitor(daemon)
+      @NavigationActor func apply(_ ids: [UInt64], replacing replacements: [WindowID: WindowID] = [:]) {
+        daemon.applySnapshot(DesktopSnapshot(monitors: [monitor], windows: ids.map { id in
+          Window(id: WindowID(rawValue: id), appID: "app", title: "Window \(id)", frame: Rect(x: 0, y: 0, width: 500, height: 700),
+            processID: 2, monitorID: monitor.id)
+        }, focusedWindowID: nil, windowIDReplacements: replacements, frontmostProcessID: 1))
+      }
+      apply([])
+      apply([2])
+      apply([3, 4], replacing: [WindowID(rawValue: 2): WindowID(rawValue: 3)])
+      #expect(daemon.state.selectedWindowID(on: monitor.id)?.rawValue == 4)
+      #expect(daemon.platform.frameCoordinatorTrace.contains("opening-focus window=4"))
+    }
+  }
+
   /// The app comes to the front while macOS still reports the keyboard in the first window of the burst.
-  /// After a key press or a click, such as Command-`, it is no late report.
-  @Test(arguments: [false, true]) @NavigationActor
-  func windowsOpenedTogetherOutliveALateReportOfTheFirst(pressed: Bool) async throws {
+  /// After a key press such as Command-`, or a click on it even before Defi found the windows, it is no late report.
+  @Test(arguments: [(false, false), (true, false), (false, true)]) @NavigationActor
+  func windowsOpenedTogetherOutliveALateReportOfTheFirst(pressed: Bool, clickedBeforeDiscovery: Bool) async throws {
     try await withTestDaemon(prefix: "defi-opened-late-report", config: "[animation]\nenabled = false\n") { daemon in
       daemon.restorationInFlight = true
       let monitor = attachSingleMonitor(daemon)
@@ -496,15 +544,16 @@ struct DaemonDesktopSynchronizationTests {
       @NavigationActor func apply(focused: Window) {
         daemon.applySnapshot(DesktopSnapshot(monitors: [monitor], windows: windows, focusedWindowID: focused.id,
           nativeFocusChanged: true, nativeFocusIsApplicationActivation: true,
-          applicationActivationTimestamp: activation.timestamp, frontmostProcessID: 2))
+          applicationActivationTimestamp: activation.timestamp,
+          mouseFocusIntentWindowID: clickedBeforeDiscovery ? windows[0].id : nil, frontmostProcessID: 2))
       }
       if pressed {
         apply(focused: windows[2])
         tracker.record(timestamp: ProcessInfo.processInfo.systemUptime, press: true)
       }
       apply(focused: windows[0])
-      #expect(daemon.state.selectedWindowID(on: monitor.id) == windows[pressed ? 0 : 2].id)
-      #expect(daemon.platform.frameCoordinatorTrace.contains("opening-focus window=3") != pressed)
+      #expect(daemon.state.selectedWindowID(on: monitor.id) == windows[pressed || clickedBeforeDiscovery ? 0 : 2].id)
+      #expect(daemon.platform.frameCoordinatorTrace.contains("opening-focus window=3") != (pressed || clickedBeforeDiscovery))
     }
   }
 

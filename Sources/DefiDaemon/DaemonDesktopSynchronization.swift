@@ -385,7 +385,8 @@ extension Daemon {
       cachedWindowIDs: snapshot.cachedWindowIDs,
       viewports: viewportsByMonitor,
       nativeFocusedWindowID: snapshot.focusedWindowID,
-      frontmostProcessID: openingProcessID ?? snapshot.frontmostProcessID,
+      frontmostProcessID: snapshot.frontmostProcessID,
+      openingFocus: openingProcessID.flatMap { processID in previousActiveMonitorID.map { (processID, $0) } },
       displays: latestMonitors.map { ($0.id, $0.name) },
       appliesOpenFocus: hasSynchronizedDesktop,
       activeMonitorID: openingMonitorID,
@@ -661,7 +662,7 @@ extension Daemon {
       selectedWindowID.rawValue > focusedWindowID.rawValue,
       let openedAt = state.recentOpenings[focusedWindowID], state.recentOpenings[selectedWindowID] != nil,
       state.windows[focusedWindowID]?.processID == state.windows[selectedWindowID]?.processID,
-      removalInput.latestPress <= openedAt
+      removalInput.latestPress <= openedAt, snapshot.mouseFocusIntentWindowID != focusedWindowID
     {
       forcedOpeningFocusWindowID = selectedWindowID
       preservesSelectionOverNativeFocus = true
