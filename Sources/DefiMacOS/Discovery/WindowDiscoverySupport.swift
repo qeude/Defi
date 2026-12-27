@@ -337,7 +337,7 @@ final class AXWindowIDProvider {
     return windowID
   }
 
-  private func ensureProbe() {
+  func ensureProbe() {
     guard probeResult == nil else { return }
     guard getWindow != nil else {
       probeOutcome.withLock { $0 = false }

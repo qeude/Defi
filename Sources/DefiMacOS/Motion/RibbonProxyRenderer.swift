@@ -162,6 +162,7 @@ final class RibbonProxyPresenter {
   static func picturesArrived() { for presenter in presenters.values { presenter.picturesArrived() } }
   static func cancelAllFading() { for presenter in presenters.values { presenter.cancelFading() } }
   static func cancelAll(_ reason: String = "external") { for presenter in presenters.values { presenter.cancel(reason) } }
+  static var isHoldingAny: Bool { presenters.values.contains(where: \.isHolding) }
   static func releaseHolds() { for presenter in presenters.values { presenter.releaseHold() } }
   static func extendHolds(to seconds: CFTimeInterval = 1.2) { for presenter in presenters.values { presenter.extendHold(to: seconds) } }
   static func endDrag() { for presenter in presenters.values { presenter.endDrag() } }
@@ -1120,13 +1121,16 @@ final class RibbonProxyPresenter {
   /// Freezes the screen as it is when an app creates a window: macOS's own placement
   /// never shows, and the window then opens in its slot, as in Niri.
   func hold(windows: [RibbonProxyWindow], viewport: Rect, generation submission: UInt64,
-    processID: Int32, opening: CGWindowID? = nil, selectedWindowID: WindowID?, managedWindowIDs: Set<WindowID>,
+    processID: Int32, opening: CGWindowID? = nil, picturedSince: TimeInterval = 0, selectedWindowID: WindowID?, managedWindowIDs: Set<WindowID>,
     borderWindowIDs: Set<WindowID>) {
     // The still windows must look unchanged: a missing picture flashes an icon, a
     // stand-in a blurred card under it. An old picture still holds: after a pause the
     // screen rarely changed, and it is recaptured at once and dissolves into the new one,
     // where refusing showed macOS's own placement instead.
     let now = CACurrentMediaTime()
+    guard windows.allSatisfy({ window in
+      WindowCaptureStore.shared.picture(window.id).map { $0.capturedAt >= picturedSince } != false
+    }) else { return ribbonProxyLogger.notice("open-hold-refused pid=\(processID) outdated") }
     let unsharp = windows.filter { window in
       WindowCaptureStore.shared.picture(window.id).map {
         ribbonProxyPictureShowsWindow(captured: $0.size, reduced: $0.isReduced, native: window.to)

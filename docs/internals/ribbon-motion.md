@@ -58,10 +58,20 @@ over a flat colour, for up to 200 ms. An app that has not drawn within 250 ms op
 with the picture it has. An app blocked while it launches keeps the screen still
 for up to 0.8 s; lifting the hold at 0.5 s showed macOS's placement.
 
-WindowServer reports the window about 1 ms after it is ordered in, so a window
-ordered in just before a refresh can still show for one frame at macOS's placement.
-Holding before Defi knows what the window is would hold the screen for every
-popover.
+WindowServer answers nobody for 5 to 15 ms while it prepares a window, so a hold that
+starts when the window shows came late for one opening in four: macOS's placement
+showed for a frame. The app announces the window to Accessibility 20 to 50 ms
+earlier, while WindowServer already describes it, undrawn. Defi holds from there, and
+lets go when the window proves to be no column. The app is asked for the window's number
+off the main thread: it answers only once the window is made, and the main thread reads
+WindowServer's list meanwhile, 21 ms in all for an opening. Popovers and sheets are never
+announced this way. An app that keeps making other windows, as Photoshop its task bar at
+every zoom, gets no early hold until it opens a column. Neither does an app being
+launched: nothing announces its first windows, which can still show for a frame or more.
+
+A hold that starts early uses the pictures it has: taking new ones waits 30 to 40 ms on
+the same busy WindowServer. It is refused when the user typed or scrolled since those
+pictures.
 
 ## Lead before a motion from rest
 
