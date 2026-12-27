@@ -304,6 +304,18 @@ pub fn State.save(s: State, session: str, floating_frames: Option<Table<Rect>>, 
     j.places_field("nativeFullscreenTiledPlacements", s.fullscreen_places)
     j.ids_field("nativeFullscreenWindowIDs", s.fullscreen)
     j.id_field("nextOrdinaryWorkspaceNumber", .Some(s.next_workspace))
+    j.key("originalFrames")
+    j.open("[")
+    for i in 0..s.originals.keys.len() {
+        j.id(s.originals.keys[i])
+        j.open("{")
+        j.key("frame")
+        j.rect(s.originals.values[i].frame)
+        j.key("viewport")
+        j.rect(s.originals.values[i].viewport)
+        j.close("}")
+    }
+    j.close("]")
     j.ids_field("pendingDisplayRuleWindowIDs", s.pending_rules)
     j.ids_field("pendingNativeFullscreenWidthResetWindowIDs", s.stale_widths)
     j.ids_field("recentWindowIDs", s.recent)
@@ -622,6 +634,13 @@ pub fn read_session(text: str, session: str) -> Option<Session> fails { JsonErro
     s.stale_widths = n.id_set("pendingNativeFullscreenWidthResetWindowIDs")?
     s.suspended = read_places(n, "suspendedTiledPlacements")?
     s.last_floating = n.rects("lastFloatingFrames")?
+    // Windows of older stores return to the frame this daemon first sees.
+    if n.field("originalFrames") is .Some(list) {
+        for i in 0..list.len() / 2 {
+            let o = list.at(2 * i + 1) ?? { fail .Wrong("originalFrames") }
+            s.originals.put(list.id_at(2 * i)?, OriginalFrame { frame: o.need("frame")?.to_rect()?, viewport: o.need("viewport")?.to_rect()? })
+        }
+    }
     s.recent = n.ids("recentWindowIDs")?
     s.latest_window = n.maybe_id("latestWindowID")?
     s.scratchpad = n.ids("scratchpadWindowIDs")?

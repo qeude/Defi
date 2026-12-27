@@ -599,7 +599,10 @@ pub fn Daemon.restore_windows(mut d: Daemon, displays: Vec<MonitorFrame>) {
         }
         for w in m.workspaces {
             for l in compute_layout(w.columns, 0.0, d.state.screen(w.columns, viewport, d.state.settings_on(m.id))) {
-                if !d.state.fullscreen.contains(l.id) { places.push(l) }
+                if d.state.fullscreen.contains(l.id) { continue }
+                // Quitting undoes the tiling.
+                let own: Option<OriginalFrame> = if d.stopping { d.state.originals.find(l.id) } else { .None }
+                places.push(if own is .Some(o) { Placement { id: l.id, frame: o.on(viewport) } } else { l })
             }
             let floating = w.floating.clone()
             floating.append_copy(w.scratchpad)
@@ -610,6 +613,7 @@ pub fn Daemon.restore_windows(mut d: Daemon, displays: Vec<MonitorFrame>) {
             }
         }
     }
+    d.restored = [p.id for p in places]
     let applied = d.stage.apply(Apply { places, timeout: 0.25 }, d.desktop, d.now)
     if !applied.writes.is_empty() { d.orders.push(.Write(write_message(applied.writes, false, [f.frame for f in displays]))) }
     d.restored_by = .Some(d.now + 5.0)
@@ -621,6 +625,9 @@ pub fn Daemon.end_restoring(mut d: Daemon) -> bool {
     if d.stage.writer.is_busy() && d.now < by { return false }
     d.restored_by = .None
     if d.stopping {
+        // One back at its own frame may be resized before the next start, which records it again. One its app did not
+        // move is still tiled: the next daemon needs its own frame.
+        for id in d.restored { if !d.stage.writer.is_unanswered(id) { d.state.originals.drop(id) } }
         d.orders.push(.Stopped)
         return true
     }

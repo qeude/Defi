@@ -140,6 +140,7 @@ pub fn State.reconcile(mut s: State, seen: Snapshot) -> Vec<u64> needs { Text } 
     s.rename_windows(seen)
     s.forget_missing(seen, fullscreen)
     s.restore_hidden(seen.windows, seen.viewports)
+    s.record_originals(seen, fullscreen)
     // Native fullscreen saves a place that a late rule would not update, so it ends the candidate.
     for id in s.late_titles.keys.clone() {
         let late = s.late_titles.get(id) ?? { continue }
@@ -239,10 +240,22 @@ priv fn State.forget_missing(mut s: State, seen: Snapshot, fullscreen: Vec<u64>)
     }
 }
 
+/// Keeps the first frame seen of each window, before Defi writes one.
+priv fn State.record_originals(mut s: State, seen: Snapshot, fullscreen: Vec<u64>) {
+    for w in seen.windows {
+        let id = w.tile.id
+        if s.originals.holds(id) || fullscreen.contains(id) || s.monitors.is_empty() { continue }
+        // A window centered outside every display has no monitor yet; `discover` falls back to the first one too.
+        let monitor = w.monitor ?? s.monitor_of(id) ?? s.monitors[0].id
+        s.originals.put(id, OriginalFrame { frame: w.tile.frame, viewport: frame_of(seen.viewports, monitor) ?? { continue } })
+    }
+}
+
 priv fn State.forget_places(mut s: State, id: u64) {
     s.rule_memories.drop(id)
     s.suspended.drop(id)
     s.last_floating.drop(id)
+    s.originals.drop(id)
 }
 
 /// Closing a window that is still the selection it opened with selects the window it was opened from
@@ -425,6 +438,7 @@ priv fn State.rename_windows(mut s: State, seen: Snapshot) {
         rename_id(mut s.stale_widths, old, new)
         s.rule_memories.rename(old, new)
         s.last_floating.rename(old, new)
+        s.originals.rename(old, new)
         for h in 0..s.hidden.len() { s.hidden[h].rename(old, new) }
         for k in 0..s.windows.values.len() {
             if s.windows.values[k].owner == .Some(old) { s.windows.values[k].owner = .Some(new) }

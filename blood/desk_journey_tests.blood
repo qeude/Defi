@@ -439,3 +439,59 @@ test "a floating window of a display unplugged keeps its place in the one that t
         std.test.assert_eq("place", rect_text(s.d.floating.find(id) ?? before), rect_text(wanted))
     }
 }
+
+/// Quits Defi and lets the apps answer.
+priv fn Sim.stop(mut s: Sim) needs { Text, std.test.Asserts } {
+    s.d.stopping = true
+    s.d.begin_restoring()
+    s.d.restore_windows(s.d.physical())
+    s.carry()
+    s.run(0.1)
+}
+
+test "quitting returns tiled windows to the frames they opened with, across a restart" {
+    provide { Text } {
+        let s = Sim.desk("")
+        let small = Rect { x: 200.0, y: 120.0, width: 500.0, height: 400.0 }
+        let large = Rect { x: 60.0, y: 60.0, width: 1000.0, height: 700.0 }
+        let first = s.put(SimWindow { frame: small, ..s.next_window() })
+        let second = s.put(SimWindow { frame: large, ..s.next_window() })
+        let floating = s.put(SimWindow { frame: small, ..s.next_window() })
+        s.tell("toggle-floating")
+        let moved = Rect { x: 700.0, y: 300.0, width: 450.0, height: 350.0 }
+        s.resize(floating, moved)
+        s.rest()
+        assert s.frame(first).height != small.height && s.frame(second).width != large.width
+        // A restart leaves the windows tiled; the next daemon must not take those frames for the first ones.
+        s.restart()
+        s.stop()
+        assert s.frame(first) == small && s.frame(second) == large
+        assert s.frame(floating) == moved
+        // Resized while Defi was not running: the next quit returns to that frame.
+        let resized = Rect { x: 300.0, y: 200.0, width: 640.0, height: 480.0 }
+        s.windows[s.at(first) ?? 0].frame = resized
+        s.restart()
+        assert s.frame(first) != resized
+        s.stop()
+        assert s.frame(first) == resized && s.frame(second) == large
+    }
+}
+
+test "a window whose app does not move it on quit keeps its frame for the next start" {
+    provide { Text } {
+        let s = Sim.desk("")
+        let ids = [s.add(), s.add(), s.add()]
+        for id in ids { assert s.d.state.originals.holds(id) }
+        s.stuck.push(ids[1])
+        s.stop()
+        assert s.d.state.originals.keys == [ids[1]]
+    }
+}
+
+test "a window opened outside every display remembers its own frame, not its column" {
+    provide { Text } {
+        let s = Sim.desk("")
+        let id = s.put(SimWindow { frame: Rect { x: 2000.0, y: 100.0, width: 500.0, height: 400.0 }, ..s.next_window() })
+        assert s.d.state.originals.find(id) is .Some(o) && o.on(o.viewport) == Rect { x: o.viewport.right() - 500.0, y: 100.0, width: 500.0, height: 400.0 }
+    }
+}

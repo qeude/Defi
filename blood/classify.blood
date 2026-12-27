@@ -136,8 +136,10 @@ pub fn State.settle_automatic(mut s: State, id: u64, floating: bool) {
 /// Back in its stack, else as a column at `at`.
 priv fn Workspace.put_back(mut w: Workspace, id: u64, p: SavedPlace, at: u64) {
     let ci = w.columns.find_index({ c => c.rows.any({ r => r.id != id && p.column.contains(r.id) }) }) ?? {
+        // One pinned column per edge: one pinned meanwhile keeps it.
+        let pin: Option<Edge> = if p.column.pin is .Some(edge) && Pins.of(w.columns).at(edge).is_some() { .None } else { p.column.pin }
         let row = Row { id, height: if p.column.row_of(id) is .Some(i) { p.column.rows[i].height } else { .None } }
-        insert_at(mut w.columns, at, Column { rows: [row], focused: 0, ..p.column.clone() })
+        insert_at(mut w.columns, at, Column { rows: [row], focused: 0, pin, ..p.column.clone() })
         return
     }
     let wanted = p.column.focused_window()

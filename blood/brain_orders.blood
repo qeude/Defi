@@ -76,7 +76,10 @@ priv fn Brain.obey(mut b: Brain, o: Order) needs { Machine } {
         .ForgetKeys => Input.forget()
         .Save => b.save(false)
         .Stop => b.stop()
-        .Stopped => b.end("stopped; windows restored")
+        .Stopped => {
+            b.save(false)
+            b.end("stopped; windows restored")
+        }
         .Verb { verb, peer } => b.run_verb(verb, peer)
         .Warp { frame, at } => Cursor.warp(frame.x, frame.y, frame.width, frame.height, at)
         .EnterVideo { pid, video, card } => Mac.enter_video(pid, video, card)

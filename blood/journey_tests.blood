@@ -1378,6 +1378,32 @@ test "neighbouring columns lifted as dialogs return in their order" {
     }
 }
 
+test "a dialog back on the strip leaves the edge to the window pinned there since" {
+    provide { Text } {
+        for edge in ["left", "right"] {
+            for others in 0..3 {
+                for restarts in [true, false] {
+                    let s = Sim.desk("[layout]\ndefault_column_width = 0.3\n")
+                    let first = s.add()
+                    s.tell("pin-column $edge")
+                    for _ in 0..others { let _ = s.add() }
+                    let since = s.add()
+                    s.turn(first, "AXDialog")
+                    assert s.floats(first)
+                    if restarts { s.restart() }
+                    s.tell("focus-window-id $since")
+                    s.tell("pin-column $edge")
+                    s.turn(first, "AXStandardWindow")
+                    assert !s.floats(first)
+                    let columns = s.columns(1)
+                    let end = if edge == "left" { 0 } else { columns.len() - 1 }
+                    assert columns[end] == [since]
+                }
+            }
+        }
+    }
+}
+
 /// An app changes what kind of window this is.
 priv fn Sim.turn(mut s: Sim, id: u64, subrole: str) needs { Text, std.test.Asserts } {
     s.windows[s.at(id) ?? 0].subrole = subrole.clone()

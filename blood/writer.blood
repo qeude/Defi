@@ -107,6 +107,9 @@ pub fn Writer.is_busy(w: Writer) -> bool { !w.waiting.is_empty() }
 
 pub fn Writer.is_pending(w: Writer, id: u64) -> bool { w.waiting.any({ s => s.id == id }) }
 
+/// Whether the last frame asked of this window is still under way, or failed.
+pub fn Writer.is_unanswered(w: Writer, id: u64) -> bool { w.is_pending(id) || w.landed.find(id) == .Some(false) }
+
 /// Whether the newest write under way leads to this very frame.
 pub fn Writer.is_sending(w: Writer, id: u64, frame: Rect, intent: WriteIntent) -> bool {
     let last: Option<Sent> = .None

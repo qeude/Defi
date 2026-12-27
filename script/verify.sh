@@ -286,6 +286,8 @@ report '.source = $source | .swift = $swift' --argjson source "$(source_identity
 
 if [[ "$MODE" == local || "$MODE" == full ]]; then
   export DEFI_E2E=0
+  # `test` hangs on a program that does not compile.
+  step blood-check "$SCRIPT/blood.sh" check
   step blood "$SCRIPT/blood.sh" test
   step build "$SCRIPT/build_slot.sh" swift build --build-tests
   step tests "$SCRIPT/unit_tests.sh"

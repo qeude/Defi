@@ -58,6 +58,16 @@ priv fn Settings.reflows(s: Settings, old: Settings) -> bool {
 @derive(Copy, Eq)
 pub struct ReservedEdges { pub top: f64 = 0.0, pub bottom: f64 = 0.0 }
 
+/// Where a window was when Defi first saw it, with the display area it was in.
+@derive(Copy, Eq)
+pub struct OriginalFrame { pub frame: Rect, pub viewport: Rect }
+
+/// The same place in `viewport`, entirely on it, in whole points: rebasing leaves rounding errors.
+pub fn OriginalFrame.on(o: OriginalFrame, viewport: Rect) -> Rect {
+    let f = constrained_floating_frame(rebased_floating_frame(o.frame, o.viewport, viewport), viewport)
+    Rect { x: std.f64.round(f.x), y: std.f64.round(f.y), ..f }
+}
+
 /// Everything Defi knows of the windows it lays out. Only the functions of this package change it.
 @derive(Eq)
 pub struct State {
@@ -86,6 +96,8 @@ pub struct State {
     pub suspended: Table<SavedPlace> = Table {}
     /// Where each window last sat while floating, restored when it leaves the strip again.
     pub last_floating: Table<Rect> = Table {}
+    /// Where quitting returns each tiled window.
+    pub originals: Table<OriginalFrame> = Table {}
     pub reserved: Table<ReservedEdges> = Table {}
     /// Managed windows by latest committed focus, the current one first.
     pub recent: Vec<u64> = []

@@ -318,6 +318,8 @@ pub struct Daemon {
     /// The welcome window is open for the first time: Defi waits for it to close.
     pub welcoming: bool = false
     pub hands_off: bool = false
+    /// The windows given back, whose frames are forgotten once their apps moved them.
+    pub restored: Vec<u64> = []
     restored_by: Option<f64> = .None
 }
 
