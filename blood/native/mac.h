@@ -29,6 +29,7 @@ NSArray<NSDictionary *> *defi_window_rows(CFArrayRef windows);
 NSSet<NSNumber *> *defi_fullscreen_displays(void);
 
 void defi_apps_start(void);
+void defi_apps_follow_own(void);
 void defi_events_start(void);
 
 /// A read that takes longer counts as no answer.

@@ -411,7 +411,9 @@ static NSString *bundleOf(pid_t pid) {
 }
 
 static NSString *describe(NSRunningApplication *app) {
-  return [@[@(app.processIdentifier).stringValue, app.activationPolicy == NSApplicationActivationPolicyRegular ? @"1" : @"0", app.hidden ? @"1" : @"0",
+  // For itself, a process knows its policy before macOS does.
+  NSApplicationActivationPolicy policy = app.processIdentifier == getpid() ? NSApp.activationPolicy : app.activationPolicy;
+  return [@[@(app.processIdentifier).stringValue, policy == NSApplicationActivationPolicyRegular ? @"1" : @"0", app.hidden ? @"1" : @"0",
     app.terminated ? @"1" : @"0", defi_field(app.bundleIdentifier), defi_field(app.localizedName)] componentsJoinedByString:FIELD];
 }
 
@@ -419,6 +421,9 @@ static NSString *describe(NSRunningApplication *app) {
 static void postApp(NSString *why, NSRunningApplication *app) {
   defi_post([@[@"app", why, [NSString stringWithFormat:@"%.6f", defi_now()], describe(app)] componentsJoinedByString:FIELD]);
 }
+
+/// Defi is an ordinary app while its Settings window is open. NSWorkspace says nothing of it.
+void defi_apps_follow_own(void) { postApp(@"found", NSRunningApplication.currentApplication); }
 
 /// Answers for a process that shows windows and that no `app` message named, with an `app` message "found".
 void defi_mac_identify(uint64_t pid) {
@@ -444,6 +449,9 @@ void defi_apps_start(void) {
       if (app) postApp(reasons[name], app);
     }];
   }
+  [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidBecomeActiveNotification object:nil queue:nil usingBlock:^(NSNotification *n) {
+    if (NSApp.activationPolicy == NSApplicationActivationPolicyRegular) postApp(@"active", NSRunningApplication.currentApplication);
+  }];
   for (NSRunningApplication *app in NSWorkspace.sharedWorkspace.runningApplications) postApp(@"running", app);
   NSRunningApplication *front = NSWorkspace.sharedWorkspace.frontmostApplication;
   if (front) postApp(@"active", front);

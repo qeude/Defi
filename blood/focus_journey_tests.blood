@@ -317,3 +317,28 @@ test "a dialog opened with a document keeps the keyboard" {
         }
     }
 }
+
+test "Defi's Settings window is a column while it is open, each time it opens" {
+    provide { Text } {
+        let s = Sim.desk(NEAR, two_displays())
+        let other = s.add()
+        let settings = RunningApp { pid: s.d.own, regular: true, bundle: "com.qeude.defi", name: "Defi" }
+        for id in 900..902 {
+            let id: u64 = id
+            s.apps.push(settings.clone())
+            s.on_top(sim_window(id, settings.pid))
+            s.keyed.put(settings.pid, id)
+            s.send(.App { change: .Found, at: s.now, app: settings.clone() })
+            s.activate(settings.pid)
+            s.run(1.0)
+            assert(s.d.state.windows.find(id).is_some() && s.d.state.selected_on(1) == .Some(id))
+            s.close(id)
+            s.apps.retain({ a => a.pid != settings.pid })
+            s.send(.App { change: .Found, at: s.now, app: RunningApp { regular: false, ..settings.clone() } })
+            s.activate(s.windows[0].pid)
+            s.run(1.0)
+            assert s.d.state.windows.find(id).is_none()
+            assert s.d.state.selected_on(1) == .Some(other)
+        }
+    }
+}

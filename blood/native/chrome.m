@@ -112,15 +112,19 @@ void defi_fade_to(CALayer *layer, float from, float to, double seconds, CAMediaT
 @property BOOL plain;
 @end
 @implementation FadeView
-- (BOOL)wantsUpdateLayer { return YES; }
 - (CALayer *)makeBackingLayer { return [CAGradientLayer layer]; }
-- (void)updateLayer {
+- (void)viewDidChangeEffectiveAppearance {
+  [super viewDidChangeEffectiveAppearance];
+  [self paint];
+}
+// Set at once, not in `updateLayer`: AppKit never asks a view inside the glass for it.
+- (void)paint {
   CAGradientLayer *layer = (CAGradientLayer *)self.layer;
   layer.cornerRadius = self.radius;
   layer.cornerCurve = kCACornerCurveContinuous;
   if (self.plain) {
     layer.colors = nil;
-    layer.backgroundColor = NSColor.windowBackgroundColor.CGColor;
+    [self.effectiveAppearance performAsCurrentDrawingAppearance:^{ layer.backgroundColor = NSColor.windowBackgroundColor.CGColor; }];
     return;
   }
   BOOL dark = [[self.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]] isEqual:NSAppearanceNameDarkAqua];
@@ -162,6 +166,7 @@ static void fill(NSView *view, NSView *parent) {
   FadeView *tint = [[FadeView alloc] initWithFrame:self.bounds];
   tint.wantsLayer = YES;
   tint.radius = radius; tint.fade = fade; tint.plain = plain;
+  [tint paint];
   [content removeFromSuperview];
   [backing removeFromSuperview];
   if (plain) backing = tint;

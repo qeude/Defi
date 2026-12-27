@@ -1042,6 +1042,7 @@ static CAAnimation *slide(NSString *key, CGFloat from, CGFloat to) {
   if (!window.isVisible) defi_settings_send(@[@"shown"]);
   buildMenus(self);
   [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+  defi_apps_follow_own();
   [DefiTyping start:window];
   if (window.isMiniaturized) [window deminiaturize:nil];
   [window makeKeyAndOrderFront:nil];
@@ -1060,6 +1061,7 @@ static CAAnimation *slide(NSString *key, CGFloat from, CGFloat to) {
   defi_close_popover();
   defi_settings_send(@[@"closed"]);
   [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+  defi_apps_follow_own();
   // Long enough for a window closed by mistake to come back whole.
   uint64_t turn = ++leaving;
   __weak DefiSettings *weak = self;

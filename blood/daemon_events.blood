@@ -79,7 +79,12 @@ priv fn Daemon.read_app(mut d: Daemon, pid: u64, again: [f64]) {
 priv fn Daemon.app_changed(mut d: Daemon, change: AppChange, at: f64, app: RunningApp) needs { Text } {
     d.counts.events += 1
     if app.pid == d.own && !app.regular {
-        // Defi's own panels take no focus from the apps.
+        // Defi's own panels take no focus from the apps. Its Settings window closes like an app that quits.
+        if d.desktop.apps.at(app.pid).is_some() {
+            let _ = d.desktop.follow_app(app, .Quit)
+            d.windows_changed()
+            d.look_again_at(SOON)
+        }
         return
     }
     let reads = d.desktop.follow_app(app, change)
