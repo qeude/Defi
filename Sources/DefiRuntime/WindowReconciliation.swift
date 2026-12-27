@@ -595,7 +595,9 @@ private func replace(
     column.windows = column.windows.map {
       $0 == previousID ? replacementID : $0
     }
-    replaced[windowID == previousID ? replacementID : windowID] = placement.relocated(column: column)
+    var placement = placement.relocated(column: column)
+    placement.columnOrder = placement.columnOrder?.map { $0.map { $0 == previousID ? replacementID : $0 } }
+    replaced[windowID == previousID ? replacementID : windowID] = placement
   }
   placements = replaced
 }
