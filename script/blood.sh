@@ -23,4 +23,6 @@ fi
 [[ "${1:-}" != --home ]] || { echo "$HOME_DIR"; exit 0; }
 cd "$ROOT/blood"
 export MACOSX_DEPLOYMENT_TARGET=15.4
+# The packages of package.lock; a few milliseconds once they are there.
+"$HOME_DIR/blood" pkg fetch > /dev/null
 exec "$HOME_DIR/blood" "$@"
