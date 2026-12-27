@@ -103,6 +103,8 @@ final class AXFrameCoordinator: @unchecked Sendable {
   var completedSizes: [WindowID: CGSize] = [:]
   /// The last resize an app took and answered with another size.
   var refusedSizes: [WindowID: (asked: CGSize, kept: CGSize)] = [:]
+  /// Windows whose last resize the app did not answer.
+  var unansweredSizes: Set<WindowID> = []
   var recentInternalFrameWrites: [WindowID: [RecentInternalFrameWrite]] = [:]
   var successfulFinalWritesByGeneration: [UInt64: Set<WindowID>] = [:]
   var reportedSuccessfulWriteWindowIDsByGeneration:
@@ -260,6 +262,7 @@ final class AXFrameCoordinator: @unchecked Sendable {
       positionsBeforeWrite.removeAll(keepingCapacity: true)
       completedSizes.removeAll(keepingCapacity: true)
       refusedSizes.removeAll(keepingCapacity: true)
+      unansweredSizes.removeAll(keepingCapacity: true)
       writeReadbacksByGeneration.removeAll(keepingCapacity: true)
       successfulFinalWritesByGeneration.removeAll(keepingCapacity: true)
       reportedSuccessfulWriteWindowIDsByGeneration.removeAll(keepingCapacity: true)
@@ -442,13 +445,17 @@ final class AXFrameCoordinator: @unchecked Sendable {
       unconfirmedPositions = unconfirmedPositions.filter { windowIDs.contains($0.key) }
       completedSizes = completedSizes.filter { windowIDs.contains($0.key) }
       refusedSizes = refusedSizes.filter { windowIDs.contains($0.key) }
+      unansweredSizes.formIntersection(windowIDs)
     }
   }
 
   /// Every window's write history under one lock, for a layout that reads it per window.
   func writeHistory() -> (completedPositions: [WindowID: CGPoint], completedSizes: [WindowID: CGSize],
-    unconfirmedPositions: [WindowID: CGPoint], latestWriteSucceeded: [WindowID: Bool]) {
-    lock.withLock { (completedPositions, completedSizes, unconfirmedPositions, latestWriteSucceededByWindowID) }
+    unconfirmedPositions: [WindowID: CGPoint], latestWriteSucceeded: [WindowID: Bool],
+    unansweredSizes: Set<WindowID>) {
+    lock.withLock {
+      (completedPositions, completedSizes, unconfirmedPositions, latestWriteSucceededByWindowID, unansweredSizes)
+    }
   }
 
   func completedPosition(for windowID: WindowID) -> CGPoint? { lock.withLock { completedPositions[windowID] } }

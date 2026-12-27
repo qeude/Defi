@@ -17,6 +17,10 @@ struct FrameSettlementVerificationTests {
     let active = Mutex(false)
     /// Runs after the app moved a window, outside the fixture lock; a non-nil result is the write's.
     let afterMove = Mutex<(@Sendable (WindowID, CGPoint) -> Bool?)?>(nil)
+    /// The widths the app takes; it keeps the nearest one.
+    let widths = Mutex<ClosedRange<Double>?>(nil)
+    let askedWidths = Mutex<[Double]>([])
+    let answersSizes = Mutex(true)
   }
 
   private nonisolated func accessibilityWriter(reads: DiscoveryReadFixture,
@@ -36,10 +40,13 @@ struct FrameSettlementVerificationTests {
         return !timeout.active.withLock { $0 }
       },
       sizeWriter: { @Sendable write, size in
-        reads.state.withLock { state in
+        timeout.askedWidths.withLock { $0.append(size.width) }
+        guard timeout.answersSizes.withLock({ $0 }) else { return false }
+        let taken = timeout.widths.withLock { $0 }.map { min(max(size.width, $0.lowerBound), $0.upperBound) }
+        return reads.state.withLock { state in
           let hash = CFHash(write.element)
           guard var window = state.windowsByHash[hash] else { return false }
-          window.frame.width = size.width
+          window.frame.width = taken ?? size.width
           window.frame.height = size.height
           state.windowsByHash[hash] = window
           return true
@@ -449,6 +456,89 @@ struct FrameSettlementVerificationTests {
     #expect(frame(of: id, in: reads) == shown)
     await move(parked)
     #expect(frame(of: id, in: reads) == parked)
+  }
+
+  /// Niri sends a client the same size once; an app here gets a few chances, since a busy one can drop a resize.
+  @MainActor @Test(arguments: [false, true])
+  func aRefusedWidthIsAskedAFewTimesThenLeftAlone(parked: Bool) async throws {
+    let app = MessagingTimeout()
+    let (platform, reads, id, start) = await fixture(timeout: app)
+    defer { withExtendedLifetime(platform) {} }
+    let engine = platform.snapshotEngine
+    let display = try #require(snap(engine).monitors.first?.frame)
+    engine.lastMonitorFrames = [display]
+    var now = start
+    func rounds(_ count: Int, _ frame: Rect, upTo asks: Int = .max) async -> [Double] {
+      app.askedWidths.withLock { $0.removeAll() }
+      // As the daemon does: a read soon after the write, then one once it had its time.
+      for _ in 0..<count {
+        for wait in [0.12, 0.88] where app.askedWidths.withLock({ $0.count }) < asks {
+          await apply([FrameAssignment(windowID: id, frame: frame)], platform: platform,
+            positionsOnly: false, hiddenWindowIDs: parked ? [id] : [])
+          now += wait
+          setNow(now, reads: reads)
+          _ = platform.requestDueFrameCommitVerification(now: now)
+          engine.recordObservation(.frame, processID: 41, windowID: id)
+          _ = snap(engine)
+        }
+      }
+      return app.askedWidths.withLock { $0 }
+    }
+    /// A window parked left of the display shows its right edge.
+    func column(_ width: Double) -> Rect {
+      Rect(x: display.x + (parked ? 1 - width : 40), y: display.y, width: width, height: 502)
+    }
+
+    // macOS pulls a window left wholly off the display back in by more than a sliver.
+    app.afterMove.withLock {
+      $0 = { moved, point in
+        guard let width = self.frame(of: moved, in: reads)?.width, point.x + width <= display.x else { return nil }
+        self.setFrame(Rect(x: display.x + 40 - width, y: point.y, width: width, height: 502), id: moved, reads: reads)
+        return nil
+      }
+    }
+    app.widths.withLock { $0 = 850...900 }
+    // Four asks; the first, which also moves a visible window, writes the size again after the move.
+    let writes = parked ? 4 : 5
+    #expect(await rounds(5, column(1298)) == Array(repeating: 1298, count: writes))
+    #expect(await rounds(8, column(1298)).isEmpty)
+    #expect(frame(of: id, in: reads) == column(900))
+    #expect(await !platform.hasPendingFrameDebt)
+    #expect(await platform.pendingFrameWindowIDs.isEmpty)
+
+    // Still moved, without another resize.
+    var moved = column(1298)
+    moved.y += 20
+    #expect(await rounds(2, moved).isEmpty)
+    #expect(frame(of: id, in: reads)?.y == moved.y)
+
+    // Another width, or an app that changed its own, is a new question.
+    #expect(await rounds(5, column(1400)) == Array(repeating: 1400, count: writes))
+    app.widths.withLock { $0 = nil }
+    setFrame(column(870), id: id, reads: reads)
+    engine.recordObservation(.frame, processID: 41, windowID: id)
+    _ = snap(engine)
+    #expect(await rounds(3, column(1400)) == [1400])
+    #expect(frame(of: id, in: reads) == column(1400))
+
+    // Asked for the size it kept, then for the refused one again: that is a new question.
+    app.widths.withLock { $0 = 850...900 }
+    _ = await rounds(5, column(1298))
+    #expect(await rounds(2, column(1298)).isEmpty)
+    #expect(await rounds(2, column(900)).isEmpty)
+    #expect(await !rounds(1, column(1298)).isEmpty)
+
+    // An app that stops answering at the last ask has not refused again.
+    _ = await rounds(2, column(900))
+    #expect(await rounds(5, column(1200), upTo: 3).count == 3)
+    app.answersSizes.withLock { $0 = false }
+    #expect(await rounds(5, column(1200), upTo: 1) == [1200])
+    // Taking a move is no answer about the size.
+    moved = column(1200)
+    moved.y += 20
+    await apply([FrameAssignment(windowID: id, frame: moved)], platform: platform,
+      positionsOnly: true, hiddenWindowIDs: parked ? [id] : [])
+    #expect(await !rounds(2, moved).isEmpty)
   }
 
   /// A slow app applies a superseded write after it timed out, and the layout parking the

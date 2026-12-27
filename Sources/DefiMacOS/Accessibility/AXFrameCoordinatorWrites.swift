@@ -599,6 +599,11 @@ extension AXFrameCoordinator {
           }
         }
       }
+      if requiresAsynchronousSizeWrite {
+        lock.withLock {
+          if sizeApplied { unansweredSizes.remove(item.key) } else { unansweredSizes.insert(item.key) }
+        }
+      }
       lock.withLock { inFlightWrites[item.key] = nil }
       guard isCurrent(generation: frame.generation) else {
         stale += 1
