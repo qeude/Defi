@@ -241,6 +241,24 @@ struct SimulatedDaemonJourneyTests {
   }
 
   @Test @NavigationActor
+  func `A drop that scrolls the strip moves each window once`() async throws {
+    try await withDesktop(config: "[layout]\ndefault_column_width = 0.6\ngaps = 8\n[workspaces]\nnames = [\"a\"]\n") { desktop in
+      try desktop.run("workspace a")
+      let a = desktop.openWindow(), b = desktop.openWindow(), c = desktop.openWindow()
+      try desktop.run("focus-column first")
+      desktop.sync()
+      desktop.writes.removeAll()
+      // Without a, half of c shows: a lands after it, past the right edge.
+      let drop = desktop.drag(a, to: CGPoint(x: 1_300, y: 400), workspaceID: "a")
+      #expect(drop.previewTarget == .column(index: 2) && desktop.columns(of: "a") == [[b], [c], [a]])
+      let shown = try #require(desktop.frame(of: a))
+      #expect(shown.x >= 0 && shown.maxX <= 1_440, "The drop scrolled to show the window")
+      let moves = Dictionary(grouping: desktop.writes, by: \.windowID).mapValues { $0.map(\.actual.x) }
+      #expect(moves[a]?.count == 1 && moves.values.allSatisfy { $0.count == 1 }, "\(moves)")
+    }
+  }
+
+  @Test @NavigationActor
   func `Without an overlay the window follows the modifier drag, then drops or goes back`() async throws {
     let left = monitor(1, name: "Left"), right = monitor(2, x: 1_440, name: "Right")
     let config = "[animation]\nenabled = false\n[layout]\ndefault_column_width = 0.3\n[workspaces]\nnames = [\"a\", \"b\"]\n"
