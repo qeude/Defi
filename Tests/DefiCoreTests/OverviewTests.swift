@@ -302,6 +302,20 @@ struct OverviewTests {
     #expect(hit == .window(windowID: floatingID, monitorID: monitorID, workspaceID: workspace.id))
   }
 
+  @Test(arguments: [(-250.0, 0.0), (-150.0, 0.0), (850.0, 600.0)])
+  func `A floating window in a reserved edge keeps a whole card to click`(windowY: Double, cardY: Double) throws {
+    let id = WindowID(rawValue: 1)
+    let workspace = Workspace(id: WorkspaceID(rawValue: "1"), columns: [], floatingWindows: [id])
+    let frame = Rect(x: 200, y: windowY, width: 400, height: 200)
+    let projection = project(makeSnapshot(workspaces: [workspace],
+      windows: [id: Window(id: id, appID: "app", title: "floating", frame: frame, floating: true)]))
+    let strip = projection.workspaces[0].frame
+    let card = try #require(projection.workspaces[0].windows.first?.frame)
+    #expect(abs(card.y - strip.y - cardY * strip.height / monitorFrame.height) < 1e-9)
+    let hit = projection.hitTest(OverviewPoint(x: card.x + 1, y: card.y + card.height / 2))
+    #expect(hit == .window(windowID: id, monitorID: monitorID, workspaceID: workspace.id))
+  }
+
   @Test
   func `Four scrolling columns remain reachable through overview scroll`() {
     let windowIDs = (1...4).map { WindowID(rawValue: UInt64($0)) }

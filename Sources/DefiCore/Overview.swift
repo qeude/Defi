@@ -501,9 +501,11 @@ public func projectOverview(
         width: frame.width,
         height: frame.height
       )
+      // A floating window may sit in a reserved edge, outside the strip, which clips its cards.
       let projectedFrame = Rect(
         x: visibleFrame.x + localFrame.x * contentScale,
-        y: visibleFrame.y + localFrame.y * contentScale,
+        y: min(max(visibleFrame.y + localFrame.y * contentScale, visibleFrame.y),
+          max(visibleFrame.y, visibleFrame.y + visibleFrame.height - localFrame.height * contentScale)),
         width: localFrame.width * contentScale,
         height: localFrame.height * contentScale
       )

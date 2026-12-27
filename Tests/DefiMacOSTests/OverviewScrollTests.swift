@@ -17,7 +17,7 @@ struct OverviewScrollTests {
     horizontal: Bool = true, maxHorizontal: Double = 2
   ) -> OverviewViewport {
     overviewViewportAfterScroll(
-      viewport, delta: delta, hasPreciseScrollingDeltas: true, viewSize: viewSize, zoom: zoom,
+      viewport, delta: delta, hasPreciseScrollingDeltas: true, viewSize: viewSize, monitorSize: viewSize, zoom: zoom,
       activeWorkspaceIndex: 1, workspaceCount: 9,
       horizontalWorkspaceID: horizontal ? workspaceID : nil,
       maximumHorizontalOffset: horizontal ? maxHorizontal : nil)
@@ -39,12 +39,37 @@ struct OverviewScrollTests {
   @Test
   func `A strip swipe moves the Overview as many columns and workspaces as the strip`() {
     let viewport = scroll(
-      delta: overviewScrollDelta(travelX: -scrollPanWidthTravel, travelY: 0, viewSize: viewSize, zoom: 0.5), zoom: 0.5)
+      delta: overviewScrollDelta(travelX: -scrollPanWidthTravel, travelY: 0, viewSize: viewSize, monitorSize: viewSize, zoom: 0.5), zoom: 0.5)
     #expect(abs(viewport.horizontalOffsets[workspaceID, default: 0] - 1) < 1e-9)
     let below = scroll(
-      delta: overviewScrollDelta(travelX: 0, travelY: -scrollPanWorkspaceTravel, viewSize: viewSize, zoom: 0.5),
+      delta: overviewScrollDelta(travelX: 0, travelY: -scrollPanWorkspaceTravel, viewSize: viewSize, monitorSize: viewSize, zoom: 0.5),
       zoom: 0.5, horizontal: false)
     #expect(abs(below.workspaceOffset - 1) < 1e-9)
+  }
+
+  @Test
+  func `Cards follow the fingers and the pan stops at the last one between reserved edges`() {
+    let monitorID = MonitorID(rawValue: 1), windowID = WindowID(rawValue: 1)
+    let free = NSSize(width: 1_512, height: 600)
+    let workspace = Workspace(id: workspaceID, columns: [Column(window: windowID, width: .fraction(1))])
+    let snapshot = OverviewSnapshot(
+      monitors: [Monitor(id: monitorID, workspaces: [workspace], activeWorkspace: workspaceID)],
+      monitorFrames: [monitorID: Rect(x: 0, y: 300, width: free.width, height: free.height)],
+      windows: [windowID: Window(id: windowID, appID: "app", title: "window",
+        frame: Rect(x: 0, y: 300, width: free.width, height: free.height))])
+    func strip(pan: Double) -> OverviewWorkspaceProjection {
+      projectOverview(snapshot: snapshot, monitorID: monitorID,
+        bounds: Rect(x: 0, y: 0, width: viewSize.width, height: viewSize.height),
+        viewport: OverviewViewport(pan: pan), layout: LayoutSettings(), zoom: 0.5, includeOffscreenContent: true
+      ).workspaces[0]
+    }
+    let panned = overviewViewportAfterScroll(OverviewViewport(), delta: NSPoint(x: -100, y: 0),
+      hasPreciseScrollingDeltas: true, viewSize: viewSize, monitorSize: free, zoom: 0.5, activeWorkspaceIndex: 0,
+      workspaceCount: 1, horizontalWorkspaceID: nil, maximumHorizontalOffset: nil, panStrips: [(0, 0)])
+    #expect(abs(strip(pan: 0).windows[0].frame.x - strip(pan: panned.pan).windows[0].frame.x - 100) < 1e-9)
+    let farthest = overviewPanRange(strips: [(0, 0)], workspaceOffset: 0, activeWorkspaceIndex: 0,
+      viewSize: viewSize, monitorSize: free, zoom: 0.5).upperBound
+    #expect(abs(strip(pan: farthest).visibleFrame.x) < 1e-9)
   }
 
   @Test
@@ -82,13 +107,13 @@ struct OverviewScrollTests {
     // The first strip is long, the second short, the third empty; the second is active.
     func scrolled(_ delta: NSPoint, precise: Bool = true, from start: OverviewViewport = OverviewViewport(
       horizontalOffsets: [workspaceID: 0.5])) -> OverviewViewport {
-      overviewViewportAfterScroll(start, delta: delta, hasPreciseScrollingDeltas: precise, viewSize: size,
+      overviewViewportAfterScroll(start, delta: delta, hasPreciseScrollingDeltas: precise, viewSize: size, monitorSize: size,
         zoom: 0.5, activeWorkspaceIndex: 1, workspaceCount: 3, horizontalWorkspaceID: nil,
         maximumHorizontalOffset: nil, panStrips: [(0, 3), (0.5, 1), (0, 0)])
     }
     func travel(x: Double = 0, y: Double = 0) -> NSPoint {
       overviewScrollDelta(travelX: x * scrollPanWidthTravel, travelY: y * scrollPanWorkspaceTravel,
-        viewSize: size, zoom: 0.5)
+        viewSize: size, monitorSize: size, zoom: 0.5)
     }
     let diagonal = scrolled(travel(x: -0.25, y: -0.5))
     #expect(abs(diagonal.pan - 0.25) < 1e-9)
@@ -106,7 +131,7 @@ struct OverviewScrollTests {
     // The range follows the strips on screen: the long one gone, the short one bounds the view.
     func range(at workspaceOffset: Double) -> ClosedRange<Double> {
       overviewPanRange(strips: [(0, 3), (0.5, 1), (0, 0)], workspaceOffset: workspaceOffset,
-        activeWorkspaceIndex: 1, viewSize: size, zoom: 0.5)
+        activeWorkspaceIndex: 1, viewSize: size, monitorSize: size, zoom: 0.5)
     }
     #expect(near(range(at: 0).lowerBound, -(1 + margin)) && near(range(at: 0).upperBound, (3 + margin) / 2))
     #expect(near(range(at: 1).lowerBound, -(0.5 + margin)) && near(range(at: 1).upperBound, margin))

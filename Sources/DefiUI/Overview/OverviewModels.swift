@@ -146,6 +146,7 @@ func overviewViewportAfterScroll(
   delta: NSPoint,
   hasPreciseScrollingDeltas: Bool,
   viewSize: NSSize,
+  monitorSize: NSSize,
   zoom: Double = OverviewStyle.standard.zoom,
   activeWorkspaceIndex: Int,
   workspaceCount: Int,
@@ -169,10 +170,11 @@ func overviewViewportAfterScroll(
     )
   }
   let moves = axis == .horizontal || pansFreely && delta.x != 0
-  let travel = moves ? delta.x * deltaScale / max(overviewProjectedWidth(viewSize: viewSize, zoom: zoom), 1) : 0
+  let width = max(overviewProjectedWidth(viewSize: viewSize, monitorSize: monitorSize, zoom: zoom), 1)
+  let travel = moves ? delta.x * deltaScale / width : 0
   if let panStrips {
     let range = overviewPanRange(strips: panStrips, workspaceOffset: viewport.workspaceOffset,
-      activeWorkspaceIndex: activeWorkspaceIndex, viewSize: viewSize, zoom: zoom)
+      activeWorkspaceIndex: activeWorkspaceIndex, viewSize: viewSize, monitorSize: monitorSize, zoom: zoom)
     // Fingers move freely, and the view springs back if they lift over no window; a wheel has no lift.
     viewport.pan = hasPreciseScrollingDeltas
       ? viewport.pan - travel
@@ -197,12 +199,14 @@ func overviewPanRange(
   workspaceOffset: Double,
   activeWorkspaceIndex: Int,
   viewSize: NSSize,
+  monitorSize: NSSize,
   zoom: Double
 ) -> ClosedRange<Double> {
   let stride = overviewWorkspaceStride(boundsHeight: viewSize.height, zoom: zoom)
   let ribbon = max(stride - overviewDefaultWorkspaceGap, 1)
   // Display widths between a strip's frame and the screen's edge, on each side.
-  let margin = max(viewSize.width / max(overviewProjectedWidth(viewSize: viewSize, zoom: zoom), 1) - 1, 0) / 2
+  let width = max(overviewProjectedWidth(viewSize: viewSize, monitorSize: monitorSize, zoom: zoom), 1)
+  let margin = max(viewSize.width / width - 1, 0) / 2
   var lower = 0.0, upper = 0.0
   for (index, strip) in strips.enumerated() {
     let distance = abs(Double(index - activeWorkspaceIndex) - workspaceOffset) * stride
@@ -249,16 +253,16 @@ func overviewViewportAfterZoom(
   return viewport
 }
 
-/// The width a strip's viewport takes in the Overview.
-func overviewProjectedWidth(viewSize: NSSize, zoom: Double) -> Double {
+/// The width a strip's viewport takes in the Overview. `monitorSize` is the part of the display it fills.
+func overviewProjectedWidth(viewSize: NSSize, monitorSize: NSSize, zoom: Double) -> Double {
   let workspaceHeight = overviewWorkspaceStride(boundsHeight: viewSize.height, zoom: zoom) - 28
-  return viewSize.width * workspaceHeight / max(viewSize.height, 1)
+  return monitorSize.width * workspaceHeight / max(monitorSize.height, 1)
 }
 
 /// Overview scroll points for a strip swipe's travel: as many columns and workspaces as on the strip.
-func overviewScrollDelta(travelX: Double, travelY: Double, viewSize: NSSize, zoom: Double) -> NSPoint {
+func overviewScrollDelta(travelX: Double, travelY: Double, viewSize: NSSize, monitorSize: NSSize, zoom: Double) -> NSPoint {
   NSPoint(
-    x: travelX * overviewProjectedWidth(viewSize: viewSize, zoom: zoom) / scrollPanWidthTravel,
+    x: travelX * overviewProjectedWidth(viewSize: viewSize, monitorSize: monitorSize, zoom: zoom) / scrollPanWidthTravel,
     y: travelY * overviewWorkspaceStride(boundsHeight: viewSize.height, zoom: zoom) / scrollPanWorkspaceTravel)
 }
 

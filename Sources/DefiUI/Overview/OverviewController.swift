@@ -764,7 +764,8 @@ public final class OverviewController: NSObject {
       guard let panel = panels.values.first(where: { NSMouseInRect(mouse, $0.window.frame, false) }) else { return }
       let view = panel.view
       overviewView(view,
-        scrolled: overviewScrollDelta(travelX: dx, travelY: dy, viewSize: view.projectionBounds.size, zoom: overviewZoom),
+        scrolled: overviewScrollDelta(travelX: dx, travelY: dy, viewSize: view.projectionBounds.size,
+          monitorSize: monitorSize(panel.monitorID), zoom: overviewZoom),
         hasPreciseScrollingDeltas: true,
         scrollsStrip: true,
         at: view.convert(panel.window.convertPoint(fromScreen: mouse), from: nil))
@@ -2162,8 +2163,9 @@ extension OverviewController: OverviewViewDelegate {
     }
     let target = overviewViewportAfterScroll(
       viewport, delta: delta, hasPreciseScrollingDeltas: hasPreciseScrollingDeltas,
-      viewSize: view.projectionBounds.size, zoom: overviewZoom, activeWorkspaceIndex: activeIndex,
-      workspaceCount: monitor.workspaces.count, horizontalWorkspaceID: workspaceID,
+      viewSize: view.projectionBounds.size, monitorSize: monitorSize(view.monitorID), zoom: overviewZoom,
+      activeWorkspaceIndex: activeIndex, workspaceCount: monitor.workspaces.count,
+      horizontalWorkspaceID: workspaceID,
       maximumHorizontalOffset: workspaceID.flatMap { maximumHorizontalOffset(for: $0, on: monitor) },
       panStrips: pansFreely ? panStrips(on: monitor, viewport: viewport) : nil
     )
@@ -2190,12 +2192,16 @@ extension OverviewController: OverviewViewDelegate {
     guard !showsWindow else { return false }
     let range = overviewPanRange(strips: panStrips(on: monitor, viewport: viewport),
       workspaceOffset: viewport.workspaceOffset, activeWorkspaceIndex: activeWorkspaceIndex(on: monitor),
-      viewSize: view.projectionBounds.size, zoom: overviewZoom)
+      viewSize: view.projectionBounds.size, monitorSize: monitorSize(view.monitorID), zoom: overviewZoom)
     let pan = min(max(viewport.pan, range.lowerBound), range.upperBound)
     guard pan != viewport.pan else { return false }
     viewport.pan = pan
     animateViewport(on: view.monitorID, to: viewport)
     return true
+  }
+
+  private func monitorSize(_ monitorID: MonitorID) -> NSSize {
+    snapshot?.monitorFrames[monitorID].map { NSSize(width: $0.width, height: $0.height) } ?? .zero
   }
 
   private func panStrips(on monitor: Monitor, viewport: OverviewViewport) -> [(offset: Double, maximum: Double)] {
@@ -2222,7 +2228,7 @@ extension OverviewController: OverviewViewDelegate {
     guard let target = pinchTarget, target.monitorID == monitorID else { return false }
     guard isOpen, !selectionCommitPending, let snapshot, let view = panels[monitorID]?.view,
       let monitor = snapshot.monitors.first(where: { $0.id == monitorID }),
-      let monitorFrame = snapshot.monitorFrames[monitorID]
+      snapshot.monitorFrames[monitorID] != nil
     else {
       pinchTarget = nil
       return false
@@ -2236,13 +2242,13 @@ extension OverviewController: OverviewViewDelegate {
     // One zoom for every display; only the one under the fingers keeps the pointer's spot.
     var viewport = overviewViewportAfterZoom(viewports[monitorID] ?? OverviewViewport(),
       from: oldZoom, to: newZoom, anchor: target.anchor, bounds: view.projectionBounds,
-      monitorSize: NSSize(width: monitorFrame.width, height: monitorFrame.height),
+      monitorSize: monitorSize(monitorID),
       activeWorkspaceIndex: activeIndex,
       workspaceCount: monitor.workspaces.count)
     // Keep a window on screen, as the wheel does: nothing else springs back after a pinch.
     let range = overviewPanRange(strips: panStrips(on: monitor, viewport: viewport),
       workspaceOffset: viewport.workspaceOffset, activeWorkspaceIndex: activeIndex,
-      viewSize: view.projectionBounds.size, zoom: newZoom)
+      viewSize: view.projectionBounds.size, monitorSize: monitorSize(monitorID), zoom: newZoom)
     viewport.pan = min(max(viewport.pan, range.lowerBound), range.upperBound)
     viewports[monitorID] = viewport
     pinchedZoom = newZoom
@@ -2261,7 +2267,7 @@ extension OverviewController: OverviewViewDelegate {
     cancelAnimations(on: view.monitorID)
     viewports[view.monitorID] = overviewViewportAfterScroll(
       viewport, delta: NSPoint(x: deltaX, y: 0), hasPreciseScrollingDeltas: true,
-      viewSize: view.projectionBounds.size, zoom: overviewZoom,
+      viewSize: view.projectionBounds.size, monitorSize: monitorSize(view.monitorID), zoom: overviewZoom,
       activeWorkspaceIndex: activeWorkspaceIndex(on: monitor), workspaceCount: monitor.workspaces.count,
       horizontalWorkspaceID: workspaceID, maximumHorizontalOffset: maximumOffset
     )
@@ -2353,11 +2359,12 @@ extension OverviewController: OverviewViewDelegate {
     if scroll.horizontal != 0, now - scroll.sideSince >= DragEdgeScroll.dwell, let drag {
       let size = view.projectionBounds.size
       let travel = scroll.horizontal * elapsed * size.width
-        / max(overviewProjectedWidth(viewSize: size, zoom: overviewZoom), 1)
+        / max(overviewProjectedWidth(viewSize: size, monitorSize: monitorSize(monitorID), zoom: overviewZoom), 1)
       let pointer = view.convert(view.window?.convertPoint(fromScreen: drag.screenPoint) ?? .zero, from: nil)
       if freeScroll {
         let range = overviewPanRange(strips: panStrips(on: monitor, viewport: viewport),
-          workspaceOffset: viewport.workspaceOffset, activeWorkspaceIndex: activeIndex, viewSize: size, zoom: overviewZoom)
+          workspaceOffset: viewport.workspaceOffset, activeWorkspaceIndex: activeIndex,
+          viewSize: size, monitorSize: monitorSize(monitorID), zoom: overviewZoom)
         viewport.pan = min(max(viewport.pan + travel, min(range.lowerBound, viewport.pan)),
           max(range.upperBound, viewport.pan))
       } else if let strip = projections[monitorID]?.workspaces.last(where: {
