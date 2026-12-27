@@ -438,6 +438,7 @@ extension Scenario {
         latestSwitchInputTimestamp: switched, state: state)
       let text = switch decision {
       case .accept: "accept"
+      case .contested(let id): "contested \(t(id))"
       case .wait(let id): "wait \(t(id))"
       case .preserve(let id): "preserve \(t(id))"
       }

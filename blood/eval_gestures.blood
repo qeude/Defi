@@ -196,6 +196,7 @@ fn Extras.play(mut x: Extras, f: Vec<str>, mut s: State, desk: Desk, config: Con
             let d = g.decide(maybe_id(f[4]), f[5] == "true", Intents { latest: decimal(f[6]), latest_switch: decimal(f[8]) }, s)
             let text = match d {
                 .Accept => "accept"
+                .Contested(id) => "contested ${id_text(id)}"
                 .Wait(id) => "wait ${id_text(id)}"
                 .Preserve(id) => "preserve ${id_text(id)}"
             }

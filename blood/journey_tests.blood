@@ -1033,19 +1033,40 @@ test "a restart keeps the display that has the keyboard" {
     }
 }
 
-test "after a close, the window macOS chose on the same workspace is the selected one" {
+/// What the user does as a window closes and its app keys another one of the same workspace.
+@derive(Eq)
+enum AfterClose { Nothing, AppSwitch, HeldClick, HandledClick }
+
+test "after a close, the neighbour takes the keyboard back from the window macOS chose, unless the user chose it too" {
     provide { Text } {
-        let s = Sim.desk("[layout]\ndefault_column_width = 0.4\n")
-        let one = SimWindow { pid: 77, ..s.next_window() }
-        let first = s.put(move one)
-        let _ = s.add()
-        let two = SimWindow { pid: 77, ..s.next_window() }
-        let closing = s.put(move two)
-        let _ = s.add()
-        s.press("focus-window-id $closing")
-        s.press("close-window")
-        assert s.key() == .Some(first)
-        assert s.d.selected() == .Some(first)
+        for after in [AfterClose.Nothing, .AppSwitch, .HeldClick, .HandledClick] {
+            for wait in [0.0f64, 0.004, 0.02, 0.05] {
+                let s = Sim.desk("[layout]\ndefault_column_width = 0.3\n")
+                let one = SimWindow { pid: 77, ..s.next_window() }
+                let first = s.put(move one)
+                let _ = s.add()
+                let two = SimWindow { pid: 77, ..s.next_window() }
+                let closing = s.put(move two)
+                let neighbour = s.add()
+                if after == .HandledClick {
+                    s.click(first)
+                    s.rest()
+                }
+                s.press("focus-window-id $closing")
+                s.now += 2.0
+                s.close(closing)
+                s.run(wait)
+                match after {
+                    .Nothing | .HandledClick => {}
+                    .AppSwitch => s.switch_app(77)
+                    .HeldClick => s.click(first)
+                }
+                s.rest()
+                let chosen = if after == .AppSwitch || after == .HeldClick { first } else { neighbour }
+                assert s.d.selected() == .Some(chosen)
+                assert s.key() == .Some(chosen)
+            }
+        }
     }
 }
 

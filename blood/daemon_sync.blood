@@ -602,11 +602,13 @@ pub fn Daemon.look(mut d: Daemon, g: Glance) needs { Text } {
 
     let left = d.resolve_removal(native, selected, selected_pid, was_active, was_workspace, sight.gone, geometry, g.quitting)
     let focus_display: Option<u64> = .None
+    let taken = d.take_native(native, selected, left.preserves, left.takes, restored_ids, interaction_over, settling, keyed_at)
+    if left.contested.is_some() { if taken.accepted { d.guard = .None } else { left.focus = left.contested } }
     if left.focus is .Some(f) {
+        d.trace("close-focus-reveal window=${f.0} monitor=${f.1}")
         focused_display = .Some(f.1)
         focus_display = .Some(f.1)
     }
-    let taken = d.take_native(native, selected, left.preserves, left.takes, restored_ids, interaction_over, settling, keyed_at)
     if taken.preempts { active_gesture = false }
     if taken.display is .Some(m) { focused_display = .Some(m) }
     if taken.frames is .Some(m) { focus_display = .Some(m) }
@@ -801,8 +803,10 @@ struct Left {
     quits: bool = false
     /// The window to focus instead, its display, and the input it answers.
     focus: Option<(u64, u64, f64)> = .None
-    /// The window macOS gave the keyboard to, on the workspace of the closed one: it is the selection now.
+    /// The window macOS gave the keyboard to after a quit, on the same workspace: it is the selection now.
     takes: Option<u64> = .None
+    /// The same as `focus`, unless Defi takes the window macOS focused.
+    contested: Option<(u64, u64, f64)> = .None
     refused: Option<u64> = .None
 }
 
@@ -825,17 +829,17 @@ priv fn Daemon.resolve_removal(
     d.removed_at = .None
     if d.guard.clone() is .Some(guard) {
         let decision = guard.decide(native.window, native.changed, d.intents, d.state)
-        if decision.fallback(started) is .Some(id) {
-            out.focus = .Some((id, guard.monitor, d.intents.latest))
-            d.trace("close-focus-reveal window=$id monitor=${guard.monitor}")
-        }
         match decision {
-            .Accept => {
-                if native.changed && !guard.ended(d.intents) { out.takes = native.window }
-                d.guard = .None
+            .Accept => { d.guard = .None }
+            .Contested(own) => {
+                // A click on that window still waits for its release.
+                let clicked = if d.click is .Some(c) { c.window == native.window && c.at > d.last_command() } else { false }
+                if quit { out.takes = native.window } else if !clicked && own is .Some(id) { out.contested = .Some((id, guard.monitor, d.intents.latest)) }
+                if !started || out.contested.is_none() { d.guard = .None }
             }
-            .Wait(_) => {}
+            .Wait(_) => { out.focus = decision.reveal(started, guard.monitor, d.intents.latest) }
             .Preserve(_) => {
+                out.focus = decision.reveal(started, guard.monitor, d.intents.latest)
                 out.preserves = true
                 d.guard = .None
                 d.counts.preserved_focus += 1
@@ -863,8 +867,13 @@ priv fn Daemon.resolve_removal(
     out
 }
 
+priv fn RemovalFocus.reveal(f: RemovalFocus, started: bool, monitor: u64, at: f64) -> Option<(u64, u64, f64)> {
+    if f.fallback(started) is .Some(id) { .Some((id, monitor, at)) } else { .None }
+}
+
 /// What the window macOS focused changed.
 struct Taken {
+    accepted: bool = false
     /// A keyboard focus took over from the pointer.
     preempts: bool = false
     /// It showed another workspace.
@@ -919,6 +928,7 @@ priv fn Daemon.take_native(
         out.refused = .Some(own)
         if native.activated is .Some(a) { d.intents.consume_activation(a) }
     }
+    out.accepted = accepted
     let selects = d.selects(id)
     if native.changed && selects {
         d.trace("native-focus target=$id activation=${native.activated.is_some()} accepted=$accepted inputTS=${d.intents.latest} commandTS=$command mouseDown=${d.button_down} mouseIntent=$wants keyboardIntent=$keyboard sameAppIntent=${claim.same_app_current}")

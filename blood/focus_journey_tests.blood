@@ -48,8 +48,6 @@ test "windows move once while macOS says which one has the keyboard" {
                 let expected = match after {
                     .Nothing | .Stale => w[1]
                     .Shortcut => w[3]
-                    // The app chose among its own windows, on this workspace.
-                    .SameApp => w[5]
                     _ => w[2]
                 }
                 assert s.d.selected() == .Some(expected)

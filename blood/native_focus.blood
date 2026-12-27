@@ -93,7 +93,13 @@ pub fn RemovalGuard.ended(g: RemovalGuard, t: Intents) -> bool {
 
 /// Whether to take the focus macOS chose after a close, or keep a window of the same workspace.
 @derive(Copy, Eq)
-pub enum RemovalFocus { Accept, Wait(Option<u64>), Preserve(Option<u64>) }
+pub enum RemovalFocus {
+    Accept
+    /// macOS chose another window of the same workspace: Defi takes the keyboard back unless it selects that one.
+    Contested(Option<u64>)
+    Wait(Option<u64>)
+    Preserve(Option<u64>)
+}
 
 pub fn RemovalGuard.decide(g: RemovalGuard, focused: Option<u64>, changed: bool, t: Intents, s: State) -> RemovalFocus {
     if g.ended(t) { return .Accept }
@@ -102,14 +108,15 @@ pub fn RemovalGuard.decide(g: RemovalGuard, focused: Option<u64>, changed: bool,
     let fallback = s.selected_on(g.monitor)
     if !changed { return .Wait(fallback) }
     let id = focused ?? { return .Wait(fallback) }
-    if s.spot_of(id) is .Some(at) && at.monitor == mi && s.workspace_at(at).id == g.workspace { .Accept } else { .Preserve(fallback) }
+    let here = if s.spot_of(id) is .Some(at) { at.monitor == mi && s.workspace_at(at).id == g.workspace } else { false }
+    if !here { .Preserve(fallback) } else if focused == fallback { .Accept } else { .Contested(fallback) }
 }
 
 /// The window to focus instead; a wait gives one only as the guard starts.
 pub fn RemovalFocus.fallback(d: RemovalFocus, new_guard: bool) -> Option<u64> {
     match d {
         .Accept => .None
-        .Wait(id) => if new_guard { id } else { .None }
+        .Wait(id) | .Contested(id) => if new_guard { id } else { .None }
         .Preserve(id) => id
     }
 }
