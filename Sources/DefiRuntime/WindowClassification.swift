@@ -98,6 +98,11 @@ func relocateTransientIfNeeded(
   return true
 }
 
+/// The windows of each column, without a floating window in native fullscreen: its column is temporary.
+private func columnWindows(_ workspace: Workspace, state: RuntimeState) -> [[WindowID]] {
+  workspace.columns.map { $0.windows.filter { !state.nativeFullscreenFloatingWindowIDs.contains($0) } }
+}
+
 func reclassifyTiledWindowAsAutomaticFloater(
   _ windowID: WindowID,
   state: inout RuntimeState
@@ -126,7 +131,7 @@ func reclassifyTiledWindowAsAutomaticFloater(
   let liftedIDs = state.suspendedTiledPlacements.filter {
     $0.value.monitorID == location.monitorID && $0.value.workspaceID == location.workspaceID
   }.map(\.key).sorted { $0.rawValue < $1.rawValue }
-  var columnOrder = workspace.columns.map(\.windows)
+  var columnOrder = columnWindows(workspace, state: state)
   for liftedID in liftedIDs where !columnOrder.contains(where: { $0.contains(liftedID) }) {
     guard let placement = state.suspendedTiledPlacements[liftedID] else { continue }
     if let index = columnOrder.firstIndex(where: { $0.contains(where: placement.column.windows.contains) }) {
@@ -296,7 +301,7 @@ func reclassifyAutomaticWindow(
       workspace.columns.insert(
         column,
         at: placement.columnOrder.map {
-          insertionIndex(of: windowID, in: workspace.columns.map(\.windows), order: $0)
+          insertionIndex(of: windowID, in: columnWindows(workspace, state: state), order: $0)
         } ?? min(placement.columnIndex, workspace.columns.count)
       )
     }

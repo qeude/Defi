@@ -431,6 +431,26 @@ struct FloatingWindowTests {
     }
   }
 
+  /// Fullscreen gives a floating window a column at the end of the strip, which is not its place.
+  @Test(arguments: [false, true])
+  func `A dialog going fullscreen keeps its place among the columns`(returnsDuringFullscreen: Bool) throws {
+    let all = (94...96).map { window($0) }
+    var state = try makeState(all)
+    state.monitors[0].workspaces[0].columns = all.map { Column(window: $0.id, width: .pixels(900)) }
+    func reconcile(floating: Set<UInt64>) {
+      reconcileWindows(all.map { floating.contains($0.id.rawValue) ? automaticFloater($0) : $0 },
+        config: Config(), state: &state)
+    }
+    reconcile(floating: [94])
+    reconcileNativeFullscreenWindows([all[0].id], state: &state)
+    reconcile(floating: [94, 95])
+    if returnsDuringFullscreen { reconcile(floating: [94]) }
+    reconcileNativeFullscreenWindows([], state: &state)
+    reconcile(floating: [94])
+    reconcile(floating: [])
+    #expect(state.monitors[0].workspaces[0].columns.map(\.windows) == all.map { [$0.id] })
+  }
+
   @Test
   func `A restored modal keeps the focus that is current when it returns`() throws {
     let config = Config()
