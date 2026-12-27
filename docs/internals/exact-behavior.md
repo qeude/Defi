@@ -916,6 +916,17 @@ arrangement; if macOS restores it for a set of displays, Defi uses the arrangeme
 it last saw for that set. Resolution and main-display changes keep the existing
 arrangement.
 
+When Defi quits, each tiled window returns to the frame Defi first saw it at, on
+the display it is on now. It is moved and shrunk to fit entirely on that display:
+the frame seen first can be one that another daemon parked or left off screen. A
+window opened while Defi runs returns to the frame its app opened it at. Floating
+windows stay where they are. Minimized, hidden, and fullscreen windows are not
+touched and keep their saved frame, because they are still at their column size.
+`defi service restart` leaves windows tiled and hands these frames to the next
+daemon. They are also saved while Defi runs, so a crash does not lose them. A
+clean quit forgets those of the windows it returned, because the user may resize
+them before the next start.
+
 Hidden windows are windows of inactive workspaces and columns scrolled out of
 view. Each waits in a corner or along an edge of its own display, with one point
 of its edge left on that display, or its title bar along the bottom edge. Defi

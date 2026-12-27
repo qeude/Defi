@@ -1337,7 +1337,7 @@ Add `--file <path>` to a `config` command to work on another file.
 | `version` | Print the versions of the CLI and the running Defi, and whether they match. |
 | `doctor` | Check versions, permissions, whether Defi manages windows, displays, other window managers, and the config. Each failed check says how to fix it. Exits 1 if one fails. |
 | `check-for-updates` / `install-update` | Look for a new release, or install the one found. |
-| `quit` | Quit Defi, and bring every window back on screen. |
+| `quit` | Quit Defi, and return every window to the size and place it had before Defi tiled it. Floating windows stay where you put them. |
 | `service start\|stop\|restart\|status` | Start, stop, or restart Defi, or say whether it runs. `service enable\|disable` turns opening at login on or off. |
 | `trace` | Print what Defi did lately, for a [bug report](#diagnostics). |
 | `uninstall --purge` | Remove Defi and all its data from this Mac. |

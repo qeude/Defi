@@ -3018,4 +3018,43 @@ struct SimulatedDaemonJourneyTests {
       #expect(desktop.frame(of: palette) == moved)
     }
   }
+
+  /// Quitting undoes the tiling: each window goes back to the frame it had when Defi first saw it.
+  @Test @NavigationActor
+  func `Quitting returns tiled windows to the frames they opened with, across a restart`() async throws {
+    try await withDesktop { desktop in
+      let physical = desktop.monitors.reduce(into: [MonitorID: Rect]()) { $0[$1.id] = $1.physicalFrame }
+      @NavigationActor func quit() async {
+        let daemon = desktop.daemon
+        daemon.shouldShutdown = true
+        await MainActor.run {
+          daemon.displayArrangement = DisplayArrangementController(
+            readFrames: { physical }, applyFrames: { _, _ in .success }, primaryDisplay: { MonitorID(rawValue: 1) })
+        }
+        await daemon.restoreAllWindows(restoringDisplays: true)
+      }
+      let small = Rect(x: 200, y: 120, width: 500, height: 400), large = Rect(x: 60, y: 60, width: 1_000, height: 700)
+      let first = desktop.openWindow(frame: small), second = desktop.openWindow(frame: large)
+      let floating = desktop.openWindow(frame: small)
+      try desktop.run("toggle-floating")
+      let moved = Rect(x: 700, y: 300, width: 450, height: 350)
+      desktop.windows[floating]?.frame = moved
+      desktop.sync(externallyChangedFrames: [floating: moved])
+      #expect(desktop.frame(of: first)?.height != small.height && desktop.frame(of: second)?.width != large.width)
+
+      // A restart leaves the windows tiled; the next daemon must not take those frames for the first ones.
+      try desktop.restart()
+      await quit()
+      #expect(desktop.frame(of: first) == small && desktop.frame(of: second) == large)
+      #expect(desktop.frame(of: floating) == moved, "a floating window stays where the user put it")
+
+      // Resized while Defi was not running: that is the frame the next quit returns to.
+      let resized = Rect(x: 300, y: 200, width: 640, height: 480)
+      desktop.windows[first]?.frame = resized
+      try desktop.restart()
+      #expect(desktop.frame(of: first) != resized)
+      await quit()
+      #expect(desktop.frame(of: first) == resized && desktop.frame(of: second) == large)
+    }
+  }
 }

@@ -24,7 +24,7 @@ Defi is free, open source and inspired by [Niri](https://github.com/YaLTeR/niri)
 
 Defi lines up your open windows as columns. It never closes or minimizes one. Dialogs and small fixed-size windows stay free, and you can [free any other](/docs/floating/).
 
-When you [quit Defi](/docs/installation/#quit-defi), every window comes back on screen, on its display. It keeps the size it had in its column.
+When you [quit Defi](/docs/installation/#quit-defi), every window goes back to the size and place it had before Defi tiled it, on the display it is on now. Floating windows stay where you put them.
 
 ## The words Defi uses
 

@@ -226,6 +226,7 @@ public func reconcileWindows(
     state.displayRuleMemories[closed] = nil
     state.suspendedTiledPlacements[closed] = nil
     state.lastFloatingFrames[closed] = nil
+    state.originalFrames[closed] = nil
   }
   let fullscreenSpaceHidesOtherWindows =
     !fullscreenWindowIDs.isEmpty || !state.nativeFullscreenWindowIDs.isEmpty
@@ -247,9 +248,11 @@ public func reconcileWindows(
       state.displayRuleMemories[existingID] = nil
       state.suspendedTiledPlacements[existingID] = nil
       state.lastFloatingFrames[existingID] = nil
+      state.originalFrames[existingID] = nil
     }
   }
   state.restoreHiddenWindows(from: discovered, viewports: viewports)
+  state.recordOriginalFrames(of: discovered.filter { !fullscreenWindowIDs.contains($0.id) }, viewports: viewports)
   // Native fullscreen saves a placement that a late rule would not update, so it ends the candidate.
   state.lateTitleRuleCandidates = state.lateTitleRuleCandidates.filter {
     state.windows[$0.key] != nil && now <= $0.value.expiresAt && !fullscreenWindowIDs.contains($0.key)
@@ -399,6 +402,21 @@ public func reconcileWindows(
     state.latestWindowID = newest
   }
   return relocatedTransientIDs
+}
+
+extension RuntimeState {
+  /// Keeps the first frame seen of each window, before Defi writes one.
+  mutating func recordOriginalFrames(of discovered: [Window], viewports: [MonitorID: Rect]) {
+    for window in discovered where originalFrames[window.id] == nil {
+      guard let viewport = (window.monitorID ?? monitorID(containing: window.id)).flatMap({ viewports[$0] }) else { continue }
+      originalFrames[window.id] = OriginalFrame(frame: window.frame, viewport: viewport)
+    }
+  }
+
+  /// Windows back at their own frames may be resized before the next start, which records them again.
+  public mutating func forgetOriginalFrames(of windowIDs: [WindowID]) {
+    for windowID in windowIDs { originalFrames[windowID] = nil }
+  }
 }
 
 /// Whether a window can open on the active monitor without leaving its application's other
@@ -579,6 +597,9 @@ private func applyWindowIDReplacements(
     replace(previousID, with: replacementID, in: &state.pendingDisplayRuleWindowIDs)
     if let frame = state.lastFloatingFrames.removeValue(forKey: previousID) {
       state.lastFloatingFrames[replacementID] = frame
+    }
+    if let original = state.originalFrames.removeValue(forKey: previousID) {
+      state.originalFrames[replacementID] = original
     }
     for index in state.hiddenWindows.indices {
       state.hiddenWindows[index].replaceWindowID(previousID, with: replacementID)
