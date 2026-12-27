@@ -122,13 +122,20 @@ static pthread_mutex_t turnLock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t turnOver = PTHREAD_COND_INITIALIZER;
 /// The main thread is awake: it may hold window changes it has not committed.
 static BOOL inTurn;
+static int windowReads;
+
+/// Longer waits would cost more than the stall they avoid.
+static void waitWhile(BOOL (^busy)(void)) {
+  struct timespec most = {0, 100 * NSEC_PER_MSEC};
+  while (busy() && !pthread_cond_timedwait_relative_np(&turnOver, &turnLock, &most)) {}
+}
 
 static void watchTurns(void) {
   void (^watch)(CFRunLoopActivity, CFIndex, BOOL) = ^(CFRunLoopActivity when, CFIndex order, BOOL awake) {
     CFRunLoopObserverRef observer = CFRunLoopObserverCreateWithHandler(NULL, when, true, order, ^(CFRunLoopObserverRef o, CFRunLoopActivity a) {
       pthread_mutex_lock(&turnLock);
       inTurn = awake;
-      if (!awake) pthread_cond_broadcast(&turnOver);
+      if (awake) waitWhile(^{ return (BOOL)(windowReads > 0); }); else pthread_cond_broadcast(&turnOver);
       pthread_mutex_unlock(&turnLock);
     });
     CFRunLoopAddObserver(CFRunLoopGetMain(), observer, kCFRunLoopCommonModes);
@@ -139,23 +146,28 @@ static void watchTurns(void) {
   watch(kCFRunLoopBeforeWaiting, LONG_MAX, NO);
 }
 
-void defi_windows_settled(void) {
-  if (NSThread.isMainThread) return;
-  // A long turn must not hold the caller longer than the stall it avoids.
-  struct timespec most = {0, 100 * NSEC_PER_MSEC};
+/// SkyLight holds, while it reads windows, the lock the main thread needs to commit its own, and waits for that commit:
+/// both threads stand still for half a second. So a read starts between two turns of the main thread, and a turn starts
+/// between two reads.
+static id readWindows(CFTypeRef (^read)(void)) {
+  if (NSThread.isMainThread) return CFBridgingRelease(read());
   pthread_mutex_lock(&turnLock);
-  if (inTurn) pthread_cond_timedwait_relative_np(&turnOver, &turnLock, &most);
+  waitWhile(^{ return inTurn; });
+  windowReads++;
   pthread_mutex_unlock(&turnLock);
+  id found = CFBridgingRelease(read());
+  pthread_mutex_lock(&turnLock);
+  if (!--windowReads) pthread_cond_broadcast(&turnOver);
+  pthread_mutex_unlock(&turnLock);
+  return found;
 }
 
 NSArray<NSDictionary *> *defi_window_list(CGWindowListOption which, CGWindowID window) {
-  defi_windows_settled();
-  return CFBridgingRelease(CGWindowListCopyWindowInfo(which, window));
+  return readWindows(^CFTypeRef { return CGWindowListCopyWindowInfo(which, window); });
 }
 
 NSArray<NSDictionary *> *defi_window_rows(CFArrayRef windows) {
-  defi_windows_settled();
-  return CFBridgingRelease(CGWindowListCreateDescriptionFromArray(windows));
+  return readWindows(^CFTypeRef { return CGWindowListCreateDescriptionFromArray(windows); });
 }
 
 /// Runs the app on the main thread until `defi_mac_quit`.
@@ -375,8 +387,7 @@ NSSet<NSNumber *> *defi_fullscreen_displays(void) {
       copySpaces = defi_skylight("SLSCopyManagedDisplaySpaces", "CGSCopyManagedDisplaySpaces");
       spaceType = defi_skylight("SLSSpaceGetType", "CGSSpaceGetType");
     });
-    defi_windows_settled();
-    NSArray *rows = copySpaces ? CFBridgingRelease(copySpaces(defi_connection())) : nil;
+    NSArray *rows = copySpaces ? readWindows(^{ return (CFTypeRef)copySpaces(defi_connection()); }) : nil;
     if (![rows isKindOfClass:NSArray.class]) return nil;
     NSMutableDictionary<NSString *, NSNumber *> *types = [NSMutableDictionary new];
     for (NSDictionary *row in rows) {
@@ -422,11 +433,10 @@ static NSString *fullscreenWindows(NSArray<NSNumber *> *ids) {
       spaceType = defi_skylight("SLSSpaceGetType", "CGSSpaceGetType");
     });
     if (!copySpaces || !spaceType) return @"";
-    defi_windows_settled();
     NSMutableArray *out = [NSMutableArray arrayWithObject:@"known"];
     BOOL any = !ids.count;
     for (NSNumber *id in ids) {
-      NSArray *spaces = CFBridgingRelease(copySpaces(defi_connection(), 7, (__bridge CFArrayRef)@[id]));
+      NSArray *spaces = readWindows(^{ return (CFTypeRef)copySpaces(defi_connection(), 7, (__bridge CFArrayRef)@[id]); });
       if (![spaces isKindOfClass:NSArray.class]) continue;
       any = YES;
       for (NSNumber *space in spaces) {

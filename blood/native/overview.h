@@ -20,6 +20,7 @@ extern NSNotificationName const DefiPicturesArrived;
 /// Pictures are not taken while something moves.
 typedef enum { MOVES_STRIP, MOVES_ZOOM, MOVES_OVERVIEW } Moves;
 void defi_overlay_set_moving(BOOL moving, uint32_t display, Moves what);
+BOOL defi_overlay_strip_moves(uint32_t display);
 void defi_overlay_when_still(dispatch_block_t work);
 void defi_motion_span(const char *kind, double seconds, double lead);
 CGImageRef defi_placeholder_card(NSString *bundle, NSString *title, CGSize size, CGFloat scale, uint32_t accent, uint32_t window, BOOL selected);

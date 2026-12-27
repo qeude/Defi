@@ -34,9 +34,11 @@ and a new version needs a full test, parity, and glitch run before it is taken.
 - WindowServer's window list must not be read while the main thread has an
   uncommitted screen change: SkyLight then blocks both threads for half a second
   (see [runtime isolation](./runtime-isolation.md)). Read it only through
-  `defi_window_list` and `defi_window_rows`, which wait for the current turn of the
-  main run loop. Two run loop observers mark that turn. Its `Exit` does not end it,
-  because AppKit leaves and enters the loop again with changes still pending.
+  `defi_window_list` and `defi_window_rows`. A read waits for the current turn of the
+  main run loop, and a turn waits for the read under way: a main thread that wakes
+  during a read stalls the same way. Two run loop observers mark the turn. Its `Exit`
+  does not end it, because AppKit leaves and enters the loop again with changes still
+  pending.
 - An app may still list a window after macOS said it was destroyed, and
   WindowServer shows its surface for about 0.3 s more. `Desktop.dead` holds such a
   window until a look has dropped it. Clearing it at the first reading let a second

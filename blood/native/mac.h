@@ -22,12 +22,9 @@ CGPoint defi_pointer(void);
 /// A private symbol, or NULL: Defi never depends on one.
 void *defi_skylight(const char *first, const char *second);
 int32_t defi_connection(void);
-/// What WindowServer says of windows: the public lists, once `defi_windows_settled`.
+/// What WindowServer says of windows: the public lists, never while the main thread changes its own windows.
 NSArray<NSDictionary *> *defi_window_list(CGWindowListOption which, CGWindowID window);
 NSArray<NSDictionary *> *defi_window_rows(CFArrayRef windows);
-/// Off the main thread, waits until that one handed over the changes to its own windows. A read made meanwhile waits for
-/// them inside SkyLight while it holds the lock they need, and both threads stand still for half a second.
-void defi_windows_settled(void);
 /// The displays showing a native fullscreen Space, or nil when macOS does not say.
 NSSet<NSNumber *> *defi_fullscreen_displays(void);
 

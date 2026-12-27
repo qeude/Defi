@@ -228,6 +228,13 @@ void defi_overlay_set_moving(BOOL moves, uint32_t display, Moves what) {
   for (dispatch_block_t work in waiting) work();
 }
 
+BOOL defi_overlay_strip_moves(uint32_t display) {
+  os_unfair_lock_lock(&stateLock);
+  BOOL moves = [moving[MOVES_STRIP] containsObject:@(display)];
+  os_unfair_lock_unlock(&stateLock);
+  return moves;
+}
+
 void defi_overlay_when_still(dispatch_block_t work) {
   os_unfair_lock_lock(&stateLock);
   BOOL waits = moving[0].count || moving[1].count || moving[2].count;
@@ -978,7 +985,10 @@ static BOOL shows(WindowPicture *p, CGSize size) { return p && defi_sizes_match(
   landsAfterHold = NO;
   // A hold is still: the snapshot that opens its window and the fresh pictures must not wait for it.
   defi_overlay_set_moving(!m->holds, display, MOVES_STRIP);
-  if (!m->holds) defi_motion_begin("ribbon", display);
+  if (!m->holds) {
+    defi_motion_begin("ribbon", display);
+    defi_overview_yield(display);
+  }
   NSSet *bordered = m->borders ? [m->borders setByAddingObjectsFromSet:ids] : managed;
   if (![hiddenBorders isEqualToSet:bordered]) {
     hiddenBorders = bordered;

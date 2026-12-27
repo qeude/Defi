@@ -423,6 +423,7 @@ static id<MTLCommandQueue> probeQueue(void) {
 - (void)dropZoom:(NSString *)why;
 - (void)startWhenShown;
 - (void)fadeOut;
+- (void)yield;
 - (void)hide;
 - (void)placeField:(BOOL)animated;
 - (void)showDesktop;
@@ -1119,7 +1120,8 @@ static BOOL _held(OverviewPanel *p) { return held && !p->_starts; }
   if (byHand && !_opening && _zoom) {
     // The fingers' own zoom goes on: its windows were read when they lifted them.
     shown = 0;
-  } else if (!how[0].length || ![self liftTo:how lands:lands moving:moving active:active shown:&shown]) {
+  } else if (!how[0].length || defi_overlay_strip_moves(display) || ![self liftTo:how lands:lands moving:moving active:active shown:&shown]) {
+    // A strip already on its way: a zoom would land where its windows no longer are, over their motion.
     note(display, animates ? @"close(dissolve)" : @"close(cut)");
     if (animates) [self fadeOut]; else [self hide];
     return;
@@ -1199,6 +1201,10 @@ static BOOL _held(OverviewPanel *p) { return held && !p->_starts; }
     overviewAnimate(overviewFade(self->_root.layer, 0), self->_root.layer, @"fade", OVERVIEW_FADE, [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut]);
   });
   [self after:OVERVIEW_FADE do:^{ [self hide]; }];
+}
+
+- (void)yield {
+  if (_zoom && _zoom->root.superlayer && window.visible) [self dissolve];
 }
 
 /// The zoom landed: the windows show at once, and only the menu bar and the Dock fade in. A fade of the whole wallpaper
@@ -1776,6 +1782,13 @@ void defi_overview_close(const uint8_t *text, size_t count) {
       [overviewShown->pictures removeAllObjects];
       picturesArrived();
     });
+  });
+}
+
+void defi_overview_yield(uint32_t display) {
+  dispatch_async(dispatch_get_main_queue(), ^{
+    if (isOpen) return;
+    for (OverviewPanel *p in panels.allValues) if (p->display == display) [p yield];
   });
 }
 

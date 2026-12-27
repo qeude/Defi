@@ -22,6 +22,9 @@ CGRect defi_overlay_area(OverlayScreen screen);
 BOOL defi_overlay_moving(void);
 typedef enum { MOVES_STRIP, MOVES_ZOOM, MOVES_OVERVIEW } Moves;
 void defi_overlay_set_moving(BOOL moving, uint32_t display, Moves what);
+BOOL defi_overlay_strip_moves(uint32_t display);
+/// The strip of a display moves: a closing zoom above it would hide the motion and show only where it ends.
+void defi_overview_yield(uint32_t display);
 /// Runs `work` once nothing moves, at once when nothing does.
 void defi_overlay_when_still(dispatch_block_t work);
 /// Points of Interest, for `script/tools/fluidity_probe`: it judges frames only during motions, and names the work that
