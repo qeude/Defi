@@ -1279,6 +1279,10 @@ extension Daemon {
         restoresPreviousFocusOnFailure: false
       )
     }
+    // The app put the keyboard in another of its windows since, such as a dialog.
+    if let opened = forcedOpeningFocusWindowID, activeMonitorID.flatMap({ state.selectedWindowID(on: $0) }) != opened {
+      forcedOpeningFocusWindowID = nil
+    }
     if let windowID = refusedOpeningFocusWindowID ?? refusedQuitFocusWindowID ?? forcedOpeningFocusWindowID {
       platform.recordPerformanceTrace("opening-focus window=\(windowID.rawValue)")
       if windowID == forcedOpeningFocusWindowID {
