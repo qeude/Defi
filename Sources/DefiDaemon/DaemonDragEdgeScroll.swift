@@ -98,6 +98,8 @@ extension Daemon {
     {
       restoreWorkspaceScroll(anchor, state: &state)
     }
+    // Laid out at the old scroll, the windows would move again at the next synchronization.
+    snapScrollOffsetsToTargets()
     let animated = animationsEnabled
     if animated { proxyDroppedWindowID = windowID }
     finishMouseGestureTracking()
