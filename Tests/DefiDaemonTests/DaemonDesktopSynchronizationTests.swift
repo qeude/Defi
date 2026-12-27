@@ -476,6 +476,32 @@ struct DaemonDesktopSynchronizationTests {
     }
   }
 
+  /// The app comes to the front while macOS still reports the keyboard in the first window of the burst.
+  /// A click on that window is no late report.
+  @Test(arguments: [false, true]) @NavigationActor
+  func windowsOpenedTogetherOutliveALateReportOfTheFirst(clicked: Bool) async throws {
+    try await withTestDaemon(prefix: "defi-opened-late-report", config: "[animation]\nenabled = false\n") { daemon in
+      daemon.restorationInFlight = true
+      let monitor = attachSingleMonitor(daemon)
+      let windows = (1...3).map { id in
+        Window(id: WindowID(rawValue: id), appID: "app", title: "Window \(id)", frame: Rect(x: 0, y: 0, width: 500, height: 700),
+          processID: 2, monitorID: monitor.id)
+      }
+      daemon.applySnapshot(DesktopSnapshot(monitors: [monitor], windows: [], focusedWindowID: nil, frontmostProcessID: 1))
+      let tracker = daemon.platform.userInputTracker
+      tracker.activeProcessID = 2
+      tracker.recordApplicationActivation(processID: 2)
+      daemon.platform.presentationStatus.frontmostProcessID = 2
+      let activation = try #require(tracker.snapshot.applicationActivation)
+      daemon.applySnapshot(DesktopSnapshot(monitors: [monitor], windows: windows, focusedWindowID: windows[0].id,
+        nativeFocusChanged: true, nativeFocusIsApplicationActivation: true,
+        applicationActivationTimestamp: activation.timestamp,
+        mouseFocusIntentWindowID: clicked ? windows[0].id : nil, frontmostProcessID: 2))
+      #expect(daemon.state.selectedWindowID(on: monitor.id) == windows[clicked ? 0 : 2].id)
+      #expect(daemon.platform.frameCoordinatorTrace.contains("opening-focus window=3") != clicked)
+    }
+  }
+
   /// Reads left for later wait out the overlay motion on the timer: a tick at once would find
   /// them still barred and ask again, over and over until the motion ends.
   @Test(arguments: [true, false])

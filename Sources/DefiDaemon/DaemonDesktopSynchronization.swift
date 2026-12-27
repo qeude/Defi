@@ -655,6 +655,17 @@ extension Daemon {
       refusedOpeningFocusWindowID = previousSelectedWindowID
       preservesSelectionOverNativeFocus = true
     }
+    // An app coming to the front can still report an earlier window of those it just opened.
+    if snapshot.nativeFocusChanged, let focusedWindowID = snapshot.focusedWindowID,
+      let selectedWindowID = activeMonitorID.flatMap({ state.selectedWindowID(on: $0) }),
+      selectedWindowID.rawValue > focusedWindowID.rawValue,
+      state.recentOpenings[focusedWindowID] != nil, state.recentOpenings[selectedWindowID] != nil,
+      state.windows[focusedWindowID]?.processID == state.windows[selectedWindowID]?.processID,
+      snapshot.mouseFocusIntentWindowID != focusedWindowID, snapshot.keyboardFocusIntentTimestamp == nil
+    {
+      forcedOpeningFocusWindowID = selectedWindowID
+      preservesSelectionOverNativeFocus = true
+    }
     if let focusedWindowID = snapshot.focusedWindowID {
       let currentActivation = platform.userInputTracker.pendingApplicationActivation(
         frontmostProcessID: platform.frontmostProcessID
