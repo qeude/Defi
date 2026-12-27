@@ -410,6 +410,7 @@ pub fn Daemon.look(mut d: Daemon, g: Glance) needs { Text } {
 
     let kept: (Option<CommandFocus>, Option<WorkspaceFocus>, Option<Displaced>) = (.None, .None, .None)
     if geometry {
+        if !first { d.trace("invalidate reason=display-change") }
         d.trace("geometry changed displays=${std.text.join(["${o.id}:${o.frame.width}x${o.frame.height}" for o in d.desktop.displays], ",")}")
         kept = d.leave_displays(first)
     }
@@ -442,6 +443,10 @@ pub fn Daemon.look(mut d: Daemon, g: Glance) needs { Text } {
     let known: Vec<u64> = []
     for id in d.state.windows.keys { known.push(if renamed.find_index({ r => r.0 == id }) is .Some(i) { renamed[i].1 } else { id }) }
     d.stage.opened = [id for id in frames.keys if !known.contains(id)]
+    if !d.stage.opened.is_empty() {
+        let found = sorted_ids(d.stage.opened)
+        d.trace("window-snapshot discovered=${found.len()}[${std.text.join(["$id" for id in found], ",")}] total=${frames.keys.len()}")
+    }
     // Behind a fullscreen Space an app lists nothing: what was asked of its windows still holds.
     let alive = d.desktop.windows.keys.clone()
     for id in alive {

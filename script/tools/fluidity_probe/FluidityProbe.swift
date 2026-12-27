@@ -59,8 +59,10 @@ func scenario(_ out: String, _ label: String, _ rounds: Int, _ onReady: () throw
       guard let m = firstMatch(#"\b"# + name + #"=(\d+)"#, status), let v = Int(m[1]) else { throw ProbeError("status lacks \(name)") }
       return v
     }
-    guard let snapshots = firstMatch(#"\bsnapshots=(\d+)/(\d+)/(\d+)"#, status) else { throw ProbeError("status lacks snapshots") }
-    return [("ax_writes", try field("posWrites") + field("sizeWrites")), ("full_snapshots", Int(snapshots[1])!),
+    let writes = ("ax_writes", try field("posWrites") + field("sizeWrites"))
+    // Only the Swift implementation takes snapshots.
+    guard let snapshots = firstMatch(#"\bsnapshots=(\d+)/(\d+)/(\d+)"#, status) else { return [writes] }
+    return [writes, ("full_snapshots", Int(snapshots[1])!),
             ("snapshots", Int(snapshots[2])!), ("inventories", try field("appInventories"))]
   }
 

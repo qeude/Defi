@@ -208,7 +208,9 @@ priv fn Brain.present(mut b: Brain, view: OverlayView, layout: MotionLayout) nee
     b.overlay.style(b.d.config.animation, b.rings.style(), layout.floating, others, b.d.active_rails(), view.windows)
     Overlays.dim_focus(view.selected ?? 0)
     let drawn = b.overlay.begin(view, layout)
-    if drawn.is_none() && !slides.is_empty() && ready { b.d.slide_refused() }
+    if slides.is_empty() { return }
+    b.note("workspace-slide drawn=${drawn.is_some()}")
+    if drawn.is_none() && ready { b.d.slide_refused() }
 }
 
 /// What each other display has selected.

@@ -19,6 +19,5 @@ pub fn Daemon.present(mut d: Daemon, scene: Scene) -> Option<Vec<u64>> {
 
 /// The overlay could not draw the switch after all: the workspaces change at once.
 pub fn Daemon.slide_refused(mut d: Daemon) {
-    d.trace("workspace-slide refused")
     d.lay_out(Pass { staged: true, source: "workspace-transition" })
 }

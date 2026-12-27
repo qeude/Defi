@@ -214,6 +214,8 @@ test "the windows an app opens together line up in their order, and the last one
                 }
                 s.rest()
                 assert s.columns_of("a") == [[id] for id in ids]
+                // The fluidity probe waits for these lines.
+                assert ids.all({ id => s.traces.any({ t => t.starts_with("window-snapshot discovered=") && t.contains("$id") }) })
                 assert s.key() == .Some(ids[ids.len() - 1])
                 assert s.settled() == []
             }
