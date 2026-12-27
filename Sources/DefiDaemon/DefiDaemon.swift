@@ -176,6 +176,8 @@ final class Daemon {
   var nextApplicationInventoryRefreshAt: TimeInterval = 0
   var watchdogRest = ObservationWatchdogRest()
   var activeMonitorID: MonitorID?
+  /// The active display left: the keyboard may still be in a window parked with its workspace.
+  var checksKeyboardAfterDisplayLoss = false
   var latestMonitors: [MonitorSnapshot] = []
   var layoutPlansByMonitor: [MonitorID: MonitorLayoutPlan] = [:]
   /// The tab each tabbed column showed at the last layout: a change is a tab switch, whatever caused it.

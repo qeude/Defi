@@ -2440,6 +2440,45 @@ struct SimulatedDaemonJourneyTests {
     }
   }
 
+  @Test(arguments: [1, 2], [false, true]) @NavigationActor
+  func `Losing the active display moves the keyboard to a visible window`(lost: UInt32, focusEvent: Bool) async throws {
+    let displays = [monitor(1, name: "main"), monitor(2, x: 1_440, name: "side")]
+    try await withDesktop(monitors: displays) { desktop in
+      let windows = displays.map { desktop.openWindow(on: $0.id) }
+      let left = lost == 1 ? windows[0] : windows[1], kept = lost == 1 ? windows[1] : windows[0]
+      try desktop.run("focus-window-id \(left.rawValue)")
+      #expect(desktop.focusedWindowID == left)
+
+      desktop.monitors.removeAll { $0.id.rawValue == lost }
+      if focusEvent {
+        // The focus macOS still announces may be the user's click.
+        desktop.syncNative(focused: left, focusPending: true, focusEvent: false)
+        #expect(desktop.focusedWindowID == left)
+      }
+      desktop.syncNative(focused: left, focusEvent: focusEvent)
+      #expect(desktop.isParked(left))
+      #expect(desktop.selectedWindowID() == kept && desktop.focusedWindowID == kept)
+    }
+  }
+
+  @Test @NavigationActor
+  func `Losing the active display activates a fullscreen window whose Space is showing`() async throws {
+    let displays = [monitor(1, name: "main"), monitor(2, x: 1_440, name: "side")]
+    try await withDesktop(monitors: displays) { desktop in
+      let fullscreen = desktop.openWindow(on: displays[0].id), left = desktop.openWindow(on: displays[1].id)
+      desktop.nativeFullscreenWindowIDs = [fullscreen]
+      desktop.activeNativeFullscreenWindowIDs = [fullscreen]
+      desktop.syncNative(focused: left, focusEvent: false)
+      try desktop.run("focus-window-id \(left.rawValue)")
+
+      desktop.monitors.removeLast()
+      desktop.syncNative(focused: left, focusEvent: false)
+      #expect(desktop.focusedWindowID == fullscreen)
+      // Without it the focus goes to the placeholder, which leaves a showing Space alone.
+      #expect(desktop.daemon.platform.nativeFullscreenActivationWindowID == fullscreen)
+    }
+  }
+
   @Test(arguments: Desk.all) @NavigationActor
   func `Display disconnect migrates workspaces and reconnect returns them cleanly`(desk: Desk) async throws {
     try await withDesktop(desk) { desktop in
