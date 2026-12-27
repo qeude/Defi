@@ -485,6 +485,7 @@ pub fn Daemon.look(mut d: Daemon, g: Glance) needs { Text } {
     // A size an app keeps is only believed once it lasts.
     if d.mismatches.is_waiting(d.now) { d.after(LASTING + 0.02, .Look) }
 
+    let floating_before = d.floating_homes()
     if named {
         let ids = [o.id for o in d.desktop.displays]
         let stable: Vec<(u64, str)> = []
@@ -512,7 +513,6 @@ pub fn Daemon.look(mut d: Daemon, g: Glance) needs { Text } {
         if d.state.is_returning(w.tile.id, w.process) && d.state.hidden.find_index({ h => h.window.tile.id == w.tile.id }) is .Some(i) { restored.push(d.state.hidden[i].clone()) }
     }
     let restored_ids = [h.window.tile.id for h in restored]
-    let floating_before = d.floating_homes()
     seen.moved = judged.changed.keys.clone()
     seen.closed.append_copy(d.closed_while_stopped)
     seen.viewports = d.viewports()

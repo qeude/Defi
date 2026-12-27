@@ -116,6 +116,7 @@ void defi_mac_focus(const uint8_t *text, size_t size) {
         return;
       }
       AXUIElementSetMessagingTimeout(app, QUICK_SECONDS);
+      cancelled = !current();
       if (!cancelled && window) {
         BOOL busy = NO, focused = YES;
         if (selects || checks) {

@@ -581,6 +581,7 @@ pub fn Daemon.begin_restoring(mut d: Daemon) needs { Text } {
     d.restoring = true
     d.generation += 1
     d.drop_requests()
+    d.cancel_width()
 }
 
 /// Brings every window back on screen, on displays that may have moved back to the user's desk.

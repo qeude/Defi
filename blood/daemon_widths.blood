@@ -178,6 +178,7 @@ pub fn Daemon.retries_width(mut d: Daemon, r: WidthRetry, c: Command, peer: Opti
 }
 
 priv fn Daemon.can_ask_width(d: Daemon, r: WidthRetry) -> bool {
+    if !d.is_open() { return false }
     // A window's owner still looked for moves nothing, and the asked window sits out its layout. So does a size another
     // app refused, once its writes are done.
     let written = d.stage.owed().is_empty()

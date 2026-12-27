@@ -215,3 +215,20 @@ test "a parked window the app widened or narrowed keeps touching its display" {
         assert sliver_spot(Point { x: 1439.0, y: 0.0 }, planned, Size { width, height: 500.0 }, displays).x == 1439.0
     }
 }
+
+test "no width is asked for once the windows are being given back" {
+    provide { Text } {
+        let s = Sim.desk("")
+        let c = refused_width(mut s)
+        s.allow(c.window)
+        s.now += 5.0
+        s.d.now = s.now
+        s.slow.put(c.window + 500, 0.2)
+        s.key_press("set-column-width 40%")
+        s.key_press("set-column-width 30%")
+        assert s.d.widths.scheduled.is_some() || s.d.widths.asked.is_some()
+        s.d.begin_restoring()
+        assert s.d.widths.scheduled.is_none() && s.d.widths.asked.is_none()
+        assert !s.d.alarms.any({ a => a.what == .WidthRetry })
+    }
+}

@@ -419,3 +419,23 @@ test "without a display yet, the desktop is read a few times a second" {
         assert (s.d.next_due() ?? s.now) > s.now && (s.d.next_due() ?? s.now + 9.0) <= s.now + 0.5
     }
 }
+
+test "a floating window of a display unplugged keeps its place in the one that takes it" {
+    provide { Text } {
+        let both = two_displays()
+        let s = Sim.desk("[[rules]]\napp_id = \"float\"\nwindow = \"force-floating\"\n", both)
+        let o = both[1].frame
+        let w = SimWindow { bundle: "float", frame: Rect { x: o.x + 300.0, y: o.y + 200.0, width: 400.0, height: 300.0 }, ..s.next_window() }
+        let id = s.put(move w)
+        s.rest()
+        if s.host(id) != .Some(both[1].id) { s.tell("move-window-to-monitor next") }
+        assert s.host(id) == .Some(both[1].id)
+        let was = s.d.viewports()
+        let before = s.d.floating.find(id) ?? s.frame(id)
+        s.connect([both[0].clone()])
+        s.rest()
+        assert s.host(id) == .Some(both[0].id)
+        let wanted = rebased_floating_frame(before, frame_of(was, both[1].id) ?? before, frame_of(s.d.viewports(), both[0].id) ?? before)
+        std.test.assert_eq("place", rect_text(s.d.floating.find(id) ?? before), rect_text(wanted))
+    }
+}
