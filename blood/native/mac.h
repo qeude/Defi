@@ -89,6 +89,10 @@ NSArray<App *> *defi_apps(void);
 /// The window's WindowServer number through the private lookup, or 0.
 uint32_t defi_window_number(AXUIElementRef ref);
 id defi_value(AXUIElementRef ref, CFStringRef name, AXError *error);
+/// The time an element's app has to answer, until as many `defi_drop_timeout`. Two queues can ask the same element at
+/// once, and it carries one time only: the longest.
+void defi_hold_timeout(AXUIElementRef ref, float seconds);
+void defi_drop_timeout(AXUIElementRef ref, float seconds);
 BOOL defi_read_frame(id position, id size, CGRect *frame);
 /// Tells a focus write that newer input came; `asks` when it asked for something else.
 void defi_note_input(double at, BOOL asks);

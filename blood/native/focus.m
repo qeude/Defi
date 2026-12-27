@@ -41,11 +41,16 @@ static AXUIElementRef copyNumbered(AXUIElementRef app, uint64_t number) CF_RETUR
   return NULL;
 }
 
-static BOOL hasFocus(AXUIElementRef window, AXUIElementRef app) {
-  id focused = defi_value(window, kAXFocusedAttribute, NULL);
+/// `busy`: the app did not answer in time.
+static BOOL hasFocus(AXUIElementRef window, AXUIElementRef app, BOOL *busy) {
+  AXError error;
+  id focused = defi_value(window, kAXFocusedAttribute, &error);
+  *busy = error == kAXErrorCannotComplete;
+  if (*busy) return NO;
   if ([focused isKindOfClass:NSNumber.class] && [focused boolValue]) return YES;
   // The main window alone does not say where the keys go.
-  id key = defi_value(app, kAXFocusedWindowAttribute, NULL);
+  id key = defi_value(app, kAXFocusedWindowAttribute, &error);
+  *busy = error == kAXErrorCannotComplete;
   return key && CFEqual((__bridge CFTypeRef)key, window);
 }
 
@@ -73,8 +78,10 @@ static BOOL activate(pid_t pid, AXUIElementRef app) {
 }
 
 static AXError raise_(AXUIElementRef window, float seconds) {
-  AXUIElementSetMessagingTimeout(window, seconds);
-  return AXUIElementPerformAction(window, kAXRaiseAction);
+  defi_hold_timeout(window, seconds);
+  AXError error = AXUIElementPerformAction(window, kAXRaiseAction);
+  defi_drop_timeout(window, seconds);
+  return error;
 }
 
 /// Gives the keyboard to a window. Fields: request, process, token (0 for the app
@@ -108,12 +115,20 @@ void defi_mac_focus(const uint8_t *text, size_t size) {
       }
       AXUIElementSetMessagingTimeout(app, QUICK_SECONDS);
       if (!cancelled && window) {
-        AXUIElementSetMessagingTimeout(window, QUICK_SECONDS);
-        if ((selects || checks) && !hasFocus(window, app)) {
-          for (int i = 0; i < 2 && !selected && !cancelled; i++) {
-            AXUIElementSetMessagingTimeout(window, i ? READ_SECONDS : QUICK_SECONDS);
+        BOOL busy = NO, focused = YES;
+        if (selects || checks) {
+          defi_hold_timeout(window, QUICK_SECONDS);
+          focused = hasFocus(window, app, &busy);
+          defi_drop_timeout(window, QUICK_SECONDS);
+        }
+        if (!focused) {
+          // A busy app answers late whatever it is asked: more short questions only add their waits.
+          for (int i = busy ? 1 : 0; i < 2 && !selected && !cancelled; i++) {
+            float seconds = i ? READ_SECONDS : QUICK_SECONDS;
+            defi_hold_timeout(window, seconds);
             if (!AXUIElementSetAttributeValue(window, kAXMainAttribute, kCFBooleanTrue)) selected = changed = YES;
             else if (current() && !AXUIElementPerformAction(window, kAXRaiseAction)) selected = changed = YES;
+            defi_drop_timeout(window, seconds);
             cancelled = !current();
           }
         } else {
@@ -137,7 +152,12 @@ void defi_mac_focus(const uint8_t *text, size_t size) {
           while (current() && defi_now() - from < 0.25 && frontmostOwner(over.count ? display : CGRectZero) != pid) usleep(8000);
           waiting = (defi_now() - from) * 1000;
           // Activation can bring back the window the app had before.
-          again = window && selects && current() && !hasFocus(window, app);
+          if (window && selects && current()) {
+            BOOL busy;
+            defi_hold_timeout(window, QUICK_SECONDS);
+            again = !hasFocus(window, app, &busy);
+            defi_drop_timeout(window, QUICK_SECONDS);
+          }
         }
         if (again) {
           selected = !raise_(window, QUICK_SECONDS) || (current() && !raise_(window, READ_SECONDS));
@@ -150,14 +170,13 @@ void defi_mac_focus(const uint8_t *text, size_t size) {
           AXUIElementRef other = copyRef(parts[0].intValue, strtoull(parts[1].UTF8String, NULL, 10));
           if (other) {
             raise_(other, QUICK_SECONDS);
-            AXUIElementSetMessagingTimeout(other, READ_SECONDS);
             CFRelease(other);
           }
           cancelled = !current();
         }
         raising = (defi_now() - from) * 1000;
       }
-      if (window) { AXUIElementSetMessagingTimeout(window, READ_SECONDS); CFRelease(window); }
+      if (window) CFRelease(window);
       CFRelease(app);
       BOOL last = newest(), welcome = wanted();
       NSString *result = changed && last && !welcome ? @"cancelled-after-input" : changed && !last ? @"superseded-after" : changed && cancelled ? @"cancelled-after"
@@ -209,7 +228,6 @@ void defi_mac_raise(const uint8_t *text, size_t size) {
       AXUIElementRef window = copyRef(parts[0].intValue, strtoull(parts[1].UTF8String, NULL, 10));
       if (!window) continue;
       raise_(window, QUICK_SECONDS);
-      AXUIElementSetMessagingTimeout(window, READ_SECONDS);
       CFRelease(window);
     }
   });

@@ -2,6 +2,7 @@
 #import "borders.h"
 #import <dlfcn.h>
 #import <libproc.h>
+#import <os/lock.h>
 #import <stdatomic.h>
 
 static const float SUBSCRIBE_SECONDS = 0.25;
@@ -66,6 +67,36 @@ NSArray<App *> *defi_apps(void) {
 }
 
 #pragma mark Attributes
+
+typedef struct { AXUIElementRef ref; float seconds; } Held;
+static Held *held;
+static int heldCount, heldRoom;
+static os_unfair_lock heldLock = OS_UNFAIR_LOCK_INIT;
+
+static void applyTimeout(AXUIElementRef ref) {
+  float longest = 0;
+  for (int i = 0; i < heldCount; i++) if (held[i].ref == ref) longest = MAX(longest, held[i].seconds);
+  AXUIElementSetMessagingTimeout(ref, longest ?: READ_SECONDS);
+}
+
+void defi_hold_timeout(AXUIElementRef ref, float seconds) {
+  os_unfair_lock_lock(&heldLock);
+  if (heldCount == heldRoom) held = realloc(held, (heldRoom += 16) * sizeof(Held));
+  held[heldCount++] = (Held){ref, seconds};
+  applyTimeout(ref);
+  os_unfair_lock_unlock(&heldLock);
+}
+
+void defi_drop_timeout(AXUIElementRef ref, float seconds) {
+  os_unfair_lock_lock(&heldLock);
+  for (int i = 0; i < heldCount; i++) {
+    if (held[i].ref != ref || held[i].seconds != seconds) continue;
+    held[i] = held[--heldCount];
+    break;
+  }
+  applyTimeout(ref);
+  os_unfair_lock_unlock(&heldLock);
+}
 
 id defi_value(AXUIElementRef ref, CFStringRef name, AXError *error) {
   CFTypeRef value = NULL;
@@ -164,7 +195,7 @@ static void heard(AXObserverRef observer, AXUIElementRef ref, CFStringRef name, 
 
 /// Subscribes to all of `names`, or to none when the app did not answer. Refusals it always gives count as done.
 static BOOL subscribe(App *app, AXUIElementRef ref, NSArray<NSString *> *names) {
-  AXUIElementSetMessagingTimeout(ref, SUBSCRIBE_SECONDS);
+  defi_hold_timeout(ref, SUBSCRIBE_SECONDS);
   BOOL done = YES;
   for (NSString *name in names) {
     AXError e = AXObserverAddNotification(app->observer, ref, (__bridge CFStringRef)name, (void *)(intptr_t)app->pid);
@@ -172,7 +203,7 @@ static BOOL subscribe(App *app, AXUIElementRef ref, NSArray<NSString *> *names) 
     done = NO;
     break;
   }
-  AXUIElementSetMessagingTimeout(ref, READ_SECONDS);
+  defi_drop_timeout(ref, SUBSCRIBE_SECONDS);
   return done;
 }
 
@@ -189,7 +220,7 @@ static BOOL watchApp(App *app) {
 
 #pragma mark Reading
 
-static NSString *readWindow(App *app, Element *e, BOOL *silent) {
+static NSString *readWindowHeld(App *app, Element *e, BOOL *silent) {
   static NSArray *names;
   static dispatch_once_t once;
   dispatch_once(&once, ^{ names = @[(id)kAXMinimizedAttribute, (id)kAXPositionAttribute, (id)kAXSizeAttribute, (id)kAXTitleAttribute, (id)kAXRoleAttribute,
@@ -232,6 +263,13 @@ static NSString *readWindow(App *app, Element *e, BOOL *silent) {
   return [@[@(e->token).stringValue, @(error).stringValue, @(e->window).stringValue, asFlag(batchValue(values, 0)), placed ? defi_frame(frame) : @"",
     defi_field(asText(batchValue(values, 3))), defi_field(role), defi_field(subrole), asFlag(batchValue(values, 6)), e->controls, e->tabs ?: @"",
     @(owner ? owner->token : 0).stringValue, [sheets componentsJoinedByString:@","], @"1"] componentsJoinedByString:FIELD];
+}
+
+static NSString *readWindow(App *app, Element *e, BOOL *silent) {
+  defi_hold_timeout(e->ref, READ_SECONDS);
+  NSString *row = readWindowHeld(app, e, silent);
+  defi_drop_timeout(e->ref, READ_SECONDS);
+  return row;
 }
 
 /// `read`: process, list error, whether notifications cover the app, its focused window, enhanced user interface,

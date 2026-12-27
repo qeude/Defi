@@ -107,7 +107,8 @@ static double writeOne(App *app, Element *e, Write w, const CGRect *displays, in
   double started = defi_now();
   if (e->placed) w.from.origin = e->at;
   if (e->sized) w.from.size = e->extent;
-  AXUIElementSetMessagingTimeout(e->ref, MAX(w.timeout, WRITE_SECONDS));
+  float seconds = MAX(w.timeout, WRITE_SECONDS);
+  defi_hold_timeout(e->ref, seconds);
   CGPoint seen = CGPointZero;
   CGSize kept = CGSizeZero;
   BOOL readBack = NO, sized = !w.resizes, answered = NO, moved = !w.moves;
@@ -149,7 +150,7 @@ static double writeOne(App *app, Element *e, Write w, const CGRect *displays, in
       break;
     }
   }
-  AXUIElementSetMessagingTimeout(e->ref, READ_SECONDS);
+  defi_drop_timeout(e->ref, seconds);
   if (w.moves && moved) { e->at = readBack ? seen : w.to.origin; e->placed = YES; }
   if (w.resizes && sized) { e->extent = answered ? kept : w.to.size; e->sized = YES; }
   if (w.moves && moved) defi_borders_wrote(e->window, w.from.origin, e->at, readBack); else if (w.resizes && sized) defi_borders_follow(e->window);
@@ -284,11 +285,11 @@ void defi_mac_measure(uint64_t pid, uint64_t token, uint64_t tag) {
 static void pressClose(App *app, Element *e, int tries) {
   static const double waits[] = {0.1, 0.25, 0.5};
   dispatch_async(app->queue, ^{
-    AXUIElementSetMessagingTimeout(e->ref, 1);
+    defi_hold_timeout(e->ref, 1);
     AXError error;
     id button = defi_value(e->ref, kAXCloseButtonAttribute, &error);
     if (button && CFGetTypeID((__bridge CFTypeRef)button) == AXUIElementGetTypeID()) error = AXUIElementPerformAction((__bridge AXUIElementRef)button, kAXPressAction);
-    AXUIElementSetMessagingTimeout(e->ref, READ_SECONDS);
+    defi_drop_timeout(e->ref, 1);
     // An app still opening or moving a window does not answer; a later press lands.
     if (error != kAXErrorCannotComplete || tries >= 3) return;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(waits[tries] * NSEC_PER_SEC)), app->queue, ^{ pressClose(app, e, tries + 1); });
