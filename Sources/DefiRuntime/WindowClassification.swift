@@ -298,6 +298,8 @@ func reclassifyAutomaticWindow(
       var column = placement.column
       column.windows = [windowID]
       column.focusedWindow = 0
+      // One pinned column per edge: one pinned meanwhile keeps it.
+      if let pin = column.pin, pinnedColumnIndices(workspace.columns)[pin] != nil { column.pin = nil }
       workspace.columns.insert(
         column,
         at: placement.columnOrder.map {
