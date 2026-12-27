@@ -271,13 +271,23 @@ static CGContextRef drawn(CGImageRef image, size_t width, size_t height, CGColor
 /// into another one. Every pixel across it, or a one-pixel frame line would weigh several times its share.
 static CGImageRef borderOf(CGImageRef image, CGRect part, BOOL upright) {
   // Prime, so it rarely falls in step with lines of text.
-  static const size_t SAMPLES = 251;
+  static const size_t SAMPLES = 251, ROWS = 61;
   CGImageRef border = CGImageCreateWithImageInRect(image, part);
   if (!border) return NULL;
   CGColorSpaceRef space = CGImageGetColorSpace(border);
   if (CGImageGetBitsPerComponent(border) != 8 || !space || CGColorSpaceGetModel(space) != kCGColorSpaceModelRGB || !CGColorSpaceSupportsOutput(space)) return border;
   size_t width = CGImageGetWidth(border), height = CGImageGetHeight(border);
-  CGContextRef c = drawn(border, upright ? width : MIN(width, SAMPLES), upright ? MIN(height, SAMPLES) : height, space);
+  CGContextRef c;
+  if (upright && height > ROWS) {
+    // Thin slices: a picture lies row after row, so drawing a whole side would map every page of it here.
+    c = canvas(width, ROWS, space, BGRA);
+    if (c) CGContextSetBlendMode(c, kCGBlendModeCopy);
+    for (size_t row = 0; c && row < ROWS; row++) {
+      CGImageRef slice = CGImageCreateWithImageInRect(border, CGRectMake(0, (2 * row + 1) * height / (2 * ROWS), width, 1));
+      if (slice) CGContextDrawImage(c, CGRectMake(0, row, width, 1), slice);
+      CGImageRelease(slice);
+    }
+  } else c = drawn(border, upright ? width : MIN(width, SAMPLES), height, space);
   CGImageRef few = c ? CGBitmapContextCreateImage(c) : NULL;
   if (c) CGContextRelease(c);
   if (!few) return border;
