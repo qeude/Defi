@@ -13,6 +13,7 @@ public struct OverviewPoint: Equatable, Sendable {
 
 public struct OverviewSnapshot: Equatable, Sendable {
   public let monitors: [Monitor]
+  /// The part of each display that columns can fill, between its reserved edges.
   public let monitorFrames: [MonitorID: Rect]
   public let windows: [WindowID: Window]
   public let floatingFrames: [WindowID: Rect]

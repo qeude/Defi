@@ -309,6 +309,7 @@ extension Daemon {
       source: "reserved-area"
     )
     updateMenuBar()
+    updateOverviewIfOpen()
     return .success("reserved area updated")
   }
 }

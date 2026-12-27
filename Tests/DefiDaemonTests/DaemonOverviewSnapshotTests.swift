@@ -40,4 +40,35 @@ struct DaemonOverviewSnapshotTests {
       #expect(daemon.makeOverviewSnapshot().monitors[0].workspaces[0].columns.map(\.windows) == strip)
     }
   }
+
+  @Test @NavigationActor
+  func overviewCardsMatchTheWindowsBetweenReservedEdges() async throws {
+    try await withTestDaemon(prefix: "defi-overview", config: "[layout]\nreserved_top = 200\n", flushTopology: false) { daemon in
+      let ids = [MonitorID(rawValue: 1), MonitorID(rawValue: 2)]
+      daemon.latestMonitors = ids.enumerated().map {
+        MonitorSnapshot(id: $1, frame: Rect(x: Double($0) * 1_600, y: 25, width: 1_600, height: 1_000))
+      }
+      ids.forEach { daemon.state.attachMonitor($0) }
+      reconcileWindows(ids.map {
+        Window(id: WindowID(rawValue: $0.rawValue), appID: "app", title: "Window",
+          frame: Rect(x: 0, y: 25, width: 500, height: 700), monitorID: $0)
+      }, config: daemon.config, state: &daemon.state)
+      // One display follows the config, the other the command.
+      try reduce(.setReservedEdges([ids[1]: ReservedEdges(top: 0, bottom: 300)]), state: &daemon.state)
+
+      let snapshot = daemon.makeOverviewSnapshot()
+      let free = [Rect(x: 0, y: 225, width: 1_600, height: 800), Rect(x: 1_600, y: 25, width: 1_600, height: 700)]
+      for (index, id) in ids.enumerated() {
+        let layout = daemon.state.layout(on: id)
+        // The close zooms the cards to frames laid out in this rectangle.
+        #expect(snapshot.monitorFrames[id] == free[index])
+        let window = try #require(computeLayout(workspace: daemon.state.monitors[index].workspaces[0],
+          viewport: free[index], windows: Array(daemon.state.windows.values), settings: layout).first?.frame)
+        let card = try #require(projectOverview(snapshot: snapshot, monitorID: id,
+          bounds: Rect(x: 0, y: 0, width: 1_600, height: 1_000), viewport: OverviewViewport(),
+          layout: layout).workspaces[0].windows.first?.frame)
+        #expect(abs(card.width / card.height - window.width / window.height) < 0.001)
+      }
+    }
+  }
 }
