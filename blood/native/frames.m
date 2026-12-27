@@ -15,14 +15,14 @@ static BOOL current(Element *e, uint64_t generation) { return atomic_load(&e->wa
 
 static AXError setPoint(AXUIElementRef ref, CGPoint point) {
   AXValueRef value = AXValueCreate(kAXValueTypeCGPoint, &point);
-  AXError error = AXUIElementSetAttributeValue(ref, kAXPositionAttribute, value);
+  AXError error = defi_ax_write(ref, ^{ return AXUIElementSetAttributeValue(ref, kAXPositionAttribute, value); });
   CFRelease(value);
   return error;
 }
 
 static AXError setSize(AXUIElementRef ref, CGSize size) {
   AXValueRef value = AXValueCreate(kAXValueTypeCGSize, &size);
-  AXError error = AXUIElementSetAttributeValue(ref, kAXSizeAttribute, value);
+  AXError error = defi_ax_write(ref, ^{ return AXUIElementSetAttributeValue(ref, kAXSizeAttribute, value); });
   CFRelease(value);
   return error;
 }
@@ -288,7 +288,7 @@ static void pressClose(App *app, Element *e, int tries) {
     defi_hold_timeout(e->ref, 1);
     AXError error;
     id button = defi_value(e->ref, kAXCloseButtonAttribute, &error);
-    if (button && CFGetTypeID((__bridge CFTypeRef)button) == AXUIElementGetTypeID()) error = AXUIElementPerformAction((__bridge AXUIElementRef)button, kAXPressAction);
+    if (button && CFGetTypeID((__bridge CFTypeRef)button) == AXUIElementGetTypeID()) error = defi_ax_write((__bridge AXUIElementRef)button, ^{ return AXUIElementPerformAction((__bridge AXUIElementRef)button, kAXPressAction); });
     defi_drop_timeout(e->ref, 1);
     // An app still opening or moving a window does not answer; a later press lands.
     if (error != kAXErrorCannotComplete || tries >= 3) return;

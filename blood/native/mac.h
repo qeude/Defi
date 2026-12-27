@@ -16,6 +16,8 @@ NSString *defi_string(const uint8_t *bytes, size_t count);
 uint64_t defi_answer(NSString *text);
 /// Runs on the main thread, at once when already there.
 void defi_on_main(dispatch_block_t work);
+/// Every Accessibility write on a window goes through it.
+AXError defi_ax_write(AXUIElementRef ref, AXError (^write)(void));
 double defi_now(void);
 /// Where the pointer is. A press kept from its app keeps its motions too, and the position macOS reports stays behind.
 CGPoint defi_pointer(void);

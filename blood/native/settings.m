@@ -420,9 +420,9 @@ static void buildMenus(id quits) {
   [super layout];
   CGFloat width = self.bounds.size.width, tall = self.bounds.size.height;
   if (badge) {
-    badge.frame = CGRectMake(0, (tall - 24) / 2, 24, 24);
-    CGSize s = [title within:width - 32];
-    [title put:32 y:(tall - s.height) / 2 size:s];
+    badge.frame = CGRectMake(0.5, (tall - 24) / 2, 24, 24);
+    CGSize s = [title within:width - 30.5];
+    [title put:30.5 y:(tall - s.height) / 2 size:s];
     return;
   }
   CGFloat y = 4;
@@ -561,6 +561,12 @@ static void buildMenus(id quits) {
 - (void)moved { [self mark:NO]; }
 - (void)mark:(BOOL)slides {
   NSInteger row = table.selectedRow;
+  if (rows == pages) [table enumerateAvailableRowViewsUsingBlock:^(NSTableRowView *view, NSInteger at) {
+    if ([self isGroup:at]) return;
+    DefiSideRow *cell = [view viewAtColumn:0];
+    cell->title.font = defi_system_font(13, at == row ? NSFontWeightSemibold : NSFontWeightRegular);
+    cell.needsLayout = YES;
+  }];
   if (row < 0 || row >= table.numberOfRows) { mark.hidden = YES; return; }
   CGRect to = CGRectInset([table rectOfRow:row], 10, 1);
   BOOL hidden = mark.hidden;
@@ -604,8 +610,8 @@ static void buildMenus(id quits) {
 }
 - (CGFloat)tableView:(NSTableView *)t heightOfRow:(NSInteger)row {
   NSDictionary *data = rows[(NSUInteger)row];
-  if ([self isGroup:row]) return 28;
-  if (data[@"badge"]) return 34;
+  if ([self isGroup:row]) return 19;
+  if (data[@"badge"]) return 40;
   static DefiText *big, *small;
   if (!big) {
     big = [DefiText size:13 weight:NSFontWeightRegular color:nil];
@@ -630,7 +636,7 @@ static void buildMenus(id quits) {
     title.translatesAutoresizingMaskIntoConstraints = NO;
     [cell addSubview:title];
     cell.textField = title;
-    [NSLayoutConstraint activateConstraints:@[[title.leadingAnchor constraintEqualToAnchor:cell.leadingAnchor constant:8], [title.bottomAnchor constraintEqualToAnchor:cell.bottomAnchor constant:-5]]];
+    [NSLayoutConstraint activateConstraints:@[[title.leadingAnchor constraintEqualToAnchor:cell.leadingAnchor constant:8], [title.bottomAnchor constraintEqualToAnchor:cell.bottomAnchor constant:-2]]];
     return cell;
   }
   DefiSideRow *cell = [DefiSideRow new];
@@ -815,6 +821,13 @@ static CAAnimation *slide(NSString *key, CGFloat from, CGFloat to) {
 - (instancetype)initWithFrame:(NSRect)frame {
   self = [super initWithFrame:frame];
   self.wantsLayer = YES;
+  // The wallpaper tints it, as it tints the sidebar.
+  NSVisualEffectView *back = [[NSVisualEffectView alloc] initWithFrame:self.bounds];
+  back.material = NSVisualEffectMaterialContentBackground;
+  back.blendingMode = NSVisualEffectBlendingModeWithinWindow;
+  back.state = NSVisualEffectStateActive;
+  back.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+  [self addSubview:back];
   pages = [[DefiFlipped alloc] initWithFrame:self.bounds];
   pages.wantsLayer = YES;
   [self addSubview:pages];
@@ -992,7 +1005,7 @@ static CAAnimation *slide(NSString *key, CGFloat from, CGFloat to) {
   split.splitViewItems = @[a, b];
   split.view.frame = CGRectMake(0, 0, 920, 680);
   window = [[DefiSettingsWindow alloc] initWithContentRect:CGRectMake(0, 0, 920, 680)
-    styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable | NSWindowStyleMaskFullSizeContentView
+    styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskResizable | NSWindowStyleMaskFullSizeContentView
     backing:NSBackingStoreBuffered defer:YES];
   window.contentViewController = split;
   window.releasedWhenClosed = NO;
@@ -1015,7 +1028,7 @@ static CAAnimation *slide(NSString *key, CGFloat from, CGFloat to) {
   toolbar.displayMode = NSToolbarDisplayModeIconOnly;
   toolbar.allowsUserCustomization = NO;
   window.toolbar = toolbar;
-  [split.splitView setPosition:215 ofDividerAtIndex:0];
+  [split.splitView setPosition:190 ofDividerAtIndex:0];
   [window setContentSize:CGSizeMake(920, 680)];
   if (![window setFrameUsingName:@"DefiSettings"]) [window center];
   window.frameAutosaveName = @"DefiSettings";
@@ -1041,11 +1054,13 @@ static CAAnimation *slide(NSString *key, CGFloat from, CGFloat to) {
   if (!open) return;
   if (!window.isVisible) defi_settings_send(@[@"shown"]);
   buildMenus(self);
+  // Asked while still an accessory: macOS refuses it to an ordinary app in the background.
+  [NSApp activateIgnoringOtherApps:YES];
   [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
-  defi_apps_follow_own();
   [DefiTyping start:window];
   if (window.isMiniaturized) [window deminiaturize:nil];
   [window makeKeyAndOrderFront:nil];
+  defi_apps_follow_own();
   [NSApp activate];
 }
 - (void)quit { defi_settings_edit(@"quit", @"", @""); }

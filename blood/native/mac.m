@@ -32,6 +32,26 @@ void defi_on_main(dispatch_block_t work) {
   if (NSThread.isMainThread) work(); else dispatch_sync(dispatch_get_main_queue(), work);
 }
 
+// AppKit answers Accessibility on Defi's own windows (Settings, a column) on the calling thread, and moving an
+// NSWindow off the main thread traps. The wait is bounded: a main thread waiting for a write queue never deadlocks,
+// and a write that has not started by then is dropped.
+AXError defi_ax_write(AXUIElementRef ref, AXError (^write)(void)) {
+  pid_t pid = 0;
+  if (NSThread.isMainThread || AXUIElementGetPid(ref, &pid) || pid != getpid()) return write();
+  __block AXError result = kAXErrorCannotComplete;
+  __block atomic_flag taken = ATOMIC_FLAG_INIT;
+  dispatch_semaphore_t done = dispatch_semaphore_create(0);
+  dispatch_async(dispatch_get_main_queue(), ^{
+    if (atomic_flag_test_and_set(&taken)) return;
+    result = write();
+    dispatch_semaphore_signal(done);
+  });
+  if (!dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 4))) return result;
+  // One already running still reads what the caller holds.
+  if (atomic_flag_test_and_set(&taken)) dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
+  return result;
+}
+
 NSString *defi_field(NSString *text) {
   static NSCharacterSet *marks;
   static dispatch_once_t once;

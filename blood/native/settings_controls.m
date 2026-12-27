@@ -116,7 +116,7 @@ static CGRect inkOf(NSImage *symbol) {
 }
 - (void)drawRect:(NSRect)dirty {
   NSColor *base = [tint colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
-  CGFloat side = self.bounds.size.height, radius = side / 4, inner = side * 0.55;
+  CGFloat side = self.bounds.size.height, radius = side / 4, inner = side * 0.62;
   // The system's gradient of a color: lighter at the top.
   [[[NSGradient alloc] initWithStartingColor:base endingColor:[base blendedColorWithFraction:0.24 ofColor:NSColor.whiteColor]]
     drawInBezierPath:[NSBezierPath bezierPathWithRoundedRect:self.bounds xRadius:radius yRadius:radius] angle:90];

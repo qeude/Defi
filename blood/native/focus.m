@@ -80,7 +80,7 @@ static BOOL activate(pid_t pid, AXUIElementRef app) {
 
 static AXError raise_(AXUIElementRef window, float seconds) {
   defi_hold_timeout(window, seconds);
-  AXError error = AXUIElementPerformAction(window, kAXRaiseAction);
+  AXError error = defi_ax_write(window, ^{ return AXUIElementPerformAction(window, kAXRaiseAction); });
   defi_drop_timeout(window, seconds);
   return error;
 }
@@ -130,8 +130,8 @@ void defi_mac_focus(const uint8_t *text, size_t size) {
           for (int i = busy ? 1 : 0; i < 2 && !selected && !cancelled; i++) {
             float seconds = i ? READ_SECONDS : QUICK_SECONDS;
             defi_hold_timeout(window, seconds);
-            if (!AXUIElementSetAttributeValue(window, kAXMainAttribute, kCFBooleanTrue)) selected = changed = YES;
-            else if (current() && !AXUIElementPerformAction(window, kAXRaiseAction)) selected = changed = YES;
+            if (!defi_ax_write(window, ^{ return AXUIElementSetAttributeValue(window, kAXMainAttribute, kCFBooleanTrue); })) selected = changed = YES;
+            else if (current() && !defi_ax_write(window, ^{ return AXUIElementPerformAction(window, kAXRaiseAction); })) selected = changed = YES;
             defi_drop_timeout(window, seconds);
             cancelled = !current();
           }
