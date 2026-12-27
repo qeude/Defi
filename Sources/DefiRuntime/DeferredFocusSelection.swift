@@ -114,15 +114,18 @@ public struct WindowRemovalFocusGuard: Equatable, Sendable {
   public let monitorID: MonitorID
   public let workspaceID: WorkspaceID
   public let inputTimestamp: Double
+  public let removedAt: Double
 
   public init(
     monitorID: MonitorID,
     workspaceID: WorkspaceID,
-    inputTimestamp: Double
+    inputTimestamp: Double,
+    removedAt: Double
   ) {
     self.monitorID = monitorID
     self.workspaceID = workspaceID
     self.inputTimestamp = inputTimestamp
+    self.removedAt = removedAt
   }
 }
 
@@ -151,7 +154,8 @@ public struct GuardedWindowRemovalFocusAction: Equatable, Sendable {
 public func guardedWindowRemovalFocusAction(
   decision: WindowRemovalFocusDecision,
   focusGuard: WindowRemovalFocusGuard,
-  newlyCreated: Bool
+  newlyCreated: Bool,
+  latestUserInputTimestamp: Double
 ) -> GuardedWindowRemovalFocusAction? {
   let localFallback: WindowID?
   switch decision {
@@ -167,7 +171,7 @@ public func guardedWindowRemovalFocusAction(
   return GuardedWindowRemovalFocusAction(
     windowID: localFallback,
     monitorID: focusGuard.monitorID,
-    inputTimestamp: focusGuard.inputTimestamp
+    inputTimestamp: latestUserInputTimestamp
   )
 }
 
@@ -177,7 +181,8 @@ public func windowRemovalFocusGuard(
   previousSelectedWindowID: WindowID?,
   removedWindowIDs: Set<WindowID>,
   userInputAfterWindowTopology: Bool,
-  latestUserInputTimestamp: Double
+  latestUserInputTimestamp: Double,
+  now: Double
 ) -> WindowRemovalFocusGuard? {
   guard let previousMonitorID,
     let previousWorkspaceID,
@@ -190,18 +195,25 @@ public func windowRemovalFocusGuard(
   return WindowRemovalFocusGuard(
     monitorID: previousMonitorID,
     workspaceID: previousWorkspaceID,
-    inputTimestamp: latestUserInputTimestamp
+    inputTimestamp: latestUserInputTimestamp,
+    removedAt: now
   )
 }
+
+/// Typing and scrolling this soon after a removal cannot explain a focus elsewhere, however late macOS names
+/// it. Later ones can, as a command typed in a terminal opens another app.
+public let removalFocusGrace: Double = 1
 
 public func windowRemovalFocusDecision(
   guard focusGuard: WindowRemovalFocusGuard,
   nativeFocusedWindowID: WindowID?,
   nativeFocusChanged: Bool,
   latestUserInputTimestamp: Double,
+  latestSwitchInputTimestamp: Double,
   state: RuntimeState
 ) -> WindowRemovalFocusDecision {
-  guard latestUserInputTimestamp <= focusGuard.inputTimestamp,
+  guard latestSwitchInputTimestamp <= focusGuard.inputTimestamp,
+    latestUserInputTimestamp <= max(focusGuard.inputTimestamp, focusGuard.removedAt + removalFocusGrace),
     let monitor = state.monitors.first(where: { $0.id == focusGuard.monitorID }),
     monitor.activeWorkspace == focusGuard.workspaceID
   else {

@@ -978,7 +978,9 @@ final class InputMonitor: @unchecked Sendable {
       typing: (isKeyDown && !commandPressed) || (type == .flagsChanged && code == 57),
       // Modifier presses also count so switchers that consume the chord key still record human input.
       press: isKeyDown || eventIsMouseButtonDown(type)
-        || (type == .flagsChanged && hotKeyModifierBits(event.flags) != 0)
+        || (type == .flagsChanged && hotKeyModifierBits(event.flags) != 0),
+      scrollOrShift: type == .scrollWheel || (type == .flagsChanged
+        && event.flags.isDisjoint(with: [.maskCommand, .maskAlternate, .maskControl]))
     )
     if closeIntent {
       capturedModifierReleaseState.capture(

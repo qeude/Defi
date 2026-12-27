@@ -1140,9 +1140,10 @@ extension SnapshotEngine {
       explicitlyDestroyedWindowIDs: confirmedRemovedWindowIDs,
       windowIDReplacements: windowIDReplacements,
       latestUserInputTimestamp: userInput.latestEventTimestamp,
+      latestSwitchInputTimestamp: userInput.latestSwitchInput,
       userInputAfterWindowTopology: userInputOccurredAfterWindowTopology(
         topologyInputTimestamp: topologyInputTimestamp,
-        latestInputTimestamp: userInput.latestEventTimestamp,
+        latestInputTimestamp: userInput.latestSwitchInput,
         latestFocusIntent: userInput.latestFocusIntent,
         latestCloseIntentTimestamp: userInput.latestCloseIntent,
         removedWindowIDs: removedWindowIDs

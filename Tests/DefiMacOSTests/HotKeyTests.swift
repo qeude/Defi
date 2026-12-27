@@ -525,6 +525,7 @@ struct OverviewHotKeyTests {
     scroll.timestamp = 6_000_000_000
     _ = context.handle(type: .scrollWheel, event: scroll)
     #expect(tracker.snapshot.latestTyping == 3 && tracker.snapshot.latestPress == 5 && tracker.snapshot.latestEventTimestamp == 6)
+    #expect(tracker.snapshot.latestSwitchInput == 5, "typing and scrolling ask for no other window")
 
     // Pressing a modifier (e.g. Right-Command for rcmd) counts as a press; releasing it does not.
     let modifierDown = try keyEvent(54, flags: [.maskCommand], timestamp: 7)
@@ -534,6 +535,7 @@ struct OverviewHotKeyTests {
     modifierUp.type = .flagsChanged
     _ = context.handle(type: .flagsChanged, event: modifierUp)
     #expect(tracker.snapshot.latestPress == 7 && tracker.snapshot.latestEventTimestamp == 8)
+    #expect(tracker.snapshot.latestSwitchInput == 7)
   }
 
   @Test(arguments: [false, true])

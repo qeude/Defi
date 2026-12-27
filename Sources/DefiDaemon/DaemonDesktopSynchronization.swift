@@ -533,7 +533,8 @@ extension Daemon {
       previousSelectedWindowID: previousSelectedWindowID, removedWindowIDs: snapshot.removedWindowIDs,
       // After a quit, typing or the click on a menu's Quit is no request to leave.
       userInputAfterWindowTopology: selectedAppQuit ? switchesApplication : snapshot.userInputAfterWindowTopology,
-      latestUserInputTimestamp: snapshot.latestUserInputTimestamp
+      latestUserInputTimestamp: snapshot.latestUserInputTimestamp,
+      now: snapshotCompletedAt
     )
     if let newRemovalFocusGuard { pendingWindowRemovalFocusGuard = newRemovalFocusGuard }
     var preservesSelectionOverNativeFocus = false
@@ -542,10 +543,12 @@ extension Daemon {
       let decision = windowRemovalFocusDecision(
         guard: focusGuard, nativeFocusedWindowID: snapshot.focusedWindowID,
         nativeFocusChanged: snapshot.nativeFocusChanged,
-        latestUserInputTimestamp: snapshot.latestUserInputTimestamp, state: state
+        latestUserInputTimestamp: snapshot.latestUserInputTimestamp,
+        latestSwitchInputTimestamp: snapshot.latestSwitchInputTimestamp, state: state
       )
       guardedRemovalFocus = guardedWindowRemovalFocusAction(
-        decision: decision, focusGuard: focusGuard, newlyCreated: newRemovalFocusGuard != nil
+        decision: decision, focusGuard: focusGuard, newlyCreated: newRemovalFocusGuard != nil,
+        latestUserInputTimestamp: snapshot.latestUserInputTimestamp
       )
       if let guardedRemovalFocus {
         nativelyFocusedMonitorID = guardedRemovalFocus.monitorID
@@ -1208,7 +1211,7 @@ extension Daemon {
       platform.focus(
         guardedRemovalFocus.windowID,
         unlessUserInputAfter: guardedRemovalFocus.inputTimestamp,
-        onlyRequestsCancel: keepsQuitFocus,
+        cancelledBy: keepsQuitFocus ? .requests : .switching,
         restoresPreviousFocusOnFailure: false
       )
     }
@@ -1217,7 +1220,7 @@ extension Daemon {
       platform.focus(
         windowID,
         unlessUserInputAfter: snapshot.latestUserInputTimestamp,
-        onlyRequestsCancel: windowID == refusedQuitFocusWindowID,
+        cancelledBy: windowID == refusedQuitFocusWindowID ? .requests : .any,
         restoresPreviousFocusOnFailure: false)
     }
     persistTopology()

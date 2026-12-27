@@ -33,6 +33,8 @@ public final class UserInputTracker: @unchecked Sendable {
     public let latestTyping: TimeInterval
     /// A key or a mouse button pressed: pointer motion and scrolling are left out.
     public let latestPress: TimeInterval
+    /// Input that can ask for another window: typing, scrolling, Shift, and closing a window are left out.
+    public let latestSwitchInput: TimeInterval
     public let applicationActivation: ApplicationActivation?
     /// The app that was active before the current one, and when the current one took over.
     public let replacedProcessID: pid_t?
@@ -55,6 +57,7 @@ public final class UserInputTracker: @unchecked Sendable {
   private var latestCloseIntentTimestamp: TimeInterval = 0
   private var latestTypingTimestamp: TimeInterval = 0
   private var latestPressTimestamp: TimeInterval = 0
+  private var latestSwitchInputTimestamp: TimeInterval = 0
   private var observedFocusIntentTimestamp: TimeInterval = 0
   private var observedFocusTargets: [ObservedFocusTarget] = []
   private var applicationActivation: ApplicationActivation?
@@ -90,7 +93,8 @@ public final class UserInputTracker: @unchecked Sendable {
     focusIntent: FocusIntentSource? = nil,
     closeIntent: Bool = false,
     typing: Bool = false,
-    press: Bool = false
+    press: Bool = false,
+    scrollOrShift: Bool = false
   ) {
     lock.withLock {
       if timestamp > latestTimestamp && (focusIntent != nil || closeIntent) { applicationActivation = nil }
@@ -106,6 +110,9 @@ public final class UserInputTracker: @unchecked Sendable {
       if closeIntent { latestCloseIntentTimestamp = max(latestCloseIntentTimestamp, timestamp) }
       if typing { latestTypingTimestamp = max(latestTypingTimestamp, timestamp) }
       if press { latestPressTimestamp = max(latestPressTimestamp, timestamp) }
+      if focusIntent != nil || !(closeIntent || typing || scrollOrShift) {
+        latestSwitchInputTimestamp = max(latestSwitchInputTimestamp, timestamp)
+      }
     }
   }
 
@@ -115,6 +122,7 @@ public final class UserInputTracker: @unchecked Sendable {
       latestTimestamp = max(latestTimestamp, timestamp)
       latestRequest = max(latestRequest, timestamp)
       latestCapturedCommandTimestamp = max(latestCapturedCommandTimestamp, timestamp)
+      latestSwitchInputTimestamp = max(latestSwitchInputTimestamp, timestamp)
     }
   }
 
@@ -122,6 +130,7 @@ public final class UserInputTracker: @unchecked Sendable {
     lock.withLock {
       latestTimestamp = max(latestTimestamp, timestamp).nextUp
       latestRequest = latestTimestamp
+      latestSwitchInputTimestamp = latestTimestamp
       latestFocusIntent = nil
       applicationActivation = nil
       observedFocusIntentTimestamp = 0
@@ -258,6 +267,7 @@ public final class UserInputTracker: @unchecked Sendable {
         latestCloseIntent: latestCloseIntentTimestamp,
         latestTyping: latestTypingTimestamp,
         latestPress: latestPressTimestamp,
+        latestSwitchInput: latestSwitchInputTimestamp,
         applicationActivation: applicationActivation,
         replacedProcessID: replacedProcessID,
         replacedAt: replacedAt,

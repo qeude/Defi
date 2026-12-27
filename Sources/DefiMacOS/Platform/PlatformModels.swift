@@ -82,6 +82,7 @@ public struct DesktopSnapshot: Sendable {
   public let explicitlyDestroyedWindowIDs: Set<WindowID>
   public let windowIDReplacements: [WindowID: WindowID]
   public let latestUserInputTimestamp: TimeInterval
+  public let latestSwitchInputTimestamp: TimeInterval
   public let userInputAfterWindowTopology: Bool
   public let externallyChangedFrames: [WindowID: Rect]
   public let leftMouseButtonDown: Bool
@@ -117,6 +118,7 @@ public struct DesktopSnapshot: Sendable {
     explicitlyDestroyedWindowIDs: Set<WindowID> = [],
     windowIDReplacements: [WindowID: WindowID] = [:],
     latestUserInputTimestamp: TimeInterval = 0,
+    latestSwitchInputTimestamp: TimeInterval = 0,
     userInputAfterWindowTopology: Bool = false,
     externallyChangedFrames: [WindowID: Rect] = [:],
     leftMouseButtonDown: Bool = false,
@@ -147,6 +149,7 @@ public struct DesktopSnapshot: Sendable {
     self.explicitlyDestroyedWindowIDs = explicitlyDestroyedWindowIDs
     self.windowIDReplacements = windowIDReplacements
     self.latestUserInputTimestamp = latestUserInputTimestamp
+    self.latestSwitchInputTimestamp = latestSwitchInputTimestamp
     self.userInputAfterWindowTopology = userInputAfterWindowTopology
     self.externallyChangedFrames = externallyChangedFrames
     self.leftMouseButtonDown = leftMouseButtonDown
