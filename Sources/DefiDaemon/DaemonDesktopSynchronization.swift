@@ -434,7 +434,8 @@ extension Daemon {
         && windowID.rawValue > latestWindowIDBeforeSnapshot
         && window.processID != snapshot.frontmostProcessID
         && state.monitorID(containing: windowID) == previousActiveMonitorID
-      let followsOpeningFocus = openingProcessID != nil && window.processID == openingProcessID && !window.floating
+      let followsOpeningFocus = openingProcessID != nil && window.processID == openingProcessID
+        && !window.floating && state.monitorID(containing: windowID) == previousActiveMonitorID
       guard hasSynchronizedDesktop, !lateTitleRuledWindowIDs.contains(windowID),
         let openFocused = decision.openFocused ?? (opensIntoEmptyActiveWorkspace || followsOpeningFocus ? true : nil)
       else { continue }

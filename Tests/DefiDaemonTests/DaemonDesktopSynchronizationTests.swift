@@ -456,6 +456,26 @@ struct DaemonDesktopSynchronizationTests {
     }
   }
 
+  /// The app also opens a window on the other display: the keyboard stays on the one in use.
+  @Test @NavigationActor
+  func windowsOpenedTogetherOnTwoDisplaysKeepTheKeyboardOnTheActiveOne() async throws {
+    try await withTestDaemon(prefix: "defi-opened-two-displays", config: "[animation]\nenabled = false\n") { daemon in
+      daemon.restorationInFlight = true
+      let monitors = [1, 2].map { MonitorSnapshot(id: MonitorID(rawValue: $0), frame: Rect(x: Double($0 - 1) * 1_000, y: 0, width: 1_000, height: 700)) }
+      @NavigationActor func window(_ id: UInt64, on monitor: Int) -> Window {
+        Window(id: WindowID(rawValue: id), appID: "app\(id)", title: "Window \(id)", frame: monitors[monitor].frame,
+          processID: id == 1 ? 1 : 2, monitorID: monitors[monitor].id)
+      }
+      let editor = window(1, on: 1)
+      daemon.applySnapshot(DesktopSnapshot(monitors: monitors, windows: [editor], focusedWindowID: editor.id, frontmostProcessID: 1))
+      daemon.activeMonitorID = monitors[0].id
+      daemon.applySnapshot(DesktopSnapshot(monitors: monitors, windows: [editor, window(2, on: 0), window(3, on: 1)],
+        focusedWindowID: editor.id, frontmostProcessID: 1))
+      #expect(daemon.activeMonitorID == monitors[0].id)
+      #expect(daemon.platform.frameCoordinatorTrace.contains("opening-focus window=2"))
+    }
+  }
+
   /// Reads left for later wait out the overlay motion on the timer: a tick at once would find
   /// them still barred and ask again, over and over until the motion ends.
   @Test(arguments: [true, false])
