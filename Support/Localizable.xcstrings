@@ -5182,6 +5182,16 @@
     "Record a middle or additional mouse button." : {
 
     },
+    "Record diagnostics" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "记录诊断信息"
+          }
+        }
+      }
+    },
     "Record Mouse Button…" : {
 
     },

@@ -38,6 +38,27 @@ struct SettingsNumberRow: View {
   }
 }
 
+struct SettingsTextRow: View {
+  let title: LocalizedStringResource
+  @Binding var text: String
+  /// An example; the row already names the field, so an empty one never repeats its title.
+  var prompt = Text(verbatim: "")
+  var font: Font?
+  var info: LocalizedStringResource?
+  var note: LocalizedStringResource?
+
+  var body: some View {
+    HStack(spacing: 12) {
+      if let info { SettingsInfoLabel(title, info, note: note) } else { Text(title) }
+      Spacer(minLength: 0)
+      TextField(title, text: $text, prompt: prompt)
+        .labelsHidden()
+        .font(font)
+        .frame(maxWidth: 300)
+    }
+  }
+}
+
 @MainActor
 func boolBinding(_ model: DefiSettingsModel, table: String, key: String, value: Bool) -> Binding<Bool> {
   Binding(get: { value }, set: { model.set(table: table, key: key, value: $0 ? "true" : "false") })

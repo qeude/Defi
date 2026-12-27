@@ -59,10 +59,9 @@ struct SettingsRuleEditor: View {
     Form {
       if customApplication || draft.matcher.appID == nil {
         Section("Application") {
-          TextField(text: optionalStringBinding(\.appID), prompt: Text(verbatim: "com.example.app")) {
-            SettingsInfoLabel("Bundle identifier or suffix",
-              "Matches the app’s bundle identifier, or its end, in any case. For example, “com.apple.Notes” or “Notes”.")
-          }
+          SettingsTextRow(title: "Bundle identifier or suffix", text: optionalStringBinding(\.appID),
+            prompt: Text(verbatim: "com.example.app"),
+            info: "Matches the app’s bundle identifier, or its end, in any case. For example, “com.apple.Notes” or “Notes”.")
         }
       }
       Section {
@@ -346,22 +345,15 @@ struct SettingsRuleEditor: View {
       }
     }
     DisclosureGroup("Match only some windows", isExpanded: $conditionsExpanded) {
-      TextField(text: optionalStringBinding(\.title), prompt: nil) {
-        SettingsInfoLabel("Title contains",
-          "Matches windows whose title contains this text, in any case. For example, “picture-in-picture” for a browser’s floating video.",
-          note: "Match the app alone when you can: titles change with the system language and some appear late.")
-      }
-      TextField(text: optionalStringBinding(\.titleRegex), prompt: nil) {
-        SettingsInfoLabel("Title matches pattern",
-          "Matches windows whose title matches this regular expression, in any case. For example, “^note-[0-9]+$”.")
-      }
-      TextField(text: optionalStringBinding(\.role), prompt: nil) {
-        SettingsInfoLabel("Accessibility role",
-          "Matches the window’s accessibility role exactly, such as “AXWindow”. Rarely needed.")
-      }
-      TextField(text: optionalStringBinding(\.subrole), prompt: nil) {
-        SettingsInfoLabel("Accessibility subrole", "Matches the window’s accessibility subrole exactly, such as “AXStandardWindow”. Unset matches any subrole, so a role-only rule still matches standard windows and dialogs.")
-      }
+      SettingsTextRow(title: "Title contains", text: optionalStringBinding(\.title),
+        info: "Matches windows whose title contains this text, in any case. For example, “picture-in-picture” for a browser’s floating video.",
+        note: "Match the app alone when you can: titles change with the system language and some appear late.")
+      SettingsTextRow(title: "Title matches pattern", text: optionalStringBinding(\.titleRegex),
+        info: "Matches windows whose title matches this regular expression, in any case. For example, “^note-[0-9]+$”.")
+      SettingsTextRow(title: "Accessibility role", text: optionalStringBinding(\.role),
+        info: "Matches the window’s accessibility role exactly, such as “AXWindow”. Rarely needed.")
+      SettingsTextRow(title: "Accessibility subrole", text: optionalStringBinding(\.subrole),
+        info: "Matches the window’s accessibility subrole exactly, such as “AXStandardWindow”. Unset matches any subrole, so a role-only rule still matches standard windows and dialogs.")
     }
   }
 
