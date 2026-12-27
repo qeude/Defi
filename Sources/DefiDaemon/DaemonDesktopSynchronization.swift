@@ -542,6 +542,16 @@ extension Daemon {
     if let newRemovalFocusGuard { pendingWindowRemovalFocusGuard = newRemovalFocusGuard }
     var preservesSelectionOverNativeFocus = false
     var guardedRemovalFocus: GuardedWindowRemovalFocusAction?
+    var contestedRemovalFocus: GuardedWindowRemovalFocusAction?
+    func revealAfterRemoval(_ action: GuardedWindowRemovalFocusAction) {
+      guardedRemovalFocus = action
+      nativelyFocusedMonitorID = action.monitorID
+      // Defi picks the reveal, so the closed window's pending focus event must not hold it back.
+      nativeFocusFrameMonitorID = action.monitorID
+      platform.recordPerformanceTrace(
+        "close-focus-reveal window=\(action.windowID.rawValue) monitor=\(action.monitorID.rawValue)"
+      )
+    }
     if let focusGuard = pendingWindowRemovalFocusGuard {
       let decision = windowRemovalFocusDecision(
         guard: focusGuard, nativeFocusedWindowID: snapshot.focusedWindowID,
@@ -549,20 +559,22 @@ extension Daemon {
         latestUserInputTimestamp: snapshot.latestUserInputTimestamp,
         latestSwitchInputTimestamp: snapshot.latestSwitchInputTimestamp, state: state
       )
-      guardedRemovalFocus = guardedWindowRemovalFocusAction(
+      let action = guardedWindowRemovalFocusAction(
         decision: decision, focusGuard: focusGuard, newlyCreated: newRemovalFocusGuard != nil,
         latestUserInputTimestamp: snapshot.latestUserInputTimestamp
       )
-      if let guardedRemovalFocus {
-        nativelyFocusedMonitorID = guardedRemovalFocus.monitorID
-        // Defi picks the reveal, so the closed window's pending focus event must not hold it back.
-        nativeFocusFrameMonitorID = guardedRemovalFocus.monitorID
-        platform.recordPerformanceTrace(
-          "close-focus-reveal window=\(guardedRemovalFocus.windowID.rawValue) monitor=\(guardedRemovalFocus.monitorID.rawValue)"
-        )
+      if case .contested = decision {
+        // A click on that window still waits for its release, and the activation that follows a quit for its event.
+        let clicked = deferredMouseFocusIntent.map {
+          $0.windowID == snapshot.focusedWindowID && $0.timestamp > latestCommandInputTimestamp
+        } == true
+        contestedRemovalFocus = clicked || selectedAppQuit ? nil : action
+      } else if let action {
+        revealAfterRemoval(action)
       }
       switch decision {
       case .accept: pendingWindowRemovalFocusGuard = nil
+      case .contested: if contestedRemovalFocus == nil { pendingWindowRemovalFocusGuard = nil }
       case .wait: break
       case .preserve(let localFallback):
         preservesSelectionOverNativeFocus = true
@@ -705,6 +717,13 @@ extension Daemon {
           latestUserInputTimestamp: latestUserInputTimestamp,
           latestCommandInputTimestamp: latestFocusIntentTimestamp
         )
+      if let contestedRemovalFocus {
+        if nativeFocusAccepted {
+          pendingWindowRemovalFocusGuard = nil
+        } else {
+          revealAfterRemoval(contestedRemovalFocus)
+        }
+      }
       let selectionChanged = nativeFocusChangesSelection(
         focusedWindowID,
         activeMonitorID: activeMonitorID,
