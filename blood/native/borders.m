@@ -1212,7 +1212,9 @@ void defi_borders_stack(uint64_t request, uint64_t target, uint64_t level, uint6
   NSMutableSet *raised = [NSMutableSet new];
   for (size_t i = 0; i < count; i++) [raised addObject:@((uint32_t)ids[i])];
   dispatch_async(dispatch_get_main_queue(), ^{
-    if (request != asked || target != active) return;
+    // A list the brain already had answers without an `ask`.
+    if (request < asked || target != active) return;
+    asked = request;
     stackTarget = (uint32_t)target;
     stackLevel = (NSInteger)level;
     stackUpper = (NSInteger)upper;
@@ -1242,7 +1244,7 @@ void defi_borders_raised(const uint64_t *ids, size_t count) {
   NSMutableArray *all = [NSMutableArray new];
   for (size_t i = 0; i < count; i++) [all addObject:@((uint32_t)ids[i])];
   dispatch_async(dispatch_get_main_queue(), ^{
-    for (NSNumber *id in all) { Ring *ring = rings[id]; if (ring && ring->visible && ring->shade->ordered) [ring->shade order]; }
+    for (NSNumber *id in all) { Ring *ring = rings[id]; if (ring && ring->visible && ring->shade && ring->shade->ordered) [ring->shade order]; }
   });
 }
 

@@ -46,6 +46,8 @@ static const float READ_SECONDS = 0.05;
   BOOL watched;
   /// Its app listed it once.
   BOOL listed;
+  /// A menu or popover its app draws itself: not managed, but it holds the keyboard.
+  BOOL popup;
   /// Since when it no longer exists for macOS, or 0.
   double invalidSince;
   /// Buttons and resizability, read once: "" until an app answered.
@@ -73,6 +75,8 @@ static const float READ_SECONDS = 0.05;
   NSMutableDictionary<NSNumber *, Element *> *tokens;
   /// A read waits already: one more would read the same thing.
   atomic_bool waiting;
+  /// Forgotten: the answer to a read under way names elements nobody finds again.
+  atomic_bool gone;
   /// Its own window animation is off until `rests` stays the same for a moment. Only its queue touches them.
   BOOL still;
   uint64_t rests;

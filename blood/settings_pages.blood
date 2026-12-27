@@ -819,7 +819,7 @@ priv fn SettingsState.displays_control(s: SettingsState, w: NamedWorkspace) -> C
         } else if connected {
             s.t("Connected · fallback")
         } else {
-            s.words.fill("Not connected · %@", [std.text.upper(id[0..std.num.min(id.len(), 8u64)].clone())])
+            s.words.fill("Not connected · %@", [std.text.upper(id[0..id.floor_char_boundary(8)].clone())])
         }
         display_entry(mut j, id, "display", s.display_label(id), subtitle, first)
     }

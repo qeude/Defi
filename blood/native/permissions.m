@@ -121,7 +121,7 @@ uint64_t defi_permits_quit(uint64_t pid, const uint8_t *bundle, size_t bundleCou
     NSString *wanted = defi_string(bundle, bundleCount), *name = defi_string(process, processCount);
     if (!wanted.length) return pid > 0 && name.length && [processName((pid_t)pid) isEqual:name] && kill((pid_t)pid, SIGTERM) == 0;
     NSRunningApplication *app = [NSRunningApplication runningApplicationWithProcessIdentifier:(pid_t)pid];
-    if (app && !app.terminated && [app.bundleIdentifier caseInsensitiveCompare:wanted] == NSOrderedSame) return [app terminate];
+    if (app.bundleIdentifier && !app.terminated && [app.bundleIdentifier caseInsensitiveCompare:wanted] == NSOrderedSame) return [app terminate];
     for (NSRunningApplication *other in [NSRunningApplication runningApplicationsWithBundleIdentifier:wanted]) if (!other.terminated && [other terminate]) return 1;
     return 0;
   }

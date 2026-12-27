@@ -528,6 +528,11 @@ test "the window gets a page once, then only when it changes" {
         assert s.pushed.get_cloned_str("keyboard") != .Some(keyboard)
         s.handle(SettingsEvent { name: "filter", rows: [["overview"]] })
         assert (s.pushed.get_cloned_str(SHORTCUT_RESULTS) ?? "").contains("toggle-overview")
+        // The page made again starts empty: it needs its filter and results again.
+        s.handle(SettingsEvent { name: "drop", rows: [["keyboard"]] })
+        assert !s.pushed.contains_str("filter") && !s.pushed.contains_str(SHORTCUT_RESULTS)
+        s.handle(SettingsEvent { name: "hold", rows: [["keyboard"]] })
+        assert s.pushed.contains_str("filter") && s.pushed.contains_str(SHORTCUT_RESULTS)
         s.handle(SettingsEvent { name: "edit", rows: [["new-shortcut", "", ""]] })
         // Control and Option with X.
         s.handle(SettingsEvent { name: "key", rows: [["draft", "7", "3"]] })
@@ -573,6 +578,15 @@ test "a rule's app counts as uninstalled only once every app was looked up for t
         assert s.uninstalled().is_empty()
         s.handle(SettingsEvent { name: "apps", rows: found })
         assert s.uninstalled() == [0]
+    }
+}
+
+test "a display known by any name shows on the page of its workspace" {
+    provide { Text, Mac, BarItems, Host, Permits, std.sys.MemFs, SettingsWindow } {
+        let s = settings_on("[workspaces]\nnames = [\"web\"]\nmonitor_ids = { web = \"显示器\" }\n")?
+        s.open(.None)
+        s.handle(SettingsEvent { name: "hold", rows: [["workspaces"]] })
+        assert (s.pushed.get_cloned_str("workspaces") ?? "").contains("显示")
     }
 }
 

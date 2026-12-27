@@ -94,12 +94,21 @@ pub fn run_triage(requested: Option<str>, app: str, program: str, socket: str) n
         .Ok(r) => "Not running or not reachable: status failed: ${r.message}"
         .Err(f) => "Not running or not reachable: ${f.message}"
     }
-    let playbook = std.sys.Fs.read_text(std.path.join(app, "Contents/Resources/triage-playbook.md")) ?? """
+    // Without a bundle the path would be relative: a file of the current folder must not become the agent's instructions.
+    let bundled = if app == "" { "" } else { std.sys.Fs.read_text(std.path.join(app, "Contents/Resources/triage-playbook.md")) ?? "" }
+    let playbook = if bundled != "" { bundled } else { """
         The playbook is not bundled with this build. Fetch
         $PLAYBOOK_URL
         and follow it exactly. If you cannot fetch it, say so and ask the user to
         paste it.
-        """
+        """ }
+    // It holds app names and paths: for this user only.
+    try {
+        std.sys.Fs.make_dir_all(std.path.join(home, "Library/Application Support/Defi/triage"))?
+        if !(std.sys.Fs.exists(session)?) { std.sys.Fs.create_dir_mode(session, 0o700)? }
+    } catch {
+        e => { fail failure("failed", "cannot create $session: $e") }
+    }
     save_text(context, """
         # Defi triage context
 

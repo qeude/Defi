@@ -456,15 +456,16 @@ void defi_overlay_enable(uint64_t on) {
     return;
   }
   dispatch_async(defi_overlay_queue(), ^{
+    if (defi_overlay_enabled()) return;
     for (OverlayPresenter *p in OverlayPresenter.all) {
       [p cancel:"disabled"];
       p->root = nil;
     }
     dispatch_async(dispatch_get_main_queue(), ^{
-      if (defi_overlay_enabled()) return;
-      defi_clear_pictures();
       for (NSPanel *panel in panels.allValues) [panel orderOut:nil];
       [panels removeAllObjects];
+      // On again meanwhile, it needs surfaces in place of those just detached.
+      if (defi_overlay_enabled()) defi_overlay_refresh_screens(); else defi_clear_pictures();
     });
   });
 }

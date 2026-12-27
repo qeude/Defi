@@ -343,6 +343,8 @@ static void buildMenus(id quits) {
 @property double delay;
 /// Shows a text without sending it.
 - (void)shows:(NSString *)text;
+/// Empties the field, what was typed and not sent yet included.
+- (void)clear;
 @end
 @implementation DefiSearch { NSString *sent; uint64_t turn; }
 + (instancetype)prompt:(NSString *)prompt {
@@ -368,6 +370,10 @@ static void buildMenus(id quits) {
   turn++;
   sent = text;
   if (![self.stringValue isEqual:text]) self.stringValue = text;
+}
+- (void)clear {
+  turn++;
+  sent = self.stringValue = @"";
 }
 - (void)changed {
   uint64_t now = ++turn;
@@ -1154,7 +1160,7 @@ static CAAnimation *slide(NSString *key, CGFloat from, CGFloat to) {
   open = YES;
   asked = 0;
   order = [d[@"groups"] valueForKeyPath:@"@unionOfArrays.pages"];
-  if ([d[@"reset"] boolValue]) [side->search shows:@""];
+  if ([d[@"reset"] boolValue]) [side->search clear];
   [side take:d[@"groups"]];
   NSString *id = defi_text_of(d, @"page");
   BOOL ready = built[id] != nil;

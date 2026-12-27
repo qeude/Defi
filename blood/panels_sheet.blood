@@ -268,7 +268,7 @@ pub fn sheet_text(groups: Vec<SheetGroup>) -> str {
         for r in g.rows {
             let f: Vec<str> = [r.modifiers.clone(), r.key.clone(), r.action.text.clone(), r.action.argument.clone()]
             if r.added is .Some(a) { for t in [a.0.clone(), a.1.text.clone(), a.1.argument.clone()] { f.push(t.clone()) } }
-            rows.push(std.text.join(f, FIELD))
+            rows.push(std.text.join([plain_field(t) for t in f], FIELD))
         }
     }
     std.text.join(rows, ROW)

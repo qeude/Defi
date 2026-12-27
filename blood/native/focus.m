@@ -141,8 +141,8 @@ void defi_mac_focus(const uint8_t *text, size_t size) {
         }
         if (again) {
           selected = !raise_(window, QUICK_SECONDS) || (current() && !raise_(window, READ_SECONDS));
-          cancelled = !current();
         }
+        cancelled = !current();
         double from = defi_now();
         for (NSString *item in over) {
           if (cancelled) break;
@@ -199,7 +199,11 @@ void defi_mac_drop_focus(uint64_t request) { atomic_store(&latestFocus, request)
 /// Brings windows forward, the last one on top, without activating their apps.
 void defi_mac_raise(const uint8_t *text, size_t size) {
   NSArray<NSString *> *items = size ? [defi_string(text, size) componentsSeparatedByString:@","] : @[];
-  dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+  // One at a time, or an older batch could end over a newer one.
+  static dispatch_queue_t queue;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{ queue = dispatch_queue_create("defi.raise", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0)); });
+  dispatch_async(queue, ^{
     for (NSString *item in items) {
       NSArray<NSString *> *parts = [item componentsSeparatedByString:@":"];
       AXUIElementRef window = copyRef(parts[0].intValue, strtoull(parts[1].UTF8String, NULL, 10));

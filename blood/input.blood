@@ -51,6 +51,8 @@ pub enum Told {
     Unavailable { retry: Option<f64> }
     /// `Keys.trouble()` changed.
     Trouble
+    /// Only the keyboard layout did.
+    Relaid
     Run { line: str, at: f64, source: Option<u64> }
     /// A key of the open Overview, which also closes the sheet.
     Overview { key: OverviewKey, at: f64 }
@@ -82,6 +84,8 @@ pub struct Keys {
     pub sent: u64 = 0
     bad: Option<str> = .None
     registered: KeysTrouble = .None
+    /// The rows another app holds.
+    lost: Vec<u64> = []
     pub works: bool = false
     failures: u64 = 0
 }
@@ -113,8 +117,19 @@ fn Keys.plan_again(mut k: Keys, again: bool) needs { Input, Text } {
             KeyPlan {}
         }
     }
+    // The taps hold no more.
+    if plan.rows.len() > MOST_ROWS {
+        k.bad = .Some(plan.names[MOST_ROWS].clone())
+        plan.rows.truncate(MOST_ROWS)
+        plan.commands.truncate(MOST_ROWS)
+        plan.names.truncate(MOST_ROWS)
+    }
     let words = plan.pack(k.config)
-    if !again && words == k.words && plan.commands == k.plan.commands { return }
+    if !again && words == k.words && plan.commands == k.plan.commands {
+        k.plan = plan
+        if k.registered is .Held(_) { k.registered = .Held(k.plan.held_names(k.lost)) }
+        return
+    }
     k.words = words.clone()
     k.sent += 1
     words[0] = k.sent
@@ -169,10 +184,11 @@ pub fn Keys.hear(mut k: Keys, text: str, mut t: Intents) -> Option<Told> needs {
     }
     if f[0] == "layout" {
         k.knows_layout = true
+        let before = k.layout.clone()
         if read_caps(f) is .Some(caps) { k.layout = .Some(caps.clone()) }
         // A shortcut another app held, or macOS refused, may be free on its new key.
         k.plan_again(k.registered is .Held(_) || k.registered is .Refused { .. })
-        return .Some(if k.trouble() == was { .Nothing } else { .Trouble })
+        return .Some(if k.trouble() != was { .Trouble } else if k.layout != before { .Relaid } else { .Nothing })
     }
     if f[0] != "keys" { return .None }
     if f.len() < 6 || count_of(f[1]) != k.sent { return .Some(.Nothing) }
@@ -182,6 +198,7 @@ pub fn Keys.hear(mut k: Keys, text: str, mut t: Intents) -> Option<Told> needs {
         "refused" => .Refused { code: count_of(f[3]), status: (std.num.parse_f64(f[4]) ?? 0.0).to_i64() }
         _ => if lost.is_empty() { .None } else { .Held(k.plan.held_names(lost)) }
     }
+    k.lost = lost
     .Some(if k.trouble() == was { .Nothing } else { .Trouble })
 }
 

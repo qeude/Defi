@@ -1072,6 +1072,9 @@ static NSView *rivalsCard(TourState *s) {
       slide(new, way * 24, 0, YES, 0.42, 0.88, nil);
       slide(old, 0, -way * 18, NO, 0.42, 0.88, ^{ [old removeFromSuperview]; });
     }
+  } else if (next->step == TUTORIAL && !([next->caps isEqual:was->caps] && [next->held isEqual:was->held])) {
+    [body.subviews.copy makeObjectsPerformSelector:@selector(removeFromSuperview)];
+    [self place:[self stepAgain:YES]];
   } else if (next->step == 1 && ![next permits:was]) {
     CATransition *fade = [CATransition animation];
     fade.duration = 0.3;

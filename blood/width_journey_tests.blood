@@ -142,3 +142,17 @@ test "sizes from list-windows restore a layout when passed back" {
         assert s.frame(second) == frame
     }
 }
+
+test "a width question waits for an app busy with something else" {
+    provide { Text } {
+        let s = Sim.desk("")
+        let c = refused_width(mut s)
+        s.allow(c.window)
+        s.now += 5.0
+        s.slow.put(s.windows[s.at(c.window) ?? 0].pid, 0.9)
+        s.key_press("set-column-width 30%")
+        s.run(3.0)
+        s.rest()
+        assert s.frame(c.window).width == c.narrow
+    }
+}

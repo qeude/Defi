@@ -200,6 +200,7 @@ priv fn Brain.told(mut b: Brain, t: Told) needs { Machine } {
             b.tell_keyboard()
             b.touched = true
         }
+        .Relaid => b.tell_keyboard()
         .Run { line, at, source } => {
             if !listens { return }
             if !((try parse_command(line)) is .Ok(.ToggleCheatsheet)) { b.sheet_input(.Dismiss, .None) }
@@ -222,7 +223,7 @@ priv fn Brain.told(mut b: Brain, t: Told) needs { Machine } {
             b.d.follow_close(target, at, tracked)
         }
         .Drag { what, trackpad } => {
-            b.d.drag.trackpad = trackpad
+            if what is .Pressed { .. } { b.d.drag.trackpad = trackpad }
             b.d.mod_drag(what)
         }
         .Pointed(p) => { if listens { b.d.pointer_moved(p) } }

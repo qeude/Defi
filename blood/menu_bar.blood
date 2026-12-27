@@ -269,8 +269,9 @@ priv fn MenuBar.show_bars(mut b: MenuBar, from: Bars, to: Bars, now: f64) needs 
 priv fn MenuBar.resume(mut b: MenuBar, now: f64) needs { BarItems } {
     if BarItems.options() & 4 != 0 { return BarItems.wait_still() }
     b.waiting = false
-    if b.marks_goal is .Some(to) && b.marks is .Some(m) { if m.to != to { b.show_marks(m.now(now), to.clone(), now) } }
-    if b.shows_bars { if b.bars_goal is .Some(to) && b.bars is .Some(m) { if m.to != to { b.show_bars(m.now(now), to.clone(), now) } } }
+    let still = BarItems.options() & 2 != 0
+    if b.marks_goal is .Some(to) && b.marks is .Some(m) { if m.to != to { b.show_marks(if still { to.clone() } else { m.now(now) }, to.clone(), now) } }
+    if b.shows_bars { if b.bars_goal is .Some(to) && b.bars is .Some(m) { if m.to != to { b.show_bars(if still { to.clone() } else { m.now(now) }, to.clone(), now) } } }
 }
 
 pub fn MenuBar.taken(mut b: MenuBar, event: BarEvent, mut updater: Updater, now: f64) -> Option<str> needs { BarItems, Permits, Host, Releases, Mac } {
@@ -301,12 +302,12 @@ pub fn MenuBar.taken(mut b: MenuBar, event: BarEvent, mut updater: Updater, now:
 /// The command of a click on a mark or a bar.
 fn MenuBar.hit(b: MenuBar, item: u64, x: f64, now: f64) -> Option<str> {
     if item == 1 {
-        return if b.bars_goal is .Some(bars) { if bars.window_at(x) is .Some(id) { .Some("focus-window-id $id") } else { .None } } else { .None }
+        return if b.bars is .Some(m) { if m.now(now).window_at(x) is .Some(id) { .Some("focus-window-id $id") } else { .None } } else { .None }
     }
     if b.marks is .Some(m) { if m.now(now).workspace_at(x) is .Some(w) { .Some("workspace $w") } else { .None } } else { .None }
 }
 
-priv fn menu_row(kind: str, action: str, title: str, fill: str, key: str) -> str { std.text.join([kind.clone(), action.clone(), title.clone(), fill.clone(), key.clone()], FIELD) }
+priv fn menu_row(kind: str, action: str, title: str, fill: str, key: str) -> str { std.text.join([plain_field(f) for f in [kind.clone(), action.clone(), title.clone(), fill.clone(), key.clone()]], FIELD) }
 
 /// Kinds: `item`, `off`, `line`, `open` and `close` around a submenu, and there `own` and `on`, whose titles are the
 /// user's.

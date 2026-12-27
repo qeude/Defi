@@ -385,13 +385,20 @@ priv fn renumbered(id: u64, renamed: Vec<(u64, u64)>) -> u64 {
     if renamed.find_index({ r => r.0 == id }) is .Some(i) { renamed[i].1 } else { id }
 }
 
-priv fn CommandFocus.follow(r: CommandFocus, renamed: Vec<(u64, u64)>) -> CommandFocus {
+fn CommandFocus.follow(r: CommandFocus, renamed: Vec<(u64, u64)>) -> CommandFocus {
     let previous: Option<u64> = if r.previous is .Some(id) { .Some(renumbered(id, renamed)) } else { .None }
     CommandFocus { window: renumbered(r.window, renamed), previous, ..r.clone() }
 }
 
-priv fn WorkspaceFocus.follow(r: WorkspaceFocus, renamed: Vec<(u64, u64)>) -> WorkspaceFocus {
+fn WorkspaceFocus.follow(r: WorkspaceFocus, renamed: Vec<(u64, u64)>) -> WorkspaceFocus {
     WorkspaceFocus { window: renumbered(r.window, renamed), ..r.clone() }
+}
+
+fn Displaced.follow(d: Displaced, renamed: Vec<(u64, u64)>) -> Displaced {
+    match d {
+        .Command { request, at } => .Command { request: request.follow(renamed), at }
+        .Workspace { request, at } => .Workspace { request: request.follow(renamed), at }
+    }
 }
 
 /// Follows windows that WindowServer numbered again. A submitted request that changed is queued again.
@@ -416,10 +423,7 @@ pub fn Focus.rebind(mut f: Focus, renamed: Vec<(u64, u64)>, workspace_write_pend
         f.workspace = .Some(next)
     }
     if f.displaced.clone() is .Some(d) {
-        f.displaced = .Some(match d {
-            .Command { request, at } => .Command { request: request.follow(renamed), at }
-            .Workspace { request, at } => .Workspace { request: request.follow(renamed), at }
-        })
+        f.displaced = .Some(d.follow(renamed))
     }
     out
 }

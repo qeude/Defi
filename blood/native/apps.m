@@ -214,6 +214,7 @@ static NSString *readWindow(App *app, Element *e, BOOL *silent) {
   BOOL placed = !error && defi_read_frame(batchValue(values, 1), batchValue(values, 2), &frame);
   NSString *role = asText(batchValue(values, 4)), *subrole = asText(batchValue(values, 5));
   BOOL standard = [subrole isEqual:(id)kAXStandardWindowSubrole];
+  if (subrole) e->popup = [subrole isEqual:(id)kAXSystemDialogSubrole] || [subrole isEqual:(id)kAXSystemFloatingWindowSubrole];
   if (!*silent && placed) {
     if (!e->window) e->window = defi_window_number(e->ref);
     if (!e->controls.length && [role isEqual:(id)kAXWindowRole] && (standard || [subrole isEqual:(id)kAXDialogSubrole])) e->controls = readControls(e->ref, standard);
@@ -286,7 +287,7 @@ static void readApp(App *app) {
   NSString *enhanced = silent || error ? @"" : asFlag(defi_value(app->ref, CFSTR("AXEnhancedUserInterface"), NULL));
   NSString *head = [NSString stringWithFormat:@"read\x1f%d\x1f%d\x1f%d\x1f%llu\x1f%@\x1f%.3f\x1f%.6f", app->pid, error, covered, key ? key->token : 0, enhanced, (defi_now() - started) * 1000, defi_now()];
   [rows insertObject:head atIndex:0];
-  defi_post([rows componentsJoinedByString:ROW]);
+  if (!atomic_load(&app->gone)) defi_post([rows componentsJoinedByString:ROW]);
 }
 
 /// Reads an app soon; the answer comes back as a `read` message.
@@ -298,7 +299,11 @@ void defi_mac_read(uint64_t pid) {
 
 /// Forgets an app that quit.
 void defi_mac_forget(uint64_t pid) {
-  @synchronized(apps) { [apps removeObjectForKey:@((pid_t)pid)]; }
+  @synchronized(apps) {
+    App *app = apps[@((pid_t)pid)];
+    if (app) atomic_store(&app->gone, true);
+    [apps removeObjectForKey:@((pid_t)pid)];
+  }
 }
 
 /// `focus`: the app Accessibility says has the keyboard, its focused window's token, subrole, whether it is modal, and its frame.
@@ -322,12 +327,19 @@ void defi_mac_read_focus(uint64_t front) {
     if (ref) CFRelease(ref);
     Element *known = isElement(window) ? elementOf(app, (__bridge AXUIElementRef)window, NO) : nil;
     NSString *subrole = @"", *modal = @"", *place = @"";
-    if (isElement(window) && !known) {
+    if (isElement(window) && (!known || known->popup)) {
       AXUIElementRef w = (__bridge AXUIElementRef)window;
       AXUIElementSetMessagingTimeout(w, READ_SECONDS);
       CFArrayRef copied = NULL;
-      AXUIElementCopyMultipleAttributeValues(w, (__bridge CFArrayRef)@[(id)kAXSubroleAttribute, (id)kAXModalAttribute, (id)kAXPositionAttribute, (id)kAXSizeAttribute], 0, &copied);
+      NSArray *names = @[(id)kAXSubroleAttribute, (id)kAXModalAttribute, (id)kAXPositionAttribute, (id)kAXSizeAttribute];
+      AXError failed = AXUIElementCopyMultipleAttributeValues(w, (__bridge CFArrayRef)names, 0, &copied);
       NSArray *values = CFBridgingRelease(copied);
+      if (failed && failed != kAXErrorCannotComplete && failed != kAXErrorInvalidUIElement) {
+        // This app cannot answer several questions at once.
+        NSMutableArray *each = [NSMutableArray new];
+        for (NSString *name in names) [each addObject:defi_value(w, (__bridge CFStringRef)name, NULL) ?: NSNull.null];
+        values = each;
+      }
       CGRect frame;
       subrole = asText(batchValue(values, 0)) ?: @"";
       modal = asFlag(batchValue(values, 1));

@@ -459,14 +459,20 @@ static NSMutableArray<NSValue *> *references;
 static uint64_t modes;
 static BOOL suspended;
 
+/// The plan whose rows the taps have, as Carbon's identifiers carry it. Under `stateLock`.
+static uint32_t given;
+static uint32_t planTag(const uint64_t *words) { return words[0] & 0xfffff; }
+
 static OSStatus pressed(EventHandlerCallRef next, EventRef event, void *context) {
   EventHotKeyID id;
   if (GetEventParameter(event, kEventParamDirectObject, typeEventHotKeyID, NULL, sizeof id, NULL, &id)) return noErr;
-  uint64_t row = id.id - 1;
+  uint64_t row = (id.id & 0xfff) - 1;
+  uint32_t of = id.id >> 12;
   defi_on_taps(^{
     double now = defi_now();
     BOOL secure = IsSecureEventInputEnabled(), taken = captured();
-    defi_step(^(void *t, double *out) { return defi_taps_carbon(t, row, now, secure, taken, out, TOLD); });
+    // The rows may have changed since the press.
+    defi_step(^(void *t, double *out) { return of == given ? defi_taps_carbon(t, row, now, secure, taken, out, TOLD) : 0; });
   });
   return noErr;
 }
@@ -501,7 +507,7 @@ static void reserve(void) {
     UInt32 carbon = (held & kCGEventFlagMaskCommand ? cmdKey : 0) | (held & kCGEventFlagMaskAlternate ? optionKey : 0)
       | (held & kCGEventFlagMaskControl ? controlKey : 0) | (held & kCGEventFlagMaskShift ? shiftKey : 0);
     EventHotKeyRef reference = NULL;
-    OSStatus status = RegisterEventHotKey((UInt32)code, carbon, (EventHotKeyID){'Defi', (UInt32)i + 1}, GetApplicationEventTarget(), kEventHotKeyNoOptions, &reference);
+    OSStatus status = RegisterEventHotKey((UInt32)code, carbon, (EventHotKeyID){'Defi', planTag(words) << 12 | ((UInt32)i + 1)}, GetApplicationEventTarget(), kEventHotKeyNoOptions, &reference);
     if (!status && reference) { [references addObject:[NSValue valueWithPointer:reference]]; continue; }
     if (!lost.count) { refused = code; error = status; }
     [lost addObject:@(i)];
@@ -520,7 +526,10 @@ static void reserve(void) {
 static void give(void) {
   NSData *now = plan;
   const uint64_t *words = now.bytes;
+  // None runs before macOS says which another app holds.
+  setMode(REGISTERED, NO);
   defi_step(^(void *t, double *out) {
+    given = planTag(words);
     want(SCROLLS, words[PLAN_FINGERS] || words[PLAN_OVERVIEW]);
     want(TOUCHES, words[PLAN_FINGERS] >= 3 || words[PLAN_OVERVIEW] || words[PLAN_PINCH]);
     want(POINTER, words[PLAN_WATCHES] != 0);
@@ -566,7 +575,10 @@ void defi_input_start(void) {
     pthread_attr_init(&traits);
     pthread_attr_setdetachstate(&traits, PTHREAD_CREATE_DETACHED);
     pthread_attr_set_qos_class_np(&traits, QOS_CLASS_USER_INTERACTIVE, 0);
-    pthread_create(&thread, &traits, runTaps, &running);
+    if (pthread_create(&thread, &traits, runTaps, &running)) {
+      atomic_store(&running, false);
+      defi_post(@"input-unavailable");
+    }
     pthread_attr_destroy(&traits);
   });
 }

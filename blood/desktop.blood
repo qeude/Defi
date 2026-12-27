@@ -247,6 +247,8 @@ pub fn Desktop.absorb(mut d: Desktop, r: AppReading, traits: Table<SurfaceTraits
         let known = [i for i in 0..r.windows.len() if r.windows[i].listed && d.id_of(r.windows[i].token).is_some()]
         let new = [i for i in 0..r.windows.len() if r.windows[i].listed && d.id_of(r.windows[i].token).is_none()]
         known.append_copy(new)
+        let numbers: Vec<u64> = []
+        for w in r.windows { if w.number is .Some(n) { numbers.push(n) } }
         for i in known {
             let w = r.windows[i].clone()
             let was = d.id_of(w.token)
@@ -254,7 +256,10 @@ pub fn Desktop.absorb(mut d: Desktop, r: AppReading, traits: Table<SurfaceTraits
                 add_id(mut gone, id)
                 continue
             }
-            let (what, number) = d.identify(w, pid, app_id, was, used, traits, c)
+            // A window macOS gives no number must not take the one of another.
+            let taken = used.clone()
+            if w.number.is_none() && was.is_none() { taken.append_copy(numbers) }
+            let (what, number) = d.identify(w, pid, app_id, was, taken, traits, c)
             match what {
                 .Missing(why) => {
                     if !a.outcomes.contains(why) { a.outcomes.push(why.clone()) }
@@ -407,7 +412,7 @@ priv fn Desktop.follow_tabs(mut d: Desktop, mut a: AppState, pid: u64, before: V
         for m in members { d.windows.drop(m) }
     }
     // A closed visible tab keeps its slot until its app lists the revealed one.
-    if a.tabs_until.is_some() {
+    if a.tabs_until is .Some(t) && t > now {
         for id in groups.hidden.keys {
             if d.windows.at(id) is .Some(i) { d.windows.values[i].listed = true }
         }
@@ -538,7 +543,8 @@ pub fn Desktop.look(mut d: Desktop, in_space: Option<Vec<u64>>, fullscreen_displ
         if listed.contains(id) || d.fullscreen.holds(id) { add_id(mut detected, id) }
     }
     let mission = mission_control_shows(surfaces, d.displays)
-    if !mission {
+    // Without WindowServer's list, nothing says that fullscreen ended.
+    if !mission && readable {
         let observed: Table<u64> = Table {}
         for i in 0..d.windows.keys.len() { observed.put(d.windows.keys[i], d.windows.values[i].pid) }
         let evidence = FullscreenEvidence {

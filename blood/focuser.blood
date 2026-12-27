@@ -184,6 +184,8 @@ pub fn Focuser.end(mut f: Focuser, d: FocusDone, now: f64) -> Option<Ended> {
     let own: Option<Recovery> = if r.recovery is .Some(own) { .Some(own.ended(d.result, r.stopped_to)) } else { .None }
     let (carried, recover) = passed_recovery(f.carried, own, d.result, r.id == f.count)
     f.carried = carried
+    // macOS had answered before it heard of the end: the keyboard goes back all the same.
+    if r.stopped && r.stopped_to.is_some() && recover.is_none() && r.id == f.count && (d.result == .Completed || d.result == .CompletedWithoutMutation) { recover = own }
     let result = d.result
     let current = r.epoch == f.epoch
     if d.result == .Completed || d.result == .CompletedWithoutMutation {

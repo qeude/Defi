@@ -9,6 +9,8 @@ struct Tapping {
     times: Vec<f64> = []
     over: Vec<OverviewKey> = []
     sheet: Vec<str> = []
+    /// The latest input as the sheet starts to wait.
+    held_at: f64 = 0.0
     drags: Vec<str> = []
     closes: Vec<Option<u64>> = []
     pointed: Vec<Option<u64>> = []
@@ -56,7 +58,10 @@ fn Tapping.take(mut t: Tapping, h: Hearing) {
             .Overview { key, .. } => t.over.push(key)
             .Sheet(.Dismiss) => t.sheet.push("dismiss")
             .Sheet(.KeyDown { modifiers_held }) => t.sheet.push("key $modifiers_held")
-            .Sheet(.ModifiersChanged { matches, released }) => t.sheet.push("held $matches $released")
+            .Sheet(.ModifiersChanged { matches, released }) => {
+                t.sheet.push("held $matches $released")
+                t.held_at = t.intents.latest
+            }
             .Drag { what, .. } => t.drags.push(match what { .Pressed { window, .. } => "pressed $window", .Began => "began", .Ended(_) => "ended", .Cancelled => "cancelled" })
             .Closes { pid, .. } => t.closes.push(pid)
             .Pointed(p) => t.pointed.push(p.window)
@@ -164,6 +169,26 @@ test "in a password field Carbon runs the shortcuts, and only there" {
             assert t.lines[t.lines.len() - 1] == "recent-windows next"
             assert t.times[t.times.len() - 1] == f64.from_bits(9.0f64.to_bits() + 1)
         }
+    }
+}
+
+test "the press that starts the wait for the cheatsheet does not end it" {
+    let t = provide { Text } { tapping([]) }
+    t.key(0, 0)
+    t.flags(HYPER)
+    assert t.sheet == ["held true false"] && t.held_at == 43.0 && t.intents.latest == 43.0
+}
+
+test "respelled shortcuts keep the plan and take their new names" {
+    provide { Text, Input } {
+        let c = Config { keys: [Binding { keys: "mod-h", command: "focus-column left" }], mod_keys: "ctrl+alt" }
+        let k = Keys { knows_layout: true }
+        k.apply(c)
+        let t = Intents {}
+        k.hear("keys\x1f1\x1fworks\x1f0\x1f0\x1f0", mut t)
+        assert k.trouble() == .Held(["mod-h"])
+        k.apply(Config { keys: [Binding { keys: "ctrl-alt-h", command: "focus-column left" }], ..c })
+        assert k.sent == 1 && k.trouble() == .Held(["ctrl-alt-h"])
     }
 }
 
@@ -513,10 +538,13 @@ test "a new plan ends the swipe only when the trackpad's settings change" {
     }
     t.taps.adopt(plan.pack(c), mut h)
     assert t.taps.hand.panning().is_some()
+    let step = t.taps.hand.step
     let faster = Config { input: InputConfig { scroll_gesture_speed: 2.0, ..c.input }, ..c }
     let ends = Hearing {}
     t.taps.adopt(plan.pack(faster), mut ends)
     assert t.taps.hand.panning().is_none() && ends.at[0] is .Swipe(.Cancelled { .. })
+    // A lift the hand before still waits for is not this one's.
+    assert t.taps.hand.step > step
 }
 
 test "a key the Overview answers follows its command, then itself" {

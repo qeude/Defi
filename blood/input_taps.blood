@@ -218,7 +218,10 @@ pub fn Taps.adopt(mut t: Taps, plan: [u64], mut out: Hearing) {
     let next = HandSetup { fingers: plan[10], held: plan[11], speed: f64.from_bits(plan[12]), overview: plan[13], ..old }
     if next != old {
         t.end_swipes(t.latest, mut out)
+        // The waits of the hand before must not end this one's gesture.
+        let step = t.hand.step + 1
         t.hand = Hand.of(next)
+        t.hand.step = step
     }
     if !t.drags { t.cancel_drag(mut out) }
     t.count = std.num.min((plan.len - PLAN_HEAD) / 3, MOST_ROWS)
@@ -487,8 +490,11 @@ pub fn Taps.observe(mut t: Taps, e: Tapped, mut out: Hearing) {
     if tracks && !flags { t.released = 0 }
     // Told once the shortcut is known: a command must be seen before its own press cancels a focus under way, or the
     // cancellation reads as typing.
+    // A modifier runs nothing, and the wait for the cheatsheet starts from its own press.
+    let recorded = flags && tracks
+    if recorded { t.record(e, text, mut out) }
     if !(text && (key || flags)) { t.react(e, bits, mut out) }
-    if tracks { t.record(e, text || (t.is(IN_OVERVIEW) && t.is(OVERVIEW_TEXT)), mut out) }
+    if tracks && !recorded { t.record(e, text || (t.is(IN_OVERVIEW) && t.is(OVERVIEW_TEXT)), mut out) }
 }
 
 fn Taps.react(mut t: Taps, e: Tapped, bits: u64, mut out: Hearing) {

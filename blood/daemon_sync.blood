@@ -388,6 +388,9 @@ pub fn Daemon.look(mut d: Daemon, g: Glance) needs { Text } {
     }
     let pending_before = d.focus_event.pending
     d.rename_windows(renamed)
+    if kept.0 is .Some(r) { kept.0 = .Some(r.follow(renamed)) }
+    if kept.1 is .Some(r) { kept.1 = .Some(r.follow(renamed)) }
+    if kept.2 is .Some(r) { kept.2 = .Some(r.follow(renamed)) }
     let native = d.resolve_native()
     let keyed_at = d.keyed_at()
     let click = d.clicked_window()
@@ -706,7 +709,7 @@ priv fn Daemon.settle_look(mut d: Daemon, l: SettledLook) needs { Text } {
     // The slide only moves windows: the next look writes their sizes.
     if slide.is_some() { d.needs_look = true }
     // Nothing else may follow the focus that held these back.
-    if d.focus_event.pending && d.stage.held_back.any({ id => held_focus.contains(id) }) { d.after(0.05, .Look) }
+    if d.stage.held_back.any({ id => held_focus.contains(id) }) { d.after(0.05, .Look) }
 
     if l.left.focus is .Some(f) { let _ = d.seek(f.0, Wish { input_at: .Some(f.2), only_requests: l.left.quits, back_on_failure: false }) }
     let next: Option<u64> = if l.taken.refused.is_some() { l.taken.refused } else if l.left.refused.is_some() { l.left.refused } else if l.openings.focused == d.selected() {

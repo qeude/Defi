@@ -18,6 +18,8 @@ static pid_t previousApp;
 /// The filter field takes the keys: the event tap leaves them alone.
 static atomic_bool typing;
 static NSMutableSet<NSNumber *> *asked, *uncovered;
+/// No display had a zoom to follow the fingers that opened the Overview: their release covers them.
+static BOOL coveredByHand;
 static CGPoint dragPoint;
 static double openedAt, firstPicture, lastPicture;
 static NSMutableArray<NSString *> *history;
@@ -412,6 +414,7 @@ static id<MTLCommandQueue> probeQueue(void) {
 - (instancetype)initWith:(NSArray<NSString *> *)row;
 - (BOOL)draw:(double)time;
 - (void)open:(BOOL)byHand;
+- (void)reopen;
 - (void)close:(NSArray<NSString *> *)how lands:(NSDictionary<NSNumber *, NSValue *> *)lands moving:(NSSet<NSNumber *> *)moving active:(NSInteger)active;
 - (BOOL)lift:(NSArray<NSString *> *)how lands:(NSDictionary<NSNumber *, NSValue *> *)lands moving:(NSSet<NSNumber *> *)moving active:(NSInteger)active;
 - (void)hold:(double)progress;
@@ -917,6 +920,15 @@ static BOOL _held(OverviewPanel *p) { return held && !p->_starts; }
 
 - (BOOL)showsPictures { return overviewShown->style.previews && covers; }
 
+/// Takes the place of a panel whose display changed shape.
+- (void)reopen {
+  [self makeWhole];
+  [self showDesktop];
+  canvas->scale = self.screen.backingScaleFactor ?: canvas->scale;
+  rebuilt = YES;
+  [self show:0];
+}
+
 - (void)open:(BOOL)byHand {
   double before = _zoom ? self.progress : 0;
   BOOL glassStays = before > 0 && _keepsGlass;
@@ -1376,6 +1388,7 @@ static void giveBackKeys(void) {
 
 /// Keeps a panel for each display the brain named.
 static void makePanels(void) {
+  NSMutableArray<OverviewPanel *> *reshaped = [NSMutableArray new];
   NSMutableDictionary *next = [NSMutableDictionary new];
   for (NSArray<NSString *> *row in displays) {
     OverviewPanel *old = panels[@(row[0].longLongValue)];
@@ -1388,10 +1401,17 @@ static void makePanels(void) {
       old->canvas->laid = v[2];
       [old placeField:NO];
     }
-    next[@(row[0].longLongValue)] = same ? old : [[OverviewPanel alloc] initWith:row];
+    OverviewPanel *panel = same ? old : [[OverviewPanel alloc] initWith:row];
+    if (!same && old && isOpen) {
+      panel->board = old->board;
+      panel->motion = old->motion;
+      [reshaped addObject:panel];
+    }
+    next[@(row[0].longLongValue)] = panel;
   }
   for (NSNumber *display in panels) if (next[display] != panels[display]) [panels[display] hide];
   panels = next;
+  for (OverviewPanel *p in reshaped) [p reopen];
 }
 
 static void picturesArrived(void) { for (OverviewPanel *p in panels.allValues) [p showDesktop]; }
@@ -1541,6 +1561,7 @@ void defi_overview_motion(const double *numbers, size_t count) {
   m->strips = [NSMutableData dataWithBytes:numbers + 12 length:(count - 12) / 3 * sizeof(OverviewAxis)];
   order(^{
     OverviewPanel *p = panels[@(display)];
+    if (!p) { makePanels(); p = panels[@(display)]; }
     if (!p) return;
     p->motion = m;
     p->moved = YES;
@@ -1621,7 +1642,11 @@ void defi_overview_open(uint64_t number, uint64_t byHand) {
     pid_t front = NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier;
     previousApp = front > 0 && front != getpid() ? front : 0;
     focusField(YES);
-    if (byHand) { held = YES; return; }
+    if (byHand) {
+      held = YES;
+      coveredByHand = !uncovered.count;
+      return;
+    }
     if (!uncovered.count) defi_post([NSString stringWithFormat:@"overview-covered\x1f%llu", session]);
     // Out of the transaction this runs in, which holds back every flush: a drawable presented before its layer reached
     // the compositor reports half a second late.
@@ -1677,6 +1702,8 @@ void defi_overview_release(double velocity, double left) {
     if (!held) return;
     held = NO;
     for (OverviewPanel *p in panels.allValues) [p finish:overviewSpring(velocity, left, RELEASE) lead:0];
+    if (coveredByHand) defi_post([NSString stringWithFormat:@"overview-covered\x1f%llu", session]);
+    coveredByHand = NO;
   });
 }
 
@@ -1684,6 +1711,7 @@ void defi_overview_restore(double velocity, double left) {
   order(^{
     if (!held) return;
     held = NO;
+    coveredByHand = NO;
     for (OverviewPanel *p in panels.allValues) [p restore:overviewSpring(velocity, left, RELEASE)];
   });
 }
@@ -1703,6 +1731,7 @@ void defi_overview_close(const uint8_t *text, size_t count) {
   order(^{
     if (!isOpen) return;
     isOpen = NO;
+    coveredByHand = NO;
     giveBackKeys();
     for (OverviewPanel *p in panels.allValues) [p stopFrames];
     eachLanding(said, ^(OverviewPanel *p, NSArray<NSString *> *how, NSDictionary *lands, NSSet *moving, NSInteger active) {

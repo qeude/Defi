@@ -22,7 +22,13 @@ pub fn SettingsState.handle(mut s: SettingsState, e: SettingsEvent) needs { Text
         }
         "button" => s.record_button(digits(e.field(1)), digits(e.field(2)))
         "hold" => { if !s.pushed.contains_str(e.field(0)) { s.pushed.insert(e.field(0), "") } }
-        "drop" => { let _ = s.pushed.remove(e.field(0)) }
+        "drop" => {
+            let _ = s.pushed.remove(e.field(0))
+            if e.field(0) == "keyboard" {
+                for part in ["filter", SHORTCUT_RESULTS] { let _ = s.pushed.remove(part) }
+                s.keyboard_stale = true
+            }
+        }
         "closed" => {
             s.save_colors()
             s.is_open = false

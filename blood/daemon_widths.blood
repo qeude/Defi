@@ -92,7 +92,13 @@ pub struct Asked {
     /// What `defi` hears when the app refuses again.
     refusal: str
     answer: WidthAnswer
+    /// The write that asks, until the app took it: it may be busy with a read.
+    token: Option<u64> = .None
 }
+
+/// How long the app has once it was asked, and how long the question may wait for it.
+priv const WIDTH_PATIENCE: f64 = 0.6
+priv const WIDTH_QUEUED: f64 = 1.5
 
 pub struct Widths {
     /// Waits until the command's own motion has landed.
@@ -185,12 +191,20 @@ priv fn Daemon.ask_width(mut d: Daemon, r: WidthRetry, peer: Option<u64>, refusa
     let from = d.stage.seen.find(r.window) ?? d.desktop.windows.values[i].managed.tile.frame
     let to = Rect { width: r.width, ..from }
     let w = d.desktop.windows.values[i].clone()
-    d.widths.asked = .Some(Asked { at: d.now, retry: r.clone(), peer, refusal: refusal.clone(), answer: WidthAnswer { refused: r.refused, deadline: d.now + 0.6 } })
+    d.widths.asked = .Some(Asked { at: d.now, retry: r.clone(), peer, refusal: refusal.clone(), answer: WidthAnswer { refused: r.refused, deadline: d.now + WIDTH_QUEUED }, token: .Some(w.token) })
     d.trace("width-retry window=${r.window} width=${r.width}")
     if r.follows_command { d.orders.push(.HoldForAnswer(r.window)) }
     let writes = d.stage.writer.submit([Sent { id: r.window, token: w.token, pid: w.pid, from, to, moves: false, resizes: true, timeout: 0.25 }])
     d.orders.push(.Write(write_message(writes, false, [o.physical for o in d.desktop.displays])))
     d.after(WIDTH_LOOK, .WidthLook)
+}
+
+pub fn Daemon.width_written(mut d: Daemon, token: u64) {
+    let a = d.widths.asked.clone() ?? { return }
+    if a.token != .Some(token) { return }
+    a.token = .None
+    a.answer.deadline = d.now + WIDTH_PATIENCE
+    d.widths.asked = .Some(a)
 }
 
 /// The app's frame since it was asked: it may shrink late, or in steps.
@@ -205,7 +219,8 @@ pub fn Daemon.width_answered(mut d: Daemon, frame: Option<Rect>) needs { Text } 
     }
     let r = a.retry.clone()
     d.widths.openings.drop(r.window)
-    let actual = frame ?? Rect { x: 0.0, y: 0.0, width: r.refused, height: 0.0 }
+    // The last frame read, when this look found none.
+    let actual = a.answer.frame ?? Rect { x: 0.0, y: 0.0, width: r.refused, height: 0.0 }
     d.trace("width-retry-answer window=${r.window} width=${actual.width}")
     if actual.width >= r.refused - 0.5 {
         d.orders.push(.Answered(a.at))

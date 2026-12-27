@@ -113,6 +113,13 @@ test "the sheet takes the shape of the screen, then shrinks to a floor" {
     assert sheet_scale(SIZES, sheet_columns(SIZES, 600.0, 400.0), 600.0, 400.0) == 0.85
 }
 
+test "a command may hold the characters that split the rows" {
+    let label = SheetLabel { text: "Run", argument: "printf 'a\u{1f}b\u{1e}c'" }
+    let text = sheet_text([SheetGroup { title: "Other", rows: [SheetRow { modifiers: "", key: "t", action: label }] }])
+    let rows = std.text.split(text, "\u{1e}")
+    assert rows.len() == 3 && std.text.split(rows[2], "\u{1f}").len() == 4
+}
+
 test "sections split where the tallest column is the shortest" {
     assert sheet_cuts([5, 5, 5, 5], 2) == [0, 2]
     assert sheet_cuts([3, 3, 3], 2) == [0, 2]

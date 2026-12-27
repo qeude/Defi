@@ -197,6 +197,14 @@ static CGRect rectOf(NSString *text) {
   return n.count == 4 ? CGRectMake(n[0].doubleValue, n[1].doubleValue, n[2].doubleValue, n[3].doubleValue) : CGRectZero;
 }
 
+/// The parked windows not handed to their apps yet.
+static dispatch_group_t staging(void) {
+  static dispatch_group_t group;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{ group = dispatch_group_create(); });
+  return group;
+}
+
 /// Writes frames. First row: generation, whether visible windows go before parked ones, then the displays' frames. Then a
 /// row for each window, in order: process, token, from, to, moves, resizes, parked, offscreen, enhanced, timeout.
 void defi_mac_write(const uint8_t *text, size_t size) {
@@ -225,11 +233,14 @@ void defi_mac_write(const uint8_t *text, size_t size) {
       dispatch_group_async(shown, app->queue, ^{ writeBatch(app, writes, displays); });
     }];
     NSDictionary<NSNumber *, NSMutableData *> *parked = stages[1];
-    if (parked.count) dispatch_group_notify(shown, dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
+    if (!parked.count) return;
+    dispatch_group_enter(staging());
+    dispatch_group_notify(shown, dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
       [parked enumerateKeysAndObjectsUsingBlock:^(NSNumber *pid, NSMutableData *writes, BOOL *stop) {
         App *app = defi_app(pid.intValue, YES);
         dispatch_async(app->queue, ^{ writeBatch(app, writes, displays); });
       }];
+      dispatch_group_leave(staging());
     });
   }
 }
@@ -246,6 +257,7 @@ void defi_mac_drop_writes(void) {
 
 /// Waits for the writes under way, then gives every app its own animation back.
 void defi_mac_settle_writes(void) {
+  dispatch_group_wait(staging(), dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC));
   dispatch_group_t all = dispatch_group_create();
   for (App *app in defi_apps()) {
     dispatch_group_async(all, app->queue, ^{

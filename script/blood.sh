@@ -6,7 +6,10 @@ VERSION=0.0.23
 SHA256=f211878a859e2c230a952092a10b07979783afc18d68ab321f4ea927c3e34355
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 HOME_DIR="${DEFI_BLOOD_HOME:-$HOME/Library/Caches/defi-dev/blood-$VERSION}"
+[[ "$HOME_DIR" == /* ]] || HOME_DIR="$PWD/$HOME_DIR"
 if [[ ! -x "$HOME_DIR/blood" ]]; then
+  # A download goes to the folder itself: moved into one that exists, it would land a level too deep.
+  if [[ -d "$HOME_DIR" ]] && ! rmdir "$HOME_DIR" 2> /dev/null; then echo "$HOME_DIR holds no Blood toolchain: remove it" >&2; exit 1; fi
   mkdir -p "$(dirname "$HOME_DIR")"
   part="$(mktemp -d "$HOME_DIR.XXXXXX")"
   trap 'rm -rf "$part"' EXIT

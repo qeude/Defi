@@ -102,6 +102,12 @@ NSButton *defi_capsule(NSString *title, NSString *symbol, BOOL prominent, dispat
 @end
 @implementation AfterUpdates
 - (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
+/// Settings changes it too.
+- (void)follow {
+  id asks = [NSUserDefaults.standardUserDefaults objectForKey:AFTER_UPDATES];
+  self.state = asks && ![asks boolValue] ? NSControlStateValueOn : NSControlStateValueOff;
+}
+- (void)changed:(NSNotification *)note { dispatch_async(dispatch_get_main_queue(), ^{ [self follow]; }); }
 - (void)toggled { [NSUserDefaults.standardUserDefaults setBool:self.state != NSControlStateValueOn forKey:AFTER_UPDATES]; }
 @end
 
@@ -175,8 +181,8 @@ NSView *defi_support_content(NSArray<NSString *> *rows) {
   AfterUpdates *silence = [AfterUpdates checkboxWithTitle:@"" target:nil action:@selector(toggled)];
   silence.target = silence;
   silence.attributedTitle = [[NSAttributedString alloc] initWithString:defi_say(@"Don't show after updates") attributes:@{NSFontAttributeName: callout, NSForegroundColorAttributeName: quiet}];
-  id asks = [NSUserDefaults.standardUserDefaults objectForKey:AFTER_UPDATES];
-  silence.state = asks && ![asks boolValue] ? NSControlStateValueOn : NSControlStateValueOff;
+  [silence follow];
+  [NSNotificationCenter.defaultCenter addObserver:silence selector:@selector(changed:) name:NSUserDefaultsDidChangeNotification object:nil];
   NSStackView *buttons = defi_column(@[sponsor, star, later, silence], NSLayoutAttributeCenterX, 8);
   [buttons setCustomSpacing:16 afterView:later];
   NSStackView *all = defi_column(@[top, buttons], NSLayoutAttributeCenterX, 24);

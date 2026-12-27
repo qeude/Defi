@@ -84,18 +84,20 @@ static CGSize measured(NSAttributedString *text) { CGSize s = text.size; return 
         y = top + size.height + 2 + ROW_GAP;
         continue;
       }
+      // A script may hold several lines.
+      CGFloat high = MAX(CAP, MAX(size.height, line->added ? measured(line->more).height : 0));
       if (draws) {
-        CGFloat middle = y + CAP / 2;
+        CGFloat middle = y + high / 2;
         [line->chord drawEndingAt:x + keys middle:middle];
         [line->text drawAtPoint:NSMakePoint(x + keys + CELL_GAP, middle - size.height / 2)];
         if (line->added) {
           CGFloat right = x + keys + 2 * CELL_GAP + actions + addedKeys;
           [line->added drawEndingAt:right middle:middle];
-          [line->more drawAtPoint:NSMakePoint(right + CELL_GAP, middle - size.height / 2)];
+          [line->more drawAtPoint:NSMakePoint(right + CELL_GAP, middle - measured(line->more).height / 2)];
         }
       }
-      if (each) each(line, CGRectMake(x, y, width, CAP));
-      y += CAP + ROW_GAP;
+      if (each) each(line, CGRectMake(x, y, width, high));
+      y += high + ROW_GAP;
     }
     tallest = MAX(tallest, y - ROW_GAP);
     x += width + COLUMN_GAP;

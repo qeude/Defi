@@ -849,15 +849,16 @@ static id capturedOne(uint64_t window, BOOL quick) {
   static os_unfair_lock lock = OS_UNFAIR_LOCK_INIT;
   static NSMutableDictionary<NSNumber *, NSNumber *> *since;
   NSArray *images = captured(@[@(window)], quick);
-  if (images.count != 1) return nil;
-  BOOL cut = defi_image_is_cut((__bridge CGImageRef)images[0]);
+  // Out of sight, a window's next slide is another one.
+  BOOL cut = images.count == 1 && defi_image_is_cut((__bridge CGImageRef)images[0]);
   os_unfair_lock_lock(&lock);
   if (!since) since = [NSMutableDictionary new];
-  if (!cut) [since removeObjectForKey:@(window)]; else if (!since[@(window)]) since[@(window)] = @(now());
+  if (!cut) [since removeObjectForKey:@(window)];
+  else if (!since[@(window)]) since[@(window)] = @(now());
   BOOL refused = cut && now() - since[@(window)].doubleValue < CUT_SECONDS;
   os_unfair_lock_unlock(&lock);
   if (refused) atomic_fetch_add(&cuts, 1);
-  return refused ? nil : images[0];
+  return refused || images.count != 1 ? nil : images[0];
 }
 
 /// Its size in points, whatever the display's scale; 0 when the image is not of a window that large.
@@ -1118,7 +1119,8 @@ static NSSet<NSNumber *> *fullscreenDisplays;
 static NSMutableSet<NSNumber *> *overviewCards;
 /// Where ScreenCaptureKit failed: skipped until the window changes, so the others never wait behind it.
 static NSMutableDictionary<NSNumber *, NSValue *> *refused;
-static BOOL landed, warming;
+/// `owed`: a pass found the slow captures busy, and what it wanted from them still waits.
+static BOOL landed, warming, owed;
 static double passDue;
 static uint64_t passToken;
 static atomic_bool parked;
@@ -1339,7 +1341,8 @@ static id desktopImage(CGRect area) {
 
 static BOOL backgroundFits(OverlayScreen s) {
   id background = defi_background(s.display);
-  return background && CGImageGetWidth((__bridge CGImageRef)background) == (size_t)(s.frame.size.width * s.scale);
+  return background && CGImageGetWidth((__bridge CGImageRef)background) == (size_t)(s.frame.size.width * s.scale)
+    && CGImageGetHeight((__bridge CGImageRef)background) == (size_t)(s.frame.size.height * s.scale);
 }
 
 static void slowCaptures(NSArray<NSValue *> *displays, NSArray<WindowNote *> *requests, BOOL backlog);
@@ -1459,10 +1462,7 @@ static PassEnd pass(BOOL landing) {
   }
   // Short passes, so what shows never waits behind slow captures of parked windows.
   BOOL backlog = rest.count > MOST_PER_PASS;
-  if (backlog) {
-    [rest removeObjectsInRange:NSMakeRange(MOST_PER_PASS, rest.count - MOST_PER_PASS)];
-    end.again = YES;
-  }
+  if (backlog) [rest removeObjectsInRange:NSMakeRange(MOST_PER_PASS, rest.count - MOST_PER_PASS)];
 
   // One call per window: one for several returns a single image whose extent did not match their frames.
   if (defi_can_capture()) {
@@ -1510,7 +1510,13 @@ static PassEnd pass(BOOL landing) {
   }
   defi_enforce_budget();
   // It can stall for seconds, while macOS asks for the permission: it runs apart.
-  if ((displays.count || rest.count) && !atomic_exchange(&slow, 1)) slowCaptures(displays, rest, backlog);
+  if (displays.count || rest.count) {
+    if (atomic_exchange(&slow, 1)) owed = YES;
+    else {
+      owed = NO;
+      slowCaptures(displays, rest, backlog);
+    }
+  }
   return end;
 }
 
@@ -1597,7 +1603,9 @@ static void slowCaptures(NSArray<NSValue *> *displays, NSArray<WindowNote *> *re
         [overviewCards removeObject:window];
         refused[window] = (id)attempts[window] == NSNull.null ? nil : attempts[window];
       }
-      if (backlog && attempts.count) schedule(0, NO);
+      // Without an answer from macOS the rest would only fail again.
+      if ((backlog && attempts.count) || owed) schedule(0, NO);
+      owed = NO;
     });
     defi_pictures_arrived();
   });
@@ -1613,11 +1621,13 @@ void defi_capture_picture(uint32_t window, CGSize target, void (^ready)(CGImageR
   NSNumber *key = @(window);
   WindowPicture *kept = defi_picture(window);
   if (target.width > 0) ready(kept ? (__bridge CGImageRef)kept->contents : NULL);
+  // Weak, so that a window closed meanwhile does not keep its last picture.
+  __weak WindowPicture *before = kept;
   watched = watched ?: [NSMutableDictionary new];
   if (watched[key]) [NSNotificationCenter.defaultCenter removeObserver:watched[key]];
   watched[key] = [NSNotificationCenter.defaultCenter addObserverForName:DefiPicturesArrived object:nil queue:nil usingBlock:^(NSNotification *n) {
     WindowPicture *now = defi_picture(window);
-    if (!now || now == kept) return;
+    if (!now || now == before) return;
     [NSNotificationCenter.defaultCenter removeObserver:watched[key]];
     watched[key] = nil;
     ready((__bridge CGImageRef)now->contents);

@@ -12,9 +12,11 @@ mkdir -p build
 # The archive is no build input of the package, so a changed one needs a new link.
 rm -f parity/.build/release/parity
 ../script/build_slot.sh swift build -c release -Xswiftc -enable-testing --package-path parity
+# Swift orders dictionaries at random per process; a fixed order lets a failing seed be replayed.
+export SWIFT_DETERMINISTIC_HASHING=1
 pids=()
 for ((i = 0; i < jobs; i++)); do
-  parity/.build/release/parity $((i * cases / jobs)) $((cases / jobs)) &
+  parity/.build/release/parity $((i * cases / jobs)) $(((i + 1) * cases / jobs - i * cases / jobs)) &
   pids+=($!)
 done
 status=0

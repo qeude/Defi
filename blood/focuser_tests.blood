@@ -73,3 +73,41 @@ test "floating windows stay above the strip window that takes the focus" {
     assert windows_over(1, [5, 4], [6, 7], [6, 7], [7, 1, 6]) == [4, 5, 6, 7]
     assert windows_over(6, [5, 4], [6, 7], [6, 7], [7, 1, 6]) == [4, 5, 6]
 }
+
+test "a focus called off after macOS gave the keyboard still goes back" {
+    let f = Focuser {}
+    let id = f.submit(asked(1, 5.0), 5.0, 5.0)
+    assert f.stop(id, .Some(FocusTarget { window: .Some(3), pid: .Some(3) }))
+    let end = f.end(FocusDone { request: id, result: .Completed, started: 5.0, ended: 5.1 }, 5.1) ?? { assert false; return }
+    let t = (end.recover ?? { assert false; return }).target(Intents { latest: 5.0 }) ?? { assert false; return }
+    assert t.window == .Some(3)
+}
+
+priv const PLACE: Rect = Rect { x: 0.0, y: 0.0, width: 500.0, height: 400.0 }
+
+test "a window without a number leaves the numbers of the others alone" {
+    provide { Text } {
+        let d = Desktop {
+            surfaces: .Some([Surface { id: 2, pid: 7, title: "same", frame: PLACE }, Surface { id: 1, pid: 7, title: "same", frame: PLACE }])
+            displays: [Display { id: 1, frame: Rect { width: 1440.0, height: 900.0, ..PLACE }, physical: Rect { width: 1440.0, height: 900.0, ..PLACE } }]
+        }
+        d.apps.put(7, AppState { app: RunningApp { pid: 7, regular: true, bundle: "app" } })
+        let w = WindowReading {
+            token: 11, frame: .Some(PLACE), title: "same", role: .Some("AXWindow"), subrole: .Some("AXStandardWindow"), modal: .Some(false)
+            controls: .Some(Controls { close: .Some(true), resizable: true, fullscreen: .Some(true), zoom: .Some(true) })
+        }
+        d.absorb(AppReading { pid: 7, covered: true, at: 1.0, windows: [w.clone(), WindowReading { token: 12, number: .Some(2), ..w }] }, Table {}, Config {}, 1.0)
+        assert d.id_of(12) == .Some(2) && d.id_of(11) == .Some(1)
+    }
+}
+
+test "fullscreen lasts while macOS does not say what is on screen" {
+    let d = Desktop {}
+    d.fullscreen.put(1, 7)
+    d.leaving.put(1, .None)
+    d.windows.put(1, Followed { token: 11, pid: 7, managed: Managed { tile: Window { id: 1, frame: PLACE }, subject: Subject { app_id: "app", title: "", role: .None, subrole: .None }, process: .Some(7) } })
+    for now in [1.0f64, 3.0] {
+        let sight = d.look(.Some([]), .None, [1], 0, now)
+        assert sight.seen.fullscreen == [1]
+    }
+}

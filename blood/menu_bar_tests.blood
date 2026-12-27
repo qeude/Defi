@@ -131,6 +131,13 @@ priv fn bar_column(x: f64, width: f64, id: u64) -> BarColumn { BarColumn { x, wi
 
 priv fn wide(columns_width: f64, icons: bool) -> MenuBarConfig { MenuBarConfig { columns_width, columns_style: if icons { .Icons } else { .Bars } } }
 
+test "a click falls on the columns drawn, not on those that wait for the windows to stop" {
+    let before = bars_of(strip_of([bar_column(0.0, 500.0, 1), bar_column(500.0, 500.0, 2)], 0, 1000.0), wide(60.0, false), false)
+    let after = bars_of(strip_of([bar_column(0.0, 500.0, 3), bar_column(500.0, 500.0, 4)], 0, 1000.0), wide(60.0, false), false)
+    let bar = MenuBar { bars: .Some(Morph { from: before.clone(), to: before.clone(), start: 0.0 }), bars_goal: .Some(after) }
+    assert bar.hit(1, before.bars[0].rect.x + 1.0, 5.0) == .Some("focus-window-id 1")
+}
+
 test "the columns item frames the columns on screen and hits the clicked one" {
     // A 1000-point strip scrolled one column right: column 1 (focused) and 2 are on screen.
     let columns: Vec<BarColumn> = [bar_column(-500.0, 500.0, 10), bar_column(0.0, 500.0, 11), bar_column(500.0, 500.0, 12), bar_column(1000.0, 330.0, 13)]
@@ -229,7 +236,10 @@ test "the menu offers repairs, workspaces, the update and the app's own items" {
     let web = two_bars()[1].clone()
     let u = Updater {}
     assert row_titles(menu_rows(.None, [], .Some(web.clone()), u)) == ["Workspaces", "dev", "web", "3", "", "Settings…", "", "Support Defi…", "", "Quit Defi"]
-    assert [r[0].clone() for r in rows_in(menu_rows(.None, [], .Some(web), u))][1..4].clone() == ["own", "on", "own"]
+    assert [r[0].clone() for r in rows_in(menu_rows(.None, [], .Some(web.clone()), u))][1..4].clone() == ["own", "on", "own"]
+    // The characters that split the message leave the rows whole.
+    web.workspaces[0].label = "a\u{1e}b\u{1f}c"
+    assert rows_in(menu_rows(.None, [], .Some(web), u)).all({ r => r.len() == 5 })
     let rows = rows_in(menu_rows(.Some("Grant Accessibility Permission…"), [Rival { name: "Magnet", pid: 99 }], .None, Updater { eligible: true, status: .Checking }))
     assert [r[0].clone() for r in rows][0..6].clone() == ["item", "item", "line", "item", "line", "off"]
     assert rows[1][1] == "rival 0" && rows[1][3] == "Magnet"

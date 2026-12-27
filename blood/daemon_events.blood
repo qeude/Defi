@@ -300,6 +300,7 @@ pub fn Daemon.read_everything(mut d: Daemon, forgets: bool) {
 
 /// An app answered a frame write.
 priv fn Daemon.wrote(mut d: Daemon, w: Wrote) {
+    if w.resized || w.outcome == .Failed { d.width_written(w.token) }
     let s = d.stage.writer.answer(w) ?? { return }
     if (w.moved || w.resized) && d.stage.commits.find(s.id) is .Some(c) && c.command is .Some(g) { d.latency.written(g, s.id, w.at) }
     if w.outcome == .Failed && !w.moved && !w.resized { d.read_app(s.pid, []) }
