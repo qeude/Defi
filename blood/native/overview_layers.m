@@ -294,13 +294,16 @@ static CGImageRef blurredBand(id contents, double top, double height) CF_RETURNS
   return image;
 }
 
-void overviewBlur(OverviewPicture *picture, CGSize card, dispatch_block_t done) {
+void overviewBlur(OverviewPicture *picture, uint32_t window, CGSize card, dispatch_block_t done) {
+  static NSUInteger under;
   static dispatch_queue_t queue;
   static dispatch_once_t once;
   dispatch_once(&once, ^{ queue = dispatch_queue_create("defi.overview.blur", dispatch_queue_attr_make_with_qos_class(NULL, QOS_CLASS_USER_INITIATED, 0)); });
-  if (picture->blur || !picture->contents) return;
-  // Asked for once.
-  picture->blur = NSNull.null;
+  BOOL fits = CGSizeEqualToSize(picture->reused, CGSizeZero) || (fabs(picture->reused.width - card.width) < 1 && fabs(picture->reused.height - card.height) < 1);
+  if ((picture->asked && fits) || !picture->contents) return;
+  picture->asked = YES;
+  picture->reused = CGSizeZero;
+  under++;
   id contents = picture->contents;
   CGRect crop = overviewCrop(picture->size, card);
   double share = crop.size.height * bandHeight(card) / MAX(card.height, 1);
@@ -308,8 +311,9 @@ void overviewBlur(OverviewPicture *picture, CGSize card, dispatch_block_t done) 
     dispatch_async(queue, ^{
       id image = CFBridgingRelease(blurredBand(contents, crop.origin.y, share));
       dispatch_async(dispatch_get_main_queue(), ^{
-        if (image) picture->blur = image;
+        if (image) { picture->blur = image; defi_keep_blur(window, contents, image, card); }
         done();
+        if (!--under) [NSNotificationCenter.defaultCenter postNotificationName:@"DefiOverviewBlurs" object:nil];
       });
     });
   });
@@ -727,7 +731,7 @@ static CALayer *copied(CALayer *layer) {
   if (picture && picture->contents) {
     CGRect crop = overviewCrop(picture->size, size);
     show(c->preview, picture->contents, all, crop);
-    id blur = picture->blur == NSNull.null ? nil : picture->blur;
+    id blur = picture->blur;
     if (blur && !c->blur.contents && c->drawn && CACurrentMediaTime() >= c->fades && overviewShown.moves) {
       CABasicAnimation *in = [CABasicAnimation animationWithKeyPath:@"opacity"], *away = [CABasicAnimation animationWithKeyPath:@"opacity"];
       in.fromValue = @0;
@@ -739,10 +743,7 @@ static CALayer *copied(CALayer *layer) {
     // The plain scrim keeps the title readable until the band is there.
     show(c->scrim, scrimImage(), band, WHOLE);
     c->scrim.opacity = blur ? 0 : 1;
-    if (!picture->blur) overviewBlur(picture, size, ^{
-      c->stale = YES;
-      [NSNotificationCenter.defaultCenter postNotificationName:@"DefiOverviewIcons" object:nil];
-    });
+    overviewBlur(picture, (uint32_t)card->window, size, ^{ c->stale = YES; });
   } else {
     for (CALayer *layer in @[c->outgoing, c->preview, c->blur, c->scrim]) { layer.hidden = YES; layer.contents = nil; }
   }

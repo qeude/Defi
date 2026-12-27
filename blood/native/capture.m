@@ -341,7 +341,11 @@ CGColorRef defi_image_edge(CGImageRef image) {
  @public
   id image;
   id edge;
-  BOOL edgeRead, opaqueRead, opaque;
+  /// The band the Overview draws behind a title.
+  id blur;
+  CGSize blurCard;
+  BOOL edgeRead, opaqueRead, opaque, summed;
+  uint64_t sum;
 }
 @end
 @implementation PictureLook
@@ -674,6 +678,49 @@ void defi_keep_picture(uint64_t window, WindowPicture *picture, WindowNote *note
   p->app = note->app ?: @""; p->pid = note->pid;
   (void)STORED(pictures[@(window)] = p);
   if (enforces) defi_enforce_budget();
+}
+
+/// One number for the pixels of an image. A word that changes always changes it. 0 when they cannot be read.
+static uint64_t sumOf(CGImageRef image) {
+  if (!image || CGImageGetBitsPerPixel(image) != 32) return 0;
+  NSData *data = CFBridgingRelease(CGDataProviderCopyData(CGImageGetDataProvider(image)));
+  size_t width = CGImageGetWidth(image), height = CGImageGetHeight(image), stride = CGImageGetBytesPerRow(image);
+  if (!height || data.length < stride * (height - 1) + width * 4) return 0;
+  typedef uint32_t Lanes __attribute__((ext_vector_type(16)));
+  Lanes lanes = 0;
+  lanes[0] = (uint32_t)width;
+  lanes[1] = (uint32_t)height;
+  // Row by row: the padding after a row is not part of the picture.
+  for (size_t y = 0; y < height; y++) {
+    const uint8_t *row = (const uint8_t *)data.bytes + y * stride;
+    for (size_t x = 0; x < width; x += 16) {
+      Lanes words = 0;
+      if (x + 16 <= width) memcpy(&words, row + x * 4, sizeof words); else memcpy(&words, row + x * 4, (width - x) * 4);
+      lanes = (lanes ^ words) * 0x9E3779B1;
+      lanes ^= lanes >> 15;
+    }
+  }
+  uint64_t sum = 0;
+  for (int i = 0; i < 16; i++) { sum = (sum ^ lanes[i]) * 0x9E3779B97F4A7C15; sum ^= sum >> 32; }
+  return sum ?: 1;
+}
+
+static uint64_t pictureSum(WindowPicture *p) {
+  @synchronized(p->look) {
+    if (!p->look->summed) { p->look->sum = sumOf(imageOf(p)); p->look->summed = YES; }
+    return p->look->sum;
+  }
+}
+
+/// `next`, or the picture kept when both show the same pixels: its card then has nothing to fade in, blur or draw.
+static WindowPicture *unlessSame(uint64_t window, WindowPicture *next) {
+  WindowPicture *kept = defi_picture(window);
+  if (!kept || kept->reduced || kept->scale != next->scale || !CGSizeEqualToSize(kept->size, next->size) || kept->composited != next->composited) return next;
+  uint64_t sum = pictureSum(next);
+  if (!sum || sum != pictureSum(kept)) return next;
+  WindowPicture *same = [kept copy];
+  same->takenAt = next->takenAt;
+  return same;
 }
 
 void defi_pictures_shown(NSArray<NSNumber *> *ids, double at) {
@@ -1127,6 +1174,8 @@ static NSMutableDictionary<NSNumber *, NSNumber *> *backgroundAt;
 static NSSet<NSNumber *> *fullscreenDisplays;
 /// Overview cards in view: ScreenCaptureKit takes them once each time it opens, and nothing else that is only old.
 static NSMutableSet<NSNumber *> *overviewCards;
+/// Asked by the open Overview: the same pixels again are not another picture.
+static NSMutableSet<NSNumber *> *compared;
 /// Where ScreenCaptureKit failed: skipped until the window changes, so the others never wait behind it.
 static NSMutableDictionary<NSNumber *, NSValue *> *refused;
 /// `owed`: a pass found the slow captures busy, and what it wanted from them still waits.
@@ -1143,7 +1192,7 @@ static void onPasses(dispatch_block_t work) {
   static dispatch_once_t once;
   dispatch_once(&once, ^{
     noted = @[]; stills = [NSMutableArray new]; aged = [NSSet set]; fullscreenDisplays = [NSSet set];
-    wantedBackgrounds = [NSMutableSet new]; forcedBackgrounds = [NSMutableSet new]; agedBackgrounds = [NSMutableSet new]; overviewCards = [NSMutableSet new];
+    wantedBackgrounds = [NSMutableSet new]; forcedBackgrounds = [NSMutableSet new]; agedBackgrounds = [NSMutableSet new]; overviewCards = [NSMutableSet new]; compared = [NSMutableSet new];
     backgroundAt = [NSMutableDictionary new]; refused = [NSMutableDictionary new];
     // Light and dark mode draw every window again: the pictures stay as stand-ins until each is taken again in view.
     [NSDistributedNotificationCenter.defaultCenter addObserverForName:@"AppleInterfaceThemeChangedNotification" object:nil queue:nil usingBlock:^(NSNotification *n) {
@@ -1292,6 +1341,7 @@ void defi_overview_refresh(NSArray<WindowNote *> *windows, NSArray<NSNumber *> *
     if (!defi_capture_allowed()) return;
     NSArray<NSNumber *> *inView = idsOf(windows, YES);
     defi_pictures_shown(inView, now());
+    if (landing) [compared addObjectsFromArray:inView];
     if (landing && !canCaptureDirect()) {
       [overviewCards addObjectsFromArray:inView];
       [refused removeObjectsForKeys:inView];
@@ -1486,6 +1536,8 @@ static PassEnd pass(BOOL landing) {
       @autoreleasepool {
         BOOL kept;
         WindowPicture *p = pictured(takeWindow(w->id, w->pid, w->frame, nil, NO, &kept), 0);
+        if (p && [compared containsObject:@(w->id)]) p = unlessSame(w->id, p);
+        [compared removeObject:@(w->id)];
         if (p) defi_keep_picture(w->id, p, w, NO); else if (!kept) atomic_fetch_add(&failures, 1);
       }
     }
@@ -1648,6 +1700,17 @@ void defi_capture_picture(uint32_t window, CGSize target, void (^ready)(CGImageR
     watched[key] = nil;
     ready((__bridge CGImageRef)now->contents);
   }];
+}
+
+id defi_kept_picture(uint32_t window, id *blur, CGSize *card) {
+  WindowPicture *kept = defi_picture(window);
+  if (blur && kept) @synchronized(kept->look) { *blur = kept->look->blur; *card = kept->look->blurCard; }
+  return kept ? kept->contents : nil;
+}
+
+void defi_keep_blur(uint32_t window, id contents, id blur, CGSize card) {
+  WindowPicture *kept = defi_picture(window);
+  if (kept && kept->contents == contents) @synchronized(kept->look) { kept->look->blur = blur; kept->look->blurCard = card; }
 }
 
 /// Rows of the windows whose pictures are wanted: number, process, app, frame, distance. Displays are comma separated.

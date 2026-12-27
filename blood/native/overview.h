@@ -8,6 +8,10 @@
 /// Calls `ready` on the main thread: at once with the picture kept of the window, then with a newer one when it comes.
 /// NULL without a picture or a permission. `target` is the size it shows at, in points; zero only keeps a picture ready.
 void defi_capture_picture(uint32_t window, CGSize target, void (^ready)(CGImageRef image));
+/// The picture kept of a window, a CGImage or an IOSurface, and the blurred band kept with it for a card of that size.
+id defi_kept_picture(uint32_t window, id *blur, CGSize *card);
+/// Keeps the band as long as the picture it was made of.
+void defi_keep_blur(uint32_t window, id contents, id blur, CGSize card);
 /// Rows of windows to take: number, process, app, frame, how far from view; then the displays. `defi_capture_picture` gives them.
 void defi_capture_overview(const uint8_t *text, size_t count, const uint8_t *displays, size_t displayCount, uint32_t landing);
 /// The picture of a display's desktop, or nil.
@@ -43,7 +47,12 @@ typedef struct {
 /// The last picture of a window. A layer shows either a CGImage or an IOSurface.
 @interface OverviewPicture : NSObject {
  @public
-  id contents, blur;
+  id contents;
+  /// Of the picture before until its own is there.
+  id blur;
+  BOOL asked;
+  /// The card a band of an earlier opening was made for, else zero.
+  CGSize reused;
   /// In pixels.
   CGSize size;
 }
@@ -132,7 +141,8 @@ CGRect overviewCrop(CGSize picture, CGSize card);
 /// Draws in a bitmap of `size` points, y down.
 CGImageRef overviewBitmap(CGSize size, double scale, void (^draw)(void)) CF_RETURNS_RETAINED;
 /// Makes the blurred band of a picture off the main thread, unless it has one.
-void overviewBlur(OverviewPicture *picture, CGSize card, dispatch_block_t done);
+/// `DefiOverviewBlurs` tells when all those asked for are there.
+void overviewBlur(OverviewPicture *picture, uint32_t window, CGSize card, dispatch_block_t done);
 
 /// The cards of one display: a retained tree Core Animation composites; a refresh only moves layers.
 @interface OverviewCanvas : NSObject {

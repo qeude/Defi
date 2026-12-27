@@ -1284,21 +1284,47 @@ static void wantPictures(NSArray<NSNumber *> *windows, BOOL shown) {
   defi_capture_overview(text.bytes, text.length, on.bytes, on.length, shown);
 }
 
-static void keepPicture(NSNumber *window, id contents) {
+/// Whether it is another one than the card had.
+static BOOL putPicture(NSNumber *window, id contents) {
   OverviewPicture *old = overviewShown->pictures[window];
-  if (old && old->contents == contents) return;
+  if (old && old->contents == contents) return NO;
   OverviewPicture *picture = [OverviewPicture new];
   picture->contents = contents;
   // A window without a CGImage has an IOSurface.
   CFTypeRef pixels = (__bridge CFTypeRef)contents;
   picture->size = CFGetTypeID(pixels) == IOSurfaceGetTypeID() ? CGSizeMake(IOSurfaceGetWidth((IOSurfaceRef)pixels), IOSurfaceGetHeight((IOSurfaceRef)pixels))
     : CGSizeMake(CGImageGetWidth((CGImageRef)pixels), CGImageGetHeight((CGImageRef)pixels));
+  id blur = nil;
+  CGSize card = CGSizeZero;
+  if (defi_kept_picture(window.unsignedIntValue, &blur, &card) == contents && blur) { picture->blur = blur; picture->asked = YES; picture->reused = card; }
+  else picture->blur = old ? old->blur : nil;
   overviewShown->pictures[window] = picture;
+  return YES;
+}
+
+static void keepPicture(NSNumber *window, id contents) {
+  static BOOL draws;
+  if (!putPicture(window, contents)) return;
   counts.received++;
   double at = (CACurrentMediaTime() - openedAt) * 1000;
   if (!firstPicture) firstPicture = at;
   lastPicture = at;
-  for (OverviewPanel *p in panels.allValues) { [p arrived:window.unsignedLongLongValue]; [p refresh]; }
+  for (OverviewPanel *p in panels.allValues) [p arrived:window.unsignedLongLongValue];
+  if (draws) return;
+  // Those of one capture come together: one drawing shows them all.
+  draws = YES;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    draws = NO;
+    for (OverviewPanel *p in panels.allValues) [p refresh];
+  });
+}
+
+/// Gives the opening cards the pictures kept, before anything is drawn: later they would fade in over the zoom.
+static void putKeptPictures(void) {
+  for (OverviewPanel *p in panels.allValues) for (OverviewStrip *strip in p->board->strips) for (OverviewCard *card in strip->cards) {
+    id kept = defi_kept_picture((uint32_t)card->window, NULL, NULL);
+    if (kept && overviewShown->windows[@(card->window)]) putPicture(@(card->window), kept);
+  }
 }
 
 /// The cards now shown, and those without a picture. A window is asked for once each time the Overview opens, so none
@@ -1428,6 +1454,9 @@ static void setUp(void) {
   [center addObserverForName:NSApplicationDidBecomeActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) { focusField(NO); }];
   [center addObserverForName:@"DefiOverviewIcons" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) {
     if (isOpen) for (OverviewPanel *p in panels.allValues) { p->rebuilt = YES; [p refresh]; }
+  }];
+  [center addObserverForName:@"DefiOverviewBlurs" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) {
+    if (isOpen) for (OverviewPanel *p in panels.allValues) { p->moved = YES; [p refresh]; }
   }];
   // macOS runs out of memory: a closed Overview keeps nothing, and its next opening makes the panels again.
   static dispatch_source_t pressure;
@@ -1637,6 +1666,7 @@ void defi_overview_open(uint64_t number, uint64_t byHand) {
     [uncovered addObjectsFromArray:panels.allKeys];
     // The pictures kept show at once; those of the zoomed windows must be there before it is made.
     for (OverviewPanel *p in panels.allValues) if (p->board->strips.count) overviewPlace(p->board, p->motion, CACurrentMediaTime());
+    putKeptPictures();
     askPictures();
     for (OverviewPanel *p in panels.allValues) if (p->board->strips.count) [p open:byHand]; else [uncovered removeObject:@(p->display)];
     pid_t front = NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier;
