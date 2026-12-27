@@ -1444,6 +1444,7 @@ static void makePanels(void) {
   for (NSNumber *display in panels) if (next[display] != panels[display]) [panels[display] hide];
   panels = next;
   for (OverviewPanel *p in reshaped) [p reopen];
+  if (reshaped.count) focusField(NO);
 }
 
 static void picturesArrived(void) { for (OverviewPanel *p in panels.allValues) [p showDesktop]; }

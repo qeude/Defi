@@ -341,12 +341,14 @@ static void buildMenus(id quits) {
 @property (copy) void (^sends)(NSString *text);
 @property (copy) BOOL (^down)(void);
 @property double delay;
+/// Each text sent comes back through `shows:`.
+@property BOOL answered;
 /// Shows a text without sending it.
 - (void)shows:(NSString *)text;
 /// Empties the field, what was typed and not sent yet included.
 - (void)clear;
 @end
-@implementation DefiSearch { NSString *sent; uint64_t turn; }
+@implementation DefiSearch { NSString *sent; NSMutableArray<NSString *> *unanswered; uint64_t turn; }
 + (instancetype)prompt:(NSString *)prompt {
   DefiSearch *field = [self new];
   field.placeholderString = defi_say(prompt);
@@ -357,6 +359,7 @@ static void buildMenus(id quits) {
   field.action = @selector(changed);
   field.delay = 0.03;
   field->sent = @"";
+  field->unanswered = [NSMutableArray new];
   return field;
 }
 /// Editing suspends Defi's shortcuts. AppKit focuses the field as the window opens, during the menu click or key that
@@ -366,6 +369,10 @@ static void buildMenus(id quits) {
   return (event && event.window != self.window) ? NO : [super becomeFirstResponder];
 }
 - (void)shows:(NSString *)text {
+  // The answer to a text sent earlier: the field may hold a newer one.
+  NSUInteger answered = [unanswered indexOfObject:text];
+  if (answered != NSNotFound) { [unanswered removeObjectsInRange:NSMakeRange(0, answered + 1)]; return; }
+  [unanswered removeAllObjects];
   if ([text isEqual:sent]) return;
   turn++;
   sent = text;
@@ -382,6 +389,7 @@ static void buildMenus(id quits) {
     DefiSearch *field = weak;
     if (!field || field->turn != now || [field->sent isEqual:field.stringValue]) return;
     field->sent = field.stringValue;
+    if (field.answered) [field->unanswered addObject:field->sent];
     field.sends(field->sent);
   };
   if (self.delay > 0 && self.stringValue.length) defi_after(self.delay, send); else send();
@@ -735,6 +743,7 @@ static CAAnimation *slide(NSString *key, CGFloat from, CGFloat to) {
   self = [super initWithFrame:frame];
   search = [DefiSearch prompt:@"Search shortcuts"];
   search.sends = ^(NSString *text) { defi_settings_send(@[@"filter", text]); };
+  search.answered = YES;
   all = [[DefiCards alloc] initWithFrame:self.bounds];
   results = [[DefiCards alloc] initWithFrame:self.bounds];
   results.hidden = YES;

@@ -154,14 +154,19 @@ static NSString *readControls(AXUIElementRef ref, BOOL standard) {
 /// The frames of the tab groups showing two tabs or more, separated by "|".
 static NSString *readTabs(AXUIElementRef ref) {
   NSMutableArray *found = [NSMutableArray new];
-  NSArray *children = defi_value(ref, kAXChildrenAttribute, NULL);
+  AXError error;
+  NSArray *children = defi_value(ref, kAXChildrenAttribute, &error);
+  if (error == kAXErrorCannotComplete) return nil;
   if (![children isKindOfClass:NSArray.class]) return @"";
   for (id child in children) {
     if (!isElement(child)) continue;
     AXUIElementRef c = (__bridge AXUIElementRef)child;
     AXUIElementSetMessagingTimeout(c, READ_SECONDS);
-    if (![defi_value(c, kAXRoleAttribute, NULL) isEqual:(__bridge NSString *)kAXTabGroupRole]) continue;
-    NSArray *tabs = defi_value(c, kAXTabsAttribute, NULL);
+    id role = defi_value(c, kAXRoleAttribute, &error);
+    if (error == kAXErrorCannotComplete) return nil;
+    if (![role isEqual:(__bridge NSString *)kAXTabGroupRole]) continue;
+    NSArray *tabs = defi_value(c, kAXTabsAttribute, &error);
+    if (error == kAXErrorCannotComplete) return nil;
     CGRect frame;
     if (![tabs isKindOfClass:NSArray.class] || tabs.count < 2) continue;
     if (defi_read_frame(defi_value(c, kAXPositionAttribute, NULL), defi_value(c, kAXSizeAttribute, NULL), &frame)) [found addObject:defi_frame(frame)];

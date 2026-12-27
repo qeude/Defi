@@ -408,3 +408,14 @@ test "a release lost with the input ends the resize" {
         assert s.d.drag.resizing.is_none()
     }
 }
+
+test "without a display yet, the desktop is read a few times a second" {
+    provide { Text } {
+        let s = Sim.desk("")
+        s.d.desktop.displays = []
+        s.d.needs_look = true
+        s.d.look(Glance { at: s.now, displays: .None })
+        assert (s.d.look_due() ?? s.now + 1.0) > s.now
+        assert (s.d.next_due() ?? s.now) > s.now && (s.d.next_due() ?? s.now + 9.0) <= s.now + 0.5
+    }
+}

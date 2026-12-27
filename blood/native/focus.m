@@ -122,6 +122,7 @@ void defi_mac_focus(const uint8_t *text, size_t size) {
           defi_hold_timeout(window, QUICK_SECONDS);
           focused = hasFocus(window, app, &busy);
           defi_drop_timeout(window, QUICK_SECONDS);
+          cancelled = !current();
         }
         if (!focused) {
           // A busy app answers late whatever it is asked: more short questions only add their waits.

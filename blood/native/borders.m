@@ -971,7 +971,7 @@ static void pulse(void) {
 }
 
 static void light(void) {
-  if (suppressed || !active || cleared != active) return;
+  if (suppressed || (active && cleared != active)) return;
   for (Ring *ring in rings.allValues) if (ring->visible) [ring reveal];
   pulse();
 }

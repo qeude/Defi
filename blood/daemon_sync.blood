@@ -390,7 +390,11 @@ pub fn Daemon.look(mut d: Daemon, g: Glance) needs { Text } {
         named = true
         d.desktop.displays = next.clone()
     }
-    if d.desktop.displays.is_empty() { return }
+    if d.desktop.displays.is_empty() {
+        d.needs_look = false
+        d.after(0.25, .Look)
+        return
+    }
     d.looked_once = true
     d.needs_look = false
     d.lifecycle = false
