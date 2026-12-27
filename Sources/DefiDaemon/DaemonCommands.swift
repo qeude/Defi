@@ -738,7 +738,10 @@ extension Daemon {
         overviewFloatingFrameWriteIDs.formUnion(steppedFloatingWindowIDs)
         if let commandMonitorID, !steppedFloatingWindowIDs.isEmpty { overviewEditedMonitorIDs.insert(commandMonitorID) }
       }
+      let joinedDialogIDs = mutatesWorkspaceWindows || movesAcrossMonitors
+        ? dialogsJoiningOwners(from: preCommandWindowMonitorIDs, to: nextWindowMonitorIDsMap, windows: state.windows) : []
       let forcedFloatingWindowIDs = movedFloatingWindowIDs
+        .union(joinedDialogIDs)
         .union(steppedFloatingWindowIDs)
         .union(joinedScratchpadWindowIDs)
         .union(newlyFloatingWindowIDs)
@@ -778,6 +781,7 @@ extension Daemon {
       }
       let stateReadyAt = ProcessInfo.processInfo.systemUptime
       synchronizeScrollOffsets(state: &state, viewports: commandViewports)
+      placeDialogsOverOwners(joinedDialogIDs, viewports: commandViewports)
       let scrolls: Bool
       if switchesWorkspace {
         snapScrollOffsetsToTargets()
@@ -920,6 +924,7 @@ extension Daemon {
           dispatchWorkspaceVerticalTransition(
             transition,
             affectedMonitorIDs: affectedMonitorIDs,
+            forcingFloatingFrameWritesFor: forcedFloatingWindowIDs,
             postCommitFocus: postCommitFocus,
             commandPerformance: commandPerformance
           )
@@ -1070,6 +1075,28 @@ func affectedMonitorIDsForWindowMove(
     }
   }
   return monitorIDs
+}
+
+/// Floating dialogs a command moved to the workspace of an owner they were away from, with the
+/// dialogs they opened.
+func dialogsJoiningOwners(
+  from previous: WindowLocationMap, to next: WindowLocationMap, windows: [WindowID: Window]
+) -> Set<WindowID> {
+  func joins(_ window: Window, _ remaining: Int) -> Bool {
+    guard remaining > 0, window.floating, let ownerID = window.transientOwnerID, let owner = windows[ownerID],
+      let before = previous[window.id]?.workspaceID, let after = next[window.id]?.workspaceID,
+      before != after, next[ownerID]?.workspaceID == after
+    else { return false }
+    return previous[ownerID]?.workspaceID != before || joins(owner, remaining - 1)
+  }
+  return Set(windows.values.filter { joins($0, windows.count) }.map(\.id))
+}
+
+/// How many owners stand between a dialog and the window that opened the first one.
+func dialogDepth(_ windowID: WindowID, windows: [WindowID: Window]) -> Int {
+  var (depth, current) = (0, windowID)
+  while depth < windows.count, let ownerID = windows[current]?.transientOwnerID { (depth, current) = (depth + 1, ownerID) }
+  return depth
 }
 
 func floatingWindowIDsMovedBetweenMonitors(

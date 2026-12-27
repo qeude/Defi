@@ -686,7 +686,11 @@ extension SnapshotEngine {
       .subtracting(nextWindowIDs)
       .subtracting(windowIDReplacements.keys)
     self.hiddenWindowIDs.formUnion(removedWindowIDs.intersection(leftScreenWindowIDs))
-    self.hiddenWindowIDs.subtract(nextWindowIDs.union(confirmedRemovedWindowIDs))
+    let settledWindowIDs = nextWindowIDs.union(confirmedRemovedWindowIDs)
+    self.hiddenWindowIDs.subtract(settledWindowIDs)
+    if !self.resumedWindowProcessIDs.isEmpty {
+      self.resumedWindowProcessIDs = self.resumedWindowProcessIDs.filter { !settledWindowIDs.contains($0.key) }
+    }
     if windowIDReplacements.isEmpty == false {
       let replacements = windowIDReplacements.sorted {
         $0.key.rawValue < $1.key.rawValue
@@ -1140,9 +1144,10 @@ extension SnapshotEngine {
       explicitlyDestroyedWindowIDs: confirmedRemovedWindowIDs,
       windowIDReplacements: windowIDReplacements,
       latestUserInputTimestamp: userInput.latestEventTimestamp,
+      latestSwitchInputTimestamp: userInput.latestSwitchInput,
       userInputAfterWindowTopology: userInputOccurredAfterWindowTopology(
         topologyInputTimestamp: topologyInputTimestamp,
-        latestInputTimestamp: userInput.latestEventTimestamp,
+        latestInputTimestamp: userInput.latestSwitchInput,
         latestFocusIntent: userInput.latestFocusIntent,
         latestCloseIntentTimestamp: userInput.latestCloseIntent,
         removedWindowIDs: removedWindowIDs

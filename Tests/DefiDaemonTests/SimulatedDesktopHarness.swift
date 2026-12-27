@@ -36,6 +36,7 @@ struct SimulatedWindow: Sendable {
   var placement: (@Sendable (Rect) -> Rect)?
   /// Off for an app that enforces a size its window metadata does not declare.
   var declaresSizeLimits = true
+  var transientOwnerID: WindowID?
 
   func clamped(_ requested: Rect) -> Rect {
     var width = requested.width
@@ -62,6 +63,7 @@ struct SimulatedWindow: Sendable {
       title: title,
       frame: frame,
       processID: processID,
+      transientOwnerID: transientOwnerID,
       monitorID: monitorID,
       minimumTiledWidth: minimumSize.map { Double($0.width) },
       maximumTiledWidth: maximumSize.map { Double($0.width) },
@@ -106,6 +108,8 @@ final class SimulatedDesktop: SimulatedPlatformBackend {
   var hiddenWindowIDs: Set<WindowID> = []
   var focusedWindowID: WindowID?
   var nativeFullscreenWindowIDs: Set<WindowID> = []
+  /// Those whose fullscreen Space is showing.
+  var activeNativeFullscreenWindowIDs: Set<WindowID> = []
 
   var writes: [SimulatedFrameWrite] = []
   var applyLog: [(animated: Bool, source: String, changedCount: Int)] = []
@@ -199,7 +203,6 @@ final class SimulatedDesktop: SimulatedPlatformBackend {
     next.restorationInFlight = false
     next.windowManagementStarted = true
     next.latestMonitors = monitors
-    next.activeMonitorID = monitors.first?.id
     for monitor in monitors {
       next.state.attachMonitor(monitor.id)
     }
@@ -489,6 +492,7 @@ final class SimulatedDesktop: SimulatedPlatformBackend {
         focusedWindowID: focusedWindowID,
         nativeFocusChanged: nativeFocusChanged,
         latestUserInputTimestamp: daemon.platform.userInputTracker.latestEventTimestamp,
+        latestSwitchInputTimestamp: daemon.platform.userInputTracker.snapshot.latestSwitchInput,
         externallyChangedFrames: externallyChangedFrames,
         leftMouseButtonDown: leftMouseButtonDown,
         mouseResizeGestureObserved: mouseResizeGestureObserved,
@@ -524,6 +528,7 @@ final class SimulatedDesktop: SimulatedPlatformBackend {
         windows[id]?.asModelWindow(monitorID: daemon.state.monitorID(containing: id) ?? monitors[0].id)
       },
       nativeFullscreenWindowIDs: nativeFullscreenWindowIDs,
+      activeNativeFullscreenWindowIDs: activeNativeFullscreenWindowIDs,
       focusedWindowID: focused,
       nativeFocusChanged: focusEvent || activation != nil,
       nativeFocusIsApplicationActivation: activation != nil,
@@ -531,6 +536,7 @@ final class SimulatedDesktop: SimulatedPlatformBackend {
       removedWindowIDs: removed,
       explicitlyDestroyedWindowIDs: removed,
       latestUserInputTimestamp: input.latestEventTimestamp,
+      latestSwitchInputTimestamp: input.latestSwitchInput,
       userInputAfterWindowTopology: inputAfterRemoval,
       leftMouseButtonDown: leftMouseButtonDown,
       mouseFocusIntentWindowID: mouseWindowID,

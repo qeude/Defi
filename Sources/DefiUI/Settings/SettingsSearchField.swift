@@ -5,7 +5,6 @@ import DefiMacOS
 struct SettingsSearchField: NSViewRepresentable {
   @Binding var text: String
   var prompt: LocalizedStringResource = "Search settings"
-  var large = false
   var moveToResults: (() -> Void)?
 
   func makeCoordinator() -> Coordinator { Coordinator(text: $text) }
@@ -14,10 +13,6 @@ struct SettingsSearchField: NSViewRepresentable {
     let field = Field()
     field.placeholderString = String(localized: prompt)
     field.setAccessibilityLabel(String(localized: prompt))
-    if large {
-      field.controlSize = .large
-      field.font = .systemFont(ofSize: NSFont.systemFontSize(for: .large))
-    }
     field.sendsSearchStringImmediately = true
     field.delegate = context.coordinator
     field.target = context.coordinator

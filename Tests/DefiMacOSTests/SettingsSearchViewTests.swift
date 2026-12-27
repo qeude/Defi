@@ -172,6 +172,7 @@ struct SettingsSearchViewTests {
     }
     #expect(await converge { field() != nil })
     let search = try #require(field())
+    #expect(search.controlSize == .large)
     #expect(window.makeFirstResponder(search))
     for (offset, character) in "cen".enumerated() {
       let editor = try #require(search.currentEditor() as? NSTextView, "Focus left the field before character \(offset + 1)")

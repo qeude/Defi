@@ -176,6 +176,8 @@ final class Daemon {
   var nextApplicationInventoryRefreshAt: TimeInterval = 0
   var watchdogRest = ObservationWatchdogRest()
   var activeMonitorID: MonitorID?
+  /// The active display left: the keyboard may still be in a window parked with its workspace.
+  var checksKeyboardAfterDisplayLoss = false
   var latestMonitors: [MonitorSnapshot] = []
   var layoutPlansByMonitor: [MonitorID: MonitorLayoutPlan] = [:]
   /// The tab each tabbed column showed at the last layout: a change is a tab switch, whatever caused it.
@@ -332,12 +334,14 @@ final class Daemon {
     }
     state = RuntimeState(config: config, topology: restoredTopology)
     lastPersistedTopology = restoredTopology
+    activeMonitorID = restoredTopology?.activeMonitorID
     floatingWindowFrames = restoredTopology?.floatingWindowFrames ?? [:]
     handedOffKeyedNativeFullscreenWindowID = restoredTopology?.keyedNativeFullscreenWindowID
     windowsClosedWhileStopped = platform.closedWindowIDs(among: Set(state.windows.keys))
     platform.restoreNativeFullscreenWindows(Dictionary(uniqueKeysWithValues:
       state.nativeFullscreenWindowIDs.subtracting(windowsClosedWhileStopped).compactMap { id in state.windows[id]?.processID.map { (id, $0) } }))
     platform.restoreHiddenWindows(Set(state.hiddenWindows.map(\.window.id)))
+    platform.resumeWindows(state.windows.filter { !windowsClosedWhileStopped.contains($0.key) }.compactMapValues(\.processID))
     if let topologyLoadError {
       log("workspace topology restore failed; starting without it: \(topologyLoadError)")
     }

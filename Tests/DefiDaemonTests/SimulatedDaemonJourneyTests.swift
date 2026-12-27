@@ -241,6 +241,24 @@ struct SimulatedDaemonJourneyTests {
   }
 
   @Test @NavigationActor
+  func `A drop that scrolls the strip moves each window once`() async throws {
+    try await withDesktop(config: "[layout]\ndefault_column_width = 0.6\ngaps = 8\n[workspaces]\nnames = [\"a\"]\n") { desktop in
+      try desktop.run("workspace a")
+      let a = desktop.openWindow(), b = desktop.openWindow(), c = desktop.openWindow()
+      try desktop.run("focus-column first")
+      desktop.sync()
+      desktop.writes.removeAll()
+      // Without a, half of c shows: a lands after it, past the right edge.
+      let drop = desktop.drag(a, to: CGPoint(x: 1_300, y: 400), workspaceID: "a")
+      #expect(drop.previewTarget == .column(index: 2) && desktop.columns(of: "a") == [[b], [c], [a]])
+      let shown = try #require(desktop.frame(of: a))
+      #expect(shown.x >= 0 && shown.maxX <= 1_440, "The drop scrolled to show the window")
+      let moves = Dictionary(grouping: desktop.writes, by: \.windowID).mapValues { $0.map(\.actual.x) }
+      #expect(moves[a]?.count == 1 && moves.values.allSatisfy { $0.count == 1 }, "\(moves)")
+    }
+  }
+
+  @Test @NavigationActor
   func `Without an overlay the window follows the modifier drag, then drops or goes back`() async throws {
     let left = monitor(1, name: "Left"), right = monitor(2, x: 1_440, name: "Right")
     let config = "[animation]\nenabled = false\n[layout]\ndefault_column_width = 0.3\n[workspaces]\nnames = [\"a\", \"b\"]\n"
@@ -956,6 +974,110 @@ struct SimulatedDaemonJourneyTests {
       try desktop.run("move-column-to-monitor right")
       #expect(desktop.monitorID(containing: floating) == right.id && desktop.monitorID(containing: tiled) == left.id)
       #expect(desktop.selectedWindowID() == floating)
+    }
+  }
+
+  struct DialogLanding: CustomTestStringConvertible, Sendable {
+    let command: String
+    let owner: Int
+    let size: (width: Double, height: Double)
+    var ownerFloats = false
+    var inOverview = false
+    var startsInside = false
+    var testDescription: String {
+      "\(command), owner \(owner)\(ownerFloats ? " floating" : ""), \(size)\(inOverview ? ", in the Overview" : "")\(startsInside ? ", from inside the display" : "")"
+    }
+
+    static let all = ["move-window-to-monitor right", "move-window-to-workspace b", "send-window-to-workspace-name b"]
+      .flatMap { command in
+        [
+          DialogLanding(command: command, owner: 0, size: (400, 300)),
+          DialogLanding(command: command, owner: 3, size: (400, 300)),
+          DialogLanding(command: command, owner: 1, size: (1_200, 300)),
+          DialogLanding(command: command, owner: 0, size: (1_600, 1_000)),
+          DialogLanding(command: command, owner: 0, size: (400, 300), ownerFloats: true),
+          DialogLanding(command: command, owner: 0, size: (400, 300), inOverview: true),
+          DialogLanding(command: command, owner: 0, size: (400, 300), startsInside: true),
+        ]
+      }
+  }
+
+  @Test(arguments: DialogLanding.all, [false, true]) @NavigationActor
+  func `A floating dialog lands over its owner, inside the display`(landing: DialogLanding, animated: Bool) async throws {
+    let left = monitor(1, name: "Left"), right = monitor(2, x: 1_440, name: "Right")
+    try await withDesktop(
+      config: "[workspaces]\nnames = [\"a\", \"b\"]\n[layout]\ndefault_column_width = 0.4\n[animation]\nenabled = \(animated)\n",
+      monitors: [left, right]
+    ) { desktop in
+      let display = landing.command.contains("monitor") ? right : left
+      if display.id == left.id { try desktop.run("workspace b") } else { desktop.daemon.activeMonitorID = right.id }
+      let strip = (0..<4).map { _ in desktop.openWindow(on: display.id) }
+      let owner = strip[landing.owner]
+      @NavigationActor func float(_ id: WindowID, at frame: Rect) throws {
+        try desktop.run("focus-window-id \(id.rawValue)")
+        try desktop.run("toggle-floating")
+        desktop.windows[id]?.frame = frame
+        desktop.sync(externallyChangedFrames: [id: frame])
+      }
+      if landing.ownerFloats { try float(owner, at: Rect(x: display.frame.x + 900, y: 500, width: 500, height: 350)) }
+      // The owner starts scrolled out of view.
+      try desktop.run("focus-window-id \(strip[landing.owner == 0 ? 3 : 0].rawValue)")
+
+      desktop.daemon.activeMonitorID = left.id
+      try desktop.run("workspace a")
+      let dialog = desktop.openWindow(on: left.id)
+      try float(dialog, at: Rect(x: landing.startsInside ? 900 : 1_300, y: landing.startsInside ? 500 : 700, width: landing.size.width, height: landing.size.height))
+      let nested = desktop.openWindow(on: left.id)
+      try float(nested, at: Rect(x: 700, y: 60, width: 300, height: 200))
+      desktop.windows[dialog]?.transientOwnerID = owner
+      desktop.windows[nested]?.transientOwnerID = dialog
+      desktop.sync()
+      try desktop.run("focus-window-id \(dialog.rawValue)")
+
+      // The animated switch only takes windows it can write to.
+      for window in desktop.windows.values {
+        desktop.daemon.platform.processIDs[window.id] = window.processID
+        desktop.daemon.platform.elements[window.id] = AXUIElementCreateApplication(-window.processID)
+        desktop.daemon.platform.applications[window.processID] = AXUIElementCreateApplication(-window.processID)
+      }
+      if landing.inOverview { try desktop.run("toggle-overview") }
+      try desktop.run(landing.command)
+      if landing.inOverview { try desktop.run("toggle-overview") }
+      if landing.command.hasPrefix("send") { try desktop.run("workspace b") }
+
+      let area = display.frame
+      let shown = try #require(desktop.frame(of: owner))
+      #expect(desktop.selectedWindowID(on: display.id) == dialog)
+      #expect(shown.x >= area.x && shown.maxX <= area.maxX, "owner in view: \(shown)")
+      for (id, ownerID, size) in [(dialog, owner, landing.size), (nested, dialog, (width: 300, height: 200))] {
+        let over = try #require(desktop.frame(of: ownerID)), frame = try #require(desktop.frame(of: id))
+        #expect(frame.width == size.width && frame.height == size.height)
+        #expect(abs(frame.x - max(min(over.midX - frame.width / 2, area.maxX - frame.width), area.x)) <= 1, "\(frame) over \(over)")
+        #expect(abs(frame.y - max(min(over.midY - frame.height / 2, area.maxY - frame.height), area.y)) <= 1, "\(frame) over \(over)")
+      }
+      let settled = desktop.writes.count
+      for _ in 0..<3 { desktop.sync() }
+      #expect(desktop.writeCount(to: dialog, since: settled) == 0)
+    }
+  }
+
+  @Test @NavigationActor
+  func `A dialog joining an owner in the hidden scratchpad keeps its place`() async throws {
+    try await withDesktop(config: "[workspaces]\nnames = [\"a\", \"b\"]\n") { desktop in
+      try desktop.run("workspace b")
+      let owner = desktop.openWindow()
+      try desktop.run("toggle-scratchpad-window")
+      try desktop.run("workspace a")
+      let dialog = desktop.openWindow()
+      try desktop.run("toggle-floating")
+      let frame = Rect(x: 1_000, y: 550, width: 400, height: 300)
+      desktop.windows[dialog]?.frame = frame
+      desktop.sync(externallyChangedFrames: [dialog: frame])
+      desktop.windows[dialog]?.transientOwnerID = owner
+      desktop.sync()
+      #expect(desktop.isParked(owner))
+      try desktop.run("move-window-to-workspace b")
+      #expect(desktop.frame(of: dialog) == frame && desktop.members(of: "b").contains(dialog))
     }
   }
 
@@ -1887,6 +2009,29 @@ struct SimulatedDaemonJourneyTests {
     case opening, mouseHeld, workspaceSwitch, fullscreenExit
   }
 
+  /// macOS may answer a close with a window of the other display, even while the user types or scrolls.
+  @Test(arguments: [false, true]) @NavigationActor
+  func `Closing a window keeps its display while the user types`(sameApp: Bool) async throws {
+    let config = "[layout]\ndefault_column_width = 0.4\n"
+    try await withDesktop(config: config, monitors: [monitor(1, name: "main"), monitor(2, x: 1_440, name: "side")]) { desktop in
+      try desktop.run("focus-monitor right")
+      let side = desktop.openWindow(processID: getpid())
+      try desktop.run("focus-monitor left")
+      let neighbour = desktop.openWindow(processID: sameApp ? getpid() : getppid())
+      let closed = desktop.openWindow(processID: getpid())
+      desktop.syncNative(focused: closed, focusEvent: false)
+      desktop.daemon.suppressNativeFocusUntil = 0
+      let tracker = desktop.daemon.platform.userInputTracker
+      tracker.record(timestamp: ProcessInfo.processInfo.systemUptime, closeIntent: true, press: true)
+      desktop.syncNative(focused: nil, removing: [closed], focusPending: true, focusEvent: false)
+      tracker.record(timestamp: ProcessInfo.processInfo.systemUptime, typing: true, press: true)
+      desktop.syncNative(focused: side)
+      desktop.syncNative(focused: desktop.focusedWindowID, focusEvent: false)
+      #expect(desktop.daemon.activeMonitorID == MonitorID(rawValue: 1))
+      #expect(desktop.selectedWindowID() == neighbour && desktop.focusedWindowID == neighbour)
+    }
+  }
+
   /// Between macOS announcing a focus change and naming the window, no window may move twice.
   @Test(arguments: [false, true], LifecycleJourney.allCases) @NavigationActor
   func `Windows move once while native focus is pending`(animated: Bool, journey: LifecycleJourney) async throws {
@@ -2224,6 +2369,23 @@ struct SimulatedDaemonJourneyTests {
     }
   }
 
+  @Test(arguments: [false, true]) @NavigationActor
+  func `Daemon restart keeps the active display`(emptyWorkspace: Bool) async throws {
+    let displays = [monitor(1, name: "main"), monitor(2, x: 1_440, name: "side")]
+    try await withDesktop(monitors: displays) { desktop in
+      _ = desktop.openWindow()
+      try desktop.run("focus-monitor right")
+      let selected = emptyWorkspace ? nil : desktop.openWindow()
+      try desktop.restart()
+      #expect(desktop.daemon.activeMonitorID == displays[1].id && desktop.selectedWindowID() == selected)
+
+      // The active display left while Defi was stopped.
+      desktop.monitors = [displays[0]]
+      try desktop.restart()
+      #expect(desktop.daemon.activeMonitorID == displays[0].id)
+    }
+  }
+
   @Test @NavigationActor
   func `Daemon restart preserves workspaces, stacks, pinned column, scratchpad, and focus`() async throws {
     let config = "[layout]\ndefault_column_width = 0.4\ngaps = 8\n[workspaces]\nnames = [\"code\", \"chat\"]\n"
@@ -2397,6 +2559,45 @@ struct SimulatedDaemonJourneyTests {
       #expect(desktop.focusedWindowID == right)
       hoverLeft()
       #expect(desktop.focusedWindowID == (mouseFollowsFocus ? left : right))
+    }
+  }
+
+  @Test(arguments: [1, 2], [false, true]) @NavigationActor
+  func `Losing the active display moves the keyboard to a visible window`(lost: UInt32, focusEvent: Bool) async throws {
+    let displays = [monitor(1, name: "main"), monitor(2, x: 1_440, name: "side")]
+    try await withDesktop(monitors: displays) { desktop in
+      let windows = displays.map { desktop.openWindow(on: $0.id) }
+      let left = lost == 1 ? windows[0] : windows[1], kept = lost == 1 ? windows[1] : windows[0]
+      try desktop.run("focus-window-id \(left.rawValue)")
+      #expect(desktop.focusedWindowID == left)
+
+      desktop.monitors.removeAll { $0.id.rawValue == lost }
+      if focusEvent {
+        // The focus macOS still announces may be the user's click.
+        desktop.syncNative(focused: left, focusPending: true, focusEvent: false)
+        #expect(desktop.focusedWindowID == left)
+      }
+      desktop.syncNative(focused: left, focusEvent: focusEvent)
+      #expect(desktop.isParked(left))
+      #expect(desktop.selectedWindowID() == kept && desktop.focusedWindowID == kept)
+    }
+  }
+
+  @Test @NavigationActor
+  func `Losing the active display activates a fullscreen window whose Space is showing`() async throws {
+    let displays = [monitor(1, name: "main"), monitor(2, x: 1_440, name: "side")]
+    try await withDesktop(monitors: displays) { desktop in
+      let fullscreen = desktop.openWindow(on: displays[0].id), left = desktop.openWindow(on: displays[1].id)
+      desktop.nativeFullscreenWindowIDs = [fullscreen]
+      desktop.activeNativeFullscreenWindowIDs = [fullscreen]
+      desktop.syncNative(focused: left, focusEvent: false)
+      try desktop.run("focus-window-id \(left.rawValue)")
+
+      desktop.monitors.removeLast()
+      desktop.syncNative(focused: left, focusEvent: false)
+      #expect(desktop.focusedWindowID == fullscreen)
+      // Without it the focus goes to the placeholder, which leaves a showing Space alone.
+      #expect(desktop.daemon.platform.nativeFullscreenActivationWindowID == fullscreen)
     }
   }
 

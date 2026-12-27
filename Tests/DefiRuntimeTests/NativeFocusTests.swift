@@ -278,24 +278,30 @@ struct NativeFocusTests {
   func selectedRemovalKeepsFocusLocalUntilNewerInput() throws {
     var fixture = try makeRemovalFixture()
     let guardToken = try removeSelectedWindow(keeping: [fixture.localFallback, fixture.external], from: &fixture)
-    func decision(nativeFocus: Window?, ts: Double) -> WindowRemovalFocusDecision {
+    func decision(nativeFocus: Window?, ts: Double, typed: Double = 0) -> WindowRemovalFocusDecision {
       windowRemovalFocusDecision(
         guard: guardToken, nativeFocusedWindowID: nativeFocus?.id, nativeFocusChanged: nativeFocus != nil,
-        latestUserInputTimestamp: ts, state: fixture.state)
+        latestUserInputTimestamp: max(ts, typed), latestSwitchInputTimestamp: ts, state: fixture.state)
     }
     #expect(decision(nativeFocus: fixture.external, ts: 10) == .preserve(localFallback: fixture.localFallback.id),
       "automatic external focus cannot take the workspace")
     #expect(decision(nativeFocus: fixture.external, ts: 11) == .accept, "input after the removal accepts external focus")
+    #expect(decision(nativeFocus: fixture.external, ts: 10, typed: 10.3)
+      == .preserve(localFallback: fixture.localFallback.id), "typing through a close asks for no other window")
+    #expect(decision(nativeFocus: fixture.external, ts: 10, typed: 12) == .accept,
+      "a command typed later may open another app")
     #expect(windowRemovalFocusGuard(
       previousMonitorID: monitorID, previousWorkspaceID: fixture.devWorkspace,
       previousSelectedWindowID: fixture.selected.id, removedWindowIDs: [fixture.selected.id],
-      userInputAfterWindowTopology: true, latestUserInputTimestamp: 11) == nil)
+      userInputAfterWindowTopology: true, latestUserInputTimestamp: 11, now: 11) == nil)
     #expect(decision(nativeFocus: fixture.localFallback, ts: 10) == .accept)
     let delayed = decision(nativeFocus: nil, ts: 10)
-    #expect(guardedWindowRemovalFocusAction(decision: delayed, focusGuard: guardToken, newlyCreated: true)
+    #expect(guardedWindowRemovalFocusAction(decision: delayed, focusGuard: guardToken, newlyCreated: true,
+      latestUserInputTimestamp: 10)
       == GuardedWindowRemovalFocusAction(windowID: fixture.localFallback.id, monitorID: monitorID, inputTimestamp: 10),
       "the delayed fallback carries its monitor for viewport alignment")
-    #expect(guardedWindowRemovalFocusAction(decision: delayed, focusGuard: guardToken, newlyCreated: false) == nil)
+    #expect(guardedWindowRemovalFocusAction(decision: delayed, focusGuard: guardToken, newlyCreated: false,
+      latestUserInputTimestamp: 10) == nil)
   }
 
   @Test
@@ -304,7 +310,7 @@ struct NativeFocusTests {
     #expect(windowRemovalFocusGuard(
       previousMonitorID: monitorID, previousWorkspaceID: fixture.devWorkspace,
       previousSelectedWindowID: fixture.selected.id, removedWindowIDs: [fixture.localFallback.id],
-      userInputAfterWindowTopology: false, latestUserInputTimestamp: 10) == nil)
+      userInputAfterWindowTopology: false, latestUserInputTimestamp: 10, now: 10) == nil)
   }
 
   @Test
@@ -314,7 +320,8 @@ struct NativeFocusTests {
       keeping: [fixture.external], removedWindowIDs: [fixture.selected.id, fixture.localFallback.id], from: &fixture)
     #expect(windowRemovalFocusDecision(
       guard: guardToken, nativeFocusedWindowID: fixture.external.id, nativeFocusChanged: true,
-      latestUserInputTimestamp: 10, state: fixture.state) == .preserve(localFallback: nil))
+      latestUserInputTimestamp: 10, latestSwitchInputTimestamp: 10, state: fixture.state)
+      == .preserve(localFallback: nil))
     #expect(fixture.state.monitors[0].activeWorkspace == fixture.devWorkspace)
   }
 
@@ -436,7 +443,7 @@ struct NativeFocusTests {
     return try #require(windowRemovalFocusGuard(
       previousMonitorID: monitorID, previousWorkspaceID: fixture.devWorkspace,
       previousSelectedWindowID: fixture.selected.id, removedWindowIDs: removedWindowIDs ?? [fixture.selected.id],
-      userInputAfterWindowTopology: false, latestUserInputTimestamp: 10))
+      userInputAfterWindowTopology: false, latestUserInputTimestamp: 10, now: 10))
   }
 
   private func setColumnWidths(_ width: ColumnWidth, state: inout RuntimeState) {

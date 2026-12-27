@@ -109,7 +109,9 @@ struct ShortcutSearchBar: View {
   let search: ShortcutSearch
 
   var body: some View {
-    SettingsSearchField(text: Bindable(search).query, prompt: "Search shortcuts", large: true)
+    SettingsSearchField(text: Bindable(search).query, prompt: "Search shortcuts")
+      // SwiftUI sets the native field's size from its environment, over one set on the field itself.
+      .controlSize(.large)
       .padding(.horizontal, 20)
       .padding(.top, 10)
       .padding(.bottom, 4)
@@ -397,8 +399,7 @@ struct SettingsShortcutEditor: View {
       Section("Action") {
         Toggle("Custom command…", isOn: $usesCustomCommand)
         if usesCustomCommand {
-          TextField("Command", text: $customCommand)
-            .font(.body.monospaced())
+          SettingsTextRow(title: "Command", text: $customCommand, font: .body.monospaced())
           Text("Use any command documented in the configuration guide.")
             .settingsNote()
         } else {
@@ -425,10 +426,10 @@ struct SettingsShortcutEditor: View {
                 ForEach(options, id: \.self) { Text($0.capitalized).tag($0) }
               }
             case .workspacePosition:
-              TextField("Position", text: $argument)
+              SettingsTextRow(title: "Position", text: $argument)
                 .help("Enter a 1-based workspace position.")
             case .text, .none:
-              TextField("Argument", text: $argument)
+              SettingsTextRow(title: "Argument", text: $argument)
                 .help("Enter the argument accepted by this action.")
             }
           }

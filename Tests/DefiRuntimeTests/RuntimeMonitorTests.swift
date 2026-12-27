@@ -295,4 +295,62 @@ struct MonitorMoveFocusTests {
       Column(windows: [ownerID, transientID], focusedWindow: 0, width: .pixels(1_000))
     ])
   }
+
+  @Test(arguments: [false, true], [true, false])
+  func `A dialog lands beside its owner, which keeps its place`(onOtherDisplay: Bool, dialogFloats: Bool) throws {
+    var state = makeTwoMonitorState(sourceID: sourceID, targetID: targetID)
+    let command: Command
+    let home: (monitor: Int, workspace: Int)
+    if onOtherDisplay {
+      (command, home) = (.moveWindowToMonitor(.right), (1, 0))
+    } else {
+      (command, home) = (.moveWindowToWorkspaceTarget(.position(2), follow: true), (0, 1))
+    }
+    let homeID = state.monitors[home.monitor].id
+    let strip = [Column(window: wid(1), width: .fraction(0.7)), Column(window: wid(2), width: .fraction(0.5)), Column(window: wid(3), width: .fraction(0.5))]
+    state.monitors[home.monitor].workspaces[home.workspace].columns = strip
+    state.monitors[home.monitor].workspaces[home.workspace].focusedColumn = 1
+    state.monitors[0].activeWorkspace = state.monitors[0].workspaces[0].id
+    let dialog = wid(4)
+    if dialogFloats {
+      state.monitors[0].workspaces[0].floatingWindows = [dialog]
+      state.monitors[0].workspaces[0].focusedLayer = .floating
+    } else {
+      state.monitors[0].workspaces[0].columns = [Column(window: dialog, width: .fraction(0.4))]
+    }
+    for id: UInt64 in 1...3 { state.windows[wid(id)] = testWindow(id, monitorID: homeID) }
+    state.windows[dialog] = testWindow(
+      4, transientOwnerID: wid(1), monitorID: sourceID, floating: dialogFloats, floatingOrigin: dialogFloats ? .user : nil)
+    let homeWorkspace = state.monitors[home.monitor].workspaces[home.workspace].id
+
+    try reduce(command, on: sourceID, state: &state, monitorFrames: equalFrames, viewports: equalFrames)
+
+    #expect(homes(of: dialog, in: state) == [homeWorkspace])
+    let landed = try #require(state.monitors.flatMap(\.workspaces).first { $0.id == homeWorkspace })
+    #expect(landed.columns == (dialogFloats ? strip : [strip[0], Column(window: dialog, width: .fraction(0.4))] + strip[1...]))
+    #expect(landed.focusedColumn == (dialogFloats ? 0 : 1))
+    #expect(landed.floatingWindows == (dialogFloats ? [dialog] : []))
+    #expect(state.selectedWindowID(on: homeID) == dialog)
+  }
+
+  @Test
+  func `A dialog brings its owner from a third workspace once, at its width`() throws {
+    var state = makeTwoMonitorState(sourceID: sourceID, targetID: targetID)
+    state.monitors[0].activeWorkspace = state.monitors[0].workspaces[0].id
+    state.monitors[0].workspaces[0].floatingWindows = [wid(2)]
+    state.monitors[0].workspaces[0].focusedLayer = .floating
+    state.monitors[0].workspaces[1].columns = [Column(window: wid(1), width: .fraction(0.7))]
+    let strip = [Column(window: wid(3), width: .fraction(0.5)), Column(window: wid(4), width: .fraction(0.5))]
+    state.monitors[1].workspaces[0].columns = strip
+    state.windows = [
+      wid(1): testWindow(1, monitorID: sourceID),
+      wid(2): testWindow(2, transientOwnerID: wid(1), monitorID: sourceID, floating: true, floatingOrigin: .user),
+      wid(3): testWindow(3, monitorID: targetID), wid(4): testWindow(4, monitorID: targetID),
+    ]
+    try reduce(.moveWindowToMonitor(.right), on: sourceID, state: &state, monitorFrames: equalFrames, viewports: equalFrames)
+    #expect(homes(of: wid(1), in: state) == [state.monitors[1].activeWorkspace])
+    #expect(state.monitors[1].workspaces[0].columns == [strip[0], Column(window: wid(1), width: .fraction(0.7)), strip[1]])
+    #expect(state.monitors[1].workspaces[0].focusedColumn == 1)
+    #expect(state.selectedWindowID(on: targetID) == wid(2))
+  }
 }

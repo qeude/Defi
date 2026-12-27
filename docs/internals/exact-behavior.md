@@ -183,9 +183,12 @@ workspace.
 - New windows open on the active workspace of their display, unless a rule sends
   them elsewhere. Defi does not remember an app's previous workspace after its
   windows close.
-- A dialog or sheet stays with the window that opened it. Another floating window
-  that the app in use opens appears on the focused display, not where the app
-  last left it, unless the app's other windows are all on another display.
+- A dialog or sheet stays with the window that opened it. Moving one back to the
+  workspace or display of that window scrolls to it and puts the dialog over it,
+  inside the usable area, or to its right when the dialog is tiled. Another
+  floating window that the app in use opens appears on the focused display, not
+  where the app last left it, unless the app's other windows are all on another
+  display.
 - A minimized window, or one of a hidden app, returns to its workspace, place, and
   width, or to its floating frame, and Defi goes there when macOS focuses it. A
   workspace that went away because it was empty comes back. If its display is gone,

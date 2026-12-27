@@ -682,10 +682,14 @@ struct PlatformEventTests {
     let timestamp: Double
     var focusIntent: UserInputTracker.FocusIntentSource?
     var closeIntent = false
+    var typing = false
+    var scrollOrShift = false
     static func close(_ timestamp: Double) -> Self { Self(timestamp: timestamp, closeIntent: true) }
     static func keyboard(_ timestamp: Double) -> Self { Self(timestamp: timestamp, focusIntent: .keyboard) }
     static func mouse(_ timestamp: Double, window: WindowID?) -> Self { Self(timestamp: timestamp, focusIntent: .mouse(windowID: window)) }
     static func input(_ timestamp: Double) -> Self { Self(timestamp: timestamp) }
+    static func typing(_ timestamp: Double) -> Self { Self(timestamp: timestamp, typing: true) }
+    static func scroll(_ timestamp: Double) -> Self { Self(timestamp: timestamp, scrollOrShift: true) }
   }
 
   struct TopologyInputCase: CustomTestStringConvertible, Sendable {
@@ -714,6 +718,8 @@ struct PlatformEventTests {
     TopologyInputCase(name: "input after removed window click cancels removal focus recovery",
       events: [.mouse(20, window: WindowID(rawValue: 10)), .input(21)], topologyAfterEventCount: 1,
       removedWindowIDs: [WindowID(rawValue: 10)], inputOccurredAfterTopology: true),
+    TopologyInputCase(name: "typing and scrolling through a close ask for no other window",
+      events: [.close(20), .typing(21), .scroll(22)], topologyAfterEventCount: 1, inputOccurredAfterTopology: false),
     TopologyInputCase(name: "close intent does not masquerade as explicit focus",
       events: [.keyboard(19), .close(20)], inputOccurredAfterTopology: false),
     TopologyInputCase(name: "consecutive close intents remain one removal transaction",
@@ -730,13 +736,14 @@ struct PlatformEventTests {
     let tracker = UserInputTracker()
     var topologyInputTimestamp: Double?
     for (index, event) in scenario.events.enumerated() {
-      tracker.record(timestamp: event.timestamp, focusIntent: event.focusIntent, closeIntent: event.closeIntent)
+      tracker.record(timestamp: event.timestamp, focusIntent: event.focusIntent, closeIntent: event.closeIntent,
+        typing: event.typing, scrollOrShift: event.scrollOrShift)
       if index + 1 == scenario.topologyAfterEventCount { topologyInputTimestamp = tracker.latestEventTimestamp }
     }
     let input = tracker.snapshot
     #expect(userInputOccurredAfterWindowTopology(
       topologyInputTimestamp: topologyInputTimestamp ?? input.latestEventTimestamp,
-      latestInputTimestamp: input.latestEventTimestamp, latestFocusIntent: input.latestFocusIntent,
+      latestInputTimestamp: input.latestSwitchInput, latestFocusIntent: input.latestFocusIntent,
       latestCloseIntentTimestamp: input.latestCloseIntent, removedWindowIDs: scenario.removedWindowIDs
     ) == scenario.inputOccurredAfterTopology)
   }

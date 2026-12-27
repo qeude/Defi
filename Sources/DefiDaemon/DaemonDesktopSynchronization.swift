@@ -533,7 +533,8 @@ extension Daemon {
       previousSelectedWindowID: previousSelectedWindowID, removedWindowIDs: snapshot.removedWindowIDs,
       // After a quit, typing or the click on a menu's Quit is no request to leave.
       userInputAfterWindowTopology: selectedAppQuit ? switchesApplication : snapshot.userInputAfterWindowTopology,
-      latestUserInputTimestamp: snapshot.latestUserInputTimestamp
+      latestUserInputTimestamp: snapshot.latestUserInputTimestamp,
+      now: snapshotCompletedAt
     )
     if let newRemovalFocusGuard { pendingWindowRemovalFocusGuard = newRemovalFocusGuard }
     var preservesSelectionOverNativeFocus = false
@@ -542,10 +543,12 @@ extension Daemon {
       let decision = windowRemovalFocusDecision(
         guard: focusGuard, nativeFocusedWindowID: snapshot.focusedWindowID,
         nativeFocusChanged: snapshot.nativeFocusChanged,
-        latestUserInputTimestamp: snapshot.latestUserInputTimestamp, state: state
+        latestUserInputTimestamp: snapshot.latestUserInputTimestamp,
+        latestSwitchInputTimestamp: snapshot.latestSwitchInputTimestamp, state: state
       )
       guardedRemovalFocus = guardedWindowRemovalFocusAction(
-        decision: decision, focusGuard: focusGuard, newlyCreated: newRemovalFocusGuard != nil
+        decision: decision, focusGuard: focusGuard, newlyCreated: newRemovalFocusGuard != nil,
+        latestUserInputTimestamp: snapshot.latestUserInputTimestamp
       )
       if let guardedRemovalFocus {
         nativelyFocusedMonitorID = guardedRemovalFocus.monitorID
@@ -1208,7 +1211,7 @@ extension Daemon {
       platform.focus(
         guardedRemovalFocus.windowID,
         unlessUserInputAfter: guardedRemovalFocus.inputTimestamp,
-        onlyRequestsCancel: keepsQuitFocus,
+        cancelledBy: keepsQuitFocus ? .requests : .switching,
         restoresPreviousFocusOnFailure: false
       )
     }
@@ -1217,7 +1220,19 @@ extension Daemon {
       platform.focus(
         windowID,
         unlessUserInputAfter: snapshot.latestUserInputTimestamp,
-        onlyRequestsCancel: windowID == refusedQuitFocusWindowID,
+        cancelledBy: windowID == refusedQuitFocusWindowID ? .requests : .any,
+        restoresPreviousFocusOnFailure: false)
+    }
+    if let previousActiveMonitorID, !state.monitors.contains(where: { $0.id == previousActiveMonitorID }) {
+      checksKeyboardAfterDisplayLoss = true
+    }
+    if let windowID = keyboardWindowAfterDisplayLoss(snapshot) {
+      if snapshot.activeNativeFullscreenWindowIDs.contains(windowID) { platform.nativeFullscreenActivationWindowID = windowID }
+      platform.recordPerformanceTrace("display-loss-focus window=\(windowID.rawValue)")
+      platform.focus(
+        windowID,
+        unlessUserInputAfter: snapshot.latestUserInputTimestamp,
+        cancelledBy: .switching,
         restoresPreviousFocusOnFailure: false)
     }
     persistTopology()
@@ -1228,6 +1243,20 @@ extension Daemon {
     }
     askOpeningWidths()
     applyTitleBarZoom(titleBarZoomStep)
+  }
+
+  /// The workspace of a lost display parks on another one, and macOS leaves the keyboard in its window.
+  private func keyboardWindowAfterDisplayLoss(_ snapshot: DesktopSnapshot) -> WindowID? {
+    // A focus still being announced may be the user's own: the next snapshot decides.
+    guard checksKeyboardAfterDisplayLoss, !platform.hasPendingNativeFocusEvent else { return nil }
+    checksKeyboardAfterDisplayLoss = false
+    guard focus.pendingAnimatedFocus == nil, focus.submittedCommandFocus == nil, focus.pendingWorkspaceFocus == nil,
+      let keyboardWindowID = snapshot.focusedWindowID,
+      !snapshot.activeNativeFullscreenWindowIDs.contains(keyboardWindowID),
+      let location = state.location(containing: keyboardWindowID),
+      state.monitors.first(where: { $0.id == location.monitorID })?.activeWorkspace != location.workspaceID
+    else { return nil }
+    return activeMonitorID.flatMap { state.selectedWindowID(on: $0) }
   }
 
   /// A click, Command-Tab, an activation, or a key press in the app that just closed a window can

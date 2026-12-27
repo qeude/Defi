@@ -61,12 +61,17 @@ for up to 0.8 s; lifting the hold at 0.5 s showed macOS's placement.
 WindowServer answers nobody for 5 to 15 ms while it prepares a window, so a hold that
 starts when the window shows came late for one opening in four: macOS's placement
 showed for a frame. The app announces the window to Accessibility 20 to 50 ms
-earlier, while WindowServer already describes it, undrawn. The Blood daemon holds
-from there, and lets go within about 10 ms when the window proves to be no column.
-Popovers and sheets are never announced this way. A hold that starts early uses the
-pictures it has: taking new ones waits 30 to 40 ms on the same busy WindowServer. It is
-refused when the user typed or scrolled since those pictures. Over 56 openings the
-flash went from 17 to 0, and the openings no hold covered from 15 to 0.
+earlier, while WindowServer already describes it, undrawn. Defi holds from there, and
+lets go when the window proves to be no column. The app is asked for the window's number
+off the main thread: it answers only once the window is made, and the main thread reads
+WindowServer's list meanwhile, 21 ms in all for an opening. Popovers and sheets are never
+announced this way. An app that keeps making other windows, as Photoshop its task bar at
+every zoom, gets no early hold until it opens a column. Neither does an app being
+launched: nothing announces its first windows, which can still show for a frame or more.
+
+A hold that starts early uses the pictures it has: taking new ones waits 30 to 40 ms on
+the same busy WindowServer. It is refused when the user typed or scrolled since those
+pictures.
 
 ## Lead before a motion from rest
 

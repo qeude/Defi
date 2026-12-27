@@ -24,6 +24,110 @@ func windowOpenedBefore(_ number: CGWindowID?, processID: pid_t, shown: Bool = f
 @MainActor
 extension MacOSPlatform {
 
+  /// `created` is a window its app just announced: the screen holds still until the ribbon opens it.
+  private func holdForCreatedWindow(
+    _ created: UncheckedSendable<AXUIElement>, number createdNumber: CGWindowID?, processID: pid_t,
+    opening: TimeInterval, typesWithInputMethod: Bool, previousWindowCount: Int?
+  ) {
+    // Only the latest window's check may release the hold: an earlier one timing out
+    // would cut short the hold a later window still waits on.
+    let hold: @Sendable (CGWindowID?) -> Void = { [weak self] number in
+      NavigationActor.enqueue { [weak self] in
+        // Held after a slow read, a window the layout already opened would only freeze the screen.
+        guard let self, opening >= latestOpening,
+          !lastSnapshotWindows.contains(where: { $0.id.rawValue == number.map(UInt64.init) })
+        else { return }
+        latestOpening = opening
+        openingGuess = nil
+        holdWindowProxiesForOpening(processID, windowNumber: number)
+      }
+    }
+    let checksOwnWindow = (previousWindowCount ?? 0) > 0, started = ProcessInfo.processInfo.systemUptime
+    // Without a number yet, nothing tells whether the window already shows: the hold waits for one.
+    let holdsAtOnce = !typesWithInputMethod && !checksOwnWindow && createdNumber != nil
+    if holdsAtOnce { hold(createdNumber) }
+    DispatchQueue.global(qos: .userInteractive).async { [weak self] in
+      if typesWithInputMethod, isTextInputAccessory(created.value) { return }
+      var verdict = "new-window-timeout", number = createdNumber
+      defer {
+        // The summary costs an Accessibility and a WindowServer read: only an odd verdict needs it.
+        let summary = verdict == "new-window" ? "" : createdWindowSummary(created.value, number: number)
+        ribbonProxyLogger.notice("open-created pid=\(processID) windows=\(previousWindowCount ?? 0) verdict=\(verdict, privacy: .public) \(summary, privacy: .public)")
+      }
+      // Native fullscreen creates an AX window during the zoom. Holding the ribbon
+      // before checking its type can flash the desktop back over the animation.
+      let ownFrame = checksOwnWindow ? ownWindowFrame(created.value) : nil
+      if case .some(.none) = ownFrame {
+        verdict = "non-tiled"
+        return
+      }
+      // An unidentified surface in an existing app may still be the fullscreen helper.
+      guard !checksOwnWindow || ownFrame != nil || createdNumber != nil else {
+        verdict = "unidentified"
+        return
+      }
+      // A busy app answers too late to name its link bubble or tooltip: WindowServer's size
+      // tells them apart, and a real window read before its final size holds once it grows.
+      if checksOwnWindow, ownFrame == nil, let createdNumber,
+        !outgrowsBubble(until: started + 0.8, bounds: {
+          ribbonProxyWindowDescriptions([createdNumber]).first?.cgWindowBounds
+        }) {
+        verdict = "small"
+        return
+      }
+      let shown = number == nil ? applicationShownWindowIDs(processID) : []
+      if !holdsAtOnce {
+        // The app answered, so its window is about to show or just did. A hold that crosses it
+        // hides it again for a few frames: given two frames to show first, it stays in view.
+        let shows = ProcessInfo.processInfo.systemUptime + 0.032
+        while true {
+          number = number ?? self?.windowIDProvider.probedWindowID(for: created.value)
+          if number.map(windowShownOnRibbon) == true || ProcessInfo.processInfo.systemUptime >= shows { break }
+          usleep(4_000)
+        }
+        // Never numbered: WindowServer's list tells whether it shows.
+        if number != nil || applicationShownWindowIDs(processID).isSubset(of: shown) { hold(number) }
+      }
+      // Picture in picture floats above the overlay and never opens a column: holding
+      // the screen for its layout froze every window behind it.
+      if let number, windowFloatsAboveRibbon(number) {
+        verdict = "floats"
+        return NavigationActor.enqueue { [weak self] in
+          if self?.latestOpening == opening { RibbonProxyPresenter.releaseHolds() }
+        }
+      }
+      if let frame = ownFrame {
+        verdict = "own-window"
+        NavigationActor.enqueue { [weak self] in
+          guard let self, latestOpening == opening else { return }
+          releaseOpeningHoldUnlessOwnWindow(processID, at: frame)
+        }
+        return
+      }
+      // A first window, or an app too slow to answer (Finder): WindowServer showing it
+      // a new standard window confirms one, and the hold waits for its layout. The
+      // screen stays held while this check runs, and moves again as soon as it fails.
+      NavigationActor.enqueue { [weak self] in
+        if self?.latestOpening == opening { RibbonProxyPresenter.extendHolds(to: 0.8) }
+      }
+      let deadline = ProcessInfo.processInfo.systemUptime + 0.8
+      while ProcessInfo.processInfo.systemUptime < deadline {
+        let appeared = number.map(windowShownOnRibbon)
+          ?? !applicationShownWindowIDs(processID).isSubset(of: shown)
+        if appeared {
+          verdict = "new-window"
+          return NavigationActor.enqueue { [weak self] in
+            if self?.latestOpening == opening { RibbonProxyPresenter.extendHolds() }
+          }
+        }
+        usleep(20_000)
+      }
+      NavigationActor.enqueue { [weak self] in
+        if self?.latestOpening == opening { RibbonProxyPresenter.releaseHolds() }
+      }
+    }
+  }
+
   nonisolated public func requestWindowTopologyRefresh(
     processID: pid_t,
     inputTimestamp: TimeInterval? = nil
@@ -139,112 +243,33 @@ extension MacOSPlatform {
       // shortcut: an app slower than 1.5 s to open its window shows macOS's placement; widen per app if seen.
       let unrequested = (previousWindowCount ?? 0) > 0
         && eventInput.map { ProcessInfo.processInfo.systemUptime - $0.latestPress > 1.5 } == true
-      if kind == .windowCreated, let processID, let element, !unrequested,
-        NSRunningApplication(processIdentifier: processID)?.activationPolicy == .regular,
-        processID != ProcessInfo.processInfo.processIdentifier || isStandardWindow(element),
-        case let createdNumber = self?.windowIDProvider.windowID(for: element),
-        !windowOpenedBefore(createdNumber, processID: processID), !floatsAtCreation(createdNumber, processID: processID) {
-        // Only the latest window's check may release the hold: an earlier one timing out
-        // would cut short the hold a later window still waits on.
+      let createsWindow = kind == .windowCreated && element != nil && processID.map { processID in
+        NSRunningApplication(processIdentifier: processID)?.activationPolicy == .regular
+          && (processID != ProcessInfo.processInfo.processIdentifier || element.map(isStandardWindow) == true)
+      } == true
+      // An input method's candidate list and mode marker open in the app typed into, and
+      // holding the screen for them flickered at every conversion. While such typing goes
+      // on, the hold waits for a read that tells them apart: a read that waits on the app,
+      // so a new window can show before its hold.
+      let typesWithInputMethod = createsWindow
+        && eventInput.map { ProcessInfo.processInfo.systemUptime - $0.latestTyping < 0.5 } == true && inputMethodEnabled()
+      // Before anything asks the app: it answers once its window is made, too late to hide the first
+      // frame. WindowServer tells what a window is, so one nobody asked for is followed too.
+      let follow = createsWindow && !typesWithInputMethod && processID != ProcessInfo.processInfo.processIdentifier
+        ? processID.flatMap { self?.followNewWindow(of: $0, opening: ProcessInfo.processInfo.systemUptime) } : nil
+      if createsWindow, let self, let processID, let element {
         let opening = ProcessInfo.processInfo.systemUptime
-        let hold: @Sendable (CGWindowID?) -> Void = { [weak self] number in
-          NavigationActor.enqueue { [weak self] in
-            // Held after a slow read, a window the layout already opened would only freeze the screen.
-            guard let self, opening >= latestOpening,
-              !lastSnapshotWindows.contains(where: { $0.id.rawValue == number.map(UInt64.init) })
-            else { return }
-            latestOpening = opening
-            holdWindowProxiesForOpening(processID, windowNumber: number)
-          }
-        }
-        // An input method's candidate list and mode marker open in the app typed into, and
-        // holding the screen for them flickered at every conversion. While such typing goes
-        // on, the hold waits for a read that tells them apart: a read that waits on the app,
-        // so a new window can show before its hold.
-        let typesWithInputMethod = eventInput.map { opening - $0.latestTyping < 0.5 } == true
-          && inputMethodEnabled()
-        let created = UncheckedSendable(value: element), checksOwnWindow = (previousWindowCount ?? 0) > 0
-        // Without a number yet, nothing tells whether the window already shows: the hold waits for one.
-        let holdsAtOnce = !typesWithInputMethod && !checksOwnWindow && createdNumber != nil
-        if holdsAtOnce { hold(createdNumber) }
+        let created = UncheckedSendable(value: element), provider = windowIDProvider
+        provider.ensureProbe()
         DispatchQueue.global(qos: .userInteractive).async { [weak self] in
-          if typesWithInputMethod, isTextInputAccessory(created.value) { return }
-          var verdict = "new-window-timeout", number = createdNumber
-          defer {
-            // The summary costs an Accessibility and a WindowServer read: only an odd verdict needs it.
-            let summary = verdict == "new-window" ? "" : createdWindowSummary(created.value, number: number)
-            ribbonProxyLogger.notice("open-created pid=\(processID) windows=\(previousWindowCount ?? 0) verdict=\(verdict, privacy: .public) \(summary, privacy: .public)")
-          }
-          // Native fullscreen creates an AX window during the zoom. Holding the ribbon
-          // before checking its type can flash the desktop back over the animation.
-          let ownFrame = checksOwnWindow ? ownWindowFrame(created.value) : nil
-          if case .some(.none) = ownFrame {
-            verdict = "non-tiled"
-            return
-          }
-          // An unidentified surface in an existing app may still be the fullscreen helper.
-          guard !checksOwnWindow || ownFrame != nil || createdNumber != nil else {
-            verdict = "unidentified"
-            return
-          }
-          // A busy app answers too late to name its link bubble or tooltip: WindowServer's size
-          // tells them apart, and a real window read before its final size holds once it grows.
-          if checksOwnWindow, ownFrame == nil, let createdNumber,
-            !outgrowsBubble(until: opening + 0.8, bounds: {
-              ribbonProxyWindowDescriptions([createdNumber]).first?.cgWindowBounds
-            }) {
-            verdict = "small"
-            return
-          }
-          let shown = number == nil ? applicationShownWindowIDs(processID) : []
-          if !holdsAtOnce {
-            // The app answered, so its window is about to show or just did. A hold that crosses it
-            // hides it again for a few frames: given two frames to show first, it stays in view.
-            let shows = ProcessInfo.processInfo.systemUptime + 0.032
-            while true {
-              number = number ?? self?.windowIDProvider.probedWindowID(for: created.value)
-              if number.map(windowShownOnRibbon) == true || ProcessInfo.processInfo.systemUptime >= shows { break }
-              usleep(4_000)
-            }
-            // Never numbered: WindowServer's list tells whether it shows.
-            if number != nil || applicationShownWindowIDs(processID).isSubset(of: shown) { hold(number) }
-          }
-          // Picture in picture floats above the overlay and never opens a column: holding
-          // the screen for its layout froze every window behind it.
-          if let number, windowFloatsAboveRibbon(number) {
-            verdict = "floats"
-            return NavigationActor.enqueue { [weak self] in
-              if self?.latestOpening == opening { RibbonProxyPresenter.releaseHolds() }
-            }
-          }
-          if let frame = ownFrame {
-            verdict = "own-window"
-            NavigationActor.enqueue { [weak self] in
-              guard let self, latestOpening == opening else { return }
-              releaseOpeningHoldUnlessOwnWindow(processID, at: frame)
-            }
-            return
-          }
-          // A first window, or an app too slow to answer (Finder): WindowServer showing it
-          // a new standard window confirms one, and the hold waits for its layout. The
-          // screen stays held while this check runs, and moves again as soon as it fails.
-          NavigationActor.enqueue { [weak self] in
-            if self?.latestOpening == opening { RibbonProxyPresenter.extendHolds(to: 0.8) }
-          }
-          let deadline = ProcessInfo.processInfo.systemUptime + 0.8
-          while ProcessInfo.processInfo.systemUptime < deadline {
-            let appeared = number.map(windowShownOnRibbon)
-              ?? !applicationShownWindowIDs(processID).isSubset(of: shown)
-            if appeared {
-              verdict = "new-window"
-              return NavigationActor.enqueue { [weak self] in
-                if self?.latestOpening == opening { RibbonProxyPresenter.extendHolds() }
-              }
-            }
-            usleep(20_000)
-          }
-          NavigationActor.enqueue { [weak self] in
-            if self?.latestOpening == opening { RibbonProxyPresenter.releaseHolds() }
+          // The app answers once its window is made: the main thread reads WindowServer meanwhile.
+          let createdNumber = provider.probedWindowID(for: created.value)
+          DispatchQueue.main.async { [weak self] in
+            guard !windowOpenedBefore(createdNumber, processID: processID),
+              !floatsAtCreation(createdNumber, processID: processID) else { follow?.end(); return }
+            guard !unrequested else { return }
+            self?.holdForCreatedWindow(created, number: createdNumber, processID: processID, opening: opening,
+              typesWithInputMethod: typesWithInputMethod, previousWindowCount: previousWindowCount)
           }
         }
       }
@@ -427,7 +452,7 @@ extension MacOSPlatform {
       return
     }
     SkyLight.observeShownWindows { [weak self] number in
-      if let processID = self?.holdForShownWindow(number) { handleEvent(.windowCreated, processID, nil) }
+      self?.holdForShownWindow(number) { handleEvent(.windowCreated, $0, nil) }
     }
     let monitor = makeEventMonitor(
       handler: { kind, processID in handleEvent(kind, processID, nil) },

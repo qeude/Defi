@@ -45,6 +45,8 @@ public struct WorkspaceTopology: Equatable, Codable, Sendable {
   public var pendingDisplayRuleWindowIDs: Set<WindowID>?
   /// Written only by a restart's handoff: the fullscreen placeholder that held the keyboard.
   public var keyedNativeFullscreenWindowID: WindowID?
+  // A new key: stores written before the active display was kept start on the first one.
+  public var activeMonitorID: MonitorID?
 
   enum CodingKeys: String, CodingKey {
     case monitorStableIDs
@@ -70,6 +72,7 @@ public struct WorkspaceTopology: Equatable, Codable, Sendable {
     case displayRuleMemories
     case pendingDisplayRuleWindowIDs
     case keyedNativeFullscreenWindowID
+    case activeMonitorID
   }
 
   public init(from decoder: Decoder) throws {
@@ -117,6 +120,7 @@ public struct WorkspaceTopology: Equatable, Codable, Sendable {
       Set<WindowID>.self, forKey: .pendingDisplayRuleWindowIDs)
     keyedNativeFullscreenWindowID = try values.decodeIfPresent(
       WindowID.self, forKey: .keyedNativeFullscreenWindowID)
+    activeMonitorID = try values.decodeIfPresent(MonitorID.self, forKey: .activeMonitorID)
   }
 
   public init(state: RuntimeState) {
@@ -945,6 +949,12 @@ public struct RuntimeState: Equatable, Sendable {
     windows[windowID]?.frame = frame
   }
 
+  /// A width command still waiting for its answer then resizes around the new place.
+  public mutating func placeFloatingWindow(_ windowID: WindowID, at frame: Rect) {
+    updateWindowFrame(frame, for: windowID)
+    windows[windowID]?.floatingWidthRequest?.centerX = frame.x + frame.width / 2
+  }
+
   /// Records the width a floating window took after a width command asked for one.
   public mutating func settleFloatingWidth(of windowID: WindowID, at width: Double, userResized: Bool) {
     guard let request = windows[windowID]?.floatingWidthRequest, request.accepted == nil else { return }
@@ -1068,6 +1078,8 @@ public struct SuspendedTiledPlacement: Equatable, Codable, Sendable {
   public let column: Column
   /// The strip's scroll before a native full-screen entry, so the exit lands on the same desk.
   public var scrollOffset: Double? = nil
+  /// The strip's columns, lifted windows included: a place holds while neighbours come and go.
+  public var columnOrder: [[WindowID]]? = nil
 
   /// Moves this placement without losing the state that belongs to it, such as the
   /// scroll offset a native fullscreen exit returns to.
@@ -1084,7 +1096,8 @@ public struct SuspendedTiledPlacement: Equatable, Codable, Sendable {
       columnIndex: columnIndex ?? self.columnIndex,
       windowIndex: windowIndex ?? self.windowIndex,
       column: column ?? self.column,
-      scrollOffset: scrollOffset
+      scrollOffset: scrollOffset,
+      columnOrder: columnOrder
     )
   }
 

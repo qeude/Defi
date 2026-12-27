@@ -613,9 +613,11 @@ func windowProxyMotion(ribbonTargets: [WindowID: Rect], otherTargets: [WindowID:
   opened: Set<WindowID> = [], movedFloats: Set<WindowID> = [], sent: [WindowID: Double] = [:],
   viewport: Rect? = nil) -> [(id: WindowID, from: Rect, to: Rect)] {
   let targets = otherTargets.merging(ribbonTargets) { _, ribbon in ribbon }
-  let shared = verticalShift.map { CGPoint(x: 0, y: $0) } ?? targets.lazy.compactMap { id, to in
-    sent[id] != nil ? nil : previousLogical[id].map { CGPoint(x: to.x - $0.x, y: to.y - $0.y) }
-  }.first ?? .zero
+  let shared = verticalShift.map { CGPoint(x: 0, y: $0) } ?? targets.filter { id, _ in
+    sent[id] == nil && previousLogical[id] != nil
+  }.min { $0.key.rawValue < $1.key.rawValue }.flatMap { id, to in
+    previousLogical[id].map { CGPoint(x: to.x - $0.x, y: to.y - $0.y) }
+  } ?? .zero
   // The pointer, not the app, placed the dropped window: it settles where its
   // neighbours on this display do (a notched display clamps them all alike).
   let siblingClamps = dropped == nil ? [] : ribbonTargets.compactMap { id, to -> Double? in
@@ -935,16 +937,18 @@ extension MacOSPlatform {
   }
 
   /// The display a new window lands on: the selected window's, as Defi places it there.
-  func holdWindowProxiesForOpening(_ processID: pid_t, windowNumber: CGWindowID?) {
+  /// Refused when a picture was taken before `picturedSince`.
+  func holdWindowProxiesForOpening(_ processID: pid_t, windowNumber: CGWindowID?, picturedSince: TimeInterval = 0) {
     // shortcut: an app rule sending the window to another display or floating it holds
     // the screen still until the layout; read the app rules here if that shows up.
     guard let monitor = windowProxyMonitors.first(where: { monitor in
       desiredSelectedWindowID.map(monitor.windowIDs.contains) ?? false
     }) ?? windowProxyMonitors.first else { return }
-    holdWindowProxies(on: monitor, for: processID, opening: windowNumber)
+    holdWindowProxies(on: monitor, for: processID, opening: windowNumber, picturedSince: picturedSince)
   }
 
-  private func holdWindowProxies(on monitor: WindowProxyMonitor, for processID: pid_t, opening: CGWindowID? = nil) {
+  private func holdWindowProxies(on monitor: WindowProxyMonitor, for processID: pid_t, opening: CGWindowID? = nil,
+    picturedSince: TimeInterval = 0) {
     let all = Dictionary(lastSnapshotWindows.map { ($0.id, $0) }) { first, _ in first }
     guard let display = RibbonProxyStore.shared.screen(containing: monitor.viewport)?.displayID else { return }
     let shown = all.compactMap { id, window -> RibbonProxyWindow? in
@@ -954,7 +958,7 @@ extension MacOSPlatform {
       return RibbonProxyWindow(id: id, appID: window.appID, processID: owner, from: frame, to: frame)
     }
     RibbonProxyPresenter.on(display).hold(windows: shown, viewport: monitor.viewport,
-      generation: frameSubmissionGeneration, processID: processID, opening: opening,
+      generation: frameSubmissionGeneration, processID: processID, opening: opening, picturedSince: picturedSince,
       selectedWindowID: desiredSelectedWindowID, managedWindowIDs: Set(all.keys),
       borderWindowIDs: monitor.windowIDs)
   }

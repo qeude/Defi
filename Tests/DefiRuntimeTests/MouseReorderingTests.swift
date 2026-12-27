@@ -82,6 +82,23 @@ struct MouseReorderingTests {
   }
 
   @Test
+  func `Dragging a tiled dialog to its owner's display leaves the owner's tab and place alone`() throws {
+    var state = try makeState(1)
+    state.attachMonitor(secondMonitorID)
+    let strip = [Column(windows: [wid(2), wid(3)], focusedWindow: 1, width: .fraction(0.5)), Column(window: wid(4), width: .fraction(0.5))]
+    state.monitors[1].workspaces[0].columns = strip
+    state.monitors[1].workspaces[0].focusedColumn = 1
+    for id: UInt64 in 2...4 { state.windows[wid(id)] = testWindow(id, monitorID: secondMonitorID) }
+    state.windows[wid(1)]?.transientOwnerID = wid(2)
+    let vps = [monitorID: viewport, secondMonitorID: Rect(x: 1_000, y: 0, width: 1_000, height: 800)]
+    let initial = try targetFrame(1, state)
+    let released = Rect(x: 1_300, y: initial.y, width: initial.width, height: initial.height)
+    #expect(completeDrag(1, frame: released, initial: initial, state: &state, viewports: vps, monitorFrames: vps))
+    let landed = state.monitors[1].workspaces[0].columns
+    #expect(Array(landed.prefix(2)) == strip && landed.last?.windows == [wid(1)])
+  }
+
+  @Test
   func resizingAcrossMonitorBoundaryDoesNotTransferWindow() throws {
     var state = try makeState(2)
     state.attachMonitor(secondMonitorID)

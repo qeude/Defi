@@ -418,9 +418,7 @@ extension Daemon {
   func makeOverviewSnapshot() -> OverviewSnapshot {
     OverviewSnapshot(
       monitors: state.monitors,
-      monitorFrames: Dictionary(
-        uniqueKeysWithValues: latestMonitors.map { ($0.id, $0.frame) }
-      ),
+      monitorFrames: viewportsByMonitor,
       windows: state.windows,
       floatingFrames: floatingWindowFrames,
       activeMonitorID: activeMonitorID,

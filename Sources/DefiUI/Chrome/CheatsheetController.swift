@@ -287,6 +287,7 @@ let shortcutLabels: [(command: String, label: String)] = [
   ("move-window-to-monitor previous", String(localized: "Move window to display previous")),
   ("move-workspace-to-monitor previous", String(localized: "Move workspace to display previous")),
   ("toggle-cheatsheet", String(localized: "Shortcuts")), ("open-settings", String(localized: "Settings")),
+  ("diagnostic-mark", String(localized: "Record diagnostics")),
   ("spawn-sh", String(localized: "Run")),
   ("move-column left", String(localized: "Move column left")),
   ("move-column right", String(localized: "Move column right")),

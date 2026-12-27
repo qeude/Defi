@@ -384,6 +384,10 @@ public final class MacOSPlatform {
   public internal(set) var heldBackWindowIDs: Set<WindowID> = []
   /// When the latest window opening began holding the screen: only its check releases the hold.
   var latestOpening: TimeInterval = 0
+  /// The window the screen holds for before anything tells what it is.
+  var openingGuess: (opening: TimeInterval, number: CGWindowID, processID: pid_t)?
+  /// The apps whose latest guessed window opened no column.
+  var wrongOpeningGuesses: Set<pid_t> = []
   var widthAskedAt: TimeInterval = 0
   nonisolated let snapshotEngine: SnapshotEngine
 
@@ -707,6 +711,11 @@ public final class MacOSPlatform {
   /// Hidden windows the session store knew: the next snapshot drops those that closed.
   public func restoreHiddenWindows(_ windowIDs: Set<WindowID>) {
     snapshotEngine.hiddenWindowIDs.formUnion(windowIDs)
+  }
+
+  /// Managed windows the session store knew: they stay managed however narrow their column is.
+  public func resumeWindows(_ processIDsByWindowID: [WindowID: pid_t]) {
+    snapshotEngine.resumedWindowProcessIDs.merge(processIDsByWindowID) { current, _ in current }
   }
 
   /// Accessibility lists a fullscreen window only while its Space shows, so a restart keeps

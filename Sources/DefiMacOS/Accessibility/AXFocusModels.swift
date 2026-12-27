@@ -6,17 +6,27 @@ import DefiCore
 import DefiModel
 import OSLog
 
+/// Newer input that makes a pending focus write obsolete.
+public enum FocusCancellingInput: Sendable {
+  case any
+  /// Input that can ask for another window, as `UserInputTracker.Snapshot.latestSwitchInput` defines it.
+  case switching
+  /// A click, Command-Tab, a close, or a Defi command: the keys of a quit leave the request standing.
+  case requests
+}
+
 struct FocusInputGuard: @unchecked Sendable {
   let tracker: UserInputTracker
   let maximumTimestamp: TimeInterval
-  /// Typing and pointer motion leave the request standing.
-  var onlyRequestsCancel = false
+  var cancelledBy = FocusCancellingInput.any
 
   var isCurrent: Bool {
-    guardedFocusIsCurrent(
-      latestInputTimestamp: onlyRequestsCancel ? tracker.latestRequestTimestamp : tracker.latestEventTimestamp,
-      maximumInputTimestamp: maximumTimestamp
-    )
+    let latest = switch cancelledBy {
+    case .any: tracker.latestEventTimestamp
+    case .switching: tracker.snapshot.latestSwitchInput
+    case .requests: tracker.latestRequestTimestamp
+    }
+    return guardedFocusIsCurrent(latestInputTimestamp: latest, maximumInputTimestamp: maximumTimestamp)
   }
 }
 

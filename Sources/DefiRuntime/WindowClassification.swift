@@ -98,6 +98,11 @@ func relocateTransientIfNeeded(
   return true
 }
 
+/// The windows of each column, without a floating window in native fullscreen: its column is temporary.
+private func columnWindows(_ workspace: Workspace, state: RuntimeState) -> [[WindowID]] {
+  workspace.columns.map { $0.windows.filter { !state.nativeFullscreenFloatingWindowIDs.contains($0) } }
+}
+
 func reclassifyTiledWindowAsAutomaticFloater(
   _ windowID: WindowID,
   state: inout RuntimeState
@@ -123,18 +128,21 @@ func reclassifyTiledWindowAsAutomaticFloater(
       && $0.column.windows.contains(windowID)
   }
   let originalColumn = priorPlacement?.column ?? workspace.columns[columnIndex]
-  let removedColumnIndices = Set<Int>(state.suspendedTiledPlacements.values.compactMap { placement in
-    guard placement.monitorID == location.monitorID,
-      placement.workspaceID == location.workspaceID,
-      !workspace.columns.contains(where: { column in
-        column.windows.contains(where: placement.column.windows.contains)
-      })
-    else { return nil }
-    return placement.columnIndex
-  })
-  let originalColumnIndex = removedColumnIndices.sorted().reduce(columnIndex) { index, removed in
-    removed <= index ? index + 1 : index
+  let liftedIDs = state.suspendedTiledPlacements.filter {
+    $0.value.monitorID == location.monitorID && $0.value.workspaceID == location.workspaceID
+  }.map(\.key).sorted { $0.rawValue < $1.rawValue }
+  var columnOrder = columnWindows(workspace, state: state)
+  for liftedID in liftedIDs where !columnOrder.contains(where: { $0.contains(liftedID) }) {
+    guard let placement = state.suspendedTiledPlacements[liftedID] else { continue }
+    if let index = columnOrder.firstIndex(where: { $0.contains(where: placement.column.windows.contains) }) {
+      columnOrder[index].append(liftedID)
+    } else {
+      let index = placement.columnOrder.map { insertionIndex(of: liftedID, in: columnOrder, order: $0) }
+        ?? min(placement.columnIndex, columnOrder.count)
+      columnOrder.insert([liftedID], at: index)
+    }
   }
+  let originalColumnIndex = columnOrder.firstIndex { $0.contains(windowID) } ?? columnIndex
   state.suspendedTiledPlacements[windowID] =
     (priorPlacement
       ?? SuspendedTiledPlacement(
@@ -150,6 +158,8 @@ func reclassifyTiledWindowAsAutomaticFloater(
         windowIndex: originalColumn.windows.firstIndex(of: windowID) ?? windowIndex,
         column: originalColumn
       )
+  // One order for them all: those lifted earlier learn of the columns opened since.
+  for id in liftedIDs + [windowID] { state.suspendedTiledPlacements[id]?.columnOrder = columnOrder }
   let selectedTiledWindowID = workspace.columns.indices.contains(workspace.focusedColumn)
     && workspace.columns[workspace.focusedColumn].windows.indices.contains(
       workspace.columns[workspace.focusedColumn].focusedWindow
@@ -290,7 +300,9 @@ func reclassifyAutomaticWindow(
       column.focusedWindow = 0
       workspace.columns.insert(
         column,
-        at: min(placement.columnIndex, workspace.columns.count)
+        at: placement.columnOrder.map {
+          insertionIndex(of: windowID, in: columnWindows(workspace, state: state), order: $0)
+        } ?? min(placement.columnIndex, workspace.columns.count)
       )
     }
   } else {
