@@ -32,7 +32,8 @@ pub shareable extern service Overlays {
     /// Every display for 0, here and below.
     fn cancel(display: u64, reason: [u8]) = "defi_overlay_cancel"
     fn fade() = "defi_overlay_fade"
-    fn hold(text: [u8], window: u64) = "defi_overlay_hold"
+    /// Refused when a picture dates from before `since`.
+    fn hold(text: [u8], window: u64, since: f64) = "defi_overlay_hold"
     fn release_hold(display: u64) = "defi_overlay_release_hold"
     fn extend_holds(seconds: f64) = "defi_overlay_extend_holds"
     fn note(display: u64, text: [u8]) = "defi_overlay_note"
@@ -489,6 +490,9 @@ pub struct Opened {
     /// Windows that opened before, with their process, and whether they showed: a browser's link bubble is one window
     /// its app says it created at each hover.
     before: Table<(u64, bool)> = Table {}
+    /// The opening and the window the screen holds for before what the window is shows, or 0.
+    guess: u64 = 0
+    guessed: u64 = 0
 }
 
 pub fn Opened.repeats(mut p: Opened, window: u64, pid: u64, shown: bool) -> bool {
@@ -506,6 +510,8 @@ pub enum OverlayEvent {
     Landed(Vec<(u64, Rect, Rect)>)
     /// An app says it made a window. `tiles`: it could have a column, by its app and its kind.
     Created { opening: u64, pid: u64, window: u64, at: f64, tiles: bool, floats: bool, input_method: bool }
+    /// WindowServer has a window it does not draw yet.
+    Coming { opening: u64, pid: u64, window: u64, at: f64, busy: bool, input_method: bool, traits: Option<SurfaceTraits> }
     /// WindowServer shows a window.
     Shown { opening: u64, pid: u64, window: u64, at: f64, frame: Rect, layer: i64, alpha: f64, input_method: bool, traits: Option<SurfaceTraits> }
     /// What a window that opens turned out to be.
@@ -520,6 +526,8 @@ pub enum OpeningCheck {
     Floats
     /// The app's own window, or none for a dialog, a panel or a tab.
     Own(Option<Rect>)
+    /// Its app made one and did not show it.
+    Never
     /// Its app does not say yet; then WindowServer shows it, or it never came.
     Unsure
     Confirmed
@@ -540,6 +548,9 @@ pub fn overlay_event(text: str) -> Option<OverlayEvent> {
             .Some(.Landed(move out))
         }
         "overlay-created" => .Some(.Created { opening: digits(f[1]), pid: digits(f[2]), window: digits(f[3]), at: real(f[4]), tiles: f[5] == "1", floats: f[6] == "1", input_method: f[7] == "1" })
+        "overlay-coming" => .Some(.Coming {
+            opening: digits(f[1]), pid: digits(f[2]), window: digits(f[3]), at: real(f[4]), busy: f[5] == "1", input_method: f[6] == "1", traits: traits_row([f[i].clone() for i in 7..f.len()])
+        })
         "overlay-shown" => .Some(.Shown {
             opening: digits(f[1]), pid: digits(f[2]), window: digits(f[3]), at: real(f[4]), frame: some_rect(f[5]) ?? { return .None }
             layer: std.text.parse_i64(f[6]) ?? 0, alpha: real(f[7]), input_method: f[8] == "1", traits: traits_row([f[i].clone() for i in 9..f.len()])
@@ -549,6 +560,7 @@ pub fn overlay_event(text: str) -> Option<OverlayEvent> {
                 "hold" => .Shows
                 "floats" => .Floats
                 "own" => .Own(some_rect(f[4]))
+                "never" => .Never
                 "wait" => .Unsure
                 "shown" => .Confirmed
                 _ => .Gone
@@ -579,29 +591,39 @@ pub fn Overlay.heard(mut o: Overlay, e: OverlayEvent, v: OverlayView, input: Int
             let typing = input_method && at - input.latest_typing < 0.5
             // Without a number, nothing tells whether the window already shows.
             let holds = !typing && !known && window != 0
-            if holds { o.hold_opening(v, opening, window, at) }
+            if holds { o.hold_opening(v, opening, window, at, 0.0) }
             Overlays.check(opening, pid, bit_of(typing), bit_of(known), bit_of(holds))
+        }
+        .Coming { opening, pid, window, at, busy, input_method, traits } => {
+            if (input_method && at - input.latest_typing < 0.5) || at < o.openings.at || v.windows.holds(window) { return .None }
+            if coming_window_opens_column(traits) {
+                if !o.openings.repeats(window, pid, true) { o.hold_shown(v, opening, pid, window, at) }
+            } else if is_being_made(traits) {
+                if busy || o.openings.guess == opening || o.openings.latest == opening { return .None }
+                // A dialog lifts the hold again: what was typed since the pictures would blink out.
+                o.hold_opening(v, opening, 0, at, input.latest_typing)
+                o.openings.guess = opening
+                o.openings.guessed = window
+            } else { o.guessed_wrong(window) }
         }
         .Shown { opening, pid, window, at, frame, layer, alpha, input_method, traits } => {
             let s = Surface { id: window, pid, layer, onscreen: true, alpha, frame, owner: "", title: "" }
-            if !shown_window_opens_column(s, traits) { return .None }
+            if !shown_window_opens_column(s, traits) {
+                o.guessed_wrong(window)
+                return .None
+            }
             if (input_method && at - input.latest_typing < 0.5) || o.openings.repeats(window, pid, true) { return .None }
             // Known already, or a new tab showing over its group's window: nothing opens.
-            if at >= o.openings.at && !v.windows.holds(window) && !v.shows_own(pid, frame) {
-                // Without its number: shown a frame ago, it is not too late to hide.
-                o.hold_opening(v, opening, 0, at)
-                // An app busy launching can take longer than a hold lasts to name its window.
-                Overlays.extend_holds(0.8)
-                Overlays.watch(opening, pid, window)
-            }
+            if at >= o.openings.at && !v.windows.holds(window) && !v.shows_own(pid, frame) { o.hold_shown(v, opening, pid, window, at) }
             if !v.windows.values.any({ w => w.pid == pid }) { return .Some(pid) }
         }
         .Checked { opening, window, pid, what } => {
             if what is .Shows {
                 // Held after a slow answer, a window the layout already opened would only freeze the screen.
-                if opening >= o.openings.latest && !v.windows.holds(window) { o.hold_opening(v, opening, window, v.now) }
+                if opening >= o.openings.latest && !v.windows.holds(window) { o.hold_opening(v, opening, window, v.now, 0.0) }
                 return .None
             }
+            if what is .Never && o.openings.guess != opening { return .None }
             if opening != o.openings.latest { return .None }
             match what {
                 .Own(at) => { if at is .Some(f) && !v.shows_own(pid, f) { Overlays.extend_holds(1.2) } else { Overlays.release_hold(0) } }
@@ -626,16 +648,35 @@ pub fn Overlay.app_quit(mut o: Overlay, pid: u64) {
     o.openings.before.keep(kept)
 }
 
-priv fn Overlay.hold_opening(mut o: Overlay, v: OverlayView, opening: u64, window: u64, at: f64) needs { Overlays } {
+/// The window the screen holds for has no column.
+priv fn Overlay.guessed_wrong(mut o: Overlay, window: u64) needs { Overlays } {
+    if window == 0 || o.openings.guessed != window { return }
+    o.openings.guess = 0
+    o.openings.guessed = 0
+    Overlays.release_hold(0)
+}
+
+/// Holds for a window WindowServer told of, and asks its app about it.
+priv fn Overlay.hold_shown(mut o: Overlay, v: OverlayView, opening: u64, pid: u64, window: u64, at: f64) needs { Overlays } {
+    // Without its number: shown a frame ago, it is not too late to hide.
+    o.hold_opening(v, opening, 0, at, 0.0)
+    o.openings.guess = 0
+    o.openings.guessed = 0
+    // An app busy launching can take longer than a hold lasts to name its window.
+    Overlays.extend_holds(0.8)
+    Overlays.watch(opening, pid, window)
+}
+
+priv fn Overlay.hold_opening(mut o: Overlay, v: OverlayView, opening: u64, window: u64, at: f64, since: f64) needs { Overlays } {
     o.openings.latest = opening
     o.openings.at = at
     // It lands beside the selected window, as Defi places it there.
     let i = v.display_of(v.selected ?? 0) ?? 0
-    if i < v.displays.len() { o.hold(v, v.displays[i], window) }
+    if i < v.displays.len() { o.hold(v, v.displays[i], window, since) }
 }
 
 /// Draws a display still, until the layout that moves its windows.
-priv fn Overlay.hold(o: Overlay, v: OverlayView, d: MotionDisplay, window: u64) needs { Overlays } {
+priv fn Overlay.hold(o: Overlay, v: OverlayView, d: MotionDisplay, window: u64, since: f64) needs { Overlays } {
     if !o.enabled { return }
     let rows: Vec<str> = [o.head(d.id, v.selected, .None, MotionKind { holds: true })]
     for id in d.windows {
@@ -644,7 +685,7 @@ priv fn Overlay.hold(o: Overlay, v: OverlayView, d: MotionDisplay, window: u64) 
         rows.push(Mover { id, pid: w.pid, app: w.app.clone(), from: w.frame, to: w.frame }.row())
     }
     rows.push("i$FIELD${id_list(v.windows.keys)}$FIELD$FIELD${id_list(d.windows)}")
-    Overlays.hold(std.text.join(rows, ROW), window)
+    Overlays.hold(std.text.join(rows, ROW), window, since)
 }
 
 // An app asked for a width
@@ -658,7 +699,7 @@ pub fn Overlay.hold_for_answer(mut o: Overlay, v: OverlayView, id: u64) needs { 
     // Taken before the write: a later picture could already show the new width.
     let frame: Table<Rect> = Table {}
     frame.put(id, w.frame)
-    if take_pictures(v, frame).contains(id) { o.hold(v, v.displays[i], 0) }
+    if take_pictures(v, frame).contains(id) { o.hold(v, v.displays[i], 0, 0.0) }
 }
 
 /// The answer to the question of `asked` came: first when it was a refusal, so it flashes on a ring already back, and

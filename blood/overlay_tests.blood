@@ -48,3 +48,26 @@ test "a held window's width stays in its own limits and its pin's reach" {
     let reach = PinReach { edge: .Left, maximum: 400.0, before: 0.0, after: 0.0 }
     assert CarryLimits { min_width: .Some(504.0), max_width: .Some(900.0), reach: .Some(reach) }.widths() == (400.0, 400.0)
 }
+
+priv fn coming(opening: u64, window: u64, busy: bool, tags: u64) -> OverlayEvent {
+    OverlayEvent.Coming { opening, pid: 999999, window, at: 10.0, busy, input_method: false, traits: .Some(SurfaceTraits { tags }) }
+}
+
+test "the screen holds for a window its app makes, until it proves to be no column" {
+    let made: u64 = 0x100000000
+    let v = OverlayView { now: 10.0, displays: [], windows: Table {} }
+    provide { Overlays, Mac } {
+        // A panel, then a window: the hold of the first one ends, that of the second becomes its opening.
+        let o = Overlay {}
+        let _ = o.heard(coming(1, 7, false, made), v, Intents {})
+        assert o.openings.guess == 1 && o.openings.latest == 1
+        let _ = o.heard(coming(1, 7, false, 0x100486001), v, Intents {})
+        assert o.openings.guess == 0
+        let _ = o.heard(coming(2, 8, false, made), v, Intents {})
+        let _ = o.heard(coming(2, 8, false, 0x300000100482001), v, Intents {})
+        assert o.openings.guess == 0 && o.openings.latest == 2 && o.openings.repeats(8, 999999, true)
+        // While a sheet or native fullscreen opens, nothing is guessed.
+        let _ = o.heard(coming(3, 9, true, made), v, Intents {})
+        assert o.openings.latest == 2
+    }
+}

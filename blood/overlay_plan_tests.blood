@@ -231,3 +231,12 @@ test "only a window that would get a column holds the screen" {
     }
     assert !shown_window_opens_column(s, .None)
 }
+
+test "a window not drawn yet says what it is" {
+    // Tags as macOS 27.3 gives them from when a window is made until it shows; a new tab has its size by then.
+    for (tags, made, opens) in [(0x100000000u64, true, false), (0x300000100482001, false, true), (0x300000100480001, false, false), (0x100486001, false, false), (0x840401000c2000, false, false)] {
+        let t: Option<SurfaceTraits> = .Some(SurfaceTraits { tags })
+        assert is_being_made(t) == made && coming_window_opens_column(t) == opens
+    }
+    assert !is_being_made(.None) && !coming_window_opens_column(.Some(SurfaceTraits { tags: 0x300000100482001, parent: .Some(3) }))
+}

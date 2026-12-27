@@ -281,7 +281,17 @@ pub fn MotionCause.draws(c: MotionCause, animated: bool, strip: bool, slides: bo
 /// A document window (bit 0) macOS can tile (bits 56 and 57). A popover, a sheet or a child window has a parent; panels,
 /// dialogs and windows of fixed size lack the bits.
 pub fn shown_window_opens_column(s: Surface, t: Option<SurfaceTraits>) -> bool {
+    s.layer == 0 && s.alpha > 0.0 && s.frame.width > 100.0 && s.frame.height > 100.0 && opens_column(t)
+}
+
+/// A window not drawn yet that will open a column. Ordered in, it has bit 13; a new tab gets that only with its size.
+pub fn coming_window_opens_column(t: Option<SurfaceTraits>) -> bool { opens_column(t) && t is .Some(traits) && (traits.tags & 8192) != 0 }
+
+/// A window its app only starts to make: what it is comes later.
+pub fn is_being_made(t: Option<SurfaceTraits>) -> bool { t is .Some(traits) && traits.tags == 4294967296 && traits.parent.is_none() }
+
+priv fn opens_column(t: Option<SurfaceTraits>) -> bool {
     let column: u64 = 216172782113783809
     let traits = t ?? { return false }
-    s.layer == 0 && s.alpha > 0.0 && s.frame.width > 100.0 && s.frame.height > 100.0 && (traits.tags & column) == column && traits.parent.is_none()
+    (traits.tags & column) == column && traits.parent.is_none()
 }

@@ -1178,13 +1178,14 @@ static BOOL shows(WindowPicture *p, CGSize size) { return p && defi_sizes_match(
 
 /// Freezes the screen as it is while an app opens a window: macOS's own placement never shows, and the window then opens
 /// in its slot, as in Niri.
-- (void)hold:(OverlayMotion *)m opening:(uint64_t)opening {
+- (void)hold:(OverlayMotion *)m opening:(uint64_t)opening since:(double)since {
+  if (since > 0) since = MAX(since, now() - CGEventSourceSecondsSinceLastEventType(kCGEventSourceStateCombinedSessionState, kCGEventScrollWheel));
   // The still windows must look unchanged: no icon, no blurred stand-in. An old picture still holds: refusing one showed
   // macOS's placement instead, and it dissolves into the new one taken at once.
   BOOL sharp = YES;
   for (OverlayProxy *w in m->windows) {
     WindowPicture *p = defi_picture(w->id);
-    sharp = sharp && shows(p, w->to.size) && !p->reduced;
+    sharp = sharp && shows(p, w->to.size) && !p->reduced && p->takenAt >= since;
   }
   if (presenting || drag != DRAG_NONE || !sharp) {
     // Already covering the screen, it must not lift before the layout opens the window.

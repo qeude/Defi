@@ -50,6 +50,72 @@ static NSSet<NSNumber *> *shownBy(pid_t pid) {
   return out;
 }
 
+static void tellShown(uint64_t opening, uint32_t window, NSDictionary *w, BOOL types) {
+  pid_t pid = [w[(id)kCGWindowOwnerPID] intValue];
+  CGRect frame;
+  // The event still comes once the permission is revoked, when no layout can follow.
+  if (pid == getpid() || !boundsOf(w, &frame) || !isRegular(pid) || !AXIsProcessTrusted()) return;
+  defi_post([NSString stringWithFormat:@"overlay-shown" FIELD @"%llu" FIELD @"%d" FIELD @"%u" FIELD @"%.6f" FIELD @"%@" FIELD @"%d" FIELD @"%f" FIELD @"%d" FIELD @"%@", opening, pid, window,
+                                       defi_now(), defi_frame(frame), [w[(id)kCGWindowLayer] intValue], [w[(id)kCGWindowAlpha] doubleValue], types, defi_traits_rows(@[@(window)])]);
+}
+
+/// The new windows of this app that never showed: one that is being made has no size yet.
+static NSArray<NSDictionary *> *notShown(pid_t pid, uint32_t window) {
+  NSArray *all = CFBridgingRelease(CGWindowListCreate(kCGWindowListOptionAll, kCGNullWindowID));
+  NSMutableArray<NSNumber *> *newest = [NSMutableArray new];
+  for (CFIndex i = 0; i < (CFIndex)all.count; i++) [newest addObject:@((uint32_t)(uintptr_t)CFArrayGetValueAtIndex((__bridge CFArrayRef)all, i))];
+  // Numbers only grow. Describing every window takes 10 ms.
+  [newest sortUsingSelector:@selector(compare:)];
+  if (newest.count > 12) [newest removeObjectsInRange:NSMakeRange(0, newest.count - 12)];
+  if (window && ![newest containsObject:@(window)]) [newest addObject:@(window)];
+  NSMutableArray *out = [NSMutableArray new];
+  for (NSDictionary *w in defi_describe(newest)) {
+    CGRect frame;
+    if ([w[(__bridge NSString *)kCGWindowOwnerPID] intValue] != pid || [w[(__bridge NSString *)kCGWindowIsOnscreen] boolValue] || !boundsOf(w, &frame)) continue;
+    if (CGRectIsEmpty(frame) || [w[(__bridge NSString *)kCGWindowNumber] unsignedIntValue] == window) [out addObject:w];
+  }
+  return out;
+}
+
+/// A window with a sheet, or about to go fullscreen, has neither of these: what its app makes then is no new column.
+static BOOL isBusy(pid_t pid) {
+  for (NSNumber *window in shownBy(pid)) {
+    NSArray<NSString *> *traits = [defi_traits_rows(@[window]) componentsSeparatedByString:FIELD];
+    uint64_t tags = traits.count > 2 ? strtoull(traits[2].UTF8String, NULL, 10) : 0;
+    if (tags & 1ull << 57 && !(tags & 0x400400)) return YES;
+  }
+  return NO;
+}
+
+/// An app has a window made 20 to 50 ms before it shows it. WindowServer tells of that too late to hide the first frame,
+/// and answers nobody while it prepares one, so Blood hears of each step. `window`: the one an event told of, or 0.
+static void followNew(uint64_t opening, pid_t pid, uint32_t window, BOOL types) {
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
+    NSMutableDictionary<NSNumber *, NSString *> *said = [NSMutableDictionary new];
+    BOOL busy = isBusy(pid);
+    for (double until = defi_now() + 0.12; defi_now() < until; usleep(1000)) {
+      @autoreleasepool {
+        NSMutableSet *gone = [NSMutableSet setWithArray:said.allKeys];
+        for (NSDictionary *w in notShown(pid, window)) {
+          NSNumber *id = w[(__bridge NSString *)kCGWindowNumber];
+          NSString *traits = defi_traits_rows(@[id]);
+          [gone removeObject:id];
+          if ([said[id] isEqual:traits]) continue;
+          said[id] = traits;
+          if (![w[(__bridge NSString *)kCGWindowLayer] intValue])
+            defi_post([NSString stringWithFormat:@"overlay-coming" FIELD @"%llu" FIELD @"%d" FIELD @"%@" FIELD @"%.6f" FIELD @"%d" FIELD @"%d" FIELD @"%@", opening, pid, id, defi_now(), busy, types, traits]);
+        }
+        for (NSDictionary *w in gone.count ? defi_describe(gone.allObjects) : @[]) {
+          if (![w[(__bridge NSString *)kCGWindowIsOnscreen] boolValue]) continue;
+          tellShown(opening, [w[(__bridge NSString *)kCGWindowNumber] unsignedIntValue], w, types);
+          return;
+        }
+      }
+    }
+    defi_post([NSString stringWithFormat:@"overlay-opening" FIELD @"%llu" FIELD @"never" FIELD @"0" FIELD FIELD @"%d", opening, pid]);
+  });
+}
+
 /// WindowServer's number of a window that has one, and the app it says it is.
 void defi_opening_created(pid_t pid, AXUIElementRef ref) {
   if (!defi_overlay_enabled()) return;
@@ -65,6 +131,7 @@ void defi_opening_created(pid_t pid, AXUIElementRef ref) {
     defi_post([NSString stringWithFormat:@"overlay-created" FIELD @"%llu" FIELD @"%d" FIELD @"%u" FIELD @"%.6f" FIELD @"%d" FIELD @"%d" FIELD @"%d", opening, pid, window, at, tiles, floatsAbove(window), types]);
   };
   if (pid == getpid()) return tellBlood();
+  if (tiles) followNew(++openings, pid, 0, types);
   // Aside: the app names its window once it is done making it, some 50 ms later, and WindowServer shows it meanwhile.
   CFRetain(ref);
   dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
@@ -79,14 +146,14 @@ void defi_opening_created(pid_t pid, AXUIElementRef ref) {
 /// WindowServer shows a window up to 100 ms before Accessibility reports it, or alone for the first one of an app.
 void defi_opening_shown(uint32_t window) {
   if (!defi_overlay_enabled() || [NSApp windowWithWindowNumber:window]) return;
+  uint64_t opening = ++openings;
+  BOOL types = typesWithInputMethod();
   NSDictionary *w = describe(window);
+  if ([w[(id)kCGWindowIsOnscreen] boolValue]) return tellShown(opening, window, w, types);
+  // The event can also come as the window is made. One that never shows is on a Space that is not showing: nothing here
+  // moves for it.
   pid_t pid = [w[(id)kCGWindowOwnerPID] intValue];
-  CGRect frame;
-  // Off screen on a Space that is not showing: nothing here moves for it. The event still comes once the permission is
-  // revoked, when no layout can follow.
-  if (![w[(id)kCGWindowIsOnscreen] boolValue] || pid == getpid() || !boundsOf(w, &frame) || !isRegular(pid) || !AXIsProcessTrusted()) return;
-  defi_post([NSString stringWithFormat:@"overlay-shown" FIELD @"%llu" FIELD @"%d" FIELD @"%u" FIELD @"%.6f" FIELD @"%@" FIELD @"%d" FIELD @"%f" FIELD @"%d" FIELD @"%@", ++openings, pid, window,
-                                       defi_now(), defi_frame(frame), [w[(id)kCGWindowLayer] intValue], [w[(id)kCGWindowAlpha] doubleValue], typesWithInputMethod(), defi_traits_rows(@[@(window)])]);
+  if (w && pid != getpid() && isRegular(pid) && AXIsProcessTrusted()) followNew(opening, pid, window, types);
 }
 
 static NSArray *attributes(AXUIElementRef ref, NSArray *names) {

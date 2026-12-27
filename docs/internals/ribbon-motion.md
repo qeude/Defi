@@ -58,10 +58,15 @@ over a flat colour, for up to 200 ms. An app that has not drawn within 250 ms op
 with the picture it has. An app blocked while it launches keeps the screen still
 for up to 0.8 s; lifting the hold at 0.5 s showed macOS's placement.
 
-WindowServer reports the window about 1 ms after it is ordered in, so a window
-ordered in just before a refresh can still show for one frame at macOS's placement.
-Holding before Defi knows what the window is would hold the screen for every
-popover.
+WindowServer answers nobody for 5 to 15 ms while it prepares a window, so a hold that
+starts when the window shows came late for one opening in four: macOS's placement
+showed for a frame. The app announces the window to Accessibility 20 to 50 ms
+earlier, while WindowServer already describes it, undrawn. The Blood daemon holds
+from there, and lets go within about 10 ms when the window proves to be no column.
+Popovers and sheets are never announced this way. A hold that starts early uses the
+pictures it has: taking new ones waits 30 to 40 ms on the same busy WindowServer. It is
+refused when the user typed or scrolled since those pictures. Over 56 openings the
+flash went from 17 to 0, and the openings no hold covered from 15 to 0.
 
 ## Lead before a motion from rest
 

@@ -102,7 +102,7 @@ typedef enum { DRAG_NONE, DRAG_CARRY, DRAG_STRETCH, DRAG_HOST, DRAG_DROP, DRAG_P
 - (void)cancel:(const char *)reason;
 - (void)reveal:(NSSet<NSNumber *> *)opened;
 - (void)retire;
-- (void)hold:(OverlayMotion *)m opening:(uint64_t)opening;
+- (void)hold:(OverlayMotion *)m opening:(uint64_t)opening since:(double)since;
 - (void)releaseHold;
 - (void)extendHold:(double)seconds;
 - (BOOL)coversScreen;

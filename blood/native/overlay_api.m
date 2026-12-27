@@ -193,10 +193,10 @@ void defi_overlay_cancel(uint64_t display, const uint8_t *reason, size_t count) 
 
 void defi_overlay_fade(void) { eachOn(0, ^(OverlayPresenter *p) { [p fade]; }); }
 
-void defi_overlay_hold(const uint8_t *text, size_t count, uint64_t opening) {
+void defi_overlay_hold(const uint8_t *text, size_t count, uint64_t opening, double since) {
   ask(^uint64_t {
     OverlayMotion *m = motionIn(text, count);
-    [[OverlayPresenter on:m->display] hold:m opening:opening];
+    [[OverlayPresenter on:m->display] hold:m opening:opening since:since];
     return 0;
   });
 }
