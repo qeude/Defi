@@ -493,7 +493,7 @@ static void dissolves(CALayer *layer, NSString *key, double seconds) {
   c->stale = YES;
   if (!overviewShown->style.previews || !c->drawn) return;
   double now = CACurrentMediaTime();
-  if (now < c->fades || !overviewShown.moves) return;
+  if (now < c->fades || !overviewShown.moves || !CGRectIntersectsRect(c->frame, bounds)) return;
   // The older picture stays under the new one until it is all there.
   id old = c->preview.hidden ? nil : c->preview.contents;
   CGRect crop = c->preview.contentsRect;
@@ -632,7 +632,10 @@ static CALayer *copied(CALayer *layer) {
 
 - (void)drawStrip:(OverviewStrip *)strip layers:(StripLayers *)s {
   s->group.hidden = !strip->near;
-  if (!strip->near) return;
+  if (!strip->near) {
+    for (OverviewCard *card in strip->cards) { CardLayers *c = _cards[@(card->window)]; if (c) c->drawn = NO; }
+    return;
+  }
   // The borders keep the size they have on the desktop, at the scale of the cards.
   double width = overviewShown->style.width * strip->shown.size.width / MAX(laid, 1);
   place(s->group, bounds);
