@@ -658,9 +658,6 @@ uint64_t defi_overlay_stretching(void) {
   if (![self begin:m]) return NO;
   drag = DRAG_PAN;
   dragged = 0;
-  // A swipe lasts: opaque at once, or the compositor draws every window below again at each frame, one hitch in three
-  // frames until then.
-  [self letWindowsDraw:NO];
   // Along the swipe, a strip still moving goes on as one from where it is drawn; across it each window finishes its way.
   NSMutableArray<OverlayFollower *> *followers = [NSMutableArray new];
   NSMutableDictionary<NSNumber *, NSValue *> *offsets = [NSMutableDictionary new];

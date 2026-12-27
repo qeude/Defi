@@ -4,12 +4,27 @@ The ribbon overlay is the only motion system, on every display. It draws each
 motion from window pictures, and the real windows move once, through public
 Accessibility, underneath it.
 
-## Translucent overlay
+## Pierced overlay
 
-The overlay stays at an alpha just below 1 so macOS never reports the windows
-below as occluded: an opaque overlay made Chromium, Safari, and Electron windows
-pause and resume drawing at every step. An empty `SLSSetWindowOpaqueShape` on the
-overlay did not help; the windows below still flipped to occluded at every step.
+An opaque overlay makes macOS report the windows below as occluded: Chromium,
+Safari, and Electron windows paused and resumed drawing at every step, even when
+it is opaque for 30 ms. An overlay at an alpha just below 1 avoids that, but
+WindowServer then redraws the shadows of the windows below when the focus
+changes, and a column move loses a frame about 40 ms after its command. Moving
+the focus write by 60 or 120 ms moved the lost frame with it.
+
+The Blood overlay therefore lies over an opaque backing with three single points
+missing inside each window: every window stays visible to macOS, and its shadow
+stays covered. A line missing across the whole screen kept the windows visible
+too, but crossed the shadows and lost the gain. macOS takes a layer at 0.999 for
+opaque, so the layers over the backing stay at 0.997, without group opacity. The
+Swift overlay still uses an alpha of 0.999.
+
+On a virtual 120 Hz display (M6), column moves were on time 97.0 % before and
+99.1 % after, against 95.9 % in Swift. Workspace switches stayed near 97 %: they
+reach 100 % only when the native writes and the focus wait for the end of the
+motion, which would send keys to the previous window. An app switch alone costs
+an animation 0.12 frame under an opaque panel, so Defi's own work is the rest.
 
 ## Ordered at rest
 
@@ -178,7 +193,6 @@ nothing and the probe counts those 30-60 ms as late frames nobody sees.
 - delaying native moves (25 ms, or to the end of the spring), or spacing them by 16 ms
 - parking every moving window at motion start and placing it at the landing
   (two writes per window; worse)
-- an opaque overlay, always or only during bursts
 - keeping border windows shown, or stopping the border settle loop after landing
 - deferring landing captures by 700 ms, or focus writes past the motion
 - keeping overlay layers alive at zero opacity between motions

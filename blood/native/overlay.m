@@ -317,9 +317,9 @@ void defi_capture_soon(OverlayProxy *w) {
 
 /// Main thread. One overlay for each display, as each moves on its own.
 static NSMutableDictionary<NSNumber *, NSPanel *> *panels;
-/// An opaque overlay hides the windows below: their apps stop drawing and show old content when it lifts. Just below 1,
-/// they stay visible.
-static const double DRAWING = 0.999;
+/// An opaque overlay hides the windows below: their apps stop drawing and show old content when it lifts. The overlay
+/// stays just below 1 (macOS takes a layer at 0.999 for opaque), over an opaque backing pierced inside each window.
+static const double DRAWING = 0.997;
 
 void defi_clear_event_shape(NSInteger window) {
   static int32_t (*newRegion)(void **), (*setShape)(int32_t, uint32_t, void *), (*release)(void *);
@@ -349,19 +349,24 @@ NSPanel *defi_overlay_panel(CGRect frame) {
   panel.animationBehavior = NSWindowAnimationBehaviorNone;
   panel.hidesOnDeactivate = NO; panel.releasedWhenClosed = NO; panel.excludedFromWindowsMenu = YES;
   panel.title = @"Defi Ribbon";
-  panel.alphaValue = DRAWING;
   NSView *view = [[NSView alloc] initWithFrame:CGRectMake(0, 0, frame.size.width, frame.size.height)];
   view.wantsLayer = YES;
   OverlayRoot *root = [OverlayRoot new];
   root.frame = view.bounds;
   root->rate = 120;
   root.masksToBounds = YES; root.hidden = YES;
+  root.opacity = DRAWING;
+  // Each layer keeps its own opacity, which spares the compositor a pass and leaves nothing opaque over the lines.
+  root.allowsGroupOpacity = NO;
   CALayer *backdrop = [CALayer new];
-  // A motion waits for the wallpaper, so this always covers the screen: opaque, it spares the compositor the windows below.
-  backdrop.opaque = YES; backdrop.backgroundColor = CGColorGetConstantColor(kCGColorBlack);
+  // A motion waits for the wallpaper, so this always covers the screen.
+  backdrop.backgroundColor = CGColorGetConstantColor(kCGColorBlack);
   backdrop.zPosition = -1000;
   [root addSublayer:backdrop];
-  view.layer = root;
+  CALayer *host = [CALayer new], *backing = [CALayer new];
+  backing.hidden = YES;
+  host.sublayers = @[backing, root];
+  view.layer = host;
   panel.contentView = view;
   return panel;
 }
@@ -377,10 +382,13 @@ static void prepareSurface(OverlayScreen s) {
   BOOL changed = !panel || !CGRectEqualToRect(panel.frame, frame);
   if (!panel) panel = panels[key] = defi_overlay_panel(frame);
   else if (changed) [panel setFrame:frame display:NO];
-  OverlayRoot *root = (OverlayRoot *)panel.contentView.layer;
+  CALayer *backing = panel.contentView.layer.sublayers.firstObject;
+  OverlayRoot *root = (OverlayRoot *)panel.contentView.layer.sublayers.lastObject;
   defi_quiet();
   root.frame = CGRectMake(0, 0, frame.size.width, frame.size.height);
   root.hidden = YES;
+  backing.frame = root.frame;
+  backing.hidden = YES;
   [CATransaction commit];
   if (!panel.visible) {
     [panel orderFrontRegardless];
@@ -390,7 +398,7 @@ static void prepareSurface(OverlayScreen s) {
   dispatch_async(defi_overlay_queue(), ^{
     OverlayPresenter *p = [OverlayPresenter on:s.display];
     if (!defi_overlay_enabled() || p->presenting || (p->root == root && CGRectEqualToRect(p->area, area))) return;
-    p->root = root; p->backdrop = root.sublayers.firstObject; p->area = area;
+    p->root = root; p->backing = backing; p->backdrop = root.sublayers.firstObject; p->area = area;
     [p->cards.allValues makeObjectsPerformSelector:@selector(removeFromSuperlayer)];
     [p->cards removeAllObjects];
   });
@@ -561,6 +569,42 @@ static BOOL shows(WindowPicture *p, CGSize size) { return p && defi_sizes_match(
 - (BOOL)seen:(CGRect)frame { return defi_layer_shows(frame, root.bounds); }
 - (CGRect)local:(CGRect)frame { return defi_overlay_local(frame, area); }
 
+/// An opaque backing with a point missing inside each frame. A window seen through one stays visible to macOS, while its
+/// shadow, whose redraw at a focus change costs the motion a frame, stays covered: a line across the screen lost that.
+- (void)pierce:(NSArray<NSValue *> *)frames {
+  CGSize size = root.bounds.size;
+  NSMutableDictionary<NSNumber *, NSMutableIndexSet *> *rows = [NSMutableDictionary new];
+  for (NSValue *value in frames) {
+    CGRect f = CGRectIntersection([self local:value.rectValue], root.bounds);
+    if (f.size.width < 8 || f.size.height < 8) continue;
+    // Three, as a floating window can cover one.
+    for (int i = 1; i <= 3; i++) {
+      NSNumber *y = @((int)(f.origin.y + f.size.height * i / 4));
+      if (!rows[y]) rows[y] = [NSMutableIndexSet new];
+      [rows[y] addIndex:(NSUInteger)(f.origin.x + f.size.width * i / 4)];
+    }
+  }
+  NSMutableArray<CALayer *> *pieces = [NSMutableArray new];
+  void (^fill)(double, double, double, double) = ^(double x, double y, double width, double height) {
+    if (width <= 0 || height <= 0) return;
+    CALayer *piece = [CALayer new];
+    piece.opaque = YES; piece.backgroundColor = CGColorGetConstantColor(kCGColorBlack);
+    piece.frame = CGRectMake(x, y, width, height);
+    [pieces addObject:piece];
+  };
+  double top = 0;
+  for (NSNumber *row in [rows.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
+    double y = row.doubleValue;
+    fill(0, top, size.width, y - top);
+    __block double x = 0;
+    [rows[row] enumerateIndexesUsingBlock:^(NSUInteger hole, BOOL *stop) { fill(x, y, hole - x, 1); x = hole + 1; }];
+    fill(x, y, size.width - x, 1);
+    top = y + 1;
+  }
+  fill(0, top, size.width, size.height - top);
+  backing.sublayers = pieces;
+}
+
 /// The strip stops at a pinned column as at a screen edge: wallpaper covers the gaps around the column.
 - (void)coverPins:(NSArray<OverlayProxy *> *)windows {
   CGPoint spans[2];
@@ -573,7 +617,7 @@ static BOOL shows(WindowPicture *p, CGSize size) { return p && defi_sizes_match(
   for (int i = 0; i < count; i++) {
     if (i == pinCovers.count) {
       CALayer *cover = [CALayer new];
-      cover.opaque = YES; cover.backgroundColor = CGColorGetConstantColor(kCGColorBlack);
+      cover.backgroundColor = CGColorGetConstantColor(kCGColorBlack);
       // Over the strip and its selected column, under the scratchpad.
       cover.zPosition = 110000;
       [pinCovers addObject:cover];
@@ -977,8 +1021,13 @@ static BOOL shows(WindowPicture *p, CGSize size) { return p && defi_sizes_match(
     placeholder = nil;
   }
   [root removeAnimationForKey:@"fade"];
-  root.opacity = 1;
-  root.hidden = NO;
+  root.opacity = DRAWING;
+  root.allowsGroupOpacity = NO;
+  NSMutableArray<NSValue *> *below = [NSMutableArray new];
+  for (OverlayProxy *w in m->windows) [below addObjectsFromArray:@[@(w->from), @(w->to)]];
+  for (WindowNote *w in stills) [below addObject:@(w->frame)];
+  [self pierce:below];
+  root.hidden = backing.hidden = NO;
   root.mask = nil;
   // The overlay is on screen before any native window moves.
   if (!m->held) defi_commit();
@@ -1052,9 +1101,6 @@ static BOOL shows(WindowPicture *p, CGSize size) { return p && defi_sizes_match(
   remaining = stay;
   still = NO;
   if (m->holds) stop = 0;
-  // The windows below redraw at their new place first; a long motion or a drag then goes opaque, which spares the
-  // compositor drawing them under every frame. Opaque from the start, apps stopped and resumed at every step.
-  if (stop > 0.45 || m->whole) defi_overlay_later(self, motion, 0.3, ^{ if (self->presenting && !self->still) [self letWindowsDraw:NO]; });
   landedNative = nil;
   if (m->held) return YES;
 
@@ -1174,7 +1220,6 @@ static BOOL shows(WindowPicture *p, CGSize size) { return p && defi_sizes_match(
   if (!presenting || drag != DRAG_NONE) return;
   still = YES;
   defi_motion_end("ribbon", display);
-  [self letWindowsDraw:YES];
   [self stopMoving];
 }
 
@@ -1182,12 +1227,6 @@ static BOOL shows(WindowPicture *p, CGSize size) { return p && defi_sizes_match(
   BOOL was = defi_overlay_moving();
   defi_overlay_set_moving(NO, display, MOVES_STRIP);
   if (was && !defi_overlay_moving()) defi_post(@"overlay-still");
-}
-
-- (void)letWindowsDraw:(BOOL)draws {
-  double alpha = draws ? DRAWING : 1;
-  NSNumber *key = @(display);
-  dispatch_async(dispatch_get_main_queue(), ^{ if (panels[key] && panels[key].alphaValue != alpha) panels[key].alphaValue = alpha; });
 }
 
 #pragma mark Holding still
@@ -1231,10 +1270,10 @@ static BOOL shows(WindowPicture *p, CGSize size) { return p && defi_sizes_match(
 }
 
 /// Nothing behind the overlay shows: not while it fades out, nor lifted around slow windows.
-- (BOOL)coversScreen { return presenting && root.opacity == 1 && !root.mask; }
+- (BOOL)coversScreen { return presenting && root.opacity == (float)DRAWING && !root.mask; }
 
 /// Still and opaque, waiting for a layout.
-- (BOOL)isHolding { return presenting && holdUntil > now() && root.opacity == 1; }
+- (BOOL)isHolding { return presenting && holdUntil > now() && root.opacity == (float)DRAWING; }
 
 /// The held window is not one the strip opens. A layout that already took over the hold is left alone.
 - (void)releaseHold {
@@ -1261,6 +1300,7 @@ static BOOL shows(WindowPicture *p, CGSize size) { return p && defi_sizes_match(
   CGPathRelease(path);
   defi_quiet();
   root.mask = mask;
+  backing.hidden = YES;
   defi_commit();
 }
 
@@ -1366,6 +1406,8 @@ static BOOL shows(WindowPicture *p, CGSize size) { return p && defi_sizes_match(
     if (fabsf(shown - target) > 0.001f) defi_fade(dim, @"dim", shown, target, duration, timing, 0);
   }
   root.opacity = 0;
+  root.allowsGroupOpacity = YES;
+  backing.hidden = YES;
   defi_fade(root, @"fade", 1, 0, duration, timing, 0);
   defi_commit();
   defi_motion_begin("ribbon", display);
@@ -1437,6 +1479,8 @@ static BOOL shows(WindowPicture *p, CGSize size) { return p && defi_sizes_match(
   defi_quiet();
   double shown = (root.presentationLayer ?: root).opacity;
   root.opacity = 0;
+  root.allowsGroupOpacity = YES;
+  backing.hidden = YES;
   // Under the same key: a motion starting during this fade removes it.
   defi_fade(root, @"fade", shown, 0, 0.06, NULL, 0);
   defi_commit();
@@ -1461,10 +1505,9 @@ static BOOL shows(WindowPicture *p, CGSize size) { return p && defi_sizes_match(
   presenting = NO;
   still = YES;
   defi_motion_end("ribbon", display);
-  [self letWindowsDraw:YES];
   [self stopMoving];
   defi_quiet();
-  root.hidden = YES;
+  root.hidden = backing.hidden = YES;
   root.mask = nil;
   // The next motion styles new cards: kept ones held pictures the store had let go.
   for (NSArray<CALayer *> *layers in @[cards.allValues, closing, pinCovers]) [layers makeObjectsPerformSelector:@selector(removeFromSuperlayer)];
