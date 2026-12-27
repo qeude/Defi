@@ -30,6 +30,38 @@ extension DiscoveryRetryPerformanceTests {
     return result
   }
 
+  /// Two pinned columns can leave a column less than the 80 points a new window needs.
+  @MainActor @Test(arguments: ["listed", "resumed", "hidden", "tab", "resumed by another app"])
+  func `A managed window squeezed below the smallest new window stays managed`(known state: String) {
+    let fixture = DiscoveryReadFixture()
+    fixture.failsProcess = nil
+    fixture.revealsNewWindow = false
+    let known = AXUIElementCreateApplication(-42002), id = WindowID(rawValue: 42002)
+    let squeezed = Rect(x: 700, y: 40, width: 60, height: 600), nearby = Rect(x: 730, y: 40, width: 60, height: 600)
+    fixture.windowLists = [41: [known, fixture.newElement]]
+    fixture.windowsByHash = [known, fixture.newElement].reduce(into: [:]) {
+      $0[CFHash($1)] = Window(id: id, appID: "app-41", title: $1 == known ? "known" : "new", frame: $1 == known ? squeezed : nearby, processID: 41)
+    }
+    let platform = makeTestPlatform()
+    defer { withExtendedLifetime(platform) {} }
+    let engine = platform.snapshotEngine
+    engine.discoveryMeasurementAccess = fixture.access()
+    let wide = Window(id: id, appID: "app-41", title: "known", frame: Rect(x: 700, y: 40, width: 500, height: 600), processID: 41)
+    engine.primeCachedWindows(
+      processIDs: [41], windows: state == "listed" ? [wide] : [], elementsByID: state == "listed" ? [id: known] : [:])
+    if state.hasPrefix("resumed") {
+      onNavigationActor { platform.resumeWindows([id: state == "resumed" ? 41 : 43]) }
+    }
+    if state == "hidden" { onNavigationActor { platform.restoreHiddenWindows([id]) } }
+    if state == "tab" { engine.nativeTabHiddenMembersByWindowID = [WindowID(rawValue: 42003): [id]] }
+    let result = engine.testDiscoverWindows(
+      config: Config(rules: [Rule(appID: "app-41", window: .forceTiled)]), forceWindowListRefresh: true,
+      publicCGWindows: { [CGWindowRecord.test(id: 42001, processID: 41, title: "new", frame: nearby),
+        CGWindowRecord.test(id: 42002, processID: 41, title: "known", frame: Rect(x: 702, y: 41, width: 60, height: 600))] })
+    let kept = state == "resumed by another app" ? [] : [id]
+    #expect(result.windows.map(\.id) == kept, "A new window this narrow still stays out")
+  }
+
   @MainActor @Test
   func successfulEmptyListRetiresEligibleUnmatchedObligation() {
     let fixture = DiscoveryReadFixture()
