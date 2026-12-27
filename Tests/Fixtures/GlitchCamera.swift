@@ -226,6 +226,39 @@ var recorders: [Recorder] = []
   streams.append(stream)
 }
 
+/// A point that never stops changing, in the corner of each display. After a still moment the capture dates its first
+/// frame too early, which reads as a lost frame: in 28 of 72 motions a Metal layer's own presentation times had none.
+@MainActor func keepAwake() -> [NSPanel] {
+  NSScreen.screens.map { screen in
+    let panel = NSPanel(contentRect: NSRect(x: screen.frame.maxX - 6, y: screen.frame.minY + 2, width: 4, height: 4),
+      styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+    panel.level = .popUpMenu
+    panel.isOpaque = false
+    panel.backgroundColor = .clear
+    panel.ignoresMouseEvents = true
+    panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
+    panel.contentView!.wantsLayer = true
+    let point = CALayer(), pulse = CABasicAnimation(keyPath: "opacity")
+    point.frame = CGRect(x: 0, y: 0, width: 4, height: 4)
+    point.backgroundColor = NSColor.gray.cgColor
+    pulse.fromValue = 0.3
+    pulse.toValue = 1
+    pulse.duration = 1
+    pulse.autoreverses = true
+    pulse.repeatCount = .infinity
+    let rate = Float(screen.maximumFramesPerSecond)
+    pulse.preferredFrameRateRange = CAFrameRateRange(minimum: rate, maximum: rate, preferred: rate)
+    panel.contentView!.layer!.addSublayer(point)
+    point.add(pulse, forKey: "pulse")
+    panel.orderFrontRegardless()
+    return panel
+  }
+}
+let points = ProcessInfo.processInfo.environment["DEFI_DISPLAY_HZ"] == nil ? [] : MainActor.assumeIsolated {
+  NSApplication.shared.setActivationPolicy(.accessory)
+  return keepAwake()
+}
+
 Task {
   do {
     let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
@@ -262,4 +295,4 @@ DispatchQueue.global().async {
     }
   }
 }
-dispatchMain()
+MainActor.assumeIsolated { NSApplication.shared.run() }

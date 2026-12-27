@@ -16,25 +16,36 @@ the focus write by 60 or 120 ms moved the lost frame with it.
 The Blood overlay therefore lies over an opaque backing with three single points
 missing inside each window: every window stays visible to macOS, and its shadow
 stays covered. A line missing across the whole screen kept the windows visible
-too, but crossed the shadows and lost the gain. macOS takes a layer at 0.999 for
+too, but crossed the shadows and lost the gain. Both were seen on a virtual
+1920x1080 display, before the camera kept a point moving. macOS takes a layer at 0.999 for
 opaque, so the layers over the backing stay at 0.997, without group opacity. The
 Swift overlay still uses an alpha of 0.999.
 
-The gain depends on the display (M6, share of frames on time):
+On a 5120x2880 display at 120 Hz (M6), with the glitch camera's moving point:
 
-| Display | Motion | Swift | Alpha 0.999 | Pierced |
-| --- | --- | --- | --- | --- |
-| Virtual, 1920x1080 at 120 Hz | columns | 95.9 % | 97.0 % | 99.1 % |
-| | workspaces | 96.3 % | 96.5 % | 97.0 % |
-| 5120x2880 pixels at 120 Hz | columns | 97.9 % | 97.8 % | 97.8 % |
-| | workspaces (12 each) | 93.8 % | 92.7 % | 94.4 % |
+| Share of frames on time | Swift | Alpha 0.999 | Pierced |
+| --- | --- | --- | --- |
+| Columns (135, 129 and 236 moves) | 99.5 % | 98.9 % | 99.2 % |
+| Workspaces (36, 36 and 60) | 99.8 % | 98.9 % | 99.3 % |
 
-On the real display the pierced overlay gains nothing on columns: judge a motion
-there, not on a virtual display. Three window-sized pictures springing from rest
-without Defi kept 95.5 to 100 % on time from one minute to the next, so columns
-are already at what macOS gives. Workspaces are below it. Keeping a small layer
-animating, or starting one 50 ms before the motion, lost 0.36 frame per motion
-against 0.68, ranges overlapping, for a permanent cost or a later start.
+Layers of the same size springing without Defi measure 99.5 to 99.8 % there, so
+what is left is close to what the camera can tell apart.
+
+## Counting frames
+
+ScreenCaptureKit dates the first frame after a still moment too early, which
+reads as a lost frame at the start of a motion: on 72 motions of a Metal layer
+whose own presentation times had no gap, it reported 28. With
+`DEFI_DISPLAY_HZ`, the glitch camera keeps a small point changing in a corner,
+and the two agree within 0.06 frame per motion. Counts taken without it
+overstate the losses of every motion that starts from rest.
+
+## Core Animation, not Metal
+
+Drawing the strip in one `CAMetalLayer` is not worth it. Its presentation times
+show no lost frame, but Core Animation's layers are already at 99.5 to 99.8 %,
+start about 10 ms sooner, and cost the process 0.3 to 0.5 ms of processor per
+motion against 23 to 39 ms.
 
 ## Ordered at rest
 
@@ -56,8 +67,9 @@ either.
 
 ## Measured limit
 
-Zero hitches is not reached on any overlay motion, and no public API or tested
-private call removes the rest. On a 5K 120 Hz display (M1 Pro), a replica of the
+These counts come from Instruments on an M1 Pro, before the pierced overlay.
+Zero hitches was not reached on any overlay motion there, and no public API or
+tested private call removed the rest. On a 5K 120 Hz display (M1 Pro), a replica of the
 overlay alone drops about 0.4 frames per motion; Defi drops about 3.5. The
 difference is the real windows moving under the overlay, translucent or opaque.
 `script/tools/fluidity_probe` shows native moves account for about half the
