@@ -48,6 +48,7 @@ private enum FocusSlotKind: Sendable {
 @NavigationActor
 extension Daemon {
   func rebindFocusRequests(using replacements: [WindowID: WindowID]) {
+    if let opened = openingFocus?.windowID, let replacement = replacements[opened] { openingFocus?.windowID = replacement }
     let recovery = focus.rebind(
       using: replacements,
       workspaceWritePending: submittedWorkspaceFocusSlot.requestID != nil

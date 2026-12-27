@@ -11,6 +11,8 @@ public func discoverWindow(
   isFrontmostAppSpawn: Bool = false,
   isNativeFullscreen: Bool = false,
   activeMonitorID: MonitorID? = nil,
+  recentlyOpened: Set<WindowID> = [],
+  openingFocusMonitorID: MonitorID? = nil,
   state: inout RuntimeState
 ) throws {
   guard !state.monitors.isEmpty else {
@@ -58,9 +60,14 @@ public func discoverWindow(
   // Policy: a managed window spawned by the frontmost application follows
   // its assigned workspace and takes focus. The native focused-window event
   // can legitimately lag window creation, so it alone must not gate this.
-  let followsFocus =
-    decision.openFocused
-    ?? (followFocusIntent || (isFrontmostAppSpawn && !window.floating))
+  // A background app that opens into an empty workspace is followed only there.
+  let joinsOpeningFocus = openingFocusMonitorID == state.monitors[monitorIndex].id
+    && workspaceID == state.monitors[monitorIndex].activeWorkspace
+  // One found after a window its app opened later leaves the focus there, unless a rule asks for it.
+  let openedLast = firstColumnOpenedLater(
+    than: window.id, among: recentlyOpened, in: state.monitors[monitorIndex].workspaces[workspaceIndex]) == nil
+  let followsFocus = decision.openFocused
+    ?? (openedLast && (followFocusIntent || ((isFrontmostAppSpawn || joinsOpeningFocus) && !window.floating)))
 
   if window.floating && !window.forceTiling {
     state.monitors[monitorIndex].workspaces[workspaceIndex].floatingWindows.append(window.id)
@@ -77,7 +84,8 @@ public func discoverWindow(
       width: .fraction(decision.initialColumnWidth ?? settings.defaultColumnWidth),
       into: &state.monitors[monitorIndex].workspaces[workspaceIndex],
       settings: settings,
-      focusInsertedWindow: followsFocus
+      focusInsertedWindow: followsFocus,
+      recentlyOpened: recentlyOpened
     )
     // One pinned column per edge: a rule pins only while its edge is free.
     if let pin = decision.pin,
@@ -186,6 +194,7 @@ public func reconcileWindows(
   viewports: [MonitorID: Rect] = [:],
   nativeFocusedWindowID: WindowID? = nil,
   frontmostProcessID: pid_t? = nil,
+  openingFocus: (processID: pid_t, monitorID: MonitorID)? = nil,
   displays: [(id: MonitorID, name: String?)] = [],
   appliesOpenFocus: Bool = true,
   activeMonitorID: MonitorID? = nil,
@@ -246,7 +255,12 @@ public func reconcileWindows(
     state.windows[$0.key] != nil && now <= $0.value.expiresAt && !fullscreenWindowIDs.contains($0.key)
   }
 
-  for window in discovered {
+  state.recentOpenings = state.recentOpenings.filter { state.windows[$0.key] != nil && now - $0.value <= recentOpeningGrace }
+  // macOS lists windows front to back or in no order at all; their IDs grow as they open.
+  let opened = appliesOpenFocus ? discovered.filter { state.windows[$0.id] == nil } : []
+  let ordered = opened.count < 2 ? discovered
+    : discovered.filter { state.windows[$0.id] != nil } + opened.sorted { $0.id.rawValue < $1.id.rawValue }
+  for window in ordered {
     if state.windows[window.id] == nil {
       var decision = config.decision(for: window, displays: displays.compactMap(\.name))
       // Windows already open when Defi starts carry their final titles.
@@ -268,8 +282,11 @@ public func reconcileWindows(
         activeMonitorID: opensNow
           ? activeMonitorID.flatMap { applicationReaches($0, opening: window, among: discovered, state: state) ? $0 : nil }
           : nil,
+        recentlyOpened: Set(state.recentOpenings.keys.filter { state.windows[$0]?.processID == window.processID }),
+        openingFocusMonitorID: openingFocus.flatMap { $0.processID == window.processID ? $0.monitorID : nil },
         state: &state
       )
+      if appliesOpenFocus { state.recentOpenings[window.id] = now }
     } else {
       var updated = window
       if let existing = state.windows[window.id] {
@@ -400,6 +417,9 @@ private func applicationReaches(
   return siblingMonitorIDs.isEmpty
     ? window.subrole != "AXFloatingWindow" : siblingMonitorIDs.contains(monitorID)
 }
+
+/// How long windows still count as opened together: an app's burst reaches Defi over several snapshots.
+let recentOpeningGrace: TimeInterval = 1
 
 /// How long after opening a window's first new title may still apply its rules,
 /// so a title that changes during use, such as a browser tab's, never moves it.

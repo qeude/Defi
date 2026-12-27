@@ -273,6 +273,9 @@ final class Daemon {
   var suppressNativeFocusUntil: TimeInterval = 0
   /// Windows a rule opened without focus, by discovery uptime, until their app's first focus.
   var unfocusedOpenings: [WindowID: TimeInterval] = [:]
+  /// The opened window Defi last gave the keyboard: until its app comes to the front, that app's next windows
+  /// follow it, and take the keyboard from a request still on its way to this one.
+  var openingFocus: (windowID: WindowID, processID: pid_t?, at: TimeInterval, inputTimestamp: TimeInterval)?
   /// The app a Dock click brought back, until macOS shows its window.
   var awaitedReturn: AwaitedReturn?
   /// Windows found by the first sync already existed; rules' `open_focused` applies only after it.

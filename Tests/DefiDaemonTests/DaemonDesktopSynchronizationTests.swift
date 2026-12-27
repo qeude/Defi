@@ -422,6 +422,178 @@ struct DaemonDesktopSynchronizationTests {
     }
   }
 
+  /// Six windows an app opens together, listed as macOS returned them in the reported runs: one snapshot, or two,
+  /// even with an early window read last, and the app in front only for the second and the keyboard already in its last window.
+  @Test(arguments: [
+    [[7, 2, 3, 4, 5, 6]], [[2, 7, 6, 5, 4, 3]], [[3, 2], [7, 6, 5, 4]], [[7, 6, 5, 3, 2], [4]],
+  ] as [[[UInt64]]], [false, true])
+  @NavigationActor
+  func windowsOpenedTogetherLineUpInOpeningOrderWithTheKeyboardOnTheLast(
+    snapshots: [[UInt64]], appComesToTheFront: Bool
+  ) async throws {
+    try await withTestDaemon(prefix: "defi-opened-together", config: "[animation]\nenabled = false\n") { daemon in
+      daemon.restorationInFlight = true
+      let monitor = attachSingleMonitor(daemon)
+      @NavigationActor func window(_ id: UInt64) -> Window {
+        Window(id: WindowID(rawValue: id), appID: id == 1 ? "editor" : "app", title: "Window \(id)",
+          frame: Rect(x: 0, y: 0, width: 500, height: 700), processID: id == 1 ? 1 : 2, monitorID: monitor.id)
+      }
+      daemon.applySnapshot(DesktopSnapshot(monitors: [monitor], windows: [window(1)],
+        focusedWindowID: WindowID(rawValue: 1), frontmostProcessID: 1))
+      daemon.state.monitors[0].activeWorkspace = try #require(daemon.state.monitors[0].workspaces.last?.id)
+      var listed: [UInt64] = [1]
+      for (index, opened) in snapshots.enumerated() {
+        listed = opened + listed
+        let inFront = appComesToTheFront && index > 0
+        daemon.applySnapshot(DesktopSnapshot(monitors: [monitor], windows: listed.map(window),
+          focusedWindowID: WindowID(rawValue: inFront ? 7 : 1), frontmostProcessID: inFront ? 2 : 1))
+      }
+      let workspace = try #require(daemon.state.monitors[0].workspaces.first { $0.id == daemon.state.monitors[0].activeWorkspace })
+      #expect(workspace.columns.flatMap(\.windows).map(\.rawValue) == [2, 3, 4, 5, 6, 7])
+      #expect(daemon.state.selectedWindowID(on: monitor.id)?.rawValue == 7)
+      let requests = daemon.platform.frameCoordinatorTrace.split(separator: "\n").filter { $0.contains("opening-focus window=") }
+      #expect(requests.last?.hasSuffix("window=7") == true, "An older request must not keep the keyboard on an earlier window")
+    }
+  }
+
+  /// The app also opens a window on the other display: the keyboard stays on the one in use.
+  @Test @NavigationActor
+  func windowsOpenedTogetherOnTwoDisplaysKeepTheKeyboardOnTheActiveOne() async throws {
+    try await withTestDaemon(prefix: "defi-opened-two-displays", config: "[animation]\nenabled = false\n") { daemon in
+      daemon.restorationInFlight = true
+      let monitors = [1, 2].map { MonitorSnapshot(id: MonitorID(rawValue: $0), frame: Rect(x: Double($0 - 1) * 1_000, y: 0, width: 1_000, height: 700)) }
+      @NavigationActor func window(_ id: UInt64, on monitor: Int) -> Window {
+        Window(id: WindowID(rawValue: id), appID: "app\(id)", title: "Window \(id)", frame: monitors[monitor].frame,
+          processID: id == 1 ? 1 : 2, monitorID: monitors[monitor].id)
+      }
+      let editor = window(1, on: 1)
+      daemon.applySnapshot(DesktopSnapshot(monitors: monitors, windows: [editor], focusedWindowID: editor.id, frontmostProcessID: 1))
+      daemon.activeMonitorID = monitors[0].id
+      daemon.applySnapshot(DesktopSnapshot(monitors: monitors, windows: [editor, window(2, on: 0), window(3, on: 1)],
+        focusedWindowID: editor.id, frontmostProcessID: 1))
+      #expect(daemon.activeMonitorID == monitors[0].id)
+      #expect(daemon.platform.frameCoordinatorTrace.contains("opening-focus window=2"))
+    }
+  }
+
+  /// A rule sends one window of the burst to an inactive workspace, on either display: it opens there unseen.
+  @Test(arguments: [true, false]) @NavigationActor
+  func windowsOpenedTogetherLeaveOtherWorkspacesInactive(onActiveDisplay: Bool) async throws {
+    let config = "[animation]\nenabled = false\n[workspaces]\nnames = [\"side\"]\n[[rules]]\ntitle = \"Window 3\"\nworkspace = \"side\"\n"
+    try await withTestDaemon(prefix: "defi-opened-ruled", config: config) { daemon in
+      daemon.restorationInFlight = true
+      let monitors = [1, 2].map { MonitorSnapshot(id: MonitorID(rawValue: $0), frame: Rect(x: Double($0 - 1) * 1_000, y: 0, width: 1_000, height: 700)) }
+      daemon.applySnapshot(DesktopSnapshot(monitors: monitors, windows: [], focusedWindowID: nil, frontmostProcessID: 1))
+      let side = WorkspaceID(rawValue: "side")
+      let owner = try #require(daemon.state.monitors.firstIndex { $0.workspaces.contains { $0.id == side } })
+      daemon.state.monitors[owner].activeWorkspace = try #require(daemon.state.monitors[owner].workspaces.last?.id)
+      let used = onActiveDisplay ? owner : 1 - owner
+      @NavigationActor func window(_ id: UInt64, on monitor: Int) -> Window {
+        Window(id: WindowID(rawValue: id), appID: "app\(id)", title: "Window \(id)", frame: monitors[monitor].frame,
+          processID: id == 1 ? 1 : 2, monitorID: monitors[monitor].id)
+      }
+      let editor = window(1, on: 1 - used)
+      daemon.applySnapshot(DesktopSnapshot(monitors: monitors, windows: [editor], focusedWindowID: editor.id, frontmostProcessID: 1))
+      daemon.activeMonitorID = monitors[used].id
+      let shown = daemon.state.monitors.map(\.activeWorkspace)
+      daemon.applySnapshot(DesktopSnapshot(monitors: monitors, windows: [editor, window(2, on: used), window(3, on: used)],
+        focusedWindowID: editor.id, frontmostProcessID: 1))
+      #expect(daemon.state.location(containing: WindowID(rawValue: 3))?.workspaceID == side)
+      #expect(daemon.state.monitors.map(\.activeWorkspace) == shown)
+      #expect(daemon.state.selectedWindowID(on: monitors[used].id)?.rawValue == 2)
+    }
+  }
+
+  /// macOS replaces the first window by a tab of it before the app comes to the front: the next one still follows.
+  @Test @NavigationActor
+  func windowsOpenedTogetherFollowAWindowReplacedByItsTab() async throws {
+    try await withTestDaemon(prefix: "defi-opened-tab", config: "[animation]\nenabled = false\n") { daemon in
+      daemon.restorationInFlight = true
+      let monitor = attachSingleMonitor(daemon)
+      @NavigationActor func apply(_ ids: [UInt64], replacing replacements: [WindowID: WindowID] = [:]) {
+        daemon.applySnapshot(DesktopSnapshot(monitors: [monitor], windows: ids.map { id in
+          Window(id: WindowID(rawValue: id), appID: "app", title: "Window \(id)", frame: Rect(x: 0, y: 0, width: 500, height: 700),
+            processID: 2, monitorID: monitor.id)
+        }, focusedWindowID: nil, windowIDReplacements: replacements, frontmostProcessID: 1))
+      }
+      apply([])
+      apply([2])
+      apply([3, 4], replacing: [WindowID(rawValue: 2): WindowID(rawValue: 3)])
+      #expect(daemon.state.selectedWindowID(on: monitor.id)?.rawValue == 4)
+      #expect(daemon.platform.frameCoordinatorTrace.contains("opening-focus window=4"))
+    }
+  }
+
+  /// The app comes to the front while macOS still reports the keyboard in the first window of the burst.
+  /// After a key press such as Command-`, or a click on it even before Defi found the windows, it is no late report.
+  @Test(arguments: [(false, false), (true, false), (false, true)]) @NavigationActor
+  func windowsOpenedTogetherOutliveALateReportOfTheFirst(pressed: Bool, clickedBeforeDiscovery: Bool) async throws {
+    try await withTestDaemon(prefix: "defi-opened-late-report", config: "[animation]\nenabled = false\n") { daemon in
+      daemon.restorationInFlight = true
+      let monitor = attachSingleMonitor(daemon)
+      let windows = (1...3).map { id in
+        Window(id: WindowID(rawValue: id), appID: "app", title: "Window \(id)", frame: Rect(x: 0, y: 0, width: 500, height: 700),
+          processID: 2, monitorID: monitor.id)
+      }
+      daemon.applySnapshot(DesktopSnapshot(monitors: [monitor], windows: [], focusedWindowID: nil, frontmostProcessID: 1))
+      let tracker = daemon.platform.userInputTracker
+      tracker.activeProcessID = 2
+      tracker.recordApplicationActivation(processID: 2)
+      daemon.platform.presentationStatus.frontmostProcessID = 2
+      let activation = try #require(tracker.snapshot.applicationActivation)
+      @NavigationActor func apply(focused: Window) {
+        daemon.applySnapshot(DesktopSnapshot(monitors: [monitor], windows: windows, focusedWindowID: focused.id,
+          nativeFocusChanged: true, nativeFocusIsApplicationActivation: true,
+          applicationActivationTimestamp: activation.timestamp,
+          mouseFocusIntentWindowID: clickedBeforeDiscovery ? windows[0].id : nil, frontmostProcessID: 2))
+      }
+      if pressed {
+        apply(focused: windows[2])
+        tracker.record(timestamp: ProcessInfo.processInfo.systemUptime, press: true)
+      }
+      apply(focused: windows[0])
+      #expect(daemon.state.selectedWindowID(on: monitor.id) == windows[pressed || clickedBeforeDiscovery ? 0 : 2].id)
+      #expect(daemon.platform.frameCoordinatorTrace.contains("opening-focus window=3") != (pressed || clickedBeforeDiscovery))
+    }
+  }
+
+  /// An app opens a dialog, then a document, and comes to the front with the keyboard in the dialog: it stays there,
+  /// even when Defi was already giving the keyboard to a document the app had just opened in an empty workspace.
+  @Test(arguments: [(false, false), (true, false), (true, true)]) @NavigationActor
+  func aDialogOpenedWithADocumentKeepsTheKeyboard(together: Bool, afterAnother: Bool) async throws {
+    try await withTestDaemon(prefix: "defi-opened-dialog", config: "[animation]\nenabled = false\n") { daemon in
+      daemon.restorationInFlight = true
+      let monitor = attachSingleMonitor(daemon)
+      @NavigationActor func window(_ id: UInt64, dialog: Bool = false) -> Window {
+        Window(id: WindowID(rawValue: id), appID: id == 1 ? "editor" : "app", title: "Window \(id)",
+          frame: Rect(x: 0, y: 0, width: 500, height: 700), processID: id == 1 ? 1 : 2,
+          monitorID: monitor.id, floating: dialog, floatingOrigin: dialog ? .automatic : nil)
+      }
+      let editor = window(1), dialog = window(3, dialog: true), document = window(4)
+      @NavigationActor func applyInBackground(_ windows: [Window]) {
+        daemon.applySnapshot(DesktopSnapshot(monitors: [monitor], windows: windows, focusedWindowID: editor.id, frontmostProcessID: 1))
+      }
+      var listed = [editor]
+      applyInBackground(listed)
+      if afterAnother {
+        daemon.state.monitors[0].activeWorkspace = try #require(daemon.state.monitors[0].workspaces.last?.id)
+        listed.append(window(2))
+        applyInBackground(listed)
+      }
+      if !together { applyInBackground(listed + [dialog]) }
+      let tracker = daemon.platform.userInputTracker
+      tracker.activeProcessID = 2
+      tracker.recordApplicationActivation(processID: 2)
+      daemon.platform.presentationStatus.frontmostProcessID = 2
+      let activation = try #require(tracker.snapshot.applicationActivation)
+      daemon.applySnapshot(DesktopSnapshot(monitors: [monitor], windows: listed + [dialog, document], focusedWindowID: dialog.id,
+        nativeFocusChanged: true, nativeFocusIsApplicationActivation: true,
+        applicationActivationTimestamp: activation.timestamp, frontmostProcessID: 2))
+      #expect(daemon.state.selectedWindowID(on: monitor.id) == dialog.id)
+      #expect(!daemon.platform.frameCoordinatorTrace.contains("opening-focus window=4"))
+    }
+  }
+
   /// Reads left for later wait out the overlay motion on the timer: a tick at once would find
   /// them still barred and ask again, over and over until the motion ends.
   @Test(arguments: [true, false])

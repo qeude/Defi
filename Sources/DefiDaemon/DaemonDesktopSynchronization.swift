@@ -53,6 +53,9 @@ func nativeFocusPendingSkippedWindowIDs(
 /// How long after discovery a rule's `open_focused = false` still refuses its app's focus.
 let unfocusedOpeningGrace: TimeInterval = 1
 
+/// How long an app may take to come to the front after Defi gave one of its opened windows the keyboard.
+let openingFocusGrace: TimeInterval = 1
+
 func nativeFocusAnimationMonitorID(
   focusedMonitorID: MonitorID?, floating: Bool, activatedWorkspace: Bool,
   overviewOpen: Bool, mouseGestureActive: Bool, displayGeometryChanged: Bool
@@ -154,6 +157,20 @@ extension Daemon {
         consumePeriodicWindowRefresh: request.consumePeriodicWindowRefresh
       )
     }
+  }
+
+  /// The background app whose window opens alone into the active workspace, and so takes the keyboard, as Niri
+  /// focuses it: the windows it opens along with it follow, as they would in the app in front.
+  private func processOpeningIntoEmptyWorkspace(
+    _ snapshot: DesktopSnapshot, on monitorID: MonitorID?, known: Set<WindowID>, after latestWindowID: UInt64
+  ) -> pid_t? {
+    snapshot.windows.filter { window in
+      guard !known.contains(window.id), window.id.rawValue > latestWindowID, !window.floating,
+        window.processID != snapshot.frontmostProcessID, window.monitorID == monitorID
+      else { return false }
+      let decision = config.decision(for: window, displays: latestMonitors.compactMap(\.name))
+      return decision.workspace == nil && decision.monitor == nil && !decision.floating && decision.openFocused != false
+    }.min { $0.id.rawValue < $1.id.rawValue }?.processID
   }
 
   func applyDesktopSnapshot(
@@ -346,6 +363,16 @@ extension Daemon {
       snapshot.windows.contains { $0.id == hidden.window.id && state.isReturningHiddenWindow($0) }
     }
     let restoredWindowIDs = Set(restoredWindows.map(\.window.id))
+    if let opening = openingFocus, opening.windowID != previousSelectedWindowID
+      || snapshot.latestUserInputTimestamp > opening.inputTimestamp
+      || snapshotCompletedAt - opening.at > openingFocusGrace
+    {
+      openingFocus = nil
+    }
+    let openingProcessID = openingFocus?.processID ?? (hasSynchronizedDesktop && previousSelectedWindowID == nil
+      ? processOpeningIntoEmptyWorkspace(
+        snapshot, on: previousActiveMonitorID, known: previouslyManagedWindowIDs.union(restoredWindowIDs),
+        after: latestWindowIDBeforeSnapshot) : nil)
     let relocatedTransientIDs = reconcileWindows(
       snapshot.windows,
       config: config,
@@ -359,6 +386,7 @@ extension Daemon {
       viewports: viewportsByMonitor,
       nativeFocusedWindowID: snapshot.focusedWindowID,
       frontmostProcessID: snapshot.frontmostProcessID,
+      openingFocus: openingProcessID.flatMap { processID in previousActiveMonitorID.map { (processID, $0) } },
       displays: latestMonitors.map { ($0.id, $0.name) },
       appliesOpenFocus: hasSynchronizedDesktop,
       activeMonitorID: openingMonitorID,
@@ -384,7 +412,6 @@ extension Daemon {
     unfocusedOpenings = unfocusedOpenings.filter {
       state.windows[$0.key] != nil && snapshotCompletedAt - $0.value <= unfocusedOpeningGrace
     }
-    // Discovery order, as `reconcileWindows` selects: the last forced window it kept selected wins.
     // A late title rule places a window as an opening would, but its focus was settled when it opened.
     let lateTitleRuledWindowIDs = lateTitleRuleCandidateIDs.intersection(relocatedTransientIDs)
     for windowID in snapshot.windows.map(\.id)
@@ -408,12 +435,14 @@ extension Daemon {
         && windowID.rawValue > latestWindowIDBeforeSnapshot
         && window.processID != snapshot.frontmostProcessID
         && state.monitorID(containing: windowID) == previousActiveMonitorID
+      let followsOpeningFocus = openingProcessID != nil && window.processID == openingProcessID
+        && !window.floating && state.monitorID(containing: windowID) == previousActiveMonitorID
       guard hasSynchronizedDesktop, !lateTitleRuledWindowIDs.contains(windowID),
-        let openFocused = decision.openFocused ?? (opensIntoEmptyActiveWorkspace ? true : nil)
+        let openFocused = decision.openFocused ?? (opensIntoEmptyActiveWorkspace || followsOpeningFocus ? true : nil)
       else { continue }
       if !openFocused {
         unfocusedOpenings[windowID] = snapshotCompletedAt
-      } else if snapshot.focusedWindowID != windowID,
+      } else if snapshot.focusedWindowID != windowID || openingFocus != nil,
         let monitorID = state.monitorID(containing: windowID),
         state.selectedWindowID(on: monitorID) == windowID
       {
@@ -625,6 +654,19 @@ extension Daemon {
       state.windows[previousSelectedWindowID] != nil
     {
       refusedOpeningFocusWindowID = previousSelectedWindowID
+      preservesSelectionOverNativeFocus = true
+    }
+    // An app coming to the front can still report an earlier window of those it just opened.
+    // A dialog it opened is where the keyboard belongs.
+    if !preservesSelectionOverNativeFocus, snapshot.nativeFocusChanged, let focusedWindowID = snapshot.focusedWindowID,
+      state.windows[focusedWindowID].map({ !$0.floating && !$0.isModal }) == true,
+      let selectedWindowID = activeMonitorID.flatMap({ state.selectedWindowID(on: $0) }),
+      selectedWindowID.rawValue > focusedWindowID.rawValue,
+      let openedAt = state.recentOpenings[focusedWindowID], state.recentOpenings[selectedWindowID] != nil,
+      state.windows[focusedWindowID]?.processID == state.windows[selectedWindowID]?.processID,
+      removalInput.latestPress <= openedAt, snapshot.mouseFocusIntentWindowID != focusedWindowID
+    {
+      forcedOpeningFocusWindowID = selectedWindowID
       preservesSelectionOverNativeFocus = true
     }
     if let focusedWindowID = snapshot.focusedWindowID {
@@ -1237,8 +1279,15 @@ extension Daemon {
         restoresPreviousFocusOnFailure: false
       )
     }
+    // The app put the keyboard in another of its windows since, such as a dialog.
+    if let opened = forcedOpeningFocusWindowID, activeMonitorID.flatMap({ state.selectedWindowID(on: $0) }) != opened {
+      forcedOpeningFocusWindowID = nil
+    }
     if let windowID = refusedOpeningFocusWindowID ?? refusedQuitFocusWindowID ?? forcedOpeningFocusWindowID {
       platform.recordPerformanceTrace("opening-focus window=\(windowID.rawValue)")
+      if windowID == forcedOpeningFocusWindowID {
+        openingFocus = (windowID, state.windows[windowID]?.processID, snapshotCompletedAt, snapshot.latestUserInputTimestamp)
+      }
       platform.focus(
         windowID,
         unlessUserInputAfter: snapshot.latestUserInputTimestamp,
