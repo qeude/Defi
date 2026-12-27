@@ -236,14 +236,32 @@ uint64_t defi_mac_displays(void) {
   }
 }
 
-/// A row for each window WindowServer lists: number, process, layer, on screen, alpha, frame, owner, title.
+/// The windows on screen from front to back, then the others: macOS lists them all in no order of its own.
+static NSArray<NSDictionary *> *stacked(NSArray<NSDictionary *> *list) {
+  CFArrayRef front = CGWindowListCreate(kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID);
+  if (!front) return list;
+  NSMutableDictionary<NSNumber *, NSDictionary *> *rest = [NSMutableDictionary dictionaryWithCapacity:list.count];
+  for (NSDictionary *w in list) if (w[(id)kCGWindowNumber]) rest[w[(id)kCGWindowNumber]] = w;
+  NSMutableArray<NSDictionary *> *out = [NSMutableArray arrayWithCapacity:list.count];
+  for (CFIndex i = 0; i < CFArrayGetCount(front); i++) {
+    NSNumber *window = @((uint32_t)(uintptr_t)CFArrayGetValueAtIndex(front, i));
+    if (!rest[window]) continue;
+    [out addObject:rest[window]];
+    [rest removeObjectForKey:window];
+  }
+  CFRelease(front);
+  for (NSDictionary *w in list) if (w[(id)kCGWindowNumber] && rest[w[(id)kCGWindowNumber]]) [out addObject:w];
+  return out;
+}
+
+/// A row for each window WindowServer lists, as `stacked` orders them: number, process, layer, on screen, alpha, frame, owner, title.
 /// Empty when the list cannot be read.
 static NSData *surfaceRows(void) {
   @autoreleasepool {
     NSArray<NSDictionary *> *list = defi_window_list(kCGWindowListOptionAll | kCGWindowListExcludeDesktopElements, kCGNullWindowID);
     if (!list) return nil;
     NSMutableData *out = [NSMutableData dataWithCapacity:list.count * 96];
-    for (NSDictionary *w in list) {
+    for (NSDictionary *w in stacked(list)) {
       CGRect frame = CGRectZero;
       CFDictionaryRef bounds = (__bridge CFDictionaryRef)w[(id)kCGWindowBounds];
       if (!w[(id)kCGWindowNumber] || !bounds || !CGRectMakeWithDictionaryRepresentation(bounds, &frame)) continue;
