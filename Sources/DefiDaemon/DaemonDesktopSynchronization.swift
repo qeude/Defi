@@ -1223,6 +1223,14 @@ extension Daemon {
         cancelledBy: windowID == refusedQuitFocusWindowID ? .requests : .any,
         restoresPreviousFocusOnFailure: false)
     }
+    if let windowID = keyboardWindowAfterDisplayLoss(snapshot, previousActiveMonitorID: previousActiveMonitorID) {
+      platform.recordPerformanceTrace("display-loss-focus window=\(windowID.rawValue)")
+      platform.focus(
+        windowID,
+        unlessUserInputAfter: snapshot.latestUserInputTimestamp,
+        onlyRequestsCancel: true,
+        restoresPreviousFocusOnFailure: false)
+    }
     persistTopology()
     updateMenuBar()
     desktopSnapshotOverviewUpdater(self)
@@ -1231,6 +1239,23 @@ extension Daemon {
     }
     askOpeningWidths()
     applyTitleBarZoom(titleBarZoomStep)
+  }
+
+  /// The workspace of a lost display parks on another one, and macOS leaves the keyboard in its window.
+  private func keyboardWindowAfterDisplayLoss(
+    _ snapshot: DesktopSnapshot, previousActiveMonitorID: MonitorID?
+  ) -> WindowID? {
+    guard let previousActiveMonitorID, !state.monitors.contains(where: { $0.id == previousActiveMonitorID }),
+      focus.pendingAnimatedFocus == nil, focus.submittedCommandFocus == nil, focus.pendingWorkspaceFocus == nil,
+      let keyboardWindowID = snapshot.focusedWindowID,
+      !snapshot.activeNativeFullscreenWindowIDs.contains(keyboardWindowID),
+      let location = state.location(containing: keyboardWindowID),
+      state.monitors.first(where: { $0.id == location.monitorID })?.activeWorkspace != location.workspaceID,
+      let selected = activeMonitorID.flatMap({ state.selectedWindowID(on: $0) }),
+      // Focusing a fullscreen window whose Space is hidden would switch Spaces.
+      !state.nativeFullscreenWindowIDs.contains(selected) || snapshot.activeNativeFullscreenWindowIDs.contains(selected)
+    else { return nil }
+    return selected
   }
 
   /// A click, Command-Tab, an activation, or a key press in the app that just closed a window can
