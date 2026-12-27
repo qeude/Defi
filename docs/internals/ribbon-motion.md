@@ -47,6 +47,23 @@ show no lost frame, but Core Animation's layers are already at 99.5 to 99.8 %,
 start about 10 ms sooner, and cost the process 0.3 to 0.5 ms of processor per
 motion against 23 to 39 ms.
 
+On an M1 Pro's built-in display Metal loses frames too: 98.4 % on time at rest
+and 87.7 % with every core busy, with the first frame about 83 ms after the
+request.
+
+## Under load
+
+On a fixed 120 Hz display (M6), with 48 busy threads on 12 cores, column moves
+stay 99.2 % on time in Blood (two runs) and 99.1 % in Swift; plain layers
+without Defi give 99 to 100 %. A run where other work shared the Mac fell to
+91.4 % and did not repeat, so log what else runs before comparing two builds.
+
+An M1 Pro loses no more frames with its cores or its GPU busy than at rest.
+Its column moves are about 99 % on time in Blood (32 moves, 8 lost frames).
+`fluidity_probe` reads 91 to 94 % on the same moves because it counts two gaps
+nobody sees: the still lead, and the last one of the landing's 70 ms fade, which
+the end of the signpost cuts short. Mission Control's opening reads 90 % there.
+
 ## Ordered at rest
 
 The overlay stays ordered between motions. Ordered at rest, the full-screen
@@ -212,6 +229,9 @@ nothing and the probe counts those 30-60 ms as late frames nobody sees.
 
 ## Tried without a gain beyond noise
 
+- with every core busy: holding the native moves, or the focus, or both with the
+  captures and the borders, until 350 ms after the start; a lead of three or four frames
+- on an M1 Pro: holding only the captures (5 lost frames in 32 moves against 8)
 - delaying native moves (25 ms, or to the end of the spring), or spacing them by 16 ms
 - parking every moving window at motion start and placing it at the landing
   (two writes per window; worse)

@@ -37,7 +37,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sen
   let palette: Palette
   let out: FileHandle
   let display: SCDisplay
-  let queue = DispatchQueue(label: "camera")
+  let queue = DispatchQueue(label: "camera", qos: .userInteractive)
   var previous = ""
   var lastWindows = 0.0
   var previousWindows = ""
