@@ -55,8 +55,9 @@ neighbours make room at once, and the window opens inside its slot when its app
 has drawn it at the slot's size: 34 to 131 ms after the neighbours start, over ten
 openings. Opening it at once instead showed its first size in a corner of the slot,
 over a flat colour, for up to 200 ms. An app that has not drawn within 250 ms opens
-with the picture it has. An app blocked while it launches keeps the screen still
-for up to 0.8 s; lifting the hold at 0.5 s showed macOS's placement.
+with the picture it has, and dissolves into the next one. In dark mode, a light and
+empty window counts as not drawn: Dictionary draws one before it turns dark. An
+app blocked while it launches keeps the screen still for up to 0.8 s; lifting the hold at 0.5 s showed macOS's placement.
 
 WindowServer answers nobody for 5 to 15 ms while it prepares a window, so a hold that
 starts when the window shows came late for one opening in four: macOS's placement

@@ -921,8 +921,8 @@ struct RibbonProxyTests {
   }
 
   @Test func resizeCommitReadyRejectsUnpaintedBackingBufferOnWiden() throws {
-    func makeImage(width: Int, height: Int, paintRightStrip: Bool, titleBar: Int = 0) -> CGImage {
-      var pixels = [UInt8](repeating: 20, count: width * height * 4)
+    func makeImage(width: Int, height: Int, paintRightStrip: Bool, titleBar: Int = 0, shade: UInt8 = 20) -> CGImage {
+      var pixels = [UInt8](repeating: shade, count: width * height * 4)
       for i in 0..<(titleBar * width * 4) { pixels[i] = 60 }
       for i in stride(from: 3, to: pixels.count, by: 4) { pixels[i] = 255 }
       if paintRightStrip {
@@ -952,6 +952,12 @@ struct RibbonProxyTests {
     #expect(!ribbonProxyResizeCommitReady(unchanged, from: from, to: wider, scale: 1, resizedFor: 0.06))
     #expect(!ribbonProxyResizeCommitReady(unchanged, from: from, to: wider, scale: 1))
     #expect(ribbonProxyResizeCommitReady(shrunk, from: from, to: CGSize(width: 120, height: 200), scale: 1))
+    // In dark mode, a new window drawn light and empty is not its app's final picture yet.
+    let light = makeImage(width: 400, height: 200, paintRightStrip: false, titleBar: 28, shade: 255)
+    for (image, dark, ready) in [(light, true, false), (light, false, true), (blankWiden, true, true)] {
+      #expect(ribbonProxyResizeCommitReady(image, from: from, to: wider, scale: 1, resizedFor: 0.06, opening: true,
+        dark: dark) == ready)
+    }
     // macOS zooms a window it opens: 900x632 first reads as 892x627.
     #expect(!ribbonProxyResizeCommitReady(makeImage(width: 892, height: 627, paintRightStrip: true),
       from: CGSize(width: 900, height: 632), to: CGSize(width: 1260, height: 1328), scale: 1, opening: true))
