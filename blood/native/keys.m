@@ -28,6 +28,8 @@ uint64_t defi_settings_key(uint64_t code, uint64_t flags, uint64_t again);
 uint64_t defi_settings_mouse(uint64_t button, uint64_t flags);
 /// Of the captures: they may rest until the user is back.
 void defi_capture_wake(void);
+/// Of the overlay: the shortcut's modifier went down, or every modifier is up.
+void defi_overlay_expect(BOOL matches, BOOL released);
 /// Of the displays: the pointer crosses the desk's edges the staircase opened.
 BOOL defi_displays_route(CGEventRef event);
 void defi_displays_on_routing(void (*heard)(BOOL));
@@ -135,6 +137,7 @@ static void act(const double *row) {
     }
     case 4: defi_note_input(row[1], row[2] || row[4], row[2] || !(row[4] || row[5] || row[7])); break;
     case 5: case 6: defi_note_input(row[1], YES, YES); break;
+    case 8: defi_overlay_expect(row[1] != 0, row[2] != 0); break;
     case 12: atomic_store(&keptPress, true); break;
     case 14: atomic_store(&keptPress, false); break;
     // Its release may never come: the taps can be off by then.

@@ -142,6 +142,8 @@ void defi_capture_wake(void);
 /// Everything of the overlay runs on it; it never waits for the main thread nor for Blood.
 dispatch_queue_t defi_overlay_queue(void);
 BOOL defi_overlay_enabled(void);
+/// The shortcut's modifier went down, or every modifier is up.
+void defi_overlay_expect(BOOL matches, BOOL released);
 /// Pictures arrived: cards and Overview thumbnails take them.
 void defi_pictures_arrived(void);
 extern NSNotificationName const DefiPicturesArrived;

@@ -365,7 +365,10 @@ NSPanel *defi_overlay_panel(CGRect frame) {
   [root addSublayer:backdrop];
   CALayer *host = [CALayer new], *backing = [CALayer new];
   backing.hidden = YES;
-  host.sublayers = @[backing, root];
+  CALayer *warmth = [CALayer new];
+  // Too faint to change a pixel, but drawn.
+  warmth.backgroundColor = CGColorGetConstantColor(kCGColorBlack); warmth.opacity = 0.001; warmth.hidden = YES;
+  host.sublayers = @[backing, warmth, root];
   view.layer = host;
   panel.contentView = view;
   return panel;
@@ -389,6 +392,8 @@ static void prepareSurface(OverlayScreen s) {
   root.hidden = YES;
   backing.frame = root.frame;
   backing.hidden = YES;
+  CALayer *warmth = panel.contentView.layer.sublayers[1];
+  warmth.frame = root.frame;
   [CATransaction commit];
   if (!panel.visible) {
     [panel orderFrontRegardless];
@@ -398,7 +403,7 @@ static void prepareSurface(OverlayScreen s) {
   dispatch_async(defi_overlay_queue(), ^{
     OverlayPresenter *p = [OverlayPresenter on:s.display];
     if (!defi_overlay_enabled() || p->presenting || (p->root == root && CGRectEqualToRect(p->area, area))) return;
-    p->root = root; p->backing = backing; p->backdrop = root.sublayers.firstObject; p->area = area;
+    p->root = root; p->backing = backing; p->warmth = warmth; p->backdrop = root.sublayers.firstObject; p->area = area;
     [p->cards.allValues makeObjectsPerformSelector:@selector(removeFromSuperlayer)];
     [p->cards removeAllObjects];
   });
@@ -485,6 +490,17 @@ void defi_overlay_enable(uint64_t on) {
   });
 }
 
+/// The shortcut's modifier is down: a motion may follow. At rest a ProMotion display and the GPU slow down, and drew the
+/// first frames of a motion late: some 50 ms of drawing every frame wakes them.
+static atomic_bool modifierHeld;
+
+void defi_overlay_expect(BOOL matches, BOOL released) {
+  // Shift added to it is still a shortcut under way.
+  BOOL held = matches || (!released && atomic_load(&modifierHeld));
+  if (atomic_exchange(&modifierHeld, held) || !held || !defi_overlay_enabled()) return;
+  dispatch_async(defi_overlay_queue(), ^{ for (OverlayPresenter *p in OverlayPresenter.all) [p warm]; });
+}
+
 #pragma mark One display
 
 @implementation OverlayMotion
@@ -558,6 +574,39 @@ static BOOL shows(WindowPicture *p, CGSize size) { return p && defi_sizes_match(
   borderRestore++;
   defi_borders_hide(display, [NSSet set], NO, NO);
   [presenters removeObjectForKey:@(display)];
+}
+
+/// Draws every frame for a moment, without showing anything. A modifier held longer is for something else.
+- (void)warm {
+  if (!root || presenting || reducesMotion) return;
+  warmUntil = now() + 0.4;
+  if (warmth.hidden) {
+    CABasicAnimation *stir = [CABasicAnimation animationWithKeyPath:@"transform.translation.y"];
+    stir.fromValue = @0; stir.toValue = @0.02; stir.duration = 0.1; stir.autoreverses = YES; stir.repeatCount = INFINITY;
+    defi_quiet();
+    warmth.hidden = NO;
+    defi_start(stir, warmth, @"warm", 0);
+    defi_commit();
+  }
+  if (!cooling) [self coolLater];
+}
+
+- (void)coolLater {
+  cooling = YES;
+  later(warmUntil - now(), ^{
+    self->cooling = NO;
+    // A motion cools down as it ends.
+    if (self->presenting) return;
+    if (self->warmUntil > now()) [self coolLater]; else [self cool];
+  });
+}
+
+- (void)cool {
+  if (warmth.hidden) return;
+  defi_quiet();
+  [warmth removeAllAnimations];
+  warmth.hidden = YES;
+  defi_commit();
 }
 
 - (BOOL)fallback:(const char *)reason {
@@ -1513,6 +1562,8 @@ static BOOL shows(WindowPicture *p, CGSize size) { return p && defi_sizes_match(
   for (NSArray<CALayer *> *layers in @[cards.allValues, closing, pinCovers]) [layers makeObjectsPerformSelector:@selector(removeFromSuperlayer)];
   [cards removeAllObjects]; [slides removeAllObjects]; [closing removeAllObjects]; [pinCovers removeAllObjects];
   defi_commit();
+  // Held, the modifier may send the next step.
+  if (atomic_load(&modifierHeld)) [self warm]; else [self cool];
   // Quick navigation keeps the borders hidden instead of toggling them at each step. After a click, the ring shows at once.
   uint64_t restore = ++borderRestore;
   later(strcmp(reason, "click") ? 0.25 : 0, ^{

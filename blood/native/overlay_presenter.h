@@ -46,7 +46,9 @@ typedef enum { DRAG_NONE, DRAG_CARRY, DRAG_STRETCH, DRAG_HOST, DRAG_DROP, DRAG_P
   uint32_t display;
   /// The overlay's surface, once the main thread made it.
   OverlayRoot *root;
-  CALayer *backing, *backdrop;
+  CALayer *backing, *backdrop, *warmth;
+  double warmUntil;
+  BOOL cooling;
   CGRect area;
   NSMutableDictionary<NSNumber *, OverlayCard *> *cards;
   NSMutableDictionary<NSNumber *, OverlaySlide *> *slides;
@@ -99,6 +101,7 @@ typedef enum { DRAG_NONE, DRAG_CARRY, DRAG_STRETCH, DRAG_HOST, DRAG_DROP, DRAG_P
 - (BOOL)begin:(OverlayMotion *)m;
 - (void)land:(uint64_t)motion timedOut:(BOOL)timedOut;
 - (void)cancel:(const char *)reason;
+- (void)warm;
 - (void)reveal:(NSSet<NSNumber *> *)opened;
 - (void)retire;
 - (void)hold:(OverlayMotion *)m opening:(uint64_t)opening since:(double)since;
