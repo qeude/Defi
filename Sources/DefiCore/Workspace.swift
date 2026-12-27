@@ -34,8 +34,10 @@ public func insertNewWindow(
   let focused = workspace.focusedColumn
   var index = workspace.columns.indices.contains(focused) && workspace.columns[focused].pin == .right
     ? focused : min(focused + 1, workspace.columns.count)
-  // Windows opened together line up in their opening order.
-  while !focusInsertedWindow, workspace.columns.indices.contains(index), workspace.columns[index].pin == nil,
+  // Windows opened together line up in their opening order, even one found after a later one.
+  let later = firstColumnOpenedLater(than: windowID, among: recentlyOpened, in: workspace)
+  if let later { index = later }
+  while later == nil, !focusInsertedWindow, workspace.columns.indices.contains(index), workspace.columns[index].pin == nil,
     !recentlyOpened.isDisjoint(with: workspace.columns[index].windows)
   { index += 1 }
   workspace.columns.insert(column, at: index)
@@ -45,6 +47,15 @@ public func insertNewWindow(
   }
   workspace.focusedColumn = index
   repairWorkspaceScroll(&workspace, settings: settings)
+}
+
+/// The first strip column holding a window of `recentlyOpened` that opened after `windowID`.
+public func firstColumnOpenedLater(
+  than windowID: WindowID, among recentlyOpened: Set<WindowID>, in workspace: Workspace
+) -> Int? {
+  workspace.columns.firstIndex { column in
+    column.pin == nil && column.windows.contains { recentlyOpened.contains($0) && $0.rawValue > windowID.rawValue }
+  }
 }
 
 public func focusColumn(

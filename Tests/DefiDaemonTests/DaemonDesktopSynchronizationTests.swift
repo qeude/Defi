@@ -422,10 +422,10 @@ struct DaemonDesktopSynchronizationTests {
     }
   }
 
-  /// Six windows an app opens together, listed as macOS returned them in the reported runs: one snapshot, or two
-  /// with the app in front only for the second and the keyboard already in its last window.
+  /// Six windows an app opens together, listed as macOS returned them in the reported runs: one snapshot, or two,
+  /// even with an early window read last, and the app in front only for the second and the keyboard already in its last window.
   @Test(arguments: [
-    [[7, 2, 3, 4, 5, 6]], [[2, 7, 6, 5, 4, 3]], [[3, 2], [7, 6, 5, 4]],
+    [[7, 2, 3, 4, 5, 6]], [[2, 7, 6, 5, 4, 3]], [[3, 2], [7, 6, 5, 4]], [[7, 6, 5, 3, 2], [4]],
   ] as [[[UInt64]]], [false, true])
   @NavigationActor
   func windowsOpenedTogetherLineUpInOpeningOrderWithTheKeyboardOnTheLast(

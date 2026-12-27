@@ -38,6 +38,7 @@ struct WindowLifecycleTests {
   @Test(arguments: [
     ([], [[6, 5, 4, 3, 2]], [2, 3, 4, 5, 6]), ([1], [[4, 6, 2, 5, 3]], [1, 2, 3, 4, 5, 6]),
     ([1], [[3, 2], [6, 5, 4]], [1, 2, 3, 4, 5, 6]),
+    ([1], [[6, 5, 3, 2], [4]], [1, 2, 3, 4, 5, 6]),
   ] as [([UInt64], [[UInt64]], [UInt64])])
   func `Windows a background app opens together line up in their opening order`(
     existing: [UInt64], snapshots: [[UInt64]], expected: [UInt64]

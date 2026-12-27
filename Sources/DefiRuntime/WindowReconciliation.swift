@@ -59,9 +59,10 @@ public func discoverWindow(
   // Policy: a managed window spawned by the frontmost application follows
   // its assigned workspace and takes focus. The native focused-window event
   // can legitimately lag window creation, so it alone must not gate this.
-  let followsFocus =
-    decision.openFocused
-    ?? (followFocusIntent || (isFrontmostAppSpawn && !window.floating))
+  // One found after a window its app opened later leaves the focus there.
+  let followsFocus = firstColumnOpenedLater(
+    than: window.id, among: recentlyOpened, in: state.monitors[monitorIndex].workspaces[workspaceIndex]) == nil
+    && (decision.openFocused ?? (followFocusIntent || (isFrontmostAppSpawn && !window.floating)))
 
   if window.floating && !window.forceTiling {
     state.monitors[monitorIndex].workspaces[workspaceIndex].floatingWindows.append(window.id)
@@ -275,7 +276,7 @@ public func reconcileWindows(
         activeMonitorID: opensNow
           ? activeMonitorID.flatMap { applicationReaches($0, opening: window, among: discovered, state: state) ? $0 : nil }
           : nil,
-        recentlyOpened: Set(state.recentOpenings.keys),
+        recentlyOpened: Set(state.recentOpenings.keys.filter { state.windows[$0]?.processID == window.processID }),
         state: &state
       )
       if appliesOpenFocus { state.recentOpenings[window.id] = now }
