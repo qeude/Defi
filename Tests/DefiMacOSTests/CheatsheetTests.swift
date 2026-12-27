@@ -256,7 +256,7 @@ struct CheatsheetLayoutTests {
 @Test func everyConfigurableCommandHasATranslatableLabel() {
   // Without an entry in the label table, Settings and the cheatsheet show the raw command name in every language.
   // A keyword is English text, so each keyword command needs its own entry; data arguments join the family label.
-  let commands = commandSpecs.filter(\.isConfigurable).flatMap { spec -> [String] in
+  let commands = verbSpecs.filter(\.isConfigurable).flatMap { spec -> [String] in
     guard case .keywords(let keywords) = spec.argument else { return [spec.name] }
     return keywords.map { "\(spec.name) \($0)" }
   }
