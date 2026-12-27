@@ -127,6 +127,34 @@ func updateFloatingWindowFrames(
     }
   }
 
+  /// Centers each dialog over its owner, where the strip will show it once it has scrolled.
+  func placeDialogsOverOwners(_ windowIDs: Set<WindowID>, viewports: [MonitorID: Rect]) {
+    for monitor in state.monitors {
+      guard let viewport = viewports[monitor.id] else { continue }
+      for var workspace in monitor.workspaces {
+        // Owners first: a dialog can have opened another one.
+        let dialogs = workspace.floatingWindows.filter(windowIDs.contains)
+          .sorted { dialogDepth($0, windows: state.windows) < dialogDepth($1, windows: state.windows) }
+        guard !dialogs.isEmpty else { continue }
+        workspace.scrollOffset = workspace.targetScrollOffset
+        let layout = computeLayout(
+          workspace: workspace, viewport: viewport,
+          windows: workspace.columns.flatMap(\.windows).compactMap { state.windows[$0] },
+          settings: state.layout(on: monitor.id))
+        for windowID in dialogs {
+          guard let ownerID = state.windows[windowID]?.transientOwnerID,
+            let owner = layout.first(where: { $0.windowID == ownerID })?.frame
+              ?? (workspace.floatingWindows.contains(ownerID) ? floatingFrame(for: ownerID) : nil),
+            let current = floatingFrame(for: windowID)
+          else { continue }
+          let frame = dialogFrame(current, centeredOver: owner, in: viewport)
+          floatingWindowFrames[windowID] = frame
+          state.placeFloatingWindow(windowID, at: frame)
+        }
+      }
+    }
+  }
+
   func floatingAssignments(in workspace: Workspace) -> [FrameAssignment] {
     floatingAssignments(for: workspace.floatingWindows)
   }

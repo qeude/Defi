@@ -85,10 +85,24 @@ func moveFocusedSelectionToWorkspace(
   )
 }
 
+/// Focuses the column of a dialog's owner, so the strip shows it and the dialog lands beside it.
+private func revealOwner(
+  of windowID: WindowID, in workspaceIndex: Int, on monitorIndex: Int, state: inout RuntimeState
+) {
+  guard let ownerID = state.windows[windowID]?.transientOwnerID else { return }
+  let columns = state.monitors[monitorIndex].workspaces[workspaceIndex].columns
+  guard let columnIndex = columns.firstIndex(where: { $0.windows.contains(ownerID) }),
+    let windowIndex = columns[columnIndex].windows.firstIndex(of: ownerID)
+  else { return }
+  state.monitors[monitorIndex].workspaces[workspaceIndex].focusedColumn = columnIndex
+  state.monitors[monitorIndex].workspaces[workspaceIndex].columns[columnIndex].focusedWindow = windowIndex
+}
+
 func moveFocusedSelection(
   movesWholeColumn: Bool,
   follow: Bool,
   preservesUserFloatingPlacement: Bool,
+  revealsOwner: Bool = true,
   sourceMonitorIndex: Int,
   sourceWorkspaceIndex: Int,
   targetMonitorIndex: Int,
@@ -183,6 +197,9 @@ func moveFocusedSelection(
     removeWindowFromEveryWorkspace(windowID, state: &state)
   }
 
+  if revealsOwner {
+    revealOwner(of: selectedWindowID, in: targetWorkspaceIndex, on: targetMonitorIndex, state: &state)
+  }
   let sourceViewport = viewports[sourceMonitorID] ?? monitorFrames[sourceMonitorID]
   let targetViewport = viewports[targetMonitorID] ?? monitorFrames[targetMonitorID]
   let widthScale = state.displayWidthScale(
@@ -256,6 +273,8 @@ func moveFocusedSelection(
       .focusedFloatingWindow = selectedIndex
     state.monitors[targetMonitorIndex].workspaces[targetWorkspaceIndex]
       .focusedLayer = .floating
+    // An owner the dialog brought along only has its column now.
+    revealOwner(of: selectedWindowID, in: targetWorkspaceIndex, on: targetMonitorIndex, state: &state)
   } else if auxiliaryWindowIDs.contains(selectedWindowID) {
     state.monitors[targetMonitorIndex].workspaces[targetWorkspaceIndex]
       .focusedLayer = .tiled

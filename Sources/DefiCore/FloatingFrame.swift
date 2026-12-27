@@ -22,6 +22,20 @@ public func centeredFloatingFrame(_ frame: Rect, in viewport: Rect) -> Rect {
   )
 }
 
+/// `frame` centered over its owner and moved inside `viewport` at its own size, showing its
+/// top-left corner when it is larger, as Niri places a dialog that opens.
+public func dialogFrame(_ frame: Rect, centeredOver owner: Rect, in viewport: Rect) -> Rect {
+  func placed(_ center: Double, _ length: Double, from start: Double, _ available: Double) -> Double {
+    max(min(center - length / 2, start + available - length), start)
+  }
+  return Rect(
+    x: placed(owner.x + owner.width / 2, frame.width, from: viewport.x, viewport.width),
+    y: placed(owner.y + owner.height / 2, frame.height, from: viewport.y, viewport.height),
+    width: frame.width,
+    height: frame.height
+  )
+}
+
 /// Restores a window's last floating frame on the same display; otherwise centers the tiled
 /// layout frame it leaves the strip with.
 public func toggledFloatingFrame(

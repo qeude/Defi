@@ -297,7 +297,7 @@ struct MonitorMoveFocusTests {
   }
 
   @Test(arguments: [false, true], [true, false])
-  func `A dialog joins its owner, which keeps its place`(onOtherDisplay: Bool, dialogFloats: Bool) throws {
+  func `A dialog lands beside its owner, which keeps its place`(onOtherDisplay: Bool, dialogFloats: Bool) throws {
     var state = makeTwoMonitorState(sourceID: sourceID, targetID: targetID)
     let command: Command
     let home: (monitor: Int, workspace: Int)
@@ -327,7 +327,8 @@ struct MonitorMoveFocusTests {
 
     #expect(homes(of: dialog, in: state) == [homeWorkspace])
     let landed = try #require(state.monitors.flatMap(\.workspaces).first { $0.id == homeWorkspace })
-    #expect(landed.columns == (dialogFloats ? strip : strip[...1] + [Column(window: dialog, width: .fraction(0.4)), strip[2]]))
+    #expect(landed.columns == (dialogFloats ? strip : [strip[0], Column(window: dialog, width: .fraction(0.4))] + strip[1...]))
+    #expect(landed.focusedColumn == (dialogFloats ? 0 : 1))
     #expect(landed.floatingWindows == (dialogFloats ? [dialog] : []))
     #expect(state.selectedWindowID(on: homeID) == dialog)
   }
@@ -339,13 +340,17 @@ struct MonitorMoveFocusTests {
     state.monitors[0].workspaces[0].floatingWindows = [wid(2)]
     state.monitors[0].workspaces[0].focusedLayer = .floating
     state.monitors[0].workspaces[1].columns = [Column(window: wid(1), width: .fraction(0.7))]
+    let strip = [Column(window: wid(3), width: .fraction(0.5)), Column(window: wid(4), width: .fraction(0.5))]
+    state.monitors[1].workspaces[0].columns = strip
     state.windows = [
       wid(1): testWindow(1, monitorID: sourceID),
       wid(2): testWindow(2, transientOwnerID: wid(1), monitorID: sourceID, floating: true, floatingOrigin: .user),
+      wid(3): testWindow(3, monitorID: targetID), wid(4): testWindow(4, monitorID: targetID),
     ]
     try reduce(.moveWindowToMonitor(.right), on: sourceID, state: &state, monitorFrames: equalFrames, viewports: equalFrames)
     #expect(homes(of: wid(1), in: state) == [state.monitors[1].activeWorkspace])
-    #expect(state.monitors[1].workspaces[0].columns == [Column(window: wid(1), width: .fraction(0.7))])
+    #expect(state.monitors[1].workspaces[0].columns == [strip[0], Column(window: wid(1), width: .fraction(0.7)), strip[1]])
+    #expect(state.monitors[1].workspaces[0].focusedColumn == 1)
     #expect(state.selectedWindowID(on: targetID) == wid(2))
   }
 }

@@ -258,8 +258,9 @@ a position on the display you are on.
 <summary>Where new windows open, and reserved names</summary>
 
 - New windows open on the active workspace, unless a rule says otherwise.
-- A dialog stays with the window that opened it. Other floating windows open on
-  the display you are on.
+- A dialog stays with the window that opened it, and lands over it when you move it
+  back to its workspace or display. Other floating windows open on the display you
+  are on.
 - A window you minimize, or hide with its app, returns to its workspace, place,
   and width.
 - Workspaces, focus, widths, and scroll positions survive a restart of Defi, until

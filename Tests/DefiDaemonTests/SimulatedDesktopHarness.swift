@@ -36,6 +36,7 @@ struct SimulatedWindow: Sendable {
   var placement: (@Sendable (Rect) -> Rect)?
   /// Off for an app that enforces a size its window metadata does not declare.
   var declaresSizeLimits = true
+  var transientOwnerID: WindowID?
 
   func clamped(_ requested: Rect) -> Rect {
     var width = requested.width
@@ -62,6 +63,7 @@ struct SimulatedWindow: Sendable {
       title: title,
       frame: frame,
       processID: processID,
+      transientOwnerID: transientOwnerID,
       monitorID: monitorID,
       minimumTiledWidth: minimumSize.map { Double($0.width) },
       maximumTiledWidth: maximumSize.map { Double($0.width) },
