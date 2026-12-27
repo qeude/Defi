@@ -89,13 +89,14 @@ struct TransientReconciliationTests {
     #expect(col.width == .pixels(1_400) && col.preMaximizedWidth == .pixels(800))
   }
 
+  /// The owner has the highest ID, so it is placed last.
   @Test
   func newlyDiscoveredTransientChainConvergesRegardlessOfSnapshotOrder() {
     let config = Config()
     var state = makeTwoMonitorState(sourceID: firstMonitor, targetID: secondMonitor, config: config)
-    let owner = testWindow(1, appID: "editor", title: "Owner", frame: Rect(x: 1_000, y: 0, width: 600, height: 800), monitorID: secondMonitor)
+    let owner = testWindow(3, appID: "editor", title: "Owner", frame: Rect(x: 1_000, y: 0, width: 600, height: 800), monitorID: secondMonitor)
     let midSheet = sheet(2, owner: owner.id, monitor: firstMonitor)
-    let child = sheet(3, owner: midSheet.id, monitor: firstMonitor, frame: Rect(x: 120, y: 120, width: 250, height: 180))
+    let child = sheet(1, owner: midSheet.id, monitor: firstMonitor, frame: Rect(x: 120, y: 120, width: 250, height: 180))
     #expect(reconcileWindows([child, midSheet, owner], config: config, state: &state) == [child.id, midSheet.id])
     #expect(state.location(containing: midSheet.id)?.monitorID == secondMonitor)
     #expect(state.location(containing: child.id)?.monitorID == secondMonitor)

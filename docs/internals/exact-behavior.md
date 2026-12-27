@@ -183,6 +183,7 @@ workspace.
 - New windows open on the active workspace of their display, unless a rule sends
   them elsewhere. Defi does not remember an app's previous workspace after its
   windows close.
+- Windows an app opens together line up from left to right in the order it opened them.
 - A dialog or sheet stays with the window that opened it. Moving one back to the
   workspace or display of that window scrolls to it and puts the dialog over it,
   inside the usable area, or to its right when the dialog is tiled. Another

@@ -11,6 +11,7 @@ public func discoverWindow(
   isFrontmostAppSpawn: Bool = false,
   isNativeFullscreen: Bool = false,
   activeMonitorID: MonitorID? = nil,
+  recentlyOpened: Set<WindowID> = [],
   state: inout RuntimeState
 ) throws {
   guard !state.monitors.isEmpty else {
@@ -77,7 +78,8 @@ public func discoverWindow(
       width: .fraction(decision.initialColumnWidth ?? settings.defaultColumnWidth),
       into: &state.monitors[monitorIndex].workspaces[workspaceIndex],
       settings: settings,
-      focusInsertedWindow: followsFocus
+      focusInsertedWindow: followsFocus,
+      recentlyOpened: recentlyOpened
     )
     // One pinned column per edge: a rule pins only while its edge is free.
     if let pin = decision.pin,
@@ -246,7 +248,12 @@ public func reconcileWindows(
     state.windows[$0.key] != nil && now <= $0.value.expiresAt && !fullscreenWindowIDs.contains($0.key)
   }
 
-  for window in discovered {
+  state.recentOpenings = state.recentOpenings.filter { state.windows[$0.key] != nil && now <= $0.value }
+  // macOS lists windows front to back or in no order at all; their IDs grow as they open.
+  let opened = appliesOpenFocus ? discovered.filter { state.windows[$0.id] == nil } : []
+  let ordered = opened.count < 2 ? discovered
+    : discovered.filter { state.windows[$0.id] != nil } + opened.sorted { $0.id.rawValue < $1.id.rawValue }
+  for window in ordered {
     if state.windows[window.id] == nil {
       var decision = config.decision(for: window, displays: displays.compactMap(\.name))
       // Windows already open when Defi starts carry their final titles.
@@ -268,8 +275,10 @@ public func reconcileWindows(
         activeMonitorID: opensNow
           ? activeMonitorID.flatMap { applicationReaches($0, opening: window, among: discovered, state: state) ? $0 : nil }
           : nil,
+        recentlyOpened: Set(state.recentOpenings.keys),
         state: &state
       )
+      if appliesOpenFocus { state.recentOpenings[window.id] = now + recentOpeningGrace }
     } else {
       var updated = window
       if let existing = state.windows[window.id] {
@@ -400,6 +409,9 @@ private func applicationReaches(
   return siblingMonitorIDs.isEmpty
     ? window.subrole != "AXFloatingWindow" : siblingMonitorIDs.contains(monitorID)
 }
+
+/// How long windows still count as opened together: an app's burst reaches Defi over several snapshots.
+let recentOpeningGrace: TimeInterval = 1
 
 /// How long after opening a window's first new title may still apply its rules,
 /// so a title that changes during use, such as a browser tab's, never moves it.

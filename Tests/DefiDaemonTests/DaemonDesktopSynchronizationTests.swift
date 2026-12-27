@@ -422,6 +422,40 @@ struct DaemonDesktopSynchronizationTests {
     }
   }
 
+  /// Six windows an app opens together, listed as macOS returned them in the reported runs: one snapshot, or two
+  /// with the app in front only for the second and the keyboard already in its last window.
+  @Test(arguments: [
+    [[7, 2, 3, 4, 5, 6]], [[2, 7, 6, 5, 4, 3]], [[3, 2], [7, 6, 5, 4]],
+  ] as [[[UInt64]]], [false, true])
+  @NavigationActor
+  func windowsOpenedTogetherLineUpInOpeningOrderWithTheKeyboardOnTheLast(
+    snapshots: [[UInt64]], appComesToTheFront: Bool
+  ) async throws {
+    try await withTestDaemon(prefix: "defi-opened-together", config: "[animation]\nenabled = false\n") { daemon in
+      daemon.restorationInFlight = true
+      let monitor = attachSingleMonitor(daemon)
+      @NavigationActor func window(_ id: UInt64) -> Window {
+        Window(id: WindowID(rawValue: id), appID: id == 1 ? "editor" : "app", title: "Window \(id)",
+          frame: Rect(x: 0, y: 0, width: 500, height: 700), processID: id == 1 ? 1 : 2, monitorID: monitor.id)
+      }
+      daemon.applySnapshot(DesktopSnapshot(monitors: [monitor], windows: [window(1)],
+        focusedWindowID: WindowID(rawValue: 1), frontmostProcessID: 1))
+      daemon.state.monitors[0].activeWorkspace = try #require(daemon.state.monitors[0].workspaces.last?.id)
+      var listed: [UInt64] = [1]
+      for (index, opened) in snapshots.enumerated() {
+        listed = opened + listed
+        let inFront = appComesToTheFront && index > 0
+        daemon.applySnapshot(DesktopSnapshot(monitors: [monitor], windows: listed.map(window),
+          focusedWindowID: WindowID(rawValue: inFront ? 7 : 1), frontmostProcessID: inFront ? 2 : 1))
+      }
+      let workspace = try #require(daemon.state.monitors[0].workspaces.first { $0.id == daemon.state.monitors[0].activeWorkspace })
+      #expect(workspace.columns.flatMap(\.windows).map(\.rawValue) == [2, 3, 4, 5, 6, 7])
+      #expect(daemon.state.selectedWindowID(on: monitor.id)?.rawValue == 7)
+      let requests = daemon.platform.frameCoordinatorTrace.split(separator: "\n").filter { $0.contains("opening-focus window=") }
+      #expect(requests.last?.hasSuffix("window=7") == true, "An older request must not keep the keyboard on an earlier window")
+    }
+  }
+
   /// Reads left for later wait out the overlay motion on the timer: a tick at once would find
   /// them still barred and ask again, over and over until the motion ends.
   @Test(arguments: [true, false])

@@ -34,6 +34,33 @@ struct WindowLifecycleTests {
     #expect(state.monitors[0].workspaces[0].columns.map(\.windows) == order)
   }
 
+  /// Unfocused windows used to stack up right of the selection, the last one read first.
+  @Test(arguments: [
+    ([], [[6, 5, 4, 3, 2]], [2, 3, 4, 5, 6]), ([1], [[4, 6, 2, 5, 3]], [1, 2, 3, 4, 5, 6]),
+    ([1], [[3, 2], [6, 5, 4]], [1, 2, 3, 4, 5, 6]),
+  ] as [([UInt64], [[UInt64]], [UInt64])])
+  func `Windows a background app opens together line up in their opening order`(
+    existing: [UInt64], snapshots: [[UInt64]], expected: [UInt64]
+  ) {
+    let config = Config()
+    var state = makeSingleMonitorState(monitorID, config: config)
+    var listed = existing
+    let read = { (ids: [UInt64]) in
+      ids.map { testWindow($0, appID: "app", title: "\($0)", frame: self.defaultFrame, processID: 7, monitorID: self.monitorID) }
+    }
+    reconcileWindows(read(listed), config: config, appliesOpenFocus: false, state: &state)
+    for (index, opened) in snapshots.enumerated() {
+      listed = opened + listed
+      reconcileWindows(read(listed), config: config, now: 10 + Double(index) / 10, state: &state)
+    }
+    #expect(state.monitors[0].workspaces[0].columns.flatMap(\.windows).map(\.rawValue) == expected)
+    #expect(state.selectedWindowID(on: monitorID)?.rawValue == expected[0])
+
+    // One opened later goes next to the selection, as Niri places it.
+    reconcileWindows(read([7] + listed), config: config, now: 20, state: &state)
+    #expect(state.monitors[0].workspaces[0].columns[1].windows == [wid(7)])
+  }
+
   private func lateTitleFixture() -> (Config, RuntimeState, (String) -> Window) {
     let config = Config(
       workspaces: WorkspacesConfig(names: ["dev", "web"]),

@@ -20,7 +20,8 @@ public func insertNewWindow(
   width: ColumnWidth,
   into workspace: inout Workspace,
   settings: LayoutSettings,
-  focusInsertedWindow: Bool = true
+  focusInsertedWindow: Bool = true,
+  recentlyOpened: Set<WindowID> = []
 ) {
   let column = Column(window: windowID, width: width, display: settings.newColumnDisplay)
   guard !workspace.columns.isEmpty else {
@@ -31,8 +32,12 @@ public func insertNewWindow(
 
   // A new column joins the strip, never past the column pinned to the right.
   let focused = workspace.focusedColumn
-  let index = workspace.columns.indices.contains(focused) && workspace.columns[focused].pin == .right
+  var index = workspace.columns.indices.contains(focused) && workspace.columns[focused].pin == .right
     ? focused : min(focused + 1, workspace.columns.count)
+  // Windows opened together line up in their opening order.
+  while !focusInsertedWindow, workspace.columns.indices.contains(index), workspace.columns[index].pin == nil,
+    !recentlyOpened.isDisjoint(with: workspace.columns[index].windows)
+  { index += 1 }
   workspace.columns.insert(column, at: index)
   guard focusInsertedWindow else {
     if index <= focused { workspace.focusedColumn += 1 }
