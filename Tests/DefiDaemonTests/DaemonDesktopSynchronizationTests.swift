@@ -466,6 +466,48 @@ struct DaemonDesktopSynchronizationTests {
     }
   }
 
+  /// macOS hands the keyboard to a window of its choice in the very snapshot that drops the closed
+  /// one. Whichever window Defi selects then must be the one that gets the keyboard.
+  @Test(arguments: [
+    (nil, false), (.keyboard, false), (.mouse(windowID: WindowID(rawValue: 1)), false), (.mouse(windowID: WindowID(rawValue: 1)), true),
+  ] as [(UserInputTracker.FocusIntentSource?, Bool)])
+  @NavigationActor
+  func closeRevealReclaimsTheKeyboardFromAFocusDefiRefuses(
+    intent: UserInputTracker.FocusIntentSource?, clickAlreadyHandled: Bool
+  ) async throws {
+    let config = "[layout]\ndefault_column_width = 0.5\n[animation]\nenabled = false\n"
+    try await withTestDaemon(prefix: "defi-close-contested", config: config) { daemon in
+      daemon.restorationInFlight = true
+      let monitor = attachSingleMonitor(daemon)
+      let windows = [(1, 1), (2, 2), (3, 1)].map { id, pid in
+        Window(id: WindowID(rawValue: UInt64(id)), appID: "app\(pid)", title: "Window \(id)",
+          frame: Rect(x: 0, y: 0, width: 500, height: 700), processID: pid_t(pid), monitorID: monitor.id)
+      }
+      let (appChoice, neighbor, closed) = (windows[0], windows[1], windows[2])
+      for window in windows {
+        try discoverWindow(window, decision: RuleDecision(followFocus: true), isNativelyFocused: true, state: &daemon.state)
+      }
+      failNativeFocus(on: daemon.platform, except: appChoice, among: [neighbor, appChoice])
+      let asksForNeighbor = Mutex(false)
+      daemon.platform.focusWriter.operations.raise = { @Sendable element in
+        if CFEqual(element, AXUIElementCreateApplication(-2)) { asksForNeighbor.withLock { $0 = true } }
+        return .cannotComplete
+      }
+      let now = ProcessInfo.processInfo.systemUptime
+      var clickedWindowID: WindowID?
+      if case .mouse(let windowID) = intent { clickedWindowID = windowID }
+      if clickAlreadyHandled { daemon.consumedMouseFocusIntentTimestamp = now }
+      daemon.applySnapshot(DesktopSnapshot(monitors: [monitor], windows: [appChoice, neighbor],
+        focusedWindowID: appChoice.id, nativeFocusChanged: true, removedWindowIDs: [closed.id],
+        leftMouseButtonDown: clickedWindowID != nil && !clickAlreadyHandled, mouseFocusIntentWindowID: clickedWindowID,
+        mouseFocusIntentTimestamp: clickedWindowID.map { _ in now }, keyboardFocusIntentTimestamp: intent == .keyboard ? now : nil,
+        frontmostProcessID: appChoice.processID), nativeFocusWasPending: true)
+      await settleNativeFocus(on: daemon.platform)
+      #expect(daemon.state.selectedWindowID(on: monitor.id) == (intent == .keyboard ? appChoice.id : neighbor.id))
+      #expect(asksForNeighbor.withLock { $0 } == (intent == nil || clickAlreadyHandled), "Defi asks for the keyboard for the neighbor")
+    }
+  }
+
   /// The selected window closes while its own focus event is pending: the neighbor the close
   /// reveals must move with the reveal, not a snapshot later after the hole stayed open.
   @Test @NavigationActor
