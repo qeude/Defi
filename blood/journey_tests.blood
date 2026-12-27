@@ -595,6 +595,21 @@ test "rules route windows, force them to float, and open them in the background"
     }
 }
 
+test "a window opened in the background leaves the keyboard alone, whatever was asked before the last command" {
+    provide { Text } {
+        let s = Sim.desk("[layout]\ndefault_column_width = 0.4\n[[rules]]\napp_id = \"bg\"\nopen_focused = false\n")
+        let _ = s.add()
+        let other = s.add()
+        // A Command-Tab back to the same app, which moves no focus.
+        s.d.intents.record(InputEvent { at: s.now, focus: .Some(.Keyboard), press: true })
+        s.press("focus-window-id $other")
+        let b = SimWindow { bundle: "bg", ..s.next_window() }
+        let _ = s.put(move b)
+        assert s.d.selected() == .Some(other)
+        assert s.key() == .Some(other)
+    }
+}
+
 priv enum Order3 { ActivationFirst, Together, RemovalFirst }
 priv enum LastPress { CommandQ, Menu, Nothing, TypingAfter }
 

@@ -894,16 +894,16 @@ priv fn Daemon.take_native(
     let id = native.window ?? { return out }
     let command = d.last_command()
     let holds = preserves
+    let keyboard = if keyed_at is .Some(at) { at > command } else { false }
     let clicked = if d.clicked_window() is .Some(c) { c.1 == .Some(id) } else { false }
     // The app's own focus on a window a rule opened unfocused goes back to the selection.
     if d.unfocused.holds(id) {
         d.unfocused.drop(id)
-        if !clicked && keyed_at.is_none() && selected is .Some(own) && own != id && d.state.windows.holds(own) {
+        if !clicked && !keyboard && selected is .Some(own) && own != id && d.state.windows.holds(own) {
             out.refused = .Some(own)
             holds = true
         }
     }
-    let keyboard = if keyed_at is .Some(at) { at > command } else { false }
     let observed = if d.click is .Some(c) { c.observed } else { false }
     let wants = if d.click is .Some(c) { click_wants(id, c.window, .Some(c.at), command, observed) } else { false }
     let click_ready = if d.click is .Some(c) { c.released && (c.observed || c.window == .Some(id)) } else { false }
