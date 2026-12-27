@@ -3,7 +3,7 @@ title: Niri for macOS
 seo: Niri for macOS: scrolling columns on a Mac
 description: Niri does not run on macOS. Defi is a free Mac app that brings over its scrolling columns, workspaces and Overview, with most of the same keys.
 ---
-<!-- search: niri macos, niri on mac, scrolling window manager, scrollable tiling, paperwm, paperwm mac, wayland -->
+<!-- search: niri macos, niri on mac, scrolling window manager, scrollable tiling, wayland -->
 
 <!-- desk: ArrowRight ArrowRight ArrowLeft ArrowLeft KeyO KeyO -->
 
