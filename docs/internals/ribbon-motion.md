@@ -69,8 +69,11 @@ the shortcut's modifier goes down, some 100 ms before the key.
 The warm-up animates the opacity of a black layer over the whole display between
 0.001 and 0.004, which changes no pixel. A sub-pixel move of the same layer drew
 one frame, after which the display rested again, and left the loss as it was. A
-command without a modifier, from the CLI or a trackpad, starts cold, as does every
-motion in Low Power Mode, which caps it at 60 Hz.
+command without a modifier, from the CLI or a trackpad, starts cold.
+
+Low Power Mode changes nothing here: Defi asks for the rate the display reports and
+leaves the limit to macOS, which holds ProMotion displays at 60 Hz in that mode
+according to user reports. No measurement has been made in that mode.
 
 Frames on time on an M1 Pro's built-in display, read from the display's own frame
 times. The bench announces the modifier 50 to 250 ms ahead of the command:

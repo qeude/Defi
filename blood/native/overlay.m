@@ -417,7 +417,7 @@ NSSet<NSNumber *> *defi_overlay_surfaces(void) {
 
 void defi_overlay_refresh_screens(void) {
   dispatch_async(dispatch_get_main_queue(), ^{
-    double top = NSMaxY(NSScreen.screens.firstObject.frame), cap = NSProcessInfo.processInfo.lowPowerModeEnabled ? 60 : INFINITY;
+    double top = NSMaxY(NSScreen.screens.firstObject.frame);
     OverlayScreen found[32];
     int count = 0;
     NSMutableSet<NSNumber *> *live = [NSMutableSet new];
@@ -427,7 +427,7 @@ void defi_overlay_refresh_screens(void) {
       CGRect frame = screen.frame, visible = screen.visibleFrame;
       frame.origin.y = top - CGRectGetMaxY(frame);
       visible.origin.y = top - CGRectGetMaxY(visible);
-      found[count++] = (OverlayScreen){number.unsignedIntValue, frame, visible, screen.backingScaleFactor, MAX(MIN(screen.maximumFramesPerSecond, cap), 1)};
+      found[count++] = (OverlayScreen){number.unsignedIntValue, frame, visible, screen.backingScaleFactor, MAX(screen.maximumFramesPerSecond, 1)};
       [live addObject:number];
     }
     BOOL granted = defi_capture_allowed();
@@ -578,7 +578,7 @@ static BOOL shows(WindowPicture *p, CGSize size) { return p && defi_sizes_match(
 
 /// Draws every frame for a moment, without showing anything. A modifier held longer is for something else.
 - (void)warm {
-  if (!root || presenting || reducesMotion || NSProcessInfo.processInfo.lowPowerModeEnabled) return;
+  if (!root || presenting || reducesMotion) return;
   warmUntil = now() + 0.4;
   if (warmth.hidden) {
     CABasicAnimation *stir = [CABasicAnimation animationWithKeyPath:@"opacity"];

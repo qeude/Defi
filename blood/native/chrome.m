@@ -67,7 +67,7 @@ void defi_fade_to(CALayer *layer, float from, float to, double seconds, CAMediaT
     fade.duration = seconds;
     fade.timingFunction = [CAMediaTimingFunction functionWithName:timing];
     double rate = screen ? screen.maximumFramesPerSecond : 120;
-    fade.preferredFrameRateRange = defi_frame_rates(NSProcessInfo.processInfo.lowPowerModeEnabled ? MIN(rate, 60) : rate);
+    fade.preferredFrameRateRange = defi_frame_rates(rate);
     if (lead > 0) {
       fade.beginTime = [layer convertTime:CACurrentMediaTime() + lead fromLayer:nil];
       fade.fillMode = kCAFillModeBackwards;
