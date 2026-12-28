@@ -203,7 +203,7 @@ $body"
     check "exit code matches status" equal "$([[ $code -eq 0 ]] && echo passed || echo other)" \
       "$([[ $expected == passed ]] && echo passed || echo other)"
     check "every step has a log" bash -c "jq -r '.steps[].log' '$report' | while read -r log; do [ -f \"\$log\" ] || exit 1; done"
-    [[ "$behavior" != fail ]] || check "a failed build stops the run" equal "$(jq -c '[.steps[].name]' "$report")" '["blood","build"]'
+    [[ "$behavior" != fail ]] || check "a failed build stops the run" equal "$(jq -c '[.steps[].name]' "$report")" '["blood-check","blood","build"]'
     [[ "$behavior" != fail ]] || check "it prints the error above the log's end" contains "$(cat "$dir/run.out")" "1:Broken.swift:3: error: no such type"
   done
 }
@@ -274,7 +274,7 @@ test_full_prepares_then_enters_desktop_and_publishes_progress() {
   check "full fails when the checkpoint fails" equal "$?" 1
   report="$(ls "$dir"/dist/verification/*/result.json)"
   check "phases run in order" equal "$(jq -c '[.steps[].name]' "$report")" \
-    '["blood","build","tests","stage","prepare-tests","checkpoint"]'
+    '["blood-check","blood","build","tests","stage","prepare-tests","checkpoint"]'
   check "progress is live under the reservation" equal \
     "$(jq -c '[.status, .preparation, (.desktop_wait_seconds != null)]' "$dir/live.json")" '["running","passed",true]'
   unset DEFI_DESKTOP_LOCK_PATH

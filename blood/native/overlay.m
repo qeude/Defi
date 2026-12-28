@@ -578,7 +578,7 @@ static BOOL shows(WindowPicture *p, CGSize size) { return p && defi_sizes_match(
 
 /// Draws every frame for a moment, without showing anything. A modifier held longer is for something else.
 - (void)warm {
-  if (!root || presenting || reducesMotion) return;
+  if (!root || presenting || reducesMotion || NSProcessInfo.processInfo.lowPowerModeEnabled) return;
   warmUntil = now() + 0.4;
   if (warmth.hidden) {
     CABasicAnimation *stir = [CABasicAnimation animationWithKeyPath:@"opacity"];

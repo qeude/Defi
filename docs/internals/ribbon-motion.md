@@ -59,15 +59,35 @@ stay 99.2 % on time in Blood (two runs) and 99.1 % in Swift; plain layers
 without Defi give 99 to 100 %. A run where other work shared the Mac fell to
 91.4 % and did not repeat, so log what else runs before comparing two builds.
 
-On an M1 Pro's built-in display, over 32 column moves each, alternating, frames
-on time after the first one: Blood 98.6 % (0.34 lost per move), Swift 94.3 %
-(1.47). Plain layers of the same size, without Defi, give 97.5 % at rest and
-about 98.5 % with every core busy over 16 moves: Blood is at the level of Core Animation
-itself there, so what remains is not Defi's to remove. `fluidity_probe`'s own
-share of smooth gaps hides this, reading 91 to 95 % for both, because it counts
-two gaps nobody sees: the still lead, and the last one of the landing's 70 ms
-fade, which the end of the signpost cuts short. Mission Control's opening reads
-90 % there.
+## Warm-up on the modifier
+
+A ProMotion display slows down at rest, and so does the GPU: the first 100 ms of
+a motion then lose one or two frames, for plain layers too. Drawing every frame
+before the motion starts removes the loss. The Blood overlay does it as soon as
+the shortcut's modifier goes down, some 100 ms before the key.
+
+The warm-up animates the opacity of a black layer over the whole display between
+0.001 and 0.004, which changes no pixel. A sub-pixel move of the same layer drew
+one frame, after which the display rested again, and left the loss as it was. A
+command without a modifier, from the CLI or a trackpad, starts cold, as does every
+motion in Low Power Mode, which caps it at 60 Hz.
+
+Frames on time over a column move on an M1 Pro's built-in display, with the
+modifier 50, 120 or 250 ms ahead of the key, read from the display's own frame
+times:
+
+| | At rest | Every core busy (one run) |
+| --- | --- | --- |
+| Blood | 99.8 % (643 of 644) | 98.6 % |
+| Swift with the same overlay and warm-up | 99.8 % (435 of 436) | 95.3 % |
+| Swift | 91.4 % (one run) | 87.3 % |
+
+Each press costs WindowServer about 85 ms of CPU on an M6 at 5120x2880, 120 Hz.
+
+`fluidity_probe`'s own share of smooth gaps reads lower, because it counts two
+gaps nobody sees: the still lead, and the last one of the landing's 70 ms fade,
+which the end of the signpost cuts short. Mission Control's opening reads 90 %
+there.
 
 ## Ordered at rest
 
