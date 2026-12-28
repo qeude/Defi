@@ -53,6 +53,7 @@ macOS ships, such as `jq` and `lockf`.
 | Command | What it does | Touches your desktop |
 | --- | --- | --- |
 | `script/dev.sh test` | Swift tests; desktop tests skip themselves. | No |
+| `script/dev.sh check` | Compile errors of the app and its tests, without generating code. After an edit inside a function, only its module checks again. | No |
 | `script/dev.sh verify` | Build, then the Swift tests without `DesktopE2ETests` and the workflow checks in `Tests/Verification`, side by side. Skips a test bundle, or the workflow checks, unchanged since its last pass (delete `dist/verification/passed` to rerun all). Fails past 30 seconds of tests, more when the Mac is busy (`DEFI_TEST_CEILING` sets a fixed ceiling). Recorded under `dist/verification/`. | No |
 | `script/dev.sh verify-desktop '…'` | `script/dev.sh verify`, then installs the signed build and runs the selected desktop tests. | Yes |
 | `script/dev.sh verify-status` | Shows the progress of a running verification. | No |

@@ -285,9 +285,9 @@ Choose verification by the changed behavior:
 - Documentation-only changes: check the diff and any changed links or commands;
   no build, app launch, or desktop validation is needed.
 - Code, tests, or build configuration: run `script/dev.sh verify`, also while
-  iterating. It builds, then runs the non-desktop Swift tests and the workflow
-  tests under a 30-second ceiling. Use `script/dev.sh build` and `test`, not
-  bare `swift`: builds share slots. Test daemon or layout behavior in
+  iterating. It builds, then runs the non-desktop Swift and workflow tests
+  within 30 seconds. Use `script/dev.sh check` (types), `build` and `test`,
+  not bare `swift`: builds share slots. Test daemon or layout behavior in
   `DefiRuntimeTests` or `SimulatedDaemonJourneyTests`, not desktop E2E tests.
 - Raw macOS OS-contract changes (Accessibility writes, `CGEventTap`, Carbon
   hotkeys, native fullscreen Spaces, WindowServer capture, display staircase,
