@@ -456,7 +456,7 @@ struct OverviewStripSwipe {
     if input.phase == 1 {
       let system = system()
       (recognizer.horizontal, recognizer.vertical) = (!system.horizontal, !system.vertical)
-      recognizer.sharesVertical = sharesVertical && !system.vertical
+      recognizer.sharesVertical = sharesVertical
     }
     let before = recognizer.pan
     let actions = recognizer.handle(input, enabled: true).actions

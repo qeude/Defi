@@ -1404,7 +1404,7 @@ final class InputMonitor: @unchecked Sendable {
       let system = systemSwipes(scrollGestureFingers)
       scrollGestures.horizontal = !system.horizontal
       scrollGestures.vertical = !system.vertical
-      scrollGestures.sharesVertical = sharesVertical && !system.vertical
+      scrollGestures.sharesVertical = sharesVertical
     }
     // Disabled while the Overview is open: it only ends a strip pan the Overview opened over.
     _ = route(input)
