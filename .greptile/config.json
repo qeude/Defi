@@ -1,6 +1,7 @@
 {
   "effort": "auto",
   "autoReview": ["open"],
+  "includeAuthors": ["qeude"],
   "strictness": 2,
   "commentTypes": ["logic", "syntax"],
   "autoApprove": {

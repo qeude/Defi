@@ -217,6 +217,14 @@ Use a focused branch with a conventional prefix such as `feat/`, `fix/`,
 `docs/`, or `refactor/`. Describe the user-visible change, the tests you ran,
 and known limitations. Keep changes small and reversible.
 
+Automated reviews of an outside pull request start once the maintainer has looked
+at it, so none appears when you open it.
+
+Macroscope reviews only pull requests labelled `macroscope-review`. These settings
+live only in its dashboard (Settings → Repos): Review Cross-Repo PRs on,
+Correctness on manual invocation only, Always Review PR Labels set to
+`macroscope-review`, and Approvability never run.
+
 ## Translations
 
 Defi's own text lives in `Support/Localizable.xcstrings`, keyed by the English

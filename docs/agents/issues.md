@@ -36,6 +36,17 @@ At most 200 words, in this order:
 Leave the implementation out; the maintainer asks when they want it. When a decision is theirs, describe the situation
 someone would see and what each choice does there, and say which one you would take.
 
+## A pull request from someone else
+
+No reviewer runs on it by itself. When the maintainer asks you to look at one:
+
+1. Read the description, the diff, and the linked issue, then give an opinion as above. When you would refuse the
+   change, stop there and request no review.
+2. When it is worth pursuing, comment `@greptileai review`, unless Greptile already reviewed the latest commit. This
+   comment and the label below need no approval; every other comment does. If no review comes, tell the maintainer.
+3. Add the `macroscope-review` label only when the change is complex or risky, and tell the maintainer why.
+4. Check each finding against the code before you repeat it.
+
 ## A fix
 
 - Write down what the reporter would see once it works, and build that. A change that hides the symptom, or makes the
