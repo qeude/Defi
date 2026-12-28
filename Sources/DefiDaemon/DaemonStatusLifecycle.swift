@@ -311,7 +311,11 @@ extension Daemon {
   }
 
   func scheduleIdleTick() {
-    let now = ProcessInfo.processInfo.systemUptime
+    let delay = idleTickDelay(now: ProcessInfo.processInfo.systemUptime)
+    scheduleTimer(after: delay, leeway: max(0.03, delay / 10))
+  }
+
+  func idleTickDelay(now: TimeInterval) -> TimeInterval {
     let userInputAt = platform.userInputTracker.latestEventTimestamp
     let delay = idleDesktopRefreshDelay(
       now: now,
@@ -326,7 +330,13 @@ extension Daemon {
           platform.recommendedApplicationInventoryRefreshInterval),
       ]
     )
-    timer?.schedule(deadline: .now() + delay, leeway: .milliseconds(Int(max(30, delay * 100))))
+    // A layout applied while a sync waits must not put its wake-up off.
+    return followUpWakeAt.map { min(delay, max($0 - now, 0)) } ?? delay
+  }
+
+  /// One tick, then none until something asks for more.
+  func scheduleTimer(after delay: TimeInterval, leeway: TimeInterval = 0.004) {
+    timer?.schedule(deadline: .now() + delay, leeway: .milliseconds(Int(leeway * 1_000)))
     timerFrequencyHz = 0
   }
 
@@ -523,6 +533,19 @@ func followUpTimerFrequency(
 ) -> Double {
   if !focusPending && unchangedDuration >= 2 { return 2 }
   return [60.0, 30.0, 15.0][min(max(backoffSteps, 0), 2)]
+}
+
+/// How long a desktop sync stays quiet after a command.
+let desktopSyncCommandQuietPeriod: TimeInterval = 0.3
+
+/// How long a desktop sync has to wait before a tick can start it, or nil when one can now. A motion's end
+/// ticks by itself; half a second is only a safety net.
+func desktopSyncWait(
+  moving: Bool, frameDebtPending: Bool, sinceLatestCommand: TimeInterval
+) -> TimeInterval? {
+  if moving { return 0.5 }
+  guard !frameDebtPending, sinceLatestCommand < desktopSyncCommandQuietPeriod else { return nil }
+  return max(desktopSyncCommandQuietPeriod - max(sinceLatestCommand, 0), 0.001)
 }
 
 func desktopTimerFrequency(requested: Double, sessionActive: Bool) -> Double {

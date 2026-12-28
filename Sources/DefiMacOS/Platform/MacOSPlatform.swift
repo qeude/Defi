@@ -77,7 +77,7 @@ public final class MacOSPlatform {
   public func setWindowProxyMotionStoppedHandler(
     _ handler: @escaping @NavigationActor @Sendable () -> Void
   ) {
-    RibbonProxyPresenter.onMotionStopped = handler
+    RibbonProxyStore.shared.onStill = { NavigationActor.enqueue(handler) }
   }
   /// The overlay holds the pointer's window (a carry or a stretch).
   public var windowProxyCarrying: Bool { RibbonProxyPresenter.isCarrying }

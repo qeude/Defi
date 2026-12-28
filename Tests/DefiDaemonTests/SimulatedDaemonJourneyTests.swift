@@ -783,6 +783,20 @@ struct SimulatedDaemonJourneyTests {
   }
 
   @Test @NavigationActor
+  func `A desktop read under way is waited for, not polled`() async throws {
+    try await withDesktop { desktop in
+      _ = desktop.openWindow()
+      let daemon = desktop.daemon
+      for _ in 0..<100 where daemon.hasPendingFollowUp { daemon.tick(); await Task.yield() }
+      daemon.latestCommandInputTimestamp = 0
+      daemon.needsDesktopSync = true
+      daemon.tick()
+      #expect(!daemon.needsDesktopSync, "The read has started")
+      #expect(daemon.timerFrequencyHz == 0)
+    }
+  }
+
+  @Test @NavigationActor
   func `A held width key asks the window once`() async throws {
     try await withDesktop { desktop in
       _ = try openRefusingWindow(in: desktop)
@@ -2326,8 +2340,11 @@ struct SimulatedDaemonJourneyTests {
       #expect(apps.with { $0.focused.isEmpty })
       guard reason != "write failed" else { return }
       apps.with { $0.native = [:]; $0.windowServerUnreadable = false }
-      desktop.daemon.tick()
-      await apps.settle(desktop)
+      // The first tick can meet a read from before; the daemon keeps ticking while a focus waits.
+      for _ in 0..<2 {
+        desktop.daemon.tick()
+        await apps.settle(desktop)
+      }
       #expect(apps.with { $0.focused } == [ids[1]])
     }
   }

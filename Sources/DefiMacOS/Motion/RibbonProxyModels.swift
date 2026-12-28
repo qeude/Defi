@@ -330,26 +330,28 @@ final package class RibbonProxyStore: @unchecked Sendable {
       if still { continuation.resume() }
     }
   }
-  private func wakeIfStill() {
+  /// Called when the last motion of any display or Overview ends.
+  var onStill: (@Sendable () -> Void)? { get { locked { stillHandler } } set { locked { stillHandler = newValue } } }
+  private var stillHandler: (@Sendable () -> Void)?
+  private func change(_ body: () -> Void) {
     let waiters: [@Sendable () -> Void] = locked {
+      let wasMoving = movingLocked
+      body()
       guard !movingLocked else { return [] }
       defer { stillWaiters.removeAll() }
-      return stillWaiters
+      return stillWaiters + (wasMoving ? [stillHandler].compactMap { $0 } : [])
     }
     for waiter in waiters { waiter() }
   }
   func setMoving(_ moving: Bool, _ display: CGDirectDisplayID) {
-    locked { if moving { movingDisplays.insert(display) } else { movingDisplays.remove(display) } }
-    wakeIfStill()
+    change { if moving { movingDisplays.insert(display) } else { movingDisplays.remove(display) } }
   }
   /// The Overview's opening zoom is a motion too, kept apart so neither clears the other.
   package func setOverviewZooming(_ zooming: Bool, _ monitorID: MonitorID) {
-    locked { if zooming { zoomingOverviews.insert(monitorID) } else { zoomingOverviews.remove(monitorID) } }
-    wakeIfStill()
+    change { if zooming { zoomingOverviews.insert(monitorID) } else { zoomingOverviews.remove(monitorID) } }
   }
   package func setOverviewMoving(_ moving: Bool, _ monitorID: MonitorID) {
-    locked { if moving { movingOverviews.insert(monitorID) } else { movingOverviews.remove(monitorID) } }
-    wakeIfStill()
+    change { if moving { movingOverviews.insert(monitorID) } else { movingOverviews.remove(monitorID) } }
   }
 
   private func locked<T>(_ body: () -> T) -> T {
@@ -370,7 +372,7 @@ final package class RibbonProxyStore: @unchecked Sendable {
   var allScreens: [RibbonProxyScreen] { locked { screens } }
   func update(screens: [RibbonProxyScreen], authorized: Bool) {
     let ids = Set(screens.map(\.displayID))
-    locked {
+    change {
       self.screens = screens; self.authorized = authorized
       movingDisplays.formIntersection(ids)
     }

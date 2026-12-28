@@ -219,7 +219,6 @@ final class RibbonProxyPresenter {
   /// Asked after a pause, in milliseconds.
   static var nativeBordersShown: (@Sendable (WindowID?, Set<WindowID>, Int) async -> Bool)?
   /// Wakes the daemon when the last moving display stops, so desktop sync resumes without polling.
-  static var onMotionStopped: (@NavigationActor @Sendable () -> Void)?
 
   let display: CGDirectDisplayID
   init(display: CGDirectDisplayID) { self.display = display }
@@ -1112,9 +1111,7 @@ final class RibbonProxyPresenter {
   }
 
   private func stopMoving() {
-    let wasMoving = RibbonProxyStore.shared.isMoving
     RibbonProxyStore.shared.setMoving(false, display)
-    if wasMoving && !RibbonProxyStore.shared.isMoving { Self.onMotionStopped?() }
   }
 
   private func letWindowsDraw(_ draws: Bool) {
