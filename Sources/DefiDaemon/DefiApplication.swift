@@ -6,9 +6,35 @@ import Foundation
 import SwiftUI
 import DefiUI
 
+/// SwiftUI starts with the first Settings window: as the app's own life cycle it costs memory from launch on.
 @main
-struct DefiDaemonMain: App {
-  private let daemon: Daemon
+@MainActor
+enum DefiDaemonMain {
+  static func main() {
+    guard #available(macOS 26, *) else { return SettingsApp.main() }
+    let launched = LaunchedDaemon()
+    let configURL = launched.daemon.configURL
+    installSettingsScene { settingsScene(configURL) }
+    withExtendedLifetime(launched) { NSApplication.shared.run() }
+  }
+}
+
+private struct SettingsApp: App {
+  private let launched = LaunchedDaemon()
+  var body: some Scene { settingsScene(launched.daemon.configURL) }
+}
+
+@MainActor
+private func settingsScene(_ configURL: URL) -> some Scene {
+  Settings {
+    DefiSettingsView(configURL: configURL)
+  }
+  .defaultSize(width: 920, height: 680)
+}
+
+@MainActor
+private struct LaunchedDaemon {
+  let daemon: Daemon
   private let menuBarController: MenuBarController
 
   init() {
@@ -63,12 +89,5 @@ struct DefiDaemonMain: App {
     where current.object(forKey: key) == nil {
       current.set(value, forKey: key)
     }
-  }
-
-  var body: some Scene {
-    Settings {
-      DefiSettingsView(configURL: daemon.configURL)
-    }
-    .defaultSize(width: 920, height: 680)
   }
 }
