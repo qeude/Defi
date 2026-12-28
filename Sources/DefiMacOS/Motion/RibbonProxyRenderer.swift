@@ -216,7 +216,8 @@ final class RibbonProxyPresenter {
   /// Windows the motion left out of view stay hidden until the plan drops them.
   static var setBordersHidden: (@Sendable (CGDirectDisplayID, Set<WindowID>, Set<WindowID>, Set<WindowID>) -> Void)?
   /// Whether the native ring of the focused window, and the dims of these windows, are on screen.
-  static var nativeBordersShown: (@Sendable (WindowID?, Set<WindowID>) async -> Bool)?
+  /// Asked after a pause, in milliseconds.
+  static var nativeBordersShown: (@Sendable (WindowID?, Set<WindowID>, Int) async -> Bool)?
   /// Wakes the daemon when the last moving display stops, so desktop sync resumes without polling.
   static var onMotionStopped: (@NavigationActor @Sendable () -> Void)?
 
@@ -917,14 +918,17 @@ final class RibbonProxyPresenter {
         native[id].map { windowProxyVisibleOverlap($0, area) <= 2 } ?? true
       }
       let polled = Set(expected.keys).union(leaving)
-      var pollInterval = 8
+      // One quick recheck, then a frame apart: a slow app must not cost the main thread a read every 8 ms.
+      var pause = 0
       var stableNative: [WindowID: Rect]?
       var stableSince: CFTimeInterval = 0
       while CACurrentMediaTime() < deadline {
         guard RibbonProxyStore.shared.currentMotion(display) == token else { return }
         // On the main thread: off it, SkyLight waits for the main thread's pending commit
         // while holding the lock that commit needs, stalling both for half a second.
-        native = await MainActor.run { MotionSignpost.cause("poll") { ribbonProxyNativeFrames(polled) } }
+        native = await ribbonProxyOnMain(after: pause) { MotionSignpost.cause("poll") { ribbonProxyNativeFrames(polled) } }
+        guard RibbonProxyStore.shared.currentMotion(display) == token else { return }
+        pause = pause == 0 ? 8 : 16
         let allCleared = leaving.allSatisfy(cleared)
         if ribbonProxyLanded(native: native, targets: expected), allCleared {
           landed = true; break
@@ -944,9 +948,6 @@ final class RibbonProxyPresenter {
         } else {
           stableNative = nil
         }
-        // One quick recheck, then a frame apart: a slow app must not cost the main thread a read every 8 ms.
-        try? await Task.sleep(for: .milliseconds(pollInterval))
-        pollInterval = 16
       }
       var finished = landed
       if landed { RibbonProxyStore.shared.learnSettles(targets: requested, native: native) }
@@ -965,9 +966,8 @@ final class RibbonProxyPresenter {
         NavigationActor.enqueue { presenter.cover(covered, generation: token) }
         let coverDeadline = CACurrentMediaTime() + 2
         while CACurrentMediaTime() < coverDeadline, !late.allSatisfy(arrived) {
-          try? await Task.sleep(for: .milliseconds(16))
+          let frames = await ribbonProxyOnMain(after: 16) { MotionSignpost.cause("poll") { ribbonProxyNativeFrames(late) } }
           guard RibbonProxyStore.shared.currentMotion(display) == token else { return }
-          let frames = await MainActor.run { MotionSignpost.cause("poll") { ribbonProxyNativeFrames(late) } }
           for id in late { native[id] = frames[id] }
         }
         finished = late.allSatisfy(arrived)
@@ -1283,13 +1283,13 @@ final class RibbonProxyPresenter {
         if ringID != nil || !dimmed.isEmpty, let nativeBordersShown {
           // shortcut: a slow app's focus beyond 300 ms still leaves a short gap.
           let held = CACurrentMediaTime(), deadline = held + 0.3
-          var bordersReady = false
+          var bordersReady = false, pause = 0
           while generation == fadeToken, CACurrentMediaTime() < deadline {
-            if await nativeBordersShown(ringID, dimmed) {
+            if await nativeBordersShown(ringID, dimmed, pause) {
               bordersReady = true
               break
             }
-            try? await Task.sleep(for: .milliseconds(8))
+            pause = 8
           }
           guard generation == fadeToken else { return }
           ribbonProxyLogger.notice("ring-handoff ms=\(Int((CACurrentMediaTime() - held) * 1_000))")
@@ -2224,15 +2224,28 @@ func ribbonProxyResizeCommitReady(_ image: CGImage, from: CGSize, to: CGSize, sc
   return true
 }
 
+/// `work` on the main thread after `milliseconds`. A poll paused with `Task.sleep` wakes a pool thread
+/// first, which then wakes the main one.
+nonisolated(nonsending) func ribbonProxyOnMain<T: Sendable>(
+  after milliseconds: Int, _ work: @escaping @MainActor @Sendable () -> T
+) async -> T {
+  await withCheckedContinuation { continuation in
+    let run = { @Sendable in continuation.resume(returning: MainActor.assumeIsolated(work)) }
+    guard milliseconds > 0 else { return DispatchQueue.main.async(execute: run) }
+    DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(milliseconds), execute: run)
+  }
+}
+
 /// What `work` returns, or nil after `seconds`, when it goes on alone: a WindowServer read can block
 /// for half a second, past any deadline checked between two reads.
 func ribbonProxyWait<T: Sendable>(atMost seconds: CFTimeInterval, _ work: @escaping @Sendable () async -> T) async -> T? {
   let (results, result) = AsyncStream.makeStream(of: T?.self, bufferingPolicy: .bufferingOldest(1))
   Task.detached(priority: .userInitiated) { result.yield(await work()) }
-  let limit = Task.detached(priority: .userInitiated) {
-    try? await Task.sleep(for: .seconds(seconds))
-    result.yield(nil)
-  }
+  // A cancelled `Task.sleep` still wakes the process when its time comes.
+  let limit = DispatchSource.makeTimerSource(queue: .global(qos: .userInitiated))
+  limit.setEventHandler { result.yield(nil) }
+  limit.schedule(deadline: .now() + seconds)
+  limit.resume()
   defer { limit.cancel() }
   for await first in results { return first }
   return nil

@@ -986,7 +986,7 @@ extension MacOSPlatform {
         unchangedChecks = changed || committing ? 0 : unchangedChecks + 1
         // Two quiet reads with every write confirmed: the windows sit on their targets.
         if unchangedChecks >= 2 { return }
-        try? await Task.sleep(for: .milliseconds(33))
+        await ribbonProxyOnMain(after: 33) {}
       }
     }
   }
