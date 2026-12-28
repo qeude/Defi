@@ -121,6 +121,8 @@ struct ScrollGestureTests {
     var aspect = 1.0
     var overviewOpen = false
     var missionControl = false
+    /// How the hand moves for its first steps, before `direction`.
+    var lead: (steps: Int, direction: CGPoint)?
     let asks: [String]
   }
 
@@ -133,6 +135,21 @@ struct ScrollGestureTests {
         direction: CGPoint(x: 0, y: -1), overviewOpen: true, asks: ["close", "settle"]),
       Hand(testDescription: "four shared fingers flick sideways on a wide trackpad", strip: 4, overview: 4, fingers: hold(4, 5) + [0],
         direction: CGPoint(x: 4, y: 4.8), aspect: 0.6, asks: ["pan", "release"]),
+      Hand(testDescription: "four shared fingers sideways after dipping up", strip: 4, overview: 4, fingers: hold(4, 20) + [0],
+        direction: CGPoint(x: 1, y: 0), lead: (2, CGPoint(x: 0, y: 1)), asks: ["pan", "release"]),
+      Hand(testDescription: "four shared fingers sideways after dipping down", strip: 4, overview: 4, fingers: hold(4, 20) + [0],
+        direction: CGPoint(x: 1, y: 0), lead: (2, CGPoint(x: 0, y: -1)), asks: ["pan", "release"]),
+      Hand(testDescription: "four shared fingers up after leaning sideways", strip: 4, overview: 4, fingers: hold(4, 30) + [0],
+        aspect: 0.6, lead: (2, CGPoint(x: 1, y: 0)), asks: ["open", "settle"]),
+      Hand(testDescription: "four shared fingers turning sideways once the Overview follows", strip: 4, overview: 4,
+        fingers: hold(4, 30) + [0], direction: CGPoint(x: 1, y: 0), aspect: 0.6, lead: (5, CGPoint(x: 0, y: 1)),
+        asks: ["open", "settle"]),
+      Hand(testDescription: "four shared fingers sideways in Overview after dipping down", strip: 4, overview: 4,
+        fingers: hold(4, 20) + [0], direction: CGPoint(x: 1, y: 0), overviewOpen: true, lead: (2, CGPoint(x: 0, y: -1)),
+        asks: ["scroll"]),
+      Hand(testDescription: "four shared fingers down in Overview after leaning sideways", strip: 4, overview: 4,
+        fingers: hold(4, 30) + [0], direction: CGPoint(x: 0, y: -1), aspect: 0.6, overviewOpen: true,
+        lead: (2, CGPoint(x: 1, y: 0)), asks: ["close", "settle"]),
       Hand(testDescription: "macOS owns four fingers up", strip: 4, overview: 4, fingers: hold(4, 20) + [0],
         missionControl: true, asks: []),
       Hand(testDescription: "three shared fingers down outside Overview", strip: 3, overview: 3, fingers: hold(3, 20) + [0],
@@ -181,7 +198,7 @@ struct ScrollGestureTests {
       deliverOverviewSwipe: { swipe in
         switch swipe {
         case .began(let opening): asks.withLock { $0.append(opening ? "open" : "close") }
-        case .scrolled: asks.withLock { $0.append("scroll") }
+        case .scrolled: asks.withLock { if $0.last != "scroll" { $0.append("scroll") } }
         case .ended: asks.withLock { $0.append("settle") }
         default: break
         }
@@ -197,16 +214,20 @@ struct ScrollGestureTests {
       },
       deliver: { _ in }, deliverOverview: { _ in }, deliverPointerMotion: { _ in }, tapReenabled: { _ in }, uptime: { clock.uptime }, afterPendingTouches: clock.after)
     monitor.setOverviewModeEnabled(hand.overviewOpen)
-    var travel = 0.0
-    for count in hand.fingers {
+    var position = CGPoint(x: 0.3, y: 0.2)
+    for (step, count) in hand.fingers.enumerated() {
       clock.advance(by: 0.008)
-      if count > 0 { travel += 0.006 }
+      if count > 0 {
+        // The first step lands the fingers.
+        let direction = hand.lead.flatMap { step <= $0.steps ? $0.direction : nil } ?? hand.direction
+        position.x += 0.006 * direction.x
+        position.y += 0.006 * direction.y
+      }
       let event = try #require(CGEvent(source: nil))
       event.timestamp = clock.stamp
       event.location = CGPoint(x: 700, y: 300)
       let thumb = hand.thumb && count != 0 ? [(id: 9, position: CGPoint(x: 0.2, y: 0.1))] : []
-      let x = 0.3 + travel * hand.direction.x, y = 0.2 + travel * hand.direction.y
-      monitor.follow(event, touches: thumb + (0..<abs(count)).map { (id: $0, position: CGPoint(x: x + Double($0) * 0.1, y: y)) },
+      monitor.follow(event, touches: thumb + (0..<abs(count)).map { (id: $0, position: CGPoint(x: position.x + Double($0) * 0.1, y: position.y)) },
         aspect: hand.aspect, modifierBits: 0, announcedModifierBits: 0)
     }
     clock.advance(by: 1)

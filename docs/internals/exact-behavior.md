@@ -707,6 +707,8 @@ add `overview_gesture_focuses_hovered = true`.
   Accessibility › Pointer Control, takes every three-finger swipe.
 - When both gestures use the same finger count, sideways swipes move the strip.
   Vertical swipes open or close the Overview and never switch workspaces.
+  The strip then follows after about 2% of the trackpad's width instead of 0.5%,
+  so fingers that lean the wrong way at first still get the swipe they meant.
 - Settings shows a button that opens More Gestures while macOS keeps the swipe.
   Defi reads these settings again for each swipe, so no restart is needed.
 
