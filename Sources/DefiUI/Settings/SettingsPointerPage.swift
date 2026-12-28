@@ -265,6 +265,10 @@ struct OverviewGestureSettings: View {
       Text("Four fingers").tag(4)
     }
     .settingsSearchTarget(.overviewGesture)
+    if input.sharesSwipeFingers {
+      Text("Same fingers as the strip: left or right moves the columns, up or down opens and closes the Overview. To swipe between workspaces, choose different numbers of fingers.")
+        .settingsNote()
+    }
     if input.overviewGesture, systemTrackpadSwipes(fingers: input.overviewGestureFingers).vertical {
       let three = input.overviewGestureFingers == 3
       HStack(alignment: .firstTextBaseline) {

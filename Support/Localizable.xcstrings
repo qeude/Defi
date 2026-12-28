@@ -5574,6 +5574,16 @@
         }
       }
     },
+    "Same fingers as the strip: left or right moves the columns, up or down opens and closes the Overview. To swipe between workspaces, choose different numbers of fingers." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "与窗口带使用相同的手指数：向左或向右轻扫移动列，向上或向下轻扫打开和关闭概览。若要通过轻扫切换工作区，请选择不同的手指数。"
+          }
+        }
+      }
+    },
     "Save" : {
       "localizations" : {
         "zh-Hans" : {
