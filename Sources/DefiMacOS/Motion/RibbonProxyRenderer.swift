@@ -235,10 +235,7 @@ final class RibbonProxyPresenter {
     for frame in frames {
       let shown = local(frame, layers.area).intersection(bounds)
       guard shown.width >= 8, shown.height >= 8 else { continue }
-      // Three, as a floating window can cover one.
-      for i in 1...3 {
-        rows[Int(shown.minY + shown.height * CGFloat(i) / 4), default: []].insert(Int(shown.minX + shown.width * CGFloat(i) / 4))
-      }
+      for hole in ribbonProxyHoles(in: shown) { rows[Int(hole.y), default: []].insert(Int(hole.x)) }
     }
     guard rows != pierced.rows || bounds != pierced.bounds || layers.backing.sublayers == nil else { return }
     pierced = (rows, bounds)
@@ -2145,6 +2142,13 @@ func ribbonProxyFullyOnScreen(_ frame: Rect) -> Bool {
     return frame.x >= screen.x && frame.x + frame.width <= screen.x + screen.width
       && frame.y >= screen.y && frame.y + frame.height <= screen.y + screen.height
   }
+}
+
+/// Its middle and two opposite corners, clear of their rounding: a floating window centered over it covers only the first.
+func ribbonProxyHoles(in shown: CGRect) -> [CGPoint] {
+  let x = min(shown.width / 4, 32), y = min(shown.height / 4, 32)
+  return [CGPoint(x: shown.minX + x, y: shown.minY + y), CGPoint(x: shown.midX, y: shown.midY),
+    CGPoint(x: shown.maxX - x, y: shown.maxY - y)]
 }
 
 /// An opaque overlay occludes the windows below: their apps stop drawing and show stale content when it lifts. macOS
