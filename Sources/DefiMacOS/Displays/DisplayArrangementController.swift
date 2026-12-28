@@ -415,23 +415,28 @@ public final class DisplayPointerRouter: @unchecked Sendable {
 
   public var warpCount: Int { lock.withLock { warps } }
 
-  /// On a display and off that edge's last pixel, however the pointer got there.
-  private func isInside(_ point: CGPoint, awayFrom edge: Direction) -> Bool {
-    technical.values.contains { frame in
-      let x = point.x - frame.x, y = point.y - frame.y
-      guard x >= 0, x < frame.width, y >= 0, y < frame.height else { return false }
-      return switch edge {
-      case .left: x >= 1
-      case .right: x < frame.width - 1
-      default: y < frame.height - 1
+  /// On that edge's last pixel or past it, on the display the event is on or just left.
+  private func isAgainst(_ edge: Direction, _ event: CGEvent) -> Bool {
+    let point = event.location
+    let previous = CGPoint(x: point.x - event.getDoubleValueField(.mouseEventDeltaX),
+                           y: point.y - event.getDoubleValueField(.mouseEventDeltaY))
+    func display(at point: CGPoint) -> Rect? {
+      technical.values.first {
+        point.x >= $0.x && point.x < $0.x + $0.width && point.y >= $0.y && point.y < $0.y + $0.height
       }
+    }
+    guard let frame = display(at: point) ?? display(at: previous) else { return false }
+    return switch edge {
+    case .left: point.x < frame.x + 1
+    case .right: point.x >= frame.x + frame.width - 1
+    default: point.y >= frame.y + frame.height - 1
     }
   }
 
   func route(_ event: CGEvent) -> Bool {
     lock.withLock {
       let dockEdge = hiddenDockEdge()
-      if dockEdge.map({ isInside(event.location, awayFrom: $0) }) ?? true { dockPush = 0 }
+      if dockEdge.map({ isAgainst($0, event) }) != true { dockPush = 0 }
       guard active,
         let destination = displayPointerDestination(
           x: event.location.x, y: event.location.y,

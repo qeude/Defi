@@ -103,6 +103,11 @@ struct DisplayArrangementControllerTests {
     hidden.invalidate()
     hidden.update(technical: technical, desk: desk)
     #expect(try !push(-90))
+    // Nor does it survive leaving through the top corner, past every display.
+    let corner = try crossingEvent(at: CGPoint(x: 20, y: -5), deltaX: 20)
+    corner.setDoubleValueField(.mouseEventDeltaY, value: -10)
+    #expect(!hidden.route(corner))
+    #expect(try !push(-30, at: CGPoint(x: -10, y: 491)))
     // Without a hidden Dock on that edge, the first push crosses.
     for other in [nil, Direction.down] {
       #expect(try router(other).route(crossingEvent(at: edge, deltaX: -5)))
@@ -120,8 +125,10 @@ struct DisplayArrangementControllerTests {
     var apart = neighbor
     apart.x = 5_000
     apart.y = 5_000
-    let warp = Mutex(CGError.success)
-    let router = DisplayPointerRouter(hiddenDockEdge: { side }, warpPointer: { _ in warp.withLock { $0 } })
+    let warp = Mutex((result: CGError.success, attempts: 0))
+    let router = DisplayPointerRouter(hiddenDockEdge: { side }, warpPointer: { _ in
+      warp.withLock { $0.attempts += 1; return $0.result }
+    })
     router.update(technical: [first: laptop, second: apart], desk: [first: laptop, second: neighbor])
     func push(_ delta: Double, at point: CGPoint) throws -> Bool {
       let event = try crossingEvent(at: point, deltaX: side == .right ? delta : 0)
@@ -131,9 +138,10 @@ struct DisplayArrangementControllerTests {
     #expect(try !push(100, at: past))
     #expect(try !push(98, at: edge))
     // A refused warp keeps the push for the next event.
-    warp.withLock { $0 = .failure }
+    warp.withLock { $0.result = .failure }
     #expect(try !push(1, at: edge))
-    warp.withLock { $0 = .success }
+    #expect(warp.withLock { $0.attempts } == 1)
+    warp.withLock { $0.result = .success }
     #expect(try push(1, at: edge))
     #expect(try !push(90, at: edge))
     #expect(try !push(0, at: CGPoint(x: 700, y: 491)))
