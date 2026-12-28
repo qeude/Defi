@@ -331,7 +331,9 @@ checksums:
 The script checks the bundle signature and architecture, rejects private key
 material, provisioning profiles, personal source paths, and email addresses,
 then writes `Defi-v<version>.zip`, `Defi-v<version>.dmg`, and their SHA-256
-files under `dist/`. Upload only those four files to the matching release tag.
+files under `dist/`. It also writes `Defi-v<version>.dSYM.zip`, the symbols of
+that same build, which crash reports need. Upload only those five files to the
+matching release tag.
 
 Then update `qeude/homebrew-tap` with the release URL and SHA-256. The Cask must
 install `Defi.app`, expose `Defi.app/Contents/MacOS/defi` through a `binary`
