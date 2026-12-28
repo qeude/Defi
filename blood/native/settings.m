@@ -313,7 +313,6 @@ static void buildMenus(id quits) {
   [app addItemWithTitle:systemWord(@"Show All") action:@selector(unhideAllApplications:) keyEquivalent:@""];
   [app addItem:NSMenuItem.separatorItem];
   [app addItemWithTitle:systemWordNamed(@"Quit %@") action:@selector(quit) keyEquivalent:@"q"].target = quits;
-  [menu(systemWord(@"File")) addItemWithTitle:systemWord(@"Close") action:@selector(performClose:) keyEquivalent:@"w"];
   NSMenu *edit = menu(systemWord(@"Edit"));
   [edit addItemWithTitle:systemWord(@"Undo") action:NSSelectorFromString(@"undo:") keyEquivalent:@"z"];
   [edit addItemWithTitle:systemWord(@"Redo") action:NSSelectorFromString(@"redo:") keyEquivalent:@"Z"];
@@ -325,6 +324,7 @@ static void buildMenus(id quits) {
   [edit addItemWithTitle:systemWord(@"Select All") action:@selector(selectAll:) keyEquivalent:@"a"];
   [menu(systemWord(@"View")) addItemWithTitle:systemWord(@"Enter Full Screen") action:@selector(toggleFullScreen:) keyEquivalent:@"f"].keyEquivalentModifierMask = NSEventModifierFlagFunction;
   NSMenu *window = menu(systemWord(@"Window"));
+  [window addItemWithTitle:systemWord(@"Close") action:@selector(performClose:) keyEquivalent:@"w"];
   [window addItemWithTitle:systemWord(@"Minimize") action:@selector(performMiniaturize:) keyEquivalent:@"m"];
   [window addItemWithTitle:systemWord(@"Zoom") action:@selector(performZoom:) keyEquivalent:@""];
   [window addItem:NSMenuItem.separatorItem];
@@ -645,6 +645,7 @@ static void buildMenus(id quits) {
     cell->badge = [DefiBadge new];
     [cell->badge symbol:defi_text_of(data, @"symbol") color:defi_color_named(defi_text_of(data, @"color"))];
     [cell addSubview:cell->badge];
+    if (row == t.selectedRow) cell->title.font = defi_system_font(13, NSFontWeightSemibold);
     return cell;
   }
   NSMutableArray *said = [NSMutableArray arrayWithObject:cell->title.text];
@@ -821,13 +822,6 @@ static CAAnimation *slide(NSString *key, CGFloat from, CGFloat to) {
 - (instancetype)initWithFrame:(NSRect)frame {
   self = [super initWithFrame:frame];
   self.wantsLayer = YES;
-  // The wallpaper tints it, as it tints the sidebar.
-  NSVisualEffectView *back = [[NSVisualEffectView alloc] initWithFrame:self.bounds];
-  back.material = NSVisualEffectMaterialContentBackground;
-  back.blendingMode = NSVisualEffectBlendingModeWithinWindow;
-  back.state = NSVisualEffectStateActive;
-  back.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-  [self addSubview:back];
   pages = [[DefiFlipped alloc] initWithFrame:self.bounds];
   pages.wantsLayer = YES;
   [self addSubview:pages];
@@ -1013,6 +1007,16 @@ static CAAnimation *slide(NSString *key, CGFloat from, CGFloat to) {
   window.tabbingMode = NSWindowTabbingModeDisallowed;
   window.titleVisibility = NSWindowTitleHidden;
   window.titlebarAppearsTransparent = YES;
+  window.opaque = NO;
+  window.backgroundColor = NSColor.clearColor;
+  // What lies behind the window tints it all, under the sidebar too: only the frame view holds both.
+  NSView *frame = window.contentView.superview;
+  NSVisualEffectView *back = [[NSVisualEffectView alloc] initWithFrame:frame.bounds];
+  back.material = NSVisualEffectMaterialPopover;
+  back.blendingMode = NSVisualEffectBlendingModeBehindWindow;
+  back.state = NSVisualEffectStateActive;
+  back.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+  [frame addSubview:back positioned:NSWindowBelow relativeTo:window.contentView];
   window.toolbarStyle = NSWindowToolbarStyleUnified;
   window.contentMinSize = CGSizeMake(860, 620);
   window.delegate = self;

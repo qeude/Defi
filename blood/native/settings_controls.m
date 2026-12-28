@@ -1246,7 +1246,7 @@ static NSImage *brand(NSString *name) {
     box.contentViewMargins = NSZeroSize;
     box.fillColor = [NSColor colorWithName:nil dynamicProvider:^NSColor *(NSAppearance *look) {
       BOOL dark = [[look bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]] isEqual:NSAppearanceNameDarkAqua];
-      return [NSColor colorWithGenericGamma22White:dark ? 1 : 0 alpha:0.05];
+      return [NSColor colorWithGenericGamma22White:dark ? 1 : 0 alpha:dark ? 0.1 : 0.05];
     }];
     box.contentView = [DefiFlipped new];
     NSImageView *image = [NSImageView imageViewWithImage:defi_symbol(defi_text_of(tile, @"symbol"), 17, NSFontWeightRegular)];

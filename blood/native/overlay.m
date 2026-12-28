@@ -581,8 +581,9 @@ static BOOL shows(WindowPicture *p, CGSize size) { return p && defi_sizes_match(
   if (!root || presenting || reducesMotion) return;
   warmUntil = now() + 0.4;
   if (warmth.hidden) {
-    CABasicAnimation *stir = [CABasicAnimation animationWithKeyPath:@"transform.translation.y"];
-    stir.fromValue = @0; stir.toValue = @0.02; stir.duration = 0.1; stir.autoreverses = YES; stir.repeatCount = INFINITY;
+    CABasicAnimation *stir = [CABasicAnimation animationWithKeyPath:@"opacity"];
+    // A move too small to see draws no frame: the display would rest again. This one draws each of them.
+    stir.fromValue = @0.001; stir.toValue = @0.004; stir.duration = 0.1; stir.autoreverses = YES; stir.repeatCount = INFINITY;
     defi_quiet();
     warmth.hidden = NO;
     defi_start(stir, warmth, @"warm", 0);
