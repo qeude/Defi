@@ -81,9 +81,9 @@ extension Daemon {
       let otherDisplays = latestMonitors.filter { $0.id != monitor.id }.map(\.physicalFrame)
       // Parking moves a window without resizing it, so its spot follows its real size;
       // the layout size would leave a lasting size mismatch, learnt as width rounding.
-      let parkAtLayoutSize = { (assignment: FrameAssignment) -> Rect in
+      let parkAtLayoutSize = { [parkInCorners = config.layout.parkInCorners] (assignment: FrameAssignment) -> Rect in
         parkedFrame(assignment.frame, display: monitorSnapshot.physicalFrame,
-          visibleFrame: monitorSnapshot.frame, otherDisplays: otherDisplays)
+          visibleFrame: monitorSnapshot.frame, otherDisplays: otherDisplays, inCorners: parkInCorners)
       }
       let park = { [windows = state.windows, resizedParkedWindowIDs] (assignment: FrameAssignment) -> Rect in
         var frame = assignment.frame

@@ -64,6 +64,7 @@ enum SettingsOption: String, CaseIterable, Sendable {
   case reservedTop
   case reservedBottom
   case hideParkedEdges
+  case parkInCorners
   case modSymbol
   case focusFollowsPointer
   case pointerFollowsFocus
@@ -146,6 +147,7 @@ enum SettingsOption: String, CaseIterable, Sendable {
     case .reservedTop: (.layout, "layout.reserved_top")
     case .reservedBottom: (.layout, "layout.reserved_bottom")
     case .hideParkedEdges: (.layout, "layout.hide_parked_edges black line sliver screen edge parked windows")
+    case .parkInCorners: (.layout, "layout.park_in_corners shadow dark band screen edge parked windows")
     case .modSymbol: (.keyboard, "mod hyper symbol shortcut display")
     case .focusFollowsPointer: (.input, "input.focus_follows_mouse mouse")
     case .pointerFollowsFocus: (.input, "input.mouse_follows_focus mouse")
@@ -227,6 +229,7 @@ enum SettingsOption: String, CaseIterable, Sendable {
     case .reservedTop: "Reserved top area"
     case .reservedBottom: "Reserved bottom area"
     case .hideParkedEdges: "Hide parked window edges"
+    case .parkInCorners: "Park hidden windows in the corners"
     case .modSymbol: "Show mod as ✧"
     case .focusFollowsPointer: "Focus follows pointer"
     case .pointerFollowsFocus: "Move pointer to keyboard focus"

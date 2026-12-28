@@ -19,7 +19,7 @@ struct SettingsSearchTests {
     ("preset_window_heights", .option(.heightPresets)), ("height presets", .option(.heightPresets)),
     ("animation.stiffness", .option(.animationStiffness)), ("overshoot", .option(.animationDamping)),
     ("center lone column", .option(.centerLoneColumn)),
-    ("parked window edges", .option(.hideParkedEdges)),
+    ("parked window edges", .option(.hideParkedEdges)), ("park_in_corners", .option(.parkInCorners)),
     ("layout.always_center_single_column", .option(.centerLoneColumn)), ("single column", .option(.centerLoneColumn)),
   ] as [(String, SettingsDestination)])
   func queryFindsDestinationFirst(query: String, destination: SettingsDestination) {

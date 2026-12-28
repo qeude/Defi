@@ -77,6 +77,11 @@ struct LayoutSettingsView: View {
             "A thin black line on each side of the screen covers the edge of hidden windows.")
         }
           .settingsSearchTarget(.hideParkedEdges)
+        Toggle(isOn: boolBinding(model, table: "layout", key: "park_in_corners", value: model.config.layout.parkInCorners)) {
+          SettingsInfoLabel(SettingsOption.parkInCorners.title,
+            "Hidden windows wait at the bottom corners, so their shadows do not darken the sides of the screen.")
+        }
+          .settingsSearchTarget(.parkInCorners)
       }
     }
     .formStyle(.settingsCards)

@@ -141,7 +141,8 @@ extension Daemon {
     let bordersChanged =
       previousConfig.decorations.borders
       != nextConfig.decorations.borders
-    if requiresLayout || viewportsChanged || bordersChanged {
+    let parkingChanged = previousConfig.layout.parkInCorners != nextConfig.layout.parkInCorners
+    if requiresLayout || viewportsChanged || bordersChanged || parkingChanged {
       rebaseFloatingWindowFrames(
         previousViewports: previousViewports,
         nextViewports: nextViewports,
@@ -149,7 +150,7 @@ extension Daemon {
       )
       synchronizeScrollOffsets(state: &state, viewports: nextViewports)
       var animated = false
-      if !bordersChanged, !viewportsChanged,
+      if !bordersChanged, !viewportsChanged, !parkingChanged,
         configurationOnlyRecenters(from: previousConfig, to: nextConfig)
       {
         animated = startScrollAnimationsIfNeeded()

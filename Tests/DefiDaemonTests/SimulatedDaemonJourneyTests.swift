@@ -1244,6 +1244,23 @@ struct SimulatedDaemonJourneyTests {
   }
 
   @Test @NavigationActor
+  func `Hidden windows wait at a bottom corner with park_in_corners and return to their place`() async throws {
+    try await withDesktop(config: "[layout]\npark_in_corners = true\n[workspaces]\nnames = [\"a\", \"b\"]\n") { desktop in
+      try desktop.run("workspace a")
+      let window = desktop.openWindow()
+      let shown = try #require(desktop.frame(of: window))
+      let visible = desktop.monitors[0].frame
+      try desktop.run("workspace b")
+      let parked = try #require(desktop.frame(of: window))
+      #expect(desktop.isParked(window))
+      #expect(parked.y == visible.y + visible.height - 32)
+      #expect(parked.width == shown.width && parked.height == shown.height)
+      try desktop.run("workspace a")
+      #expect(desktop.frame(of: window) == shown)
+    }
+  }
+
+  @Test @NavigationActor
   func `A size read while parked corrects the next parking spot`() async throws {
     try await withDesktop { desktop in
       let first = desktop.openWindow()

@@ -91,6 +91,10 @@ window can have that same frame, so Defi also asks for a fullscreen Space or the
   never blinks. Re-parking such windows by
   stacking order was tried: the order changes with every write, and the layout
   never settled.
+- macOS draws the shadow of a parked window on the display it is parked beside, and only the
+  app that owns a window can turn its shadow off. Shadows add up: 15 windows at one side
+  edge darken a band about 17 points wide along its whole height. `layout.park_in_corners`
+  parks them at the bottom corners instead, where only the corner is shaded.
 - A resize that would leave less than 24 points of a window on screen at the left
   edge of a display is refused or widened; at the right edge any size is taken
   (measured on macOS 27.3). A window resized while parked therefore takes its new
