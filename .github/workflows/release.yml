@@ -122,7 +122,7 @@ jobs:
               --title "Defi v$VERSION"
           fi
           gh release upload "v$VERSION" "dist/Defi-v$VERSION.zip" "dist/Defi-v$VERSION.zip.sha256" \
-            "dist/Defi-v$VERSION.dmg" "dist/Defi-v$VERSION.dmg.sha256" --clobber
+            "dist/Defi-v$VERSION.dmg" "dist/Defi-v$VERSION.dmg.sha256" "dist/Defi-v$VERSION.dSYM.zip" --clobber
           if [[ "$VERSION" == *-* ]]; then
             gh release edit "v$VERSION" --draft=false --prerelease --latest=false
           else

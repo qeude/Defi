@@ -64,6 +64,12 @@ rm -rf "$STAGING_BUNDLE"
 mkdir -p "$APP_MACOS" "$APP_RESOURCES"
 cp "$BIN_DIR/$PROCESS_NAME" "$APP_BINARY"
 cp "$BIN_DIR/defi" "$CLI_BINARY"
+if [[ "$BUILD_CONFIGURATION" == release ]]; then
+  # Local symbols are half of the binaries. The dSYM keeps them for crash reports.
+  rm -rf "$STAGING_BUNDLE.dSYM"
+  /usr/bin/xcrun dsymutil "$APP_BINARY" "$CLI_BINARY" -o "$STAGING_BUNDLE.dSYM"
+  /usr/bin/strip -x -S "$APP_BINARY" "$CLI_BINARY"
+fi
 cp "$INFO_PLIST_SOURCE" "$APP_CONTENTS/Info.plist"
 # `defi version` and `defi doctor` compare this to tell two builds of one version apart.
 if GIT_COMMIT="$(git -C "$ROOT_DIR" rev-parse --short HEAD 2>/dev/null)"; then
