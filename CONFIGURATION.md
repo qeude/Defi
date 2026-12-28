@@ -962,8 +962,9 @@ its key, the Dock, or a hot corner.
 
 - To use three fingers, set `overview_gesture_fingers = 3`, and turn off
   three-finger drag in Accessibility › Pointer Control.
-- If the strip uses the same number of fingers, swiping up or down changes
-  workspace instead.
+- If both gestures use the same number of fingers, swipe sideways to move
+  the strip, up to open the Overview and down to close it. To switch workspaces
+  vertically, choose different finger counts or turn off the Overview swipe.
 - Every finger of the swipe must move. A thumb or palm resting beside them does not count.
 - To finish the zoom, lift your fingers past halfway, or flick.
 

@@ -110,20 +110,33 @@ struct ScrollGestureTests {
     #expect(swipe.update(at(0.9, [5, 6, 7]), time: 4.01)! == (1, 0, 0))
   }
 
-  /// What a hand on the trackpad asks for: one entry per 8 ms of finger count, moving 0.6% of the
-  /// trackpad each, or resting when negative.
+  /// One finger count per 8 ms, moving 0.6% of the trackpad times the direction vector, or resting when negative.
   struct Hand: CustomTestStringConvertible, Sendable {
     let testDescription: String
     let strip: Int, overview: Int
     let fingers: [Int]
     /// A thumb rests on the trackpad from the first finger to the last.
     var thumb = false
+    var direction = CGPoint(x: 0, y: 1)
+    var aspect = 1.0
+    var overviewOpen = false
+    var missionControl = false
     let asks: [String]
   }
 
   private static func hands() -> [Hand] {
     func hold(_ count: Int, _ steps: Int) -> [Int] { Array(repeating: count, count: steps) }
     return [
+      Hand(testDescription: "four shared fingers up", strip: 4, overview: 4, fingers: hold(4, 20) + [0],
+        asks: ["open", "settle"]),
+      Hand(testDescription: "four shared fingers down in Overview", strip: 4, overview: 4, fingers: hold(4, 20) + [0],
+        direction: CGPoint(x: 0, y: -1), overviewOpen: true, asks: ["close", "settle"]),
+      Hand(testDescription: "four shared fingers flick sideways on a wide trackpad", strip: 4, overview: 4, fingers: hold(4, 5) + [0],
+        direction: CGPoint(x: 4, y: 4.8), aspect: 0.6, asks: ["pan", "release"]),
+      Hand(testDescription: "macOS owns four fingers up", strip: 4, overview: 4, fingers: hold(4, 20) + [0],
+        missionControl: true, asks: []),
+      Hand(testDescription: "three shared fingers down outside Overview", strip: 3, overview: 3, fingers: hold(3, 20) + [0],
+        direction: CGPoint(x: 0, y: -1), asks: []),
       Hand(testDescription: "three fingers", strip: 3, overview: 4, fingers: hold(3, 20) + [0],
         asks: ["pan", "release"]),
       Hand(testDescription: "a three-finger flick", strip: 3, overview: 4, fingers: hold(3, 9) + [2, 0],
@@ -164,10 +177,11 @@ struct ScrollGestureTests {
     let monitor = InputMonitor(
       bindings: [:], userInputTracker: UserInputTracker(), pointerMotionTracker: PointerMotionTracker(),
       tracksPointerWindowTransitions: false, scrollGestureModifierBits: 0, scrollGestureFingers: hand.strip,
-      systemSwipes: { _ in (false, false) }, overviewGestureFingers: hand.overview,
+      systemSwipes: { _ in (false, hand.missionControl) }, overviewGestureFingers: hand.overview,
       deliverOverviewSwipe: { swipe in
         switch swipe {
-        case .began: asks.withLock { $0.append("open") }
+        case .began(let opening): asks.withLock { $0.append(opening ? "open" : "close") }
+        case .scrolled: asks.withLock { $0.append("scroll") }
         case .ended: asks.withLock { $0.append("settle") }
         default: break
         }
@@ -182,16 +196,18 @@ struct ScrollGestureTests {
         }
       },
       deliver: { _ in }, deliverOverview: { _ in }, deliverPointerMotion: { _ in }, tapReenabled: { _ in }, uptime: { clock.uptime }, afterPendingTouches: clock.after)
-    var y = 0.2
+    monitor.setOverviewModeEnabled(hand.overviewOpen)
+    var travel = 0.0
     for count in hand.fingers {
       clock.advance(by: 0.008)
-      if count > 0 { y += 0.006 }
+      if count > 0 { travel += 0.006 }
       let event = try #require(CGEvent(source: nil))
       event.timestamp = clock.stamp
       event.location = CGPoint(x: 700, y: 300)
       let thumb = hand.thumb && count != 0 ? [(id: 9, position: CGPoint(x: 0.2, y: 0.1))] : []
-      monitor.follow(event, touches: thumb + (0..<abs(count)).map { (id: $0, position: CGPoint(x: 0.3 + Double($0) * 0.1, y: y)) },
-        aspect: 1, modifierBits: 0, announcedModifierBits: 0)
+      let x = 0.3 + travel * hand.direction.x, y = 0.2 + travel * hand.direction.y
+      monitor.follow(event, touches: thumb + (0..<abs(count)).map { (id: $0, position: CGPoint(x: x + Double($0) * 0.1, y: y)) },
+        aspect: hand.aspect, modifierBits: 0, announcedModifierBits: 0)
     }
     clock.advance(by: 1)
     #expect(asks.withLock { $0 } == hand.asks)

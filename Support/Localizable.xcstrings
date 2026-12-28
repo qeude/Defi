@@ -2537,16 +2537,6 @@
         }
       }
     },
-    "Four-finger swipes move the strip. Choose another number of fingers for one of them." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "四指轻扫用于滚动窗口带。请为其中一个手势选取其他手指数。"
-          }
-        }
-      }
-    },
     "Full Changelog" : {
       "localizations" : {
         "zh-Hans" : {
@@ -6427,16 +6417,6 @@
         }
       }
     },
-    "The Overview uses this gesture. Choose a different number of fingers to enable scrolling." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "概览正在使用此手势。请选择不同的手指数量以启用滚动。"
-          }
-        }
-      }
-    },
     "The strip lands on the nearest column." : {
       "localizations" : {
         "zh-Hans" : {
@@ -6559,16 +6539,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "三指"
-          }
-        }
-      }
-    },
-    "Three-finger swipes move the strip. Choose another number of fingers for one of them." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "三指轻扫用于滚动窗口带。请为其中一个手势选取其他手指数。"
           }
         }
       }
@@ -6959,26 +6929,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "按住 %@ 并按上下方向键切换工作区。"
-          }
-        }
-      }
-    },
-    "used by scrolling" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "已用于滚动"
-          }
-        }
-      }
-    },
-    "used by the Overview" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "已用于概览"
           }
         }
       }

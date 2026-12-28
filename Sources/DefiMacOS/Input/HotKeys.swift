@@ -131,7 +131,7 @@ public final class HotKeyManager {
     self.modDragHandler = config.input.modDragMovesWindows ? modDragHandler : nil
     scrollGestureFingers = config.input.scrollGestureFingers
     scrollGestureSpeed = config.input.scrollGestureSpeed
-    overviewGestureFingers = config.input.overviewGestureActive ? config.input.overviewGestureFingers : nil
+    overviewGestureFingers = config.input.overviewGesture ? config.input.overviewGestureFingers : nil
     overviewPinch = config.overview.pinchZoom
     let gestureModifierBits = config.scrollGestureModifier == "none" ? 0 : try? Key(
       accelerator: "\(config.scrollGestureModifier)-a",
@@ -1387,10 +1387,15 @@ final class InputMonitor: @unchecked Sendable {
     route(strip: input)
   }
 
+  private func reservedStripAxes() -> (horizontal: Bool, vertical: Bool) {
+    let system = systemSwipes(scrollGestureFingers)
+    return (system.horizontal, system.vertical || overviewSwipe?.fingers == scrollGestureFingers)
+  }
+
   private func route(strip input: ScrollGestureInput) {
     // The Overview scrolls with the strip's swipe, so one hand moves both.
     if lock.withLock({ overviewModeEnabled }) {
-      if let travel = overviewStripSwipe.update(input, system: systemSwipes(scrollGestureFingers)) {
+      if let travel = overviewStripSwipe.update(input, system: reservedStripAxes()) {
         deliverOverviewSwipe(.scrolled(dx: travel.dx * scrollGestureSpeed, dy: travel.dy * scrollGestureSpeed))
       }
     } else {
@@ -1399,9 +1404,9 @@ final class InputMonitor: @unchecked Sendable {
     }
     // The Trackpad settings may have changed since the last swipe Defi could take.
     if input.phase == 1, input.modifierHeld {
-      let system = systemSwipes(scrollGestureFingers)
-      scrollGestures.horizontal = !system.horizontal
-      scrollGestures.vertical = !system.vertical
+      let reserved = reservedStripAxes()
+      scrollGestures.horizontal = !reserved.horizontal
+      scrollGestures.vertical = !reserved.vertical
     }
     // Disabled while the Overview is open: it only ends a strip pan the Overview opened over.
     _ = route(input)
@@ -1411,9 +1416,10 @@ final class InputMonitor: @unchecked Sendable {
     guard let fingers = overviewSwipe?.fingers else { return }
     let time = eventSeconds(event.timestamp)
     let open = lock.withLock { overviewModeEnabled }
+    let wasActive = overviewSwipe?.isActive == true
     let swipe = overviewSwipe?.update(touches, time: time, overviewOpen: open)
     // The strip's swipe keeps its fingers until they lift, one that joins them late included.
-    if scrollGestureFingers >= 3, scrollGestures.pan != nil || overviewStripSwipe.isPanning, overviewSwipe?.isActive == false {
+    if scrollGestureFingers >= 3, scrollGestures.pan != nil || overviewStripSwipe.isPanning, !wasActive {
       overviewSwipe?.ignore()
       return
     }

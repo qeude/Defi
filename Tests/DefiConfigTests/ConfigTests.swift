@@ -415,14 +415,7 @@ struct ConfigTests {
     #expect(try Config.decode(Data("[input]\noverview_gesture_focuses_hovered = true".utf8))
       .input.overviewGestureFocusesHovered)
     let overview = try Config.decode(Data("[input]\noverview_gesture = true\noverview_gesture_fingers = 3".utf8))
-    #expect(overview.input.overviewGestureActive && overview.input.overviewGestureFingers == 3)
-    // Swipes that move the strip keep their vertical axis for the workspaces.
-    #expect(!InputConfig(scrollGestures: true, scrollGestureFingers: 4, overviewGesture: true).overviewGestureActive)
-    #expect(InputConfig(scrollGestures: true, scrollGestureFingers: 3, overviewGesture: true).overviewGestureActive)
-    #expect(!InputConfig(scrollGestures: true, scrollGestureFingers: 3, overviewGesture: true,
-      overviewGestureFingers: 3).overviewGestureActive)
-    #expect(InputConfig(scrollGestures: false, scrollGestureFingers: 3, overviewGesture: true,
-      overviewGestureFingers: 3).overviewGestureActive)
+    #expect(overview.input.overviewGesture && overview.input.overviewGestureFingers == 3)
     #expect(!config.overview.windowPreviews)
     #expect(config.workspaces.showNameOnSwitch && !Config().workspaces.showNameOnSwitch)
     #expect(config.overview.windowCornerRadius == 18)

@@ -65,9 +65,9 @@ public struct InputConfig: Codable, Equatable, Sendable {
     self.overviewGestureFocusesHovered = overviewGestureFocusesHovered
   }
 
-  /// Swipes that move the strip keep their vertical axis for the workspaces.
-  public var overviewSwipesMoveStrip: Bool { scrollGestures && scrollGestureFingers == overviewGestureFingers }
-  public var overviewGestureActive: Bool { overviewGesture && !overviewSwipesMoveStrip }
+  public var sharesSwipeFingers: Bool {
+    scrollGestures && overviewGesture && scrollGestureFingers == overviewGestureFingers
+  }
 
   enum CodingKeys: String, CodingKey, CaseIterable {
     case focusFollowsMouse = "focus_follows_mouse"
