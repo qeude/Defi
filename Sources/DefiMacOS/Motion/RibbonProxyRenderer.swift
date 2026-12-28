@@ -76,14 +76,6 @@ final class RibbonProxyRenderer {
     }
   }
 
-  /// An opaque overlay occludes the windows below: their apps stop drawing and show
-  /// stale content when it lifts. Just below 1 they stay visible, as TrellisWM does.
-  func letWindowsDraw(_ draws: Bool, on display: CGDirectDisplayID) {
-    let alpha = draws ? ribbonProxyDrawingAlpha : 1
-    guard let panel = panels[display], panel.alphaValue != alpha else { return }
-    panel.alphaValue = alpha
-  }
-
   private func appKitFrame(_ area: Rect) -> CGRect {
     // AppKit's origin is the bottom left of the primary display.
     CGRect(x: area.x, y: (NSScreen.screens.first?.frame.height ?? 0) - area.y - area.height,
@@ -100,15 +92,18 @@ final class RibbonProxyRenderer {
     panels[display] = panel
     let reframed = panel.frame != appKitFrame
     if reframed { panel.setFrame(appKitFrame, display: false) }
-    guard let root = panel.contentView?.layer, let backdrop = root.sublayers?.first else { return nil }
+    guard let host = panel.contentView?.layer?.sublayers, host.count == 2, let backdrop = host[1].sublayers?.first else { return nil }
+    let (backing, root) = (host[0], host[1])
     CATransaction.begin(); CATransaction.setDisableActions(true)
     root.frame = CGRect(origin: .zero, size: appKitFrame.size)
     root.isHidden = true
+    backing.frame = root.frame
+    backing.isHidden = true
     CATransaction.commit()
     let ordered = !panel.isVisible
     if ordered { panel.orderFrontRegardless() }
     if created || reframed || ordered { ribbonProxyClearEventShape?(panel.windowNumber) }
-    return RibbonProxyLayers(root: root, backdrop: backdrop, area: area)
+    return RibbonProxyLayers(root: root, backdrop: backdrop, backing: backing, area: area)
   }
 
   /// The overlay panel for a display. Building it orders nothing, so tests assert its
@@ -123,21 +118,25 @@ final class RibbonProxyRenderer {
       collectionBehavior: [.canJoinAllSpaces, .stationary, .ignoresCycle]
     )
     panel.title = "Defi Ribbon"
-    panel.alphaValue = ribbonProxyDrawingAlpha
     let view = NSView(frame: CGRect(origin: .zero, size: frame.size))
     view.wantsLayer = true
     let root = CALayer(); root.frame = view.bounds
     // Until its first motion reads the display's own rate.
     root.setValue(120.0, forKey: ribbonProxyRefreshRateKey)
     root.masksToBounds = true; root.isHidden = true
+    root.opacity = ribbonProxyDrawingAlpha
+    // Each layer keeps its own opacity, which spares the compositor a pass and leaves nothing opaque over the holes.
+    root.allowsGroupOpacity = false
     let backdrop = CALayer(); backdrop.contentsGravity = .resize
-    // Every presentation waits for the wallpaper, so the backdrop always covers the
-    // screen: opaque, it spares the compositor the windows below (half its frame time).
-    backdrop.isOpaque = true; backdrop.backgroundColor = .black
+    // Every presentation waits for the wallpaper, so the backdrop always covers the screen.
+    backdrop.backgroundColor = .black
     // Below everything, including the landing zone.
     backdrop.zPosition = -1_000
     root.addSublayer(backdrop)
-    view.layer = root
+    let host = CALayer(), backing = CALayer()
+    backing.isHidden = true
+    host.sublayers = [backing, root]
+    view.layer = host
     panel.contentView = view
     return panel
   }
@@ -227,6 +226,44 @@ final class RibbonProxyPresenter {
     set { Self.cornerRadii = newValue }
   }
   private var hiddenBorderIDs: Set<WindowID> = []
+  private var pierced: (rows: [Int: IndexSet], bounds: CGRect) = ([:], .null)
+  /// An opaque backing with points missing inside each frame. A window seen through one stays visible to macOS, so its
+  /// app keeps drawing, while its shadow, whose redraw at a focus change costs the motion a frame, stays covered.
+  private func pierce(_ frames: [Rect], in layers: RibbonProxyLayers) {
+    let bounds = layers.root.bounds
+    var rows: [Int: IndexSet] = [:]
+    for frame in frames {
+      let shown = local(frame, layers.area).intersection(bounds)
+      guard shown.width >= 8, shown.height >= 8 else { continue }
+      for hole in ribbonProxyHoles(in: shown) { rows[Int(hole.y), default: []].insert(Int(hole.x)) }
+    }
+    guard rows != pierced.rows || bounds != pierced.bounds || layers.backing.sublayers == nil else { return }
+    pierced = (rows, bounds)
+    // Pieces are kept from one motion to the next: a new layer costs its commit far more than a new frame.
+    let kept = layers.backing.sublayers ?? []
+    var count = 0
+    func fill(_ frame: CGRect) {
+      guard frame.width > 0, frame.height > 0 else { return }
+      defer { count += 1 }
+      if count < kept.count { return kept[count].frame = frame }
+      let piece = CALayer()
+      piece.isOpaque = true; piece.backgroundColor = .black; piece.frame = frame
+      layers.backing.addSublayer(piece)
+    }
+    var top: CGFloat = 0
+    for (row, holes) in rows.sorted(by: { $0.key < $1.key }) {
+      let y = CGFloat(row)
+      fill(CGRect(x: 0, y: top, width: bounds.width, height: y - top))
+      var x: CGFloat = 0
+      for hole in holes { fill(CGRect(x: x, y: y, width: CGFloat(hole) - x, height: 1)); x = CGFloat(hole) + 1 }
+      fill(CGRect(x: x, y: y, width: bounds.width - x, height: 1))
+      top = y + 1
+    }
+    fill(CGRect(x: 0, y: top, width: bounds.width, height: bounds.height - top))
+    // An empty piece covers nothing, and is there for a motion with more holes.
+    for piece in kept.dropFirst(count) { piece.frame = .zero }
+  }
+
   private func setBordersHidden(_ hidden: Bool) {
     Self.setBordersHidden?(display, hidden ? hiddenBorderIDs : [], [], [])
   }
@@ -765,8 +802,10 @@ final class RibbonProxyPresenter {
       }
     }
     layers.root.removeAnimation(forKey: "fade")
-    layers.root.opacity = 1
-    layers.root.isHidden = false
+    layers.root.opacity = ribbonProxyDrawingAlpha
+    layers.root.allowsGroupOpacity = false
+    pierce(windows.flatMap { [$0.from, $0.to] } + stills.map(\.frame), in: layers)
+    layers.root.isHidden = false; layers.backing.isHidden = false
     layers.root.mask = nil
     let committing = CACurrentMediaTime()
     // Commit now, from this thread: the overlay is on screen before any native write. A drag
@@ -843,18 +882,7 @@ final class RibbonProxyPresenter {
     remainingIDs = Set(windows.filter { windowProxyVisibleOverlap($0.to, area) > 2 }.map(\.id))
     let drawn = Set(shown.map(\.id) + [draggedWindowID].compactMap { $0 })
     if holds { stop = 0 }
-    // The windows below redraw at their new place first; a long motion or a drag then
-    // goes opaque, which spares the compositor drawing them under every frame.
-    // Opaque from the start occluded every window below at each step: apps stopped
-    // and resumed drawing on every navigation.
     springStopped = false
-    if stop > 0.45 || keepsOffscreen {
-      Task { [weak self] in
-        try? await Task.sleep(for: .milliseconds(300))
-        guard let self, generation == token, presenting, !springStopped else { return }
-        letWindowsDraw(false)
-      }
-    }
     // The pointer or the fingers hold the overlay until the drag ends: nothing lands meanwhile,
     // and a landing without a drop layout must not glide to frames read before the drag.
     if held { landedNative = [:]; return true }
@@ -1105,17 +1133,11 @@ final class RibbonProxyPresenter {
     guard generation == token, presenting, drag == .idle else { return }
     springStopped = true
     MotionSignpost.end("ribbon", UInt64(display))
-    letWindowsDraw(true)
     stopMoving()
   }
 
   private func stopMoving() {
     RibbonProxyStore.shared.setMoving(false, display)
-  }
-
-  private func letWindowsDraw(_ draws: Bool) {
-    let display = display
-    DispatchQueue.main.async { RibbonProxyRenderer.shared.letWindowsDraw(draws, on: display) }
   }
 
   /// Freezes the screen as it is when an app creates a window: macOS's own placement
@@ -1170,10 +1192,10 @@ final class RibbonProxyPresenter {
   }
 
   /// Nothing behind the overlay shows: not while it fades out, nor lifted around slow windows.
-  var coversScreen: Bool { presenting && layers?.root.opacity == 1 && layers?.root.mask == nil }
+  var coversScreen: Bool { presenting && layers?.backing.isHidden == false }
 
   /// Drawn still and opaque, waiting for a layout; false once it fades out.
-  var isHolding: Bool { presenting && holdUntil > CACurrentMediaTime() && layers?.root.opacity == 1 }
+  var isHolding: Bool { presenting && holdUntil > CACurrentMediaTime() && layers.map { $0.root.opacity > 0 } == true }
 
   /// The held window is not one the ribbon opens (a dialog, a native tab): the screen
   /// moves again now. A layout that already took over the hold is left alone.
@@ -1204,6 +1226,7 @@ final class RibbonProxyPresenter {
     mask.frame = layers.root.bounds; mask.path = path
     CATransaction.begin(); CATransaction.setDisableActions(true)
     layers.root.mask = mask
+    layers.backing.isHidden = true
     ribbonProxyCommit(#line)
   }
 
@@ -1320,6 +1343,8 @@ final class RibbonProxyPresenter {
         fade.fromValue = 1; fade.toValue = 0; fade.duration = duration
         fade.timingFunction = CAMediaTimingFunction(name: easing)
         layers.root.opacity = 0
+        layers.root.allowsGroupOpacity = true
+        layers.backing.isHidden = true
         fade.preferredFrameRateRange = ribbonProxyFrameRateRange(for: layers.root)
         fade.beginTime = layers.root.convertTime(CACurrentMediaTime(), from: nil)
         layers.root.add(fade, forKey: "fade")
@@ -1458,6 +1483,8 @@ final class RibbonProxyPresenter {
     fade.duration = ribbonProxyClickFadeDuration
     fade.preferredFrameRateRange = ribbonProxyFrameRateRange(for: layers.root)
     layers.root.opacity = 0
+    layers.root.allowsGroupOpacity = true
+    layers.backing.isHidden = true
     // Under begin()'s key: a motion starting during this fade removes it.
     layers.root.add(fade, forKey: "fade")
     ribbonProxyCommit(#line)
@@ -1481,10 +1508,9 @@ final class RibbonProxyPresenter {
     presenting = false
     MotionSignpost.end("ribbon", UInt64(display))
     springStopped = true
-    letWindowsDraw(true)
     stopMoving()
     CATransaction.begin(); CATransaction.setDisableActions(true)
-    layers.root.isHidden = true
+    layers.root.isHidden = true; layers.backing.isHidden = true
     layers.root.mask = nil
     // The next motion styles fresh layers: kept ones pinned pictures the store had let go.
     for layer in windowLayers.values { layer.removeFromSuperlayer() }
@@ -1600,9 +1626,6 @@ final class RibbonProxyPresenter {
     else { return nil }
     guard let layers else { ribbonProxyCommit(#line); return nil }
     drag = .panning
-    // A gesture lasts: opaque at once, or the compositor redraws every window below the
-    // overlay at each frame of it (measured: about one hitch in three frames until then).
-    letWindowsDraw(false)
     var rests: [(CALayer, CGPoint)] = []
     // A motion still running continues from where it is drawn: along the gesture's axis the
     // strip moves as one, across it each window finishes its own way.
@@ -2121,7 +2144,16 @@ func ribbonProxyFullyOnScreen(_ frame: Rect) -> Bool {
   }
 }
 
-let ribbonProxyDrawingAlpha: CGFloat = 0.999
+/// Its middle and two opposite corners, clear of their rounding: a floating window centered over it covers only the first.
+func ribbonProxyHoles(in shown: CGRect) -> [CGPoint] {
+  let x = min(shown.width / 4, 32), y = min(shown.height / 4, 32)
+  return [CGPoint(x: shown.minX + x, y: shown.minY + y), CGPoint(x: shown.midX, y: shown.midY),
+    CGPoint(x: shown.maxX - x, y: shown.maxY - y)]
+}
+
+/// An opaque overlay occludes the windows below: their apps stop drawing and show stale content when it lifts. macOS
+/// takes a layer at 0.999 for opaque.
+let ribbonProxyDrawingAlpha: Float = 0.997
 let ribbonProxyClickFadeDuration: CFTimeInterval = 0.06
 
 /// The edge colour fills only an opaque picture in a frame larger than it: under a picture

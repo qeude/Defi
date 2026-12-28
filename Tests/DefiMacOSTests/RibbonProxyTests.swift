@@ -109,6 +109,16 @@ struct RibbonProxyTests {
     #expect(ends.withLock { $0 } == 3, "A display that leaves ends its motion")
   }
 
+  @Test func aCenteredFloatingWindowLeavesATilePierced() {
+    let tile = CGRect(x: 0, y: 0, width: 800, height: 800), floating = CGRect(x: 60, y: 60, width: 680, height: 680)
+    let holes = ribbonProxyHoles(in: tile)
+    #expect(holes.contains { !floating.contains($0) })
+    #expect(holes.allSatisfy { tile.contains($0) })
+    // A sliver too.
+    let sliver = CGRect(x: 10, y: 0, width: 8, height: 800)
+    #expect(ribbonProxyHoles(in: sliver).allSatisfy { sliver.contains($0) })
+  }
+
   @Test func landingWaitsForEveryVisibleTarget() {
     let a = WindowID(rawValue: 1), b = WindowID(rawValue: 2)
     let targets = [a: Rect(x: 10, y: 40, width: 800, height: 900),

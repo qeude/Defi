@@ -384,5 +384,7 @@ final package class RibbonProxyStore: @unchecked Sendable {
 struct RibbonProxyLayers: @unchecked Sendable {
   let root: CALayer
   let backdrop: CALayer
+  /// Opaque below the pictures, but for points where the windows show.
+  let backing: CALayer
   let area: Rect
 }
