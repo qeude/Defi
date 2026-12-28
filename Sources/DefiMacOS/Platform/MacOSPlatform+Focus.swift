@@ -385,6 +385,7 @@ extension MacOSPlatform {
         selectsSpecificWindow: selectsSpecificWindow,
         validatesSpecificWindowFocus: !selectsSpecificWindow,
         activatesApplication: activatesApplication,
+        buriedWindowElements: buriedWindowElements(under: windowID),
         foregroundWindowElements: (raisesTarget ? [element] : []) + foregroundWindowElements(
           above: windowID
         ),
@@ -650,6 +651,18 @@ extension MacOSPlatform {
     return pinned + ordered.compactMap { elements[$0] }
   }
 
+  private func buriedWindowElements(under targetWindowID: WindowID) -> [AXUIElement] {
+    guard ParkingCoverManager.coversNow.load(ordering: .relaxed), let processID = processIDs[targetWindowID] else { return [] }
+    let order = (snapshotEngine.lastCGWindowInventory ?? []).map { WindowID(rawValue: UInt64($0.id)) }
+      .filter { processIDs[$0] != nil }
+    let displays = lastMonitorFrames
+    let shown = Set(order.filter { id in
+      focusFrame(id).map { frame in displays.contains { targetIntersects(frame, monitor: $0) && !isParkedSliver(frame, on: $0) } } == true
+    })
+    return windowIDsBuried(order, shown: shown, target: targetWindowID)
+      .filter { processIDs[$0] == processID }.compactMap { elements[$0] }
+  }
+
   private func submitFocusRecoveryFallback(
     _ fallback: NativeFocusRecoveryFallback,
     timestamp: TimeInterval
@@ -730,6 +743,20 @@ extension MacOSPlatform {
     raise(windowIDs.compactMap { elements[$0] })
   }
 
+  /// Brings visible windows, back to front, over the parked ones macOS stacks above them; what belongs over
+  /// them comes last, then the window that has the focus. Another window of the app in front would take the
+  /// keyboard for a moment: it waits for the next focus, and the guard shows its corner meanwhile.
+  func raiseVisibleWindows(_ windowIDs: [WindowID]) {
+    let selected = desiredSelectedWindowID
+    let front = Set([frontmostProcessID, selected.flatMap { processIDs[$0] }].compactMap { $0 })
+    let shown = windowIDs.filter { id in
+      id != selected && !lastHiddenWindowIDs.contains(id) && processIDs[id].map(front.contains) != true
+    }
+    guard !shown.isEmpty || selected.map(windowIDs.contains) == true else { return }
+    raise(shown.compactMap { elements[$0] } + (selected.map(foregroundWindowElements) ?? [])
+      + [selected.flatMap { elements[$0] }].compactMap { $0 })
+  }
+
   /// Brings the pinned windows back over the strip, and the floating ones back over them.
   public func raisePinnedWindows(selected windowID: WindowID?) {
     guard !pinnedWindowIDsOverStrip.isEmpty else { return }
@@ -786,6 +813,16 @@ extension MacOSPlatform {
       }
     }
   }
+}
+
+/// The shown windows that a parked one covers, back to front.
+func windowIDsBuried(_ frontToBack: [WindowID], shown: Set<WindowID>, target: WindowID) -> [WindowID] {
+  guard let parked = frontToBack.firstIndex(where: { !shown.contains($0) && $0 != target }) else { return [] }
+  return frontToBack[parked...].filter { shown.contains($0) && $0 != target }.reversed()
+}
+
+private func isParkedSliver(_ frame: Rect, on display: Rect) -> Bool {
+  min(frame.x + frame.width, display.x + display.width) - max(frame.x, display.x) <= 4
 }
 
 /// A scratchpad stays in front only while it has the focus. macOS puts a raised window above its app's

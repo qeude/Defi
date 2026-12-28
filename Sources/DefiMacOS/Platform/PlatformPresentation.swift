@@ -108,7 +108,17 @@ extension MacOSPlatform {
 
   public var frontmostProcessID: pid_t? { presentationStatus.frontmostProcessID }
   public var reduceMotion: Bool { presentationStatus.reduceMotion }
-  @MainActor public func presentParkingEdgeLines(_ enabled: Bool) { ParkingEdgeLineManager.shared.enabled = enabled }
+  /// `layout.hide_parked_edges`: the wallpaper over parked windows, or a black line without Screen Recording.
+  @MainActor public func presentParkingEdges(_ hidden: Bool) {
+    let cover = ParkingCoverManager.shared
+    cover.hiddenWindowIDs = { [weak self] in self?.lastHiddenWindowIDs ?? [] }
+    cover.managedWindowIDs = { [weak self] in Set((self?.processIDs ?? [:]).keys) }
+    cover.targetFrames = { [weak self] in self?.targetFrames ?? [:] }
+    cover.raise = { [weak self] windowIDs in NavigationActor.enqueue { self?.raiseVisibleWindows(windowIDs) } }
+    cover.enabled = hidden
+    ParkingEdgeLineManager.shared.enabled = hidden
+  }
+  @MainActor public func presentStopReadingScreen() { ParkingCoverManager.shared.stopReading() }
   public nonisolated func enqueuePresentation(
     _ effect: @escaping @MainActor @Sendable (MacOSPlatform) -> Void
   ) {

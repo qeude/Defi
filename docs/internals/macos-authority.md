@@ -85,16 +85,16 @@ window can have that same frame, so Defi also asks for a fullscreen Space or the
   (measured on macOS 27.3). Pinned columns rely on it. Dragging the edge of a
   background window does not activate its app, so Defi focuses that window on
   release. Nothing lowers a window,
-  so a parked one in front of a visible one cannot be pushed behind it: the
-  1 pt black line Defi keeps along both side edges of every display
-  (`layout.hide_parked_edges`) covers such a sliver whatever the order, and
-  never blinks. Re-parking such windows by
-  stacking order was tried: the order changes with every write, and the layout
-  never settled.
+  so a parked one in front of a visible one cannot be pushed behind it: Defi
+  raises the visible one instead (see the wallpaper cover below). Re-parking such
+  windows by stacking order was tried: the order changes with every write, and the
+  layout never settled.
 - macOS draws the shadow of a parked window on the display it is parked beside, and only the
   app that owns a window can turn its shadow off. Shadows add up: 15 windows at one side
-  edge darken a band about 17 points wide along its whole height. `layout.park_in_corners`
-  parks them at the bottom corners instead, where only the corner is shaded.
+  edge darken a band about 17 points wide along its whole height. A shadow reaches 23
+  points sideways, 45 for the key window (macOS 27.3). `layout.park_in_corners` parks them
+  at the bottom corners, where only the corner is shaded, and `layout.hide_parked_edges`
+  draws the wallpaper over what is left.
 - A resize that would leave less than 24 points of a window on screen at the left
   edge of a display is refused or widened; at the right edge any size is taken
   (measured on macOS 27.3). A window resized while parked therefore takes its new
@@ -124,6 +124,30 @@ frame, so Defi reads the same metadata from the first sign of a new window until
 shows, for at most 0.12 s.
 Without the symbols, the hold starts at the Accessibility notification, unless the window
 already shows: hiding it then would blink it, so it grows into its slot from where it is.
+
+The wallpaper cover (`ParkingCoverManager`) is a strip of the desktop's own pixels at the
+normal window level, right above the frontmost parked window and under the visible ones.
+Above every window, it would hide the live shadow of the visible window beside it, which
+changes by up to 38/255 with the focus. An app that comes forward brings its parked
+windows with it, over the cover, and only WindowServer says so in time: its reorder event
+comes within 3 to 5 ms, against no Accessibility notification at all. That still left the
+slivers on screen for one or two frames, so at rest a guard above every normal window shows
+the same corner, visible windows' shadows included and their frames cut out. It only changes
+picture while the visible windows stay put, since a shadow changes with a reorder event
+(macOS 27.3), and hides when one moves. An app raises its windows one by one and buries again
+the one Defi just raised, so Defi asks up to four times. Raising another window of the app in front hands it the keyboard for 13 to 36 ms, so that one
+is raised before the focus moves instead, and otherwise stays under until the next focus. Without the motion overlay, windows
+land one by one, and the guard stays until the last one has, cut out where they arrive.
+Mission Control and a sliding full-screen Space report parked windows elsewhere: the covers
+stay as they are until those are back. macOS takes transient panels away in both, so the
+cover is not transient. The hidden set lags a landing by up to 75 ms, so a managed window
+showing one point counts as parked too, and the overlay lifts only once the covers are placed
+under it. Without the symbols, the cover is put back at the next layout pass. macOS announces no change of the desktop
+picture, so Defi compares the covered corners with the desktop: every frame or two after a
+hint, then less and less often, down to every 2 seconds. Without Screen Recording there is
+no wallpaper to draw, and a 1 pt black line covers the sliver but not the shadow. While
+the daemon restarts, nothing covers either. A process that exits while it reads the screen makes
+macOS ask the user about direct access to the screen, so Defi stops reading it first when it quits.
 
 Prototypes may try any other private API within the last two limits. One ships
 only with a gain measured beyond noise and a complete public fallback, and this

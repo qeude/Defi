@@ -37,6 +37,9 @@ struct AsyncFocusRequest: @unchecked Sendable {
   let selectsSpecificWindow: Bool
   let validatesSpecificWindowFocus: Bool
   let activatesApplication: Bool
+  /// Shown windows of the target's app that parked ones cover, back to front: raised before the target takes the keyboard,
+  /// since raising one afterwards hands it the keyboard for a moment.
+  var buriedWindowElements: [AXUIElement] = []
   let foregroundWindowElements: [AXUIElement]
   let inputGuard: FocusInputGuard?
   let recoveryRequest: NativeFocusRecoveryRequest?

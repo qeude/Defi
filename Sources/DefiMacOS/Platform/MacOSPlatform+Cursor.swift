@@ -314,6 +314,7 @@ extension MacOSPlatform {
       .union(nativeFullscreenPlaceholderManager.transparentSurfaceWindowIDs)
       .union(RibbonProxyRenderer.shared.surfaceWindowIDs)
       .union(ParkingEdgeLineManager.shared.surfaceWindowIDs)
+      .union(ParkingCoverManager.shared.surfaceWindowIDs)
     if let rawWindowID,
       let rawRecord = snapshot.records.first(where: {
         WindowID(rawValue: UInt64($0.id)) == rawWindowID

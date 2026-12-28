@@ -65,6 +65,35 @@ struct FocusMutationTests {
       floatingRaiseMS: 8_000))
   }
 
+  /// Raised after the target, a window of the same app takes the keyboard from it for a moment.
+  @Test(arguments: [false, true])
+  func buriedWindowsComeForwardBeforeTheTargetTakesTheKeyboard(alreadyFocused: Bool) {
+    let buried = AXUIElementCreateApplication(-74)
+    var target = request(-71)
+    target.buriedWindowElements = [buried]
+    let calls = Mutex<[String]>([])
+    let writer = AXFocusWriter(operations: AXFocusOperations(
+      targetIsFocused: { _, _ in alreadyFocused || calls.withLock { $0.contains("main") } },
+      setMain: { _ in calls.withLock { $0.append("main") }; return .success },
+      raise: { element in calls.withLock { $0.append(CFEqual(element, buried) ? "buried" : "target") }; return .success },
+      applicationIsActive: { _ in alreadyFocused },
+      awaitFrontmostProcess: { _, _, _ in },
+      prepareActivation: { { _ in .success } },
+      withTimeout: { _, _, perform in perform() }
+    ))
+    writer.submit(target) { _ in }
+    writer.queue.sync {}
+    #expect(calls.withLock { $0 } == (alreadyFocused ? [] : ["buried", "main"]))
+  }
+
+  @Test func onlyShownWindowsBehindAParkedOneComeForward() {
+    let ids = (1...5).map { WindowID(rawValue: $0) }
+    let buried = { windowIDsBuried(ids, shown: $0, target: ids[0]) }
+    #expect(buried([ids[0], ids[1]]) == [])
+    #expect(buried([ids[0], ids[2], ids[4]]) == [ids[4], ids[2]])
+    #expect(windowIDsBuried(ids, shown: Set(ids), target: ids[3]) == [])
+  }
+
   /// The app still raises the window once it answers, so asking twice only delays the next focus.
   @Test func aBusyFloatingAppIsAskedOnce() {
     let floating = AXUIElementCreateApplication(-73)

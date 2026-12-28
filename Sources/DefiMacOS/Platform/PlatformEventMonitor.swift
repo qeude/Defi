@@ -194,6 +194,7 @@ final class PlatformEventMonitor {
       sessionTokens.append(observe(center, name) { monitor, _ in
         guard let change = monitor.desktopSessionNormalizer.consume(event) else { return }
         monitor.desktopSessionActive = change == .becameActive
+        if monitor.desktopSessionActive { ParkingCoverManager.shared.watchWallpaper() }
         if !monitor.desktopSessionActive {
           monitor.activationGeneration &+= 1
           monitor.userInputTracker.activeProcessID = nil
@@ -210,6 +211,7 @@ final class PlatformEventMonitor {
       desktopSessionHandler(.becameInactive)
     }
     workspaceTokens.append(observe(center, NSWorkspace.activeSpaceDidChangeNotification) { monitor, _ in
+      ParkingCoverManager.shared.spaceChanged()
       monitor.handler(.space, nil)
     })
     // NSWorkspace does not report Defi's own activation, as when its Settings window opens.
@@ -246,6 +248,7 @@ final class PlatformEventMonitor {
     })
     defaultCenterTokens.append(observe(defaultCenter, NSApplication.didChangeScreenParametersNotification) { monitor, _ in
       ParkingEdgeLineManager.shared.refresh()
+      ParkingCoverManager.shared.refreshWallpaper()
       monitor.handler(.screens, nil)
     })
     displayCallbackRegistered = CGDisplayRegisterReconfigurationCallback(
@@ -300,6 +303,10 @@ final class PlatformEventMonitor {
     }
     if event.type == .leftMouseUp {
       NavigationActor.enqueue { RibbonProxyPresenter.endDrag() }
+      // An icon may have been dropped on the desktop.
+      if pressedWindowID == nil, leftPressPointerTravelled.load(ordering: .relaxed) {
+        ParkingCoverManager.shared.watchWallpaper()
+      }
     }
     let actions = mouseGestureNormalizer.actions(
       for: event.type,

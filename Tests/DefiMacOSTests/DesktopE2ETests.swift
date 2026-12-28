@@ -473,7 +473,7 @@ final class DesktopE2ETests: XCTestCase {
     XCTAssertTrue(pumpRunLoop(until: { holds(anchor) }, timeout: 1), "An unhidden strip anchor must converge")
     XCTAssertEqual(onNavigation { platform.hiddenWindowCount }, 0)
 
-    let parked = parkedFrame(window.frame, display: monitor.physicalFrame, visibleFrame: monitor.frame, otherDisplays: others)
+    let parked = parkedFrame(window.frame, display: monitor.physicalFrame, visibleFrame: monitor.frame, otherDisplays: others, inCorners: true)
     onNavigation { platform.apply([FrameAssignment(windowID: id, frame: parked)], hiddenWindowIDs: [id]) }
     XCTAssertTrue(pumpRunLoop(until: { holds(parked) }, timeout: 1.5),
       "Corner parking must converge, independently of the snapshot refresh budget")

@@ -212,14 +212,14 @@ The scrolling workspace is one continuous horizontal strip.
 - never minimize managed windows to implement virtual workspaces
 - park inactive-workspace windows through topology and Accessibility, never visual opacity
 - park every hidden window, from an inactive workspace or an offscreen column,
-  at its own size and height, leaving a one-point sliver on its own display, so
-  any uncovered motion is a short horizontal slide; take the first of the side
-  edge nearest the window, the other side edge, its bottom-right corner,
-  bottom-left corner, top-right corner, top-left corner, and bottom edge that
-  stays clear of every other display, else the one with the least overlap;
-  macOS pulls a window onto a display sharing its rows and most of its
-  width, keeping its title bar above its visible bottom; judge each spot
-  where macOS will leave it
+  at its own size, leaving a one-point sliver on its own display; take the
+  first spot clear of every other display, judged where macOS will leave the
+  window: near bottom corner, other one, near side edge, other one, top right,
+  top left, bottom edge, else the one with the least overlap; macOS pulls a
+  window onto a display sharing its rows and most of its width, keeping its
+  title bar above its visible bottom
+- draw the current wallpaper over parked slivers and shadows, above every
+  parked window and under every visible one
 - when display heights overlap, apply the temporary display staircase so
   partially visible columns never spill onto another display; commands and
   pointer crossings follow the desk the user arranged in System Settings;

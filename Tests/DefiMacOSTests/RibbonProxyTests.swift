@@ -620,6 +620,11 @@ struct RibbonProxyTests {
   @Test func parkedEdgeStripDoesNotCountAsOnScreen() {
     let bounds = CGRect(x: 0, y: 0, width: 1512, height: 940)
     #expect(!ribbonProxyShows(CGRect(x: 1511, y: 43, width: 1496, height: 898), in: bounds))
+    for sliver in [CGRect(x: 1511, y: -850, width: 1496, height: 898), CGRect(x: -1495, y: 43, width: 1496, height: 898)] {
+      let clear = ribbonProxyClearOfEdge(sliver, in: bounds)
+      #expect(clear.insetBy(dx: -40, dy: 0).intersection(bounds).isEmpty && clear.minY == sliver.minY)
+    }
+    #expect(ribbonProxyClearOfEdge(CGRect(x: 1215, y: 47, width: 489, height: 898), in: bounds).minX == 1215)
     #expect(!ribbonProxyShows(CGRect(x: 8, y: -935, width: 1496, height: 898), in: bounds))
     #expect(ribbonProxyShows(CGRect(x: 8, y: -888, width: 1496, height: 898), in: bounds))
     #expect(ribbonProxyShows(CGRect(x: 1215, y: 47, width: 489, height: 898), in: bounds))

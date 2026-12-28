@@ -454,7 +454,7 @@ final class Daemon {
       Task.detached(priority: .utility) { requestDefiScreenRecordingIfNeeded() }
     }
     let hideParkedEdges = config.layout.hideParkedEdges
-    platform.enqueuePresentation { $0.presentParkingEdgeLines(hideParkedEdges) }
+    platform.enqueuePresentation { $0.presentParkingEdges(hideParkedEdges) }
     platform.enqueuePresentation { [weak self] platform in
       platform.presentStartObserving(
         { [weak self] in

@@ -1,0 +1,689 @@
+import AppKit
+import DefiCore
+import DefiModel
+import Synchronization
+
+/// Draws the wallpaper over the slivers and shadows parked windows leave at the side edges of a display.
+/// Only the app that owns a window can turn its shadow off, so a strip of wallpaper goes right above the
+/// frontmost parked window, under the visible ones: their shadows still fall on it.
+/// An app that comes forward brings its parked windows over that strip, and a frame or two shows them before
+/// Defi puts it back: at rest, a guard above every window shows the same pixels, shadows included. It leaves
+/// once the stack is right again, or at once when a visible window moves.
+@MainActor
+final class ParkingCoverManager {
+  static let shared = ParkingCoverManager()
+
+  private struct Key: Hashable {
+    let display: CGDirectDisplayID
+    let edge: ParkingCoverEdge
+    /// A panel lives on the Space it was shown on and slides with it, as the parked windows do.
+    let space: UInt64
+  }
+
+  /// `layout.hide_parked_edges`; off until the daemon starts managing windows.
+  var enabled = false {
+    didSet {
+      guard enabled != oldValue else { return }
+      Self.coversNow.store(covers, ordering: .relaxed)
+      if enabled { observe(); refreshWallpaper(); watchWallpaper() } else { clear() }
+      ParkingEdgeLineManager.shared.refresh()
+    }
+  }
+  /// The windows the layout hides, and what brings buried ones forward; set by the platform.
+  var hiddenWindowIDs: () -> Set<WindowID> = { [] }
+  var managedWindowIDs: () -> Set<WindowID> = { [] }
+  var targetFrames: () -> [WindowID: Rect] = { [:] }
+  var raise: ([WindowID]) -> Void = { _ in }
+
+  private var strips: [Key: ParkingCoverStrip] = [:]
+  private var wallpapers: [CGDirectDisplayID: ParkingWallpaper] = [:] {
+    didSet { Self.coversNow.store(covers, ordering: .relaxed) }
+  }
+  private var capturing = false, captureAgain = false
+  private var updateQueued = false, waitsForLanding = false
+  private var observed: Set<WindowID> = []
+  private var lastRaise: (windows: [WindowID], at: TimeInterval, count: Int) = ([], 0, 0)
+  private var observes = false
+  private var wallpaperWatch: Task<Void, Never>?
+  private var wallpaperStore: DispatchSourceFileSystemObject?
+
+  /// The covers have a wallpaper to draw: no black line, and no sliver in the motion overlay.
+  var covers: Bool { enabled && !wallpapers.isEmpty }
+  nonisolated static let coversNow = Atomic(false)
+  var surfaceWindowIDs: Set<CGWindowID> { Set(strips.values.flatMap(\.windowIDs)) }
+
+  private func observe() {
+    guard !observes else { return }
+    observes = true
+    SkyLight.observeStacking { [weak self] windowID, reordered in
+      guard let self, enabled else { return }
+      if reordered || currentHidden().contains(WindowID(rawValue: UInt64(windowID))) || ProcessInfo.processInfo.systemUptime < landedAt + 0.15 {
+        update()
+      } else {
+        rearmGuards()
+      }
+    }
+    DistributedNotificationCenter.default().addObserver(
+      forName: Notification.Name("AppleInterfaceThemeChangedNotification"), object: nil, queue: .main
+    ) { _ in MainActor.assumeIsolated { Self.shared.watchWallpaper() } }
+    let store = URL.applicationSupportDirectory.appending(path: "com.apple.wallpaper/Store")
+    let descriptor = open(store.path(percentEncoded: false), O_EVTONLY)
+    guard descriptor >= 0 else { return }
+    let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: descriptor, eventMask: .write, queue: .main)
+    source.setEventHandler { MainActor.assumeIsolated { Self.shared.watchWallpaper() } }
+    source.setCancelHandler { close(descriptor) }
+    source.activate()
+    wallpaperStore = source
+  }
+
+  /// Defi is quitting: the covers stay to the end, without reading the screen again. A process that exits during
+  /// a read makes macOS ask the user about direct access to the screen (macOS 27.3).
+  func stopReading() {
+    reads = false
+    wallpaperWatch?.cancel()
+    guardArming?.cancel()
+    dropGuards()
+  }
+  private var reads = true
+
+  /// At once, or as a running motion lands: the window list waits on a WindowServer transaction,
+  /// which stalls the motion, and nothing shows under the overlay meanwhile.
+  func update() {
+    guard enabled else { return }
+    if RibbonProxyStore.shared.isMoving {
+      rearmGuards()
+      guard !waitsForLanding else { return }
+      waitsForLanding = true
+      Task { @MainActor in
+        await RibbonProxyStore.shared.untilStill()
+        waitsForLanding = false
+        update()
+      }
+      return
+    }
+    guard !updateQueued else { return }
+    updateQueued = true
+    // At once after a quiet moment; events come in bursts, and each pass lists every window.
+    let wait = max(0, appliedAt + 0.016 - ProcessInfo.processInfo.systemUptime)
+    DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [self] in
+      updateQueued = false
+      apply()
+    }
+  }
+  private var appliedAt: TimeInterval = 0
+
+  /// The motion overlay is about to lift: the covers go in place under it first.
+  func settle() async {
+    guard enabled, !RibbonProxyStore.shared.isMoving else { return }
+    apply()
+    // The cover hides the shadow of a visible window left under a parked one.
+    if leavesBuried { await drawGuards(priority: .userInitiated) }
+    CATransaction.flush()
+  }
+
+  private func apply() {
+    guard enabled, !RibbonProxyStore.shared.isMoving else { return update() }
+    appliedAt = ProcessInfo.processInfo.systemUptime
+    let hidden = currentHidden(), managed = managedWindowIDs()
+    let own = surfaceWindowIDs, ownProcessID = getpid()
+    var stack: [ParkingStackWindow] = [], order: [CGWindowID] = [], rings: [CGRect] = []
+    var missionControl = false
+    for info in cgWindowInfoList() ?? [] {
+      // Its Spaces bar: see `missionControlIsShown`.
+      if let layer = info.cgWindowLayer, layer > 0, info.cgWindowIsOnscreen,
+        info.cgWindowValue(kCGWindowOwnerName) as? String == "WindowManager", let bar = info.cgWindowRect {
+        missionControl = missionControl || wallpapers.values.contains {
+          abs(bar.width - $0.display.width) <= 2 && bar.height < $0.display.height / 2
+        }
+      }
+      guard info.cgWindowLayer == NSWindow.Level.normal.rawValue, let number = info.cgWindowID,
+        let frame = info.cgWindowRect, info.cgWindowAlpha > 0.01 else { continue }
+      if own.contains(number) { order.append(number); continue }
+      let id = WindowID(rawValue: UInt64(number))
+      // Defi's rings and rails hug a window that counts by itself.
+      guard managed.contains(id) || info.cgWindowOwnerPID != ownProcessID else {
+        if frame.width > 4 { rings.append(CGRect(frame)) }
+        continue
+      }
+      order.append(number)
+      stack.append(ParkingStackWindow(
+        id: id, frame: frame, hidden: hidden.contains(id) || managed.contains(id) && isParked(frame)))
+    }
+    let ids = Set(stack.map(\.id))
+    if ids != observed {
+      observed = ids
+      SkyLight.requestStackingEvents(for: ids.compactMap { CGWindowID(exactly: $0.rawValue) })
+    }
+    let covers = wallpapers.mapValues { parkingCovers(windows: stack, display: $0.display) }
+    let parked = Set(covers.values.flatMap(\.values).flatMap(\.parked))
+    guard !waitsForSystem(lost: covered.intersection(hidden).intersection(ids).subtracting(parked), missionControl) else { return }
+    covered = parked
+    noteHiddenWindows()
+    let now = ProcessInfo.processInfo.systemUptime
+    let landed = !isLanding(stack, hidden: hidden)
+    // An app may refuse its target.
+    if landed || landsUntil <= now {
+      if landed, landsUntil > 0 { landedAt = now }
+      landsUntil = 0
+      coming = []
+    }
+    let spaces = parkingCoverSpaces()
+    var shown: Set<Key> = [], buried: [WindowID] = []
+    for (display, wallpaper) in wallpapers {
+      guard let space = spaces(display) else { continue }
+      let covers = covers[display] ?? [:]
+      for (edge, cover) in covers {
+        guard let image = wallpaper.images[edge] else { continue }
+        let key = Key(display: display, edge: edge, space: space)
+        let strip = strips[key] ?? ParkingCoverStrip(display: wallpaper.display, edge: edge)
+        strips[key] = strip
+        shown.insert(key)
+        strip.draw(cover, image: image, on: wallpaper.display, coming: coming)
+        strip.order(cover, in: order)
+        for id in cover.buried where managed.contains(id) && !buried.contains(id) { buried.append(id) }
+      }
+      // An edge is bare for a moment between a window leaving its parking and the next one reaching it.
+      for edge in ParkingCoverEdge.allCases where covers[edge] == nil && landsUntil <= now {
+        strips[Key(display: display, edge: edge, space: space)]?.hide()
+      }
+    }
+    // Only a window near a cover shows in its picture, shadow included.
+    let near = shown.compactMap { strips[$0]?.area?.insetBy(dx: -64, dy: -64) }
+    let frames = Dictionary(stack.filter { window in
+      !window.hidden && near.contains { $0.intersects(CGRect(window.frame)) }
+    }.map { ($0.id, $0.frame) }) { first, _ in first }
+    let still = now < landedAt + 0.15 || frames == arrangement.frames
+    arrangement = Arrangement(
+      shown: shown, windows: stack.filter { !$0.hidden }.compactMap { CGWindowID(exactly: $0.id.rawValue) },
+      openings: stack.filter { !$0.hidden }.map { CGRect($0.frame) } + rings, frames: frames)
+    // A new window may still be opening: its shadow is not there yet.
+    let known = seen
+    seen = Set(order)
+    let new = frames.keys.contains { id in CGWindowID(exactly: id.rawValue).map { !known.contains($0) } == true }
+    // The parked windows may have come over the cover in the same moment.
+    let hold = new && now < landedAt + 0.15 ? 0.05 : 0
+    if hold > 0 { for strip in strips.values { strip.open(Array(frames.values.map { CGRect($0) })) } }
+    rearmGuards(swap: still && !new, hold: hold)
+    leavesBuried = !buried.isEmpty
+    raiseAgain(buried)
+  }
+  private var leavesBuried = false
+
+  /// The hidden set follows a motion by up to 75 ms, once the overlay lifts: only Defi leaves one point of a window.
+  private func isParked(_ frame: Rect) -> Bool {
+    let shown = wallpapers.values.map { CGRect(frame).intersection(CGRect($0.display)) }.filter { !$0.isEmpty }
+    return frame.width > 8 && !shown.isEmpty && shown.allSatisfy { $0.width <= 1.5 }
+  }
+
+  /// A hidden window is still on screen, or a shown one still where it was parked.
+  private func isLanding(_ stack: [ParkingStackWindow], hidden: Set<WindowID>) -> Bool {
+    let targets = targetFrames()
+    return stack.contains { window in
+      guard hidden.contains(window.id) else {
+        return targets[window.id].map { abs($0.x - window.frame.x) > 4 || abs($0.y - window.frame.y) > 4 } == true
+      }
+      return wallpapers.values.contains {
+        let shown = CGRect(window.frame).intersection(CGRect($0.display))
+        return shown.width > 4 && shown.height > 4
+      }
+    }
+  }
+
+  /// Mission Control and a full-screen Space sliding in or out move parked windows without Defi: the covers stay
+  /// as they are until those are back, which nothing reports.
+  private func waitsForSystem(lost: Set<WindowID>, _ missionControl: Bool) -> Bool {
+    let now = ProcessInfo.processInfo.systemUptime
+    guard missionControl || !lost.isEmpty else { lostSince = nil; return false }
+    let since = lostSince ?? now
+    lostSince = since
+    guard missionControl || now - since < 1 else { return false }
+    systemWait?.cancel()
+    systemWait = Task { @MainActor in
+      try? await Task.sleep(for: .seconds(0.1))
+      if !Task.isCancelled { update() }
+    }
+    return true
+  }
+  private var covered: Set<WindowID> = [], lostSince: TimeInterval?
+  private var systemWait: Task<Void, Never>?
+
+  /// An app raising its windows one by one buries again the one Defi just raised, so it is asked a few times.
+  /// One that refuses keeps its window cut out of the cover.
+  private func raiseAgain(_ buried: [WindowID]) {
+    let now = ProcessInfo.processInfo.systemUptime
+    if buried != lastRaise.windows || now - lastRaise.at > 1 { lastRaise = (buried, 0, 0) }
+    guard !buried.isEmpty, lastRaise.count < 4, now - lastRaise.at > 0.05 else { return }
+    lastRaise = (buried, now, lastRaise.count + 1)
+    raise(buried)
+    Task { @MainActor in
+      try? await Task.sleep(for: .seconds(0.06))
+      update()
+    }
+  }
+
+  private struct Arrangement {
+    var shown: Set<Key> = [], windows: [CGWindowID] = [], openings: [CGRect] = [], frames: [WindowID: Rect] = [:]
+  }
+  private var arrangement = Arrangement()
+  private var seen: Set<CGWindowID> = []
+  private var guardArming: Task<Void, Never>?
+  /// Without the motion overlay, windows reach their parking one by one over a few frames: the guards wait for
+  /// them, cut out where the shown ones arrive.
+  private var guardedHidden: Set<WindowID> = [], landsUntil: TimeInterval = 0, landedAt: TimeInterval = 0, coming: [CGRect] = []
+
+  private var announced: (hidden: Set<WindowID>, until: TimeInterval)?
+
+  /// The platform is about to move these windows away, and records it once their frames are on their way.
+  func willHide(_ hidden: Set<WindowID>) {
+    guard enabled else { return }
+    announced = (hidden, ProcessInfo.processInfo.systemUptime + 0.25)
+    noteHiddenWindows()
+    // Something else had just changed: no guard yet, and these windows are about to pass over the covers.
+    if !RibbonProxyStore.shared.isMoving, strips.values.allSatisfy({ $0.guarded == nil }) {
+      Task { await drawGuards(priority: .userInitiated) }
+    }
+    update()
+  }
+
+  private func currentHidden() -> Set<WindowID> {
+    let hidden = hiddenWindowIDs()
+    if let next = announced {
+      if hidden != next.hidden, ProcessInfo.processInfo.systemUptime < next.until { return next.hidden }
+      announced = nil
+    }
+    return hidden
+  }
+
+  private func noteHiddenWindows() {
+    let hidden = currentHidden()
+    guard hidden != guardedHidden else { return }
+    guardedHidden = hidden
+    // The motion overlay covers the landing.
+    guard !RibbonProxyStore.shared.isMoving else { landsUntil = 0; coming = []; return }
+    landsUntil = ProcessInfo.processInfo.systemUptime + 0.5
+    coming = targetFrames().filter { !hidden.contains($0.key) }.map { CGRect($0.value) }
+    for strip in strips.values { strip.open(coming) }
+  }
+
+  /// Takes the guards away, and draws them again once nothing has changed for a moment.
+  /// `swap`: the visible windows are where they were, so the guards only change picture, for a shadow that did.
+  func rearmGuards(swap: Bool = false, hold: TimeInterval = 0) {
+    guardArming?.cancel()
+    noteHiddenWindows()
+    if RibbonProxyStore.shared.isMoving {
+      // Under the overlay, taking a guard away would only delay its first frame.
+      for (key, strip) in strips where !RibbonProxyStore.shared.covers(key.display) { strip.dropGuard() }
+      return
+    }
+    let now = ProcessInfo.processInfo.systemUptime
+    let landing = max(landsUntil - now, hold)
+    if landing <= 0, !swap { dropGuards() }
+    guard enabled, !arrangement.shown.isEmpty else { return }
+    if landing <= 0, swap { swapGuards() }
+    guardArming = Task { @MainActor [weak self] in
+      if landing > 0 {
+        try? await Task.sleep(for: .seconds(landing))
+        guard !Task.isCancelled, let self else { return }
+        dropGuards()
+        update()
+      }
+      try? await Task.sleep(for: .seconds(0.2))
+      await self?.drawGuards(priority: .utility)
+    }
+  }
+
+  /// Events come in bursts, each of which would cancel the picture on its way.
+  private func swapGuards() {
+    swapAgain = true
+    guard swapping == nil else { return }
+    swapping = Task { @MainActor [self] in
+      while swapAgain, !Task.isCancelled {
+        swapAgain = false
+        await drawGuards(priority: .userInitiated)
+      }
+      if !Task.isCancelled { swapping = nil }
+    }
+  }
+  private var swapping: Task<Void, Never>?, swapAgain = false
+
+  private func dropGuards() {
+    swapping?.cancel()
+    swapping = nil
+    for strip in strips.values { strip.dropGuard() }
+  }
+
+  private func drawGuards(priority: TaskPriority) async {
+    guard reads, !Task.isCancelled, !RibbonProxyStore.shared.isMoving else { return }
+    let arrangement = arrangement, hidden = currentHidden()
+    let windows = arrangement.windows.filter { !hidden.contains(WindowID(rawValue: UInt64($0))) }
+    let areas = arrangement.shown.compactMap { key in strips[key]?.area.map { (key, $0) } }
+    let pictures = await Task.detached(priority: priority) {
+      areas.compactMap { key, area in captureDesktop(area, under: windows).map { (key, area, $0) } }
+    }.value
+    guard !Task.isCancelled, !RibbonProxyStore.shared.isMoving else { return }
+    for (key, area, picture) in pictures { strips[key]?.showGuard(picture, over: area, except: arrangement.openings + coming) }
+  }
+
+  /// The wallpaper may have changed: a new Space, display, appearance or picture.
+  func refreshWallpaper() {
+    guard enabled else { return }
+    Task { await captureWallpaper() }
+  }
+
+  private func captureWallpaper() async {
+    guard !capturing else { captureAgain = true; return }
+    capturing = true
+    defer { capturing = false }
+    repeat { captureAgain = false; await captureWallpaperOnce() } while captureAgain && enabled
+  }
+
+  private func captureWallpaperOnce() async {
+    guard reads else { return }
+    let displays = NSScreen.screens.compactMap { screen -> (CGDirectDisplayID, Rect)? in
+      guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
+      else { return nil }
+      let bounds = CGDisplayBounds(number.uint32Value)
+      return (number.uint32Value, Rect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: bounds.height))
+    }
+    let desktopSpace = parkingCoverSpaces()
+    let granted = ScreenCaptureAccess.shared.isGranted()
+    let captured: [CGDirectDisplayID: ParkingWallpaper] = !granted ? [:] : await Task.detached(priority: .userInitiated) {
+      var result: [CGDirectDisplayID: ParkingWallpaper] = [:]
+      for (display, bounds) in displays { result[display] = captureParkingWallpaper(bounds) }
+      return result
+    }.value
+    guard enabled else { return }
+    let live = Set(displays.map(\.0))
+    var next = wallpapers.filter { live.contains($0.key) && granted }
+    // A full-screen Space shows no wallpaper: the last picture waits for the desktop.
+    for (display, wallpaper) in captured where desktopSpace(display) != nil { next[display] = wallpaper }
+    wallpapers = next
+    for (key, strip) in strips where next[key.display] == nil { strip.close(); strips[key] = nil }
+    ParkingEdgeLineManager.shared.refresh()
+    update()
+  }
+
+  /// macOS announces no change of the desktop picture, nor an icon dropped on it: compares what the covers show
+  /// with the desktop, every frame or two after a hint or a change, then less and less often.
+  func watchWallpaper() {
+    guard enabled, reads else { return }
+    wallpaperWatch?.cancel()
+    wallpaperWatch = Task { [weak self] in
+      var pause = 0.016, changes = 0, first = self?.wallpapers.isEmpty == true
+      while true {
+        try? await Task.sleep(for: .seconds(pause), tolerance: .seconds(pause / 4))
+        guard !Task.isCancelled, let self, enabled else { return }
+        let changed = await wallpaperChanged()
+        guard !Task.isCancelled else { return }
+        if changed { await captureWallpaper() }
+        // Once it rests, and not at launch: this one goes through ScreenCaptureKit, for which macOS may ask again.
+        if !changed, changes > 0 {
+          if !first { WindowCaptureCache.shared.wallpaperChanged() }
+          first = false
+        }
+        changes = changed ? changes + 1 : 0
+        // Followed frame by frame for a fade; a picture that never rests is worth ten reads a second.
+        pause = !changed || wallpapers.isEmpty ? min(pause * 1.25, 2) : changes < 120 ? 0.016 : 0.1
+      }
+    }
+  }
+
+  private func wallpaperChanged() async -> Bool {
+    guard reads, !RibbonProxyStore.shared.isMoving else { return false }
+    guard ScreenCaptureAccess.shared.isGranted() else { return !wallpapers.isEmpty }
+    guard !wallpapers.isEmpty else { return true }
+    let spaces = parkingCoverSpaces()
+    let samples = strips.compactMap { key, strip -> (CGRect, CGImage)? in
+      guard strip.isShown, spaces(key.display) == key.space, let area = strip.area,
+        let part = wallpapers[key.display]?.part(key.edge, in: area) else { return nil }
+      return (area, part)
+    }
+    let guards = strips.compactMap { key, strip in
+      spaces(key.display) == key.space ? strip.guarded.map { ($0, strip.area ?? .zero) } : nil
+    }
+    let windows = arrangement.windows, armed = guardArming
+    // No event reports a window Defi does not watch.
+    let stale = await Task.detached(priority: .utility) {
+      guards.contains { image, area in captureDesktop(area, under: windows).map { !parkingImagesMatch($0, image) } == true }
+    }.value
+    if stale, armed == guardArming { rearmGuards(swap: true) }
+    guard !samples.isEmpty, stale || guards.count < samples.count else { return false }
+    return await Task.detached(priority: .utility) {
+      samples.contains { area, image in captureDesktop(area).map { !parkingImagesMatch($0, image) } == true }
+    }.value
+  }
+
+  private func clear() {
+    wallpaperWatch?.cancel()
+    guardArming?.cancel()
+    for strip in strips.values { strip.close() }
+    strips = [:]
+    wallpapers = [:]
+  }
+
+  /// A Space that is gone hands its panels over to another one.
+  func spaceChanged() {
+    strips = strips.filter { key, strip in
+      guard key.space != 0, let number = strip.windowID,
+        let spaces = SkyLightSpaceObserver.live.spaceIDsForWindow(number), !spaces.isEmpty,
+        !spaces.contains(key.space) else { return true }
+      strip.close()
+      return false
+    }
+    refreshWallpaper()
+    update()
+  }
+}
+
+/// The desktop Space each display shows, nil for a full-screen one; 0 when macOS cannot tell.
+private func parkingCoverSpaces() -> (CGDirectDisplayID) -> UInt64? {
+  let observer = SkyLightSpaceObserver.live
+  guard let spaces = observer.displaySpaces() else { return { _ in 0 } }
+  let byDisplay = Dictionary(spaces.map { ($0.displayUUID.uppercased(), $0) }) { first, _ in first }
+  return { display in
+    let uuid = observer.displayUUID(MonitorID(rawValue: UInt64(display)))?.uppercased()
+    guard let space = uuid.flatMap({ byDisplay[$0] }) ?? byDisplay["MAIN"] ?? spaces.first else { return 0 }
+    return space.currentSpaceType == fullscreenSpaceType ? nil : space.currentSpaceID ?? 0
+  }
+}
+
+/// The desktop at both side edges of a display, as WindowServer draws it: icons and widgets included.
+struct ParkingWallpaper: @unchecked Sendable {
+  let display: Rect
+  let images: [ParkingCoverEdge: CGImage]
+
+  func part(_ edge: ParkingCoverEdge, in area: CGRect) -> CGImage? {
+    guard let image = images[edge] else { return nil }
+    let strip = parkingCoverStrip(edge, of: display), scale = CGFloat(image.height) / strip.height
+    return image.cropping(to: area.offsetBy(dx: -strip.minX, dy: -strip.minY)
+      .applying(CGAffineTransform(scaleX: scale, y: scale)))
+  }
+
+}
+
+func parkingCoverStrip(_ edge: ParkingCoverEdge, of display: Rect) -> CGRect {
+  CGRect(x: edge == .left ? display.x : display.x + display.width - parkingCoverWidth, y: display.y,
+    width: parkingCoverWidth, height: display.height)
+}
+
+private func captureParkingWallpaper(_ display: Rect) -> ParkingWallpaper? {
+  var images: [ParkingCoverEdge: CGImage] = [:]
+  for edge in ParkingCoverEdge.allCases {
+    let area = parkingCoverStrip(edge, of: display)
+    guard let image = captureDesktop(area), !ribbonProxyImageIsBlack(image) else { return nil }
+    images[edge] = image
+  }
+  return ParkingWallpaper(display: display, images: images)
+}
+
+/// The desktop in an area, with some windows over it, front to back.
+private func captureDesktop(_ area: CGRect, under windows: [CGWindowID] = []) -> CGImage? {
+  let ids = (cgWindowInfoList(options: .optionOnScreenOnly) ?? []).filter {
+    ($0.cgWindowLayer ?? 0) < 0 && $0.cgWindowBounds?.intersects(area) == true
+  }.compactMap(\.cgWindowID)
+  return ids.isEmpty ? nil : windowCaptureArea?(windows + ids, area)
+}
+
+private func parkingImagesMatch(_ first: CGImage, _ second: CGImage) -> Bool {
+  func pixels(_ image: CGImage) -> Data? {
+    var data = Data(count: first.width * first.height * 4)
+    let drawn = data.withUnsafeMutableBytes { bytes in
+      CGContext(data: bytes.baseAddress, width: first.width, height: first.height, bitsPerComponent: 8,
+        bytesPerRow: first.width * 4, space: first.colorSpace ?? CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)?
+        .draw(image, in: CGRect(x: 0, y: 0, width: first.width, height: first.height)) != nil
+    }
+    return drawn ? data : nil
+  }
+  return first.width == second.width && first.height == second.height && pixels(first) == pixels(second)
+}
+
+private func roundedPath(_ rect: CGRect) -> CGPath {
+  let radius = min(defaultWindowCornerRadius, rect.width / 2, rect.height / 2)
+  return CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
+}
+
+private extension CGRect {
+  init(_ rect: Rect) { self.init(x: rect.x, y: rect.y, width: rect.width, height: rect.height) }
+}
+
+/// One strip along the full height of a side edge: only its mask changes, so it never resizes on screen.
+/// Its panels stay ordered in and their layers hide: a panel ordered back in shows its last picture for a frame.
+@MainActor
+private final class ParkingCoverStrip {
+  private let panel: NSPanel
+  private let picture = CALayer(), mask = CAShapeLayer()
+  private let guardPanel = makeOverlayPanel(level: NSWindow.Level(rawValue: elevatedWindowDimLevel))
+  private let guardPicture = CALayer(), guardMask = CAShapeLayer()
+  private var drawn: ParkingCover?
+  private var coming: [CGRect] = []
+  private var display: Rect
+
+  init(display: Rect, edge: ParkingCoverEdge) {
+    self.display = display
+    // Not transient: macOS takes those away for Mission Control and while a full-screen Space slides out.
+    panel = makeOverlayPanel(collectionBehavior: [.ignoresCycle, .stationary])
+    panel.title = "Defi Parking Cover"
+    let view = NSView()
+    view.wantsLayer = true
+    panel.contentView = view
+    mask.fillColor = .black
+    picture.mask = mask
+    picture.contentsGravity = .resize
+    view.layer?.addSublayer(picture)
+    guardPanel.title = "Defi Parking Guard"
+    let guardView = NSView()
+    guardView.wantsLayer = true
+    guardPanel.contentView = guardView
+    guardMask.fillColor = .black
+    guardPicture.isHidden = true
+    guardPicture.mask = guardMask
+    guardView.layer?.addSublayer(guardPicture)
+    place(on: display, edge: edge)
+  }
+
+  var isShown: Bool { panel.isVisible && !picture.isHidden }
+  var area: CGRect? {
+    drawn.map { CGRect(x: $0.area.x, y: $0.area.y, width: $0.area.width, height: $0.area.height) }
+  }
+  var windowIDs: [CGWindowID] { [panel, guardPanel].compactMap { $0.windowNumber > 0 ? CGWindowID($0.windowNumber) : nil } }
+  var windowID: CGWindowID? { panel.windowNumber > 0 ? CGWindowID(panel.windowNumber) : nil }
+
+  private func place(on display: Rect, edge: ParkingCoverEdge) {
+    let strip = parkingCoverStrip(edge, of: display)
+    self.edge = edge
+    self.display = display
+    panel.setFrame(CGRect(x: strip.minX, y: (NSScreen.screens.first?.frame.height ?? 0) - strip.maxY,
+      width: strip.width, height: strip.height), display: false)
+    guardPanel.setFrame(panel.frame, display: false)
+  }
+  private var edge = ParkingCoverEdge.left
+
+  func draw(_ cover: ParkingCover, image: CGImage, on display: Rect, coming: [CGRect]) {
+    if display != self.display { place(on: display, edge: edge); drawn = nil }
+    CATransaction.begin(); CATransaction.setDisableActions(true)
+    defer { CATransaction.commit() }
+    picture.isHidden = false
+    if picture.contents.map({ ($0 as AnyObject) === image }) != true {
+      picture.contents = image
+      picture.contentsScale = CGFloat(image.height) / display.height
+    }
+    guard cover.area != drawn?.area || cover.openings != drawn?.openings || coming != self.coming else { return }
+    drawn = cover
+    self.coming = coming
+    let strip = parkingCoverStrip(edge, of: display)
+    picture.frame = CGRect(origin: .zero, size: strip.size)
+    mask.frame = picture.frame
+    mask.path = cutOut(cover.openings.map { CGRect($0) } + coming, from: CGRect(cover.area), in: strip)
+  }
+
+  /// Windows are about to arrive there.
+  func open(_ frames: [CGRect]) {
+    guard let area, !frames.isEmpty else { return }
+    CATransaction.begin(); CATransaction.setDisableActions(true)
+    coming = frames
+    mask.path = mask.path.map { cutOut(frames, from: $0, in: parkingCoverStrip(edge, of: display)) }
+    guardMask.path = guardMask.path.map { cutOut(frames, from: $0, in: area) }
+    CATransaction.commit()
+  }
+
+  private func cutOut(_ openings: [CGRect], from area: CGRect, in strip: CGRect) -> CGPath {
+    cutOut(openings, from: CGPath(rect: local(area, in: strip), transform: nil), in: strip)
+  }
+
+  private func cutOut(_ openings: [CGRect], from path: CGPath, in strip: CGRect) -> CGPath {
+    openings.filter { $0.intersects(strip) }.reduce(path) { $0.subtracting(roundedPath(local($1, in: strip))) }
+  }
+
+  private func local(_ rect: CGRect, in strip: CGRect) -> CGRect {
+    CGRect(x: rect.minX - strip.minX, y: strip.maxY - rect.maxY, width: rect.width, height: rect.height)
+  }
+
+  /// Right above the frontmost parked window, unless nothing but parked windows is in between.
+  func order(_ cover: ParkingCover, in order: [CGWindowID]) {
+    guard let above = CGWindowID(exactly: cover.above.rawValue) else { return }
+    if let own = windowID.flatMap({ order.firstIndex(of: $0) }), let parked = order.firstIndex(of: above),
+      own + 1 == parked { return }
+    let first = !panel.isVisible
+    panel.order(.above, relativeTo: Int(above))
+    if first { ribbonProxyClearEventShape?(panel.windowNumber) }
+  }
+
+  func showGuard(_ image: CGImage, over area: CGRect, except openings: [CGRect]) {
+    guard isShown, area == self.area else { return }
+    let strip = parkingCoverStrip(edge, of: display)
+    CATransaction.begin(); CATransaction.setDisableActions(true)
+    guardPicture.contents = image
+    guardPicture.isHidden = false
+    guardPicture.frame = CGRect(x: area.minX - strip.minX, y: strip.maxY - area.maxY, width: area.width, height: area.height)
+    guardMask.frame = guardPicture.bounds
+    guardMask.path = cutOut(openings, from: area, in: area)
+    CATransaction.commit()
+    if !guardPanel.isVisible {
+      guardPanel.orderFrontRegardless()
+      ribbonProxyClearEventShape?(guardPanel.windowNumber)
+    }
+  }
+
+  /// The picture the guard shows.
+  var guarded: CGImage? { guardPicture.isHidden ? nil : guardPicture.contents.map { $0 as! CGImage } }
+
+  func dropGuard() { hide(guardPicture) }
+
+  func hide() {
+    dropGuard()
+    hide(picture)
+  }
+
+  private func hide(_ layer: CALayer) {
+    guard !layer.isHidden else { return }
+    CATransaction.begin(); CATransaction.setDisableActions(true)
+    layer.isHidden = true
+    CATransaction.commit()
+  }
+
+  func close() {
+    panel.orderOut(nil)
+    guardPanel.orderOut(nil)
+  }
+}

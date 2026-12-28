@@ -53,6 +53,24 @@ private let windowCaptureCompositeRaw: (@Sendable (CGWindowID, CGRect) -> CGImag
   }
 }()
 
+/// The windows given, front to back, as WindowServer composes them in an area: pixel for pixel what the
+/// screen shows without the others. Public CoreGraphics too, and it lights no recording indicator.
+private let windowCaptureAreaRaw: (@Sendable ([CGWindowID], CGRect) -> CGImage?)? = {
+  typealias Capture = @convention(c) (CGRect, CFArray, UInt32) -> Unmanaged<CGImage>?
+  guard let coreGraphics = dlopen(
+    "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", RTLD_LAZY),
+    let symbol = dlsym(coreGraphics, "CGWindowListCreateImageFromArray")
+  else { return nil }
+  let capture = unsafeBitCast(symbol, to: Capture.self)
+  let bestResolution: UInt32 = 1 << 3
+  return { windowIDs, area in
+    // Raw window numbers, not boxed objects.
+    var numbers = windowIDs.map { UnsafeRawPointer(bitPattern: Int($0)) }
+    guard let list = CFArrayCreate(nil, &numbers, numbers.count, nil) else { return nil }
+    return capture(area, list, bestResolution)?.takeRetainedValue()
+  }
+}()
+
 /// A capture takes tens of milliseconds; one still running past this has stalled.
 let windowCaptureDeadline: TimeInterval = 0.25
 
@@ -67,6 +85,13 @@ let windowCaptureDirectSpawned = windowCaptureDirectRaw.map {
 
 let windowCaptureComposite: (@Sendable (CGWindowID, CGRect) -> CGImage?)? = windowCaptureCompositeRaw.map {
   boundedCompositeCapture(deadline: windowCaptureDeadline, $0)
+}
+
+let windowCaptureArea: (@Sendable ([CGWindowID], CGRect) -> CGImage?)? = windowCaptureAreaRaw.map { capture in
+  let bounded = boundedCapture(deadline: windowCaptureDeadline) { (input: ([CGWindowID], CGRect)) in
+    capture(input.0, input.1)
+  }
+  return { windowIDs, area in bounded((windowIDs, area)) }
 }
 
 private func boundedCompositeCapture(

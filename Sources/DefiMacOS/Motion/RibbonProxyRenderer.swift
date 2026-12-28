@@ -656,6 +656,10 @@ final class RibbonProxyPresenter {
         !ribbonProxyShows(to, in: layers.root.bounds) {
         from = to
       }
+      if ParkingCoverManager.coversNow.load(ordering: .relaxed) {
+        from = ribbonProxyClearOfEdge(from, in: layers.root.bounds)
+        to = ribbonProxyClearOfEdge(to, in: layers.root.bounds)
+      }
       if releasedPan != nil, current != nil, hypot(to.midX - from.midX, to.midY - from.midY) > hypot(rigid.x, rigid.y) {
         rigid = CGPoint(x: to.midX - from.midX, y: to.midY - from.midY)
       }
@@ -1320,6 +1324,7 @@ final class RibbonProxyPresenter {
       let dimmed = (borderStyle?.inactiveDim ?? 0) > 0
         ? remainingIDs.subtracting([Self.dimFocus.current].compactMap { $0 }).subtracting(Self.undimmedWindowIDs) : []
       Task {
+        if ParkingCoverManager.coversNow.load(ordering: .relaxed) { await ParkingCoverManager.shared.settle() }
         if ringID != nil || !dimmed.isEmpty, let nativeBordersShown {
           // shortcut: a slow app's focus beyond 300 ms still leaves a short gap.
           let held = CACurrentMediaTime(), deadline = held + 0.3

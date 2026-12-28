@@ -50,6 +50,14 @@ extension AXFocusWriter {
           targetIsFocused: readTargetIsFocused()
         )
       }
+      if !request.buriedWindowElements.isEmpty,
+        !operations.applicationIsActive(request.processID) || !readTargetIsFocused() {
+        selectsSpecificWindow = true
+        for element in request.buriedWindowElements where isCurrent(queued) && inputGuardIsCurrent(request) {
+          operations.withTimeout(frameRefreshInterval, [element]) { _ = operations.raise(element) }
+          focusMutationApplied = true
+        }
+      }
       if selectsSpecificWindow {
         func attemptSelection() -> (main: AXError, raise: AXError) {
           guard isCurrent(queued) else { cancelled = true; return (.cannotComplete, .cannotComplete) }

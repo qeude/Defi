@@ -135,7 +135,7 @@ extension Daemon {
     }
     if windowManagementStarted, previousConfig.layout.hideParkedEdges != nextConfig.layout.hideParkedEdges {
       let hideParkedEdges = nextConfig.layout.hideParkedEdges
-      platform.enqueuePresentation { $0.presentParkingEdgeLines(hideParkedEdges) }
+      platform.enqueuePresentation { $0.presentParkingEdges(hideParkedEdges) }
     }
 
     let nextViewports = viewportsByMonitor

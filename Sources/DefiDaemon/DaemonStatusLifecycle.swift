@@ -486,6 +486,7 @@ extension Daemon {
   }
 
   private func finishShutdown() async {
+    platform.enqueuePresentation { $0.presentStopReadingScreen() }
     await accessibilityPermissionMonitor.stop()
     handleCheatsheetInput(.dismiss)
     closeRecentWindows()
