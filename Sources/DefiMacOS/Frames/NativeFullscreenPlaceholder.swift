@@ -305,7 +305,8 @@ final class NativeFullscreenPlaceholderManager {
       return WindowID(rawValue: UInt64(id))
     })
     let returnedWindowIDs = placeholders.isEmpty ? [] : returnedFullscreenWindowIDs(
-      among: Set(placeholders.map(\.windowID)), videoWindowHosts: videoWindowHosts, cgWindowInfos: onScreen)
+      among: Dictionary(placeholders.map { ($0.windowID, $0.monitorID) }, uniquingKeysWith: { $1 }),
+      videoWindowHosts: videoWindowHosts, cgWindowInfos: onScreen)
     for placeholder in placeholders {
       let panel: NativeFullscreenPlaceholderPanel
       if let existing = panels[placeholder.windowID] {
@@ -352,23 +353,21 @@ final class NativeFullscreenPlaceholderManager {
 /// Fullscreen windows already back on the desktop, before a snapshot tells: their card would show over them.
 /// A browser playing a video in a window of its own stays on the desktop meanwhile, under its card.
 func returnedFullscreenWindowIDs(
-  among windowIDs: Set<WindowID>,
+  among monitorIDs: [WindowID: MonitorID],
   videoWindowHosts: [WindowID: WindowID],
   cgWindowInfos: [NSDictionary],
-  displayFrames: [CGRect]? = nil,
+  displayFrame: (MonitorID) -> CGRect = { CGDisplayBounds(CGDirectDisplayID($0.rawValue)) },
   spaceObserver: SkyLightSpaceObserver = .live
 ) -> Set<WindowID> {
-  let displayFrames = displayFrames ?? activeDisplayIDs().map { CGDisplayBounds(CGDirectDisplayID($0.rawValue)) }
   let onDesktop = Set(cgWindowInfos.compactMap { info -> WindowID? in
     guard info.cgWindowLayer == 0, let number = info.cgWindowID, let frame = info.cgWindowBounds,
-      windowIDs.contains(WindowID(rawValue: UInt64(number))),
-      // Covering a display, or sliding out with its Space, the window is still fullscreen.
-      !displayFrames.contains(where: { display in
-        abs(frame.width - display.width) <= 2 && frame.height >= display.height * 0.8
-          && (abs(frame.minX - display.minX) > 2 || abs(frame.height - display.height) <= 2)
-      })
+      let monitorID = monitorIDs[WindowID(rawValue: UInt64(number))]
     else { return nil }
-    return WindowID(rawValue: UInt64(number))
+    let display = displayFrame(monitorID)
+    // Covering its display, or sliding out with its Space, the window is still fullscreen.
+    let fullscreen = abs(frame.width - display.width) <= 2 && frame.height >= display.height * 0.8
+      && (abs(frame.minX - display.minX) > 2 || abs(frame.height - display.height) <= 2)
+    return fullscreen ? nil : WindowID(rawValue: UInt64(number))
   })
   guard !onDesktop.isEmpty else { return [] }
   let videoWindowIDs = Set(videoWindowHosts.filter { onDesktop.contains($0.value) }.keys)
