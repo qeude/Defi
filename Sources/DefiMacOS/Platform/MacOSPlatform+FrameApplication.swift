@@ -960,8 +960,8 @@ extension MacOSPlatform {
           }
         }
       }
-      RibbonProxyPresenter.nativeBordersShown = { [weak self] ringWindowID, windowIDs in
-        await MainActor.run {
+      RibbonProxyPresenter.nativeBordersShown = { [weak self] ringWindowID, windowIDs, pause in
+        await ribbonProxyOnMain(after: pause) {
           guard let self else { return true }
           // Windows that get no dim: native fullscreen, hidden, closing, or of a hidden app.
           let dimming = windowIDs.subtracting(self.presentedNativeFullscreenWindowIDs)

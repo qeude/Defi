@@ -920,6 +920,12 @@ final package class WindowCaptureCache {
     refreshDue = due
     refresh = Task { [weak self] in
       do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+      if RibbonProxyStore.shared.isMoving {
+        // Woken by the end of the motion: a retry every 50 ms kept waking the processor during it.
+        await RibbonProxyStore.shared.untilStill()
+        guard !Task.isCancelled else { return }
+        do { try await Task.sleep(for: .milliseconds(25)) } catch { return }
+      }
       guard let self else { return }
       refreshing = true
       let afterLanding = refreshAfterLanding
