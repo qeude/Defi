@@ -23,7 +23,7 @@ sign-off before breaking it.
   offscreen `cacheDisplay` or `film` for the rest.
 - Offer to install a ready visible change on the Mac in use (lowest
   `script/dev.sh desktop-presence`), with gestures to try.
-- Asked about an issue, to judge, answer, or fix it: first read
+- To judge, answer, or fix an issue or outside PR: first read
   [issues](docs/agents/issues.md).
 
 ## Vocabulary
@@ -348,8 +348,8 @@ Name branches `type/short-kebab` (conventional types).
 Write docs, comments, commits and PRs in English.
 Preserve user changes. Never revert unrelated work.
 
-Greptile reviews new PRs; after a rewrite, comment `@greptileai review`.
-If complex, risky, or unsure, label it `macroscope-review`.
+Greptile reviews our new PRs; after a rewrite, comment `@greptileai review`.
+If complex, risky or unsure, label `macroscope-review`.
 If one is out of quota, ask the other: label or `@greptileai tier: plus`.
 
 ## Style
