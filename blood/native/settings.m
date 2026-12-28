@@ -415,6 +415,16 @@ static void buildMenus(id quits) {
   [self addSubview:title];
   return self;
 }
+- (void)viewDidMoveToWindow {
+  [super viewDidMoveToWindow];
+  NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+  [center removeObserver:self];
+  if (!self.window) return;
+  for (NSNotificationName name in @[NSWindowDidBecomeKeyNotification, NSWindowDidResignKeyNotification])
+    [center addObserver:self selector:@selector(tone) name:name object:self.window];
+  [self tone];
+}
+- (void)tone { title.textColor = !badge || self.window.isKeyWindow ? NSColor.labelColor : [NSColor.labelColor colorWithAlphaComponent:0.35]; }
 - (BOOL)isFlipped { return YES; }
 - (void)layout {
   [super layout];
@@ -1014,7 +1024,7 @@ static CAAnimation *slide(NSString *key, CGFloat from, CGFloat to) {
   NSVisualEffectView *back = [[NSVisualEffectView alloc] initWithFrame:frame.bounds];
   back.material = NSVisualEffectMaterialPopover;
   back.blendingMode = NSVisualEffectBlendingModeBehindWindow;
-  back.state = NSVisualEffectStateActive;
+  back.state = NSVisualEffectStateFollowsWindowActiveState;
   back.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
   [frame addSubview:back positioned:NSWindowBelow relativeTo:window.contentView];
   window.toolbarStyle = NSWindowToolbarStyleUnified;

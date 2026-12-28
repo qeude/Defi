@@ -816,7 +816,7 @@ static TourStage *navigationStage(TourState *state, NSImage *bar) {
   face.shadowOffset = CGSizeMake(0, on ? 0.5 : 2.5);
   face.transform = on ? CATransform3DConcat(CATransform3DMakeScale(0.96, 0.96, 1), CATransform3DMakeTranslation(0, 2, 0)) : CATransform3DIdentity;
   sign.foregroundColor = (on ? NSColor.whiteColor : NSColor.labelColor).CGColor;
-  name.foregroundColor = (on ? white(0.92) : NSColor.secondaryLabelColor).CGColor;
+  name.foregroundColor = (on ? white(0.92) : night ? white(0.57) : [NSColor.blackColor colorWithAlphaComponent:0.5]).CGColor;
 }
 @end
 
@@ -1132,12 +1132,13 @@ static CGRect dotFrame(uint64_t i, uint64_t step) { return CGRectMake(WIDTH / 2 
   CATransaction.disableActions = !animates || !defi_animates(YES);
   CATransaction.animationDuration = 0.36;
   CATransaction.animationTimingFunction = [CAMediaTimingFunction functionWithControlPoints:0.2 :0.9 :0.3 :1];
+  NSColor *ink = dark(foot) ? NSColor.whiteColor : NSColor.blackColor;
   [foot.effectiveAppearance performAsCurrentDrawingAppearance:^{
     for (uint64_t i = 0; i < 4; i++) {
       CGRect frame = dotFrame(i, step);
       self->dots[i].frame = CGRectMake(CGRectGetMidX(frame) - 3.5, frame.origin.y, 7, 7);
       self->dots[i].opacity = i == step ? 0 : 1;
-      self->dots[i].backgroundColor = [NSColor.secondaryLabelColor colorWithAlphaComponent:0.5 * (i <= TUTORIAL || self->state->advances ? 0.34 : 0.16)].CGColor;
+      self->dots[i].backgroundColor = [ink colorWithAlphaComponent:i <= TUTORIAL || self->state->advances ? 0.18 : 0.045].CGColor;
     }
     self->here.frame = dotFrame(step, step);
     self->here.backgroundColor = NSColor.controlAccentColor.CGColor;
