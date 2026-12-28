@@ -47,6 +47,23 @@ struct RibbonProxyTests {
     #expect(!ribbonProxySettlesWithStack(shown, parked, in: bounds))
   }
 
+  @Test func `A swipe draws a column its app has not moved yet at its own place, not over the next one`() {
+    let viewport = Rect(x: 0, y: 40, width: 1000, height: 800)
+    func column(_ x: Double) -> Rect { Rect(x: x, y: 40, width: 950, height: 800) }
+    func atNative(_ native: Rect, _ logical: Rect?, swiping: Bool = true) -> Bool {
+      windowProxyStartsAtNative(native, logical: logical, viewport: viewport, swiping: swiping)
+    }
+    // The last swipe sent it right, but it still sits in the middle of the display.
+    #expect(!atNative(column(25), column(985)))
+    // In place, or a few points off as its app rounds.
+    #expect(atNative(column(25), column(25)))
+    #expect(atNative(column(29), column(25)))
+    // Floating: it has no ribbon place.
+    #expect(atNative(column(300), nil))
+    // A dragged window stays under the pointer.
+    #expect(atNative(column(300), column(25), swiping: false))
+  }
+
   @Test func overviewZoomHoldsCapturesApartFromRibbonMotion() {
     let store = RibbonProxyStore(), display: CGDirectDisplayID = 3
     store.setOverviewZooming(true, MonitorID(rawValue: 3))
