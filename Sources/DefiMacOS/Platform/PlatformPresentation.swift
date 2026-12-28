@@ -200,10 +200,11 @@ extension MacOSPlatform {
     selectedWindowID: WindowID?, stackingWindowID: WindowID?, suppressedMonitorIDs: Set<MonitorID>) {
     let processIDs = snapshotEngine.nativeFullscreenProcessIDsByWindowID
     let fullscreenWindows = Dictionary(uniqueKeysWithValues: nativeFullscreenWindowIDs.map { ($0, processIDs[$0] ?? 0) })
+    let videoWindowHosts = snapshotEngine.companionFullscreenHostByCompanionID
     enqueuePresentation {
       $0.presentUpdateNativeFullscreenPlaceholders(placeholders, selectedWindowID: selectedWindowID,
         stackingWindowID: stackingWindowID, suppressedMonitorIDs: suppressedMonitorIDs,
-        fullscreenWindows: fullscreenWindows)
+        fullscreenWindows: fullscreenWindows, videoWindowHosts: videoWindowHosts)
     }
   }
   /// Leaves the fullscreen Space showing this window for its placeholder in the strip; the window stays fullscreen.

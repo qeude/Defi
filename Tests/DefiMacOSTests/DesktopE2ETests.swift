@@ -171,7 +171,13 @@ final class DesktopE2ETests: XCTestCase {
     XCTAssertTrue(pumpApplicationEvents(until: { monitorsShowingFullscreenSpace([:]).isEmpty }, timeout: 5),
       "The display must show its desktop")
     if placeholderShownFirst {
+      // A card never shows for a window back on the desktop.
+      window.orderOut(nil)
+      XCTAssertTrue(pumpApplicationEvents(until: {
+        !copyCGWindows(options: [.optionOnScreenOnly]).contains { Int($0.id) == window.windowNumber }
+      }, timeout: 2), "The fixture must leave the screen")
       sync(suppressed: [])
+      window.makeKeyAndOrderFront(nil)
     } else {
       // The daemon syncs on every tick, with no placeholder before the first fullscreen window.
       manager.sync([], selectedWindowID: nil, stackingWindowID: nil, accentColor: 0xffc0_99ff)

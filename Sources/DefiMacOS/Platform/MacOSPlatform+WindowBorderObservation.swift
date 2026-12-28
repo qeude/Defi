@@ -1024,7 +1024,8 @@ extension MacOSPlatform {
     selectedWindowID: WindowID?,
     stackingWindowID: WindowID?,
     suppressedMonitorIDs: Set<MonitorID>,
-    fullscreenWindows: [WindowID: pid_t] = [:]
+    fullscreenWindows: [WindowID: pid_t] = [:],
+    videoWindowHosts: [WindowID: WindowID] = [:]
   ) {
     if nativeFullscreenPlaceholderManager.sync(
       placeholders,
@@ -1032,6 +1033,7 @@ extension MacOSPlatform {
       stackingWindowID: stackingWindowID,
       suppressedMonitorIDs: suppressedMonitorIDs,
       fullscreenWindows: fullscreenWindows,
+      videoWindowHosts: videoWindowHosts,
       accentColor: borderStyle.activeColor
     ) {
       invalidatePointerCacheFromPresentation()
