@@ -63,6 +63,56 @@ struct DisplayArrangementControllerTests {
   }
 
   @Test
+  func `A push against a hidden Dock's edge waits for the Dock before crossing`() throws {
+    let desk = [
+      first: Rect(x: 0, y: 0, width: 1_512, height: 982), second: Rect(x: -2_048, y: -340, width: 2_048, height: 1_152),
+    ]
+    let technical = isolatedDisplayArrangement(desk, primary: first)
+    func router(_ edge: Direction?) -> DisplayPointerRouter {
+      let router = DisplayPointerRouter(hiddenDockEdge: { edge }, warpPointer: { _ in .success })
+      router.update(technical: technical, desk: desk)
+      return router
+    }
+    let edge = CGPoint(x: 0, y: 491), hidden = router(.left)
+    func push(_ deltaX: Double, at point: CGPoint = CGPoint(x: 0, y: 491)) throws -> Bool {
+      try hidden.route(crossingEvent(at: point, deltaX: deltaX))
+    }
+    #expect(try !push(-60))
+    // Leaving the edge starts the next push over.
+    #expect(try !push(20, at: CGPoint(x: 20, y: 491)))
+    #expect(try !push(-60))
+    // Moving along the edge, over the Dock, does not.
+    #expect(try !push(0))
+    #expect(hidden.warpCount == 0)
+    #expect(try push(-60))
+    // The way back leaves through an edge without a Dock.
+    let external = try #require(technical[second])
+    let back = CGPoint(x: external.x + external.width - 1, y: external.y + 600)
+    #expect(try push(5, at: back))
+    // Without a hidden Dock on that edge, the first push crosses.
+    for other in [nil, Direction.down] {
+      #expect(try router(other).route(crossingEvent(at: edge, deltaX: -5)))
+    }
+  }
+
+  @Test
+  func `The hidden Dock's edge follows the Dock's settings`() throws {
+    let domain = "defi-test-\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: domain))
+    defer { defaults.removePersistentDomain(forName: domain) }
+    let dock = DockSettings(domain: domain)
+    #expect(dock.hiddenEdge == nil)
+    defaults.set(true, forKey: "autohide")
+    #expect(dock.hiddenEdge == .down)
+    for (orientation, edge) in [("left", Direction.left), ("right", .right), ("bottom", .down)] {
+      defaults.set(orientation, forKey: "orientation")
+      #expect(dock.hiddenEdge == edge)
+    }
+    defaults.set(false, forKey: "autohide")
+    #expect(dock.hiddenEdge == nil)
+  }
+
+  @Test
   func incompleteDisplayListDoesNotOverwriteSavedArrangement() throws {
     try withStateURL { stateURL in
       let desk = sideBySide

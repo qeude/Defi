@@ -1573,6 +1573,8 @@ final class DesktopE2ETests: XCTestCase {
     func makeController() -> DisplayArrangementController {
       DisplayArrangementController(readFrames: DisplayArrangementController.currentFrames,
         applyFrames: DisplayArrangementController.apply, primaryDisplay: { primary },
+        // The 5-point pushes below must cross whatever the Dock settings of this Mac.
+        pointerRouter: DisplayPointerRouter(hiddenDockEdge: { nil }),
         stateURL: directory.appending(path: "arrangement.json"), sessionID: "desktop-test")
     }
     // Exercise the transformed arrangement even when the user's displays are vertical.

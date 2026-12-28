@@ -909,6 +909,11 @@ dragging, with or without `focus_follows_mouse` and `mouse_follows_focus`. While
 System Settings › Displays is active, focus does not follow the pointer. `defi status`
 counts these moves in `displayPointerWarps`.
 
+While the Dock hides automatically, the edge it comes out of holds the pointer for
+its first 100 points of push, so a gentle push shows the Dock and a longer one
+crosses. The staircase leaves that edge without a neighbor, so macOS can put the Dock
+on a display that has one in your arrangement. Moving away from the edge starts over.
+
 When you connect another set of displays, such as one at home and another at the
 office, Defi uses the arrangement macOS restores for that set. Defi tells displays
 apart by their hardware identity, so a different display never inherits another
