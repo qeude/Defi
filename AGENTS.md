@@ -348,6 +348,12 @@ Name branches `type/short-kebab` (conventional types).
 Write docs, comments, commits and PRs in English.
 Preserve user changes. Never revert unrelated work.
 
+A PR that changes something visible shows it in a `Before | After` table: same
+view, same data, `main` against the branch. Motion gets the `film` video
+instead. A behavior fix shows the result on `main` and on the branch. Upload
+with `gh pr edit --attach`, never commit the files. End with what you did not
+check.
+
 Greptile reviews our new PRs; after a rewrite, comment `@greptileai review`.
 If complex, risky or unsure, label `macroscope-review`.
 If one is out of quota, ask the other: label or `@greptileai tier: plus`.
