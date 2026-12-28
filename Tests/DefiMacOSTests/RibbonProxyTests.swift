@@ -89,6 +89,26 @@ struct RibbonProxyTests {
     #expect(woke.withLock { $0 })
   }
 
+  @Test func theEndOfTheLastMotionIsReportedOnce() {
+    let store = RibbonProxyStore(), display: CGDirectDisplayID = 3, monitor = MonitorID(rawValue: 3)
+    let ends = Mutex(0)
+    store.onStill = { ends.withLock { $0 += 1 } }
+    store.setMoving(false, display)
+    #expect(ends.withLock { $0 } == 0, "Nothing moved")
+    store.setMoving(true, display)
+    store.setOverviewMoving(true, monitor)
+    store.setMoving(false, display)
+    #expect(ends.withLock { $0 } == 0, "The Overview still moves")
+    store.setOverviewMoving(false, monitor)
+    #expect(ends.withLock { $0 } == 1)
+    store.setOverviewZooming(true, monitor)
+    store.setOverviewZooming(false, monitor)
+    #expect(ends.withLock { $0 } == 2)
+    store.setMoving(true, display)
+    store.update(screens: [], authorized: true)
+    #expect(ends.withLock { $0 } == 3, "A display that leaves ends its motion")
+  }
+
   @Test func landingWaitsForEveryVisibleTarget() {
     let a = WindowID(rawValue: 1), b = WindowID(rawValue: 2)
     let targets = [a: Rect(x: 10, y: 40, width: 800, height: 900),
