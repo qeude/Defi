@@ -12,6 +12,7 @@ ZIP_PATH="$ROOT_DIR/dist/$ZIP_NAME"
 CHECKSUM_PATH="$ZIP_PATH.sha256"
 DMG_NAME="$APP_NAME-v$VERSION.dmg"
 DMG_PATH="$ROOT_DIR/dist/$DMG_NAME"
+SYMBOLS_PATH="$ROOT_DIR/dist/$APP_NAME-v$VERSION.dSYM.zip"
 
 security find-identity -p codesigning -v \
   | grep -F "\"$IDENTITY\"" >/dev/null \
@@ -56,6 +57,15 @@ unlink "$CHECKSUM_PATH" >/dev/null 2>&1 || true
 )
 /usr/bin/unzip -tq "$ZIP_PATH"
 
+# What ships has no local symbols: this names the functions of a crash report.
+uuids() { /usr/bin/xcrun dwarfdump --uuid "$@" | cut -d ' ' -f 2 | sort; }
+[[ "$(uuids "$APP_BUNDLE/Contents/MacOS/defi-daemon" "$APP_BUNDLE/Contents/MacOS/defi")" == "$(uuids "$APP_BUNDLE.dSYM")" ]] || {
+  echo "$APP_BUNDLE.dSYM does not hold the symbols of both binaries" >&2
+  exit 1
+}
+unlink "$SYMBOLS_PATH" >/dev/null 2>&1 || true
+/usr/bin/ditto -c -k --keepParent "$APP_BUNDLE.dSYM" "$SYMBOLS_PATH"
+
 # Drag-and-drop installation. Browser downloads stay quarantined: see README.
 DMG_ROOT="$(mktemp -d)"
 trap 'rm -rf "$DMG_ROOT"' EXIT
@@ -77,3 +87,4 @@ unlink "$DMG_PATH" >/dev/null 2>&1 || true
 echo "Created $ZIP_PATH"
 echo "Created $CHECKSUM_PATH"
 echo "Created $DMG_PATH"
+echo "Created $SYMBOLS_PATH"
