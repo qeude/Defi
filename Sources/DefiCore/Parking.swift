@@ -16,8 +16,11 @@ let shortestTitleBarHeight = 32.0
 /// of the display under most of its width, so a spot under another display that
 /// shares its rows would be pulled onto it. Measured: a spot wholly above
 /// or below that display, such as beside a display centered under a wider one, stays.
+///
+/// `inCorners` takes the bottom corners first: macOS shades the screen beside every parked window,
+/// and the shadows of a stack of them add up to a dark band along a whole side edge.
 public func parkedFrame(
-  _ frame: Rect, display: Rect, visibleFrame: Rect, otherDisplays: [Rect]
+  _ frame: Rect, display: Rect, visibleFrame: Rect, otherDisplays: [Rect], inCorners: Bool = false
 ) -> Rect {
   let sliver = parkedSliverWidth
   let left = display.x, right = display.x + display.width
@@ -32,7 +35,7 @@ public func parkedFrame(
   let dockX: Double? =
     if visibleFrame.x > left { leftX } else if visibleFrame.x + visibleFrame.width < right { rightX } else { nil }
   let corners = [(rightX, bottom), (leftX, bottom), (rightX, top), (leftX, top)]
-  let spots = sides.map { ($0, y) } + corners
+  let spots = (inCorners ? sides.map { ($0, bottom) } : []) + sides.map { ($0, y) } + corners
   let candidates = (spots.filter { $0.0 != dockX } + spots.filter { $0.0 == dockX } + [(left, bottom)])
     .map { Rect(x: $0.0, y: $0.1, width: width, height: height) }
   func overlap(_ candidate: Rect) -> Double {

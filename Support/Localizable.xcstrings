@@ -2777,6 +2777,16 @@
         }
       }
     },
+    "Hidden windows wait at the bottom corners, so their shadows do not darken the sides of the screen." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "隐藏的窗口停放在屏幕底部的角落，其阴影不会使屏幕两侧变暗。"
+          }
+        }
+      }
+    },
     "Hide advanced settings" : {
       "localizations" : {
         "zh-Hans" : {
@@ -4750,6 +4760,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "概览轻扫"
+          }
+        }
+      }
+    },
+    "Park hidden windows in the corners" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将隐藏的窗口停放在角落"
           }
         }
       }

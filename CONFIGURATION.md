@@ -90,6 +90,7 @@ file applies. `defi config check` and Settings › General name it.
 | `reserved_top` | `0` | `0` to `512` | Space kept free below the macOS menu bar, for a status bar such as SketchyBar. |
 | `reserved_bottom` | `0` | `0` to `512` | Space kept free at the bottom. |
 | `hide_parked_edges` | `true` | boolean | Covers the sliver macOS keeps of each hidden window with a thin black line. |
+| `park_in_corners` | `false` | boolean | Keeps hidden windows at the bottom corners, so their shadows do not add up to a dark band along the sides of the display. |
 
 **How widths are measured**
 
@@ -1618,6 +1619,7 @@ outer_left_gap = 8
 reserved_top = 0
 reserved_bottom = 0
 hide_parked_edges = true
+park_in_corners = false
 
 [input]
 focus_follows_mouse = false

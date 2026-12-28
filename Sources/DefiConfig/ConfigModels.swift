@@ -293,6 +293,8 @@ public struct LayoutConfig: Codable, Equatable, Sendable {
   public var reservedBottom: Double
   /// A black 1 pt line on each outer display edge, over the slivers parked windows leave there.
   public var hideParkedEdges: Bool
+  /// Parks hidden windows at the bottom corners, so their shadows do not add up along a side edge.
+  public var parkInCorners: Bool
   /// Overrides keyed by display name, matched case-insensitively like `rules.monitor`.
   public var monitors: [String: MonitorLayoutConfig]
 
@@ -311,6 +313,7 @@ public struct LayoutConfig: Codable, Equatable, Sendable {
     reservedTop: Double = 0,
     reservedBottom: Double = 0,
     hideParkedEdges: Bool = true,
+    parkInCorners: Bool = false,
     monitors: [String: MonitorLayoutConfig] = [:]
   ) {
     self.defaultColumnWidth = defaultColumnWidth
@@ -327,6 +330,7 @@ public struct LayoutConfig: Codable, Equatable, Sendable {
     self.reservedTop = reservedTop
     self.reservedBottom = reservedBottom
     self.hideParkedEdges = hideParkedEdges
+    self.parkInCorners = parkInCorners
     self.monitors = monitors
   }
 
@@ -345,6 +349,7 @@ public struct LayoutConfig: Codable, Equatable, Sendable {
     case reservedTop = "reserved_top"
     case reservedBottom = "reserved_bottom"
     case hideParkedEdges = "hide_parked_edges"
+    case parkInCorners = "park_in_corners"
     case monitors
   }
 
@@ -372,6 +377,7 @@ public struct LayoutConfig: Codable, Equatable, Sendable {
     reservedTop = try values.decode(.reservedTop, default: d.reservedTop)
     reservedBottom = try values.decode(.reservedBottom, default: d.reservedBottom)
     hideParkedEdges = try values.decode(.hideParkedEdges, default: d.hideParkedEdges)
+    parkInCorners = try values.decode(.parkInCorners, default: d.parkInCorners)
     monitors = try values.decode(.monitors, default: d.monitors)
   }
 }

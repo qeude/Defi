@@ -66,6 +66,25 @@ struct ParkingTests {
       == Rect(x: x, y: y, width: 1_200, height: 900))
   }
 
+  // display, visible frame, other displays, window x -> parked origin with `inCorners`
+  @Test(arguments: [
+    // the bottom corner nearest the window, with a title bar's height above the visible bottom
+    (externalFrame, externalVisible, [], 300.0, -1_199.0, 1_365.0),
+    (externalFrame, externalVisible, [], 2_000, 2_559, 1_365),
+    // the near corner touches the other display, so the far one takes it
+    (rightFrame, rightVisible, [externalFrame], 2_600, 4_071, 950),
+    // both bottom corners would show on a display below, so the side edge takes it as before
+    (externalFrame, externalVisible, [Rect(x: -1_280, y: 1_440, width: 5_120, height: 982)], 300, -1_199, 40),
+    // a corner away from a side Dock comes first
+    (externalFrame, Rect(x: 46, y: 30, width: 2_514, height: 1_367), [], 300, 2_559, 1_365),
+  ] as [(Rect, Rect, [Rect], Double, Double, Double)])
+  func `Parking in corners takes a free bottom corner first`(display: Rect, visible: Rect, others: [Rect],
+    windowX: Double, x: Double, y: Double) {
+    let frame = Rect(x: windowX, y: 40, width: 1_200, height: 900)
+    #expect(parkedFrame(frame, display: display, visibleFrame: visible, otherDisplays: others, inCorners: true)
+      == Rect(x: x, y: y, width: 1_200, height: 900))
+  }
+
   @Test
   func `A window on the right half parks at the right edge`() {
     #expect(park(Rect(x: 2_000, y: 40, width: 1_200, height: 900), on: external, among: [])
