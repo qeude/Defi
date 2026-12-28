@@ -337,8 +337,8 @@ struct SimulatedDaemonJourneyTests {
   }
 
   /// Firefox and Chrome cover the display with the window itself; Safari resizes the page's window behind its video.
-  @Test(arguments: [true, false]) @NavigationActor
-  func `A video entering full screen on a double-click keeps the column maximized`(coversDisplay: Bool) async throws {
+  @Test(arguments: [true, false], [false, true]) @NavigationActor
+  func `A video entering full screen on a double-click keeps the column maximized`(coversDisplay: Bool, jitters: Bool) async throws {
     let display = monitor(1, name: "main")
     try await withDesktop(config: "[layout]\ndefault_column_width = 0.5\n", monitors: [display]) { desktop in
       let id = desktop.openWindow()
@@ -349,7 +349,7 @@ struct SimulatedDaemonJourneyTests {
         desktop.daemon.beginTitleBarZoom(id, at: CGPoint(x: frame.midX, y: frame.y + yOffset))
         desktop.windows[id]?.frame = coversDisplay ? display.physicalFrame : Rect(x: 544, y: 0, width: 700, height: 600)
         if !coversDisplay { desktop.offScreenWindowIDs = [id] }
-        desktop.sync(externallyChangedFrames: [id: desktop.windows[id]!.frame])
+        desktop.sync(externallyChangedFrames: [id: desktop.windows[id]!.frame], mouseResizeGestureObserved: jitters)
       }
       try doubleClick(yOffset: 300)
       desktop.nativeFullscreenWindowIDs = [id]

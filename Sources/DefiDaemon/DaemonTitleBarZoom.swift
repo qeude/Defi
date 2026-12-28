@@ -15,6 +15,9 @@ struct TitleBarZoom {
   let expiresAt: TimeInterval
   /// Set once the app starts resizing the window, which it animates.
   var settlement: MouseGestureSettlement?
+  /// Set once the resize turns out to be a video going full screen: it is no dragged width to learn
+  /// either, until macOS reports the fullscreen Space.
+  var fullscreenEntryDeadline: TimeInterval?
 }
 
 /// `resizing` is the window the app is resizing, to a size that is not its own; `started` on the first
@@ -86,15 +89,17 @@ extension Daemon {
       titleBarZoom = update.shouldFinish ? nil : zoom
       return (zoom.windowID, false, update.shouldFinish)
     }
-    guard now < zoom.expiresAt else {
+    guard now < zoom.fullscreenEntryDeadline ?? zoom.expiresAt else {
       cancelTitleBarZoom()
       return (nil, false, false)
     }
-    guard mouseFrameWasResized(from: zoom.initialFrame, to: actual),
+    guard zoom.fullscreenEntryDeadline == nil, mouseFrameWasResized(from: zoom.initialFrame, to: actual),
       !platform.frameMatchesPendingInternalWrite(windowID: zoom.windowID, actual: actual)
     else { return (nil, false, false) }
     guard !isEnteringFullscreen(zoom, frame: actual) else {
-      cancelTitleBarZoom()
+      zoom.fullscreenEntryDeadline = now + 1
+      titleBarZoom = zoom
+      if zoom.holdsDisplay { platform.releaseDisplayHold() }
       return (nil, false, false)
     }
     var settlement = MouseGestureSettlement(generation: mouseGestureGeneration, windowID: zoom.windowID,
