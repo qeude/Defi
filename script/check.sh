@@ -8,6 +8,8 @@ cd "$ROOT"
 OUT="$ROOT/.build/check"
 PRODUCTS="$ROOT/.build/debug"
 mkdir -p "$OUT/modules" "$OUT/passed"
+# Two checks at once would save each other's keys.
+[[ -n "${DEFI_CHECK_LOCKED:-}" ]] || DEFI_CHECK_LOCKED=1 exec lockf -k "$OUT/lock" "$ROOT/script/check.sh"
 # TOMLDecoder comes from a build.
 [[ -e "$PRODUCTS/TOMLDecoder.swiftmodule" ]] || "$ROOT/script/build_slot.sh" swift build --target DefiConfig -q || exit 1
 ln -sfn "$PRODUCTS/TOMLDecoder.swiftmodule" "$OUT/modules/TOMLDecoder.swiftmodule"
