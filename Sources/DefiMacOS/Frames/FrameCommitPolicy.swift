@@ -606,6 +606,19 @@ func borderRefreshBlockedBySettling(
   }
 }
 
+/// Whether a visible border's window has yet to reach its written frame. WindowServer shows it
+/// there well before the next snapshot confirms the write.
+func borderWritesAreUnseen(
+  liveWindowIDs: Set<WindowID>,
+  expectations: [WindowID: FrameCommitExpectation],
+  shownFrame: (WindowID) -> Rect?
+) -> Bool {
+  liveWindowIDs.contains { windowID in
+    guard let expectation = expectations[windowID], expectation.observedAt == nil else { return false }
+    return shownFrame(windowID).map { !approximatelyEqual($0, expectation.target) } ?? true
+  }
+}
+
 /// Whether macOS left a parked window where `parkedFrame` expects it; an app
 /// with a taller title bar stops a little higher.
 func parkedPositionHolds(_ actual: CGPoint, target: CGPoint) -> Bool {
