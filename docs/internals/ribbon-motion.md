@@ -11,6 +11,9 @@ below as occluded: an opaque overlay made Chromium, Safari, and Electron windows
 pause and resume drawing at every step. An empty `SLSSetWindowOpaqueShape` on the
 overlay did not help; the windows below still flipped to occluded at every step.
 
+Defi asks for the rate the display reports, in Low Power Mode too, and leaves any
+limit to macOS. No measurement has been made in that mode.
+
 ## Ordered at rest
 
 The overlay stays ordered between motions. Ordered at rest, the full-screen

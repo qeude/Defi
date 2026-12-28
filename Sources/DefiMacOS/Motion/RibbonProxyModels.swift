@@ -232,11 +232,10 @@ package func ribbonProxyFrameRateRange(_ refreshRate: Double) -> CAFrameRateRang
   return CAFrameRateRange(minimum: min(80, rate), maximum: rate, preferred: rate)
 }
 
-/// The frame rate for a panel animation on `screen`; Low Power Mode holds displays at 60 Hz.
+/// The frame rate for a panel animation on `screen`.
 @MainActor
 package func displayFrameRateRange(_ screen: NSScreen?) -> CAFrameRateRange {
-  let rate = Double(screen?.maximumFramesPerSecond ?? 120)
-  return ribbonProxyFrameRateRange(ProcessInfo.processInfo.isLowPowerModeEnabled ? min(rate, 60) : rate)
+  ribbonProxyFrameRateRange(Double(screen?.maximumFramesPerSecond ?? 120))
 }
 
 /// The key on each overlay root holding its display's refresh rate, which every animation under
