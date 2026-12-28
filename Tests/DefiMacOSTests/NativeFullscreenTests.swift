@@ -784,6 +784,29 @@ struct SkyLightSpaceObserverTests {
   }
 
   @Test
+  func `A fullscreen window back on the desktop is told apart from a video's host`() {
+    let display = CGRect(x: 0, y: 0, width: 2_560, height: 1_440)
+    let browser = WindowID(rawValue: 10), video = WindowID(rawValue: 20)
+    func returned(_ frame: CGRect, hosts: [WindowID: WindowID] = [:], _ observer: SkyLightSpaceObserver) -> Set<WindowID> {
+      returnedFullscreenWindowIDs(among: [browser: MonitorID(rawValue: 1)], videoWindowHosts: hosts, cgWindowInfos: [[
+        kCGWindowNumber as String: 10, kCGWindowLayer as String: 0,
+        kCGWindowBounds as String: frame.dictionaryRepresentation,
+      ] as NSDictionary], displayFrame: { $0.rawValue == 1 ? display : display.offsetBy(dx: 2_560, dy: 0) }, spaceObserver: observer)
+    }
+    let slot = CGRect(x: 12, y: 42, width: 2_536, height: 1_386)
+    let playing = Self.observer(types: [4: fullscreenSpaceType], windowSpaces: [20: [4]])
+    let ended = Self.observer(types: [1: 0], windowSpaces: [20: [1]])
+
+    #expect(returned(slot, playing) == [browser], "Firefox leaves fullscreen with its own window")
+    #expect(returned(slot, hosts: [video: browser], ended) == [browser], "Its transition window is not a video still playing")
+    #expect(returned(CGRect(x: 0, y: 30, width: 2_560, height: 1_410), playing) == [browser], "Maximized without gaps")
+    #expect(returned(slot, hosts: [video: browser], playing).isEmpty, "Safari's page waits under its card")
+    #expect(returned(slot, hosts: [video: browser], Self.offline).isEmpty, "Without Space metadata, the card stays")
+    #expect(returned(display, playing).isEmpty, "Still fullscreen")
+    #expect(returned(display.offsetBy(dx: 1_400, dy: 0), playing).isEmpty, "Its Space slides out")
+  }
+
+  @Test
   func `Surface check tracks sliding fullscreen windows and ignores desktop host windows`() {
     let displayID = CGMainDisplayID()
     let displayBounds = CGDisplayBounds(displayID)

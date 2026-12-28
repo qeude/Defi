@@ -274,6 +274,7 @@ final class NativeFullscreenPlaceholderManager {
     stackingWindowID: WindowID?,
     suppressedMonitorIDs: Set<MonitorID> = [],
     fullscreenWindows: [WindowID: pid_t] = [:],
+    videoWindowHosts: [WindowID: WindowID] = [:],
     accentColor: UInt32
   ) -> Bool {
     self.fullscreenWindows = fullscreenWindows
@@ -303,6 +304,9 @@ final class NativeFullscreenPlaceholderManager {
       guard info.cgWindowLayer == 0, let id = info.cgWindowID else { return nil }
       return WindowID(rawValue: UInt64(id))
     })
+    let returnedWindowIDs = placeholders.isEmpty ? [] : returnedFullscreenWindowIDs(
+      among: Dictionary(placeholders.map { ($0.windowID, $0.monitorID) }, uniquingKeysWith: { $1 }),
+      videoWindowHosts: videoWindowHosts, cgWindowInfos: onScreen)
     for placeholder in placeholders {
       let panel: NativeFullscreenPlaceholderPanel
       if let existing = panels[placeholder.windowID] {
@@ -321,7 +325,8 @@ final class NativeFullscreenPlaceholderManager {
         selected: placeholder.windowID == selectedWindowID,
         stackingWindowID: stackingWindowID,
         coverHostWindow: onscreenHostWindowIDs.contains(placeholder.windowID),
-        suppressed: suppressedMonitorIDs.contains(placeholder.monitorID),
+        suppressed: suppressedMonitorIDs.contains(placeholder.monitorID)
+          || returnedWindowIDs.contains(placeholder.windowID),
         accentColor: accentColor
       ) || surfacesChanged
     }
@@ -343,6 +348,33 @@ final class NativeFullscreenPlaceholderManager {
     anchors.values.forEach { $0.close() }
     anchors.removeAll()
   }
+}
+
+/// Fullscreen windows already back on the desktop, before a snapshot tells: their card would show over them.
+/// A browser playing a video in a window of its own stays on the desktop meanwhile, under its card.
+func returnedFullscreenWindowIDs(
+  among monitorIDs: [WindowID: MonitorID],
+  videoWindowHosts: [WindowID: WindowID],
+  cgWindowInfos: [NSDictionary],
+  displayFrame: (MonitorID) -> CGRect = { CGDisplayBounds(CGDirectDisplayID($0.rawValue)) },
+  spaceObserver: SkyLightSpaceObserver = .live
+) -> Set<WindowID> {
+  let onDesktop = Set(cgWindowInfos.compactMap { info -> WindowID? in
+    guard info.cgWindowLayer == 0, let number = info.cgWindowID, let frame = info.cgWindowBounds,
+      let monitorID = monitorIDs[WindowID(rawValue: UInt64(number))]
+    else { return nil }
+    let display = displayFrame(monitorID)
+    // Covering its display, or sliding out with its Space, the window is still fullscreen.
+    let fullscreen = abs(frame.width - display.width) <= 2 && frame.height >= display.height * 0.8
+      && (abs(frame.minX - display.minX) > 2 || abs(frame.height - display.height) <= 2)
+    return fullscreen ? nil : WindowID(rawValue: UInt64(number))
+  })
+  guard !onDesktop.isEmpty else { return [] }
+  let videoWindowIDs = Set(videoWindowHosts.filter { onDesktop.contains($0.value) }.keys)
+  guard let playing = spaceObserver.fullscreenWindowIDs(among: videoWindowIDs) else {
+    return onDesktop.subtracting(videoWindowHosts.values)
+  }
+  return onDesktop.subtracting(playing.compactMap { videoWindowHosts[$0] })
 }
 
 /// Monitors whose active Space is one of these fullscreen windows' Spaces. Some apps show their
