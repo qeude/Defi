@@ -58,6 +58,7 @@ void defi_visit(NSString *url);
 // Given by the overlay; `chrome.m` stands in for them while it is not linked.
 id defi_app_icon(pid_t pid, BOOL load);
 id defi_picture(uint64_t window);
+extern NSNotificationName const DefiPicturesArrived;
 BOOL defi_capture_allowed(void);
 BOOL defi_overlay_moving(void);
 void defi_overlay_when_still(dispatch_block_t work);

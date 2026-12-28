@@ -256,6 +256,7 @@ __attribute__((weak)) id defi_app_icon(pid_t pid, BOOL load) {
   return icon;
 }
 __attribute__((weak)) id defi_picture(uint64_t window) { return nil; }
+__attribute__((weak)) NSNotificationName const DefiPicturesArrived = @"com.qeude.defi.window-captures-arrived";
 __attribute__((weak)) BOOL defi_capture_allowed(void) { return CGPreflightScreenCaptureAccess(); }
 __attribute__((weak)) void defi_motion_span(const char *kind, double seconds, double lead) {}
 __attribute__((weak)) CAFrameRateRange defi_frame_rates(double rate) {

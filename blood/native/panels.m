@@ -302,7 +302,7 @@ static NSImageView *imageView(NSImage *image, CGRect frame) {
   return view;
 }
 
-@interface RecentCard : DefiFlipped
+@interface RecentCard : DefiFlipped { @public uint64_t window; BOOL pictured; }
 @property (nonatomic) BOOL selected;
 @end
 @implementation RecentCard
@@ -311,6 +311,7 @@ static NSImageView *imageView(NSImage *image, CGRect frame) {
   self.wantsLayer = YES;
   self.layer.cornerRadius = CARD_RADIUS;
   self.layer.cornerCurve = kCACornerCurveContinuous;
+  window = (uint64_t)row[0].longLongValue;
   pid_t pid = row[1].intValue;
   NSString *app = [NSRunningApplication runningApplicationWithProcessIdentifier:pid].localizedName ?: @"", *title = row[2].length ? row[2] : app;
   NSTextField *label = [NSTextField labelWithString:title];
@@ -320,9 +321,10 @@ static NSImageView *imageView(NSImage *image, CGRect frame) {
   CGFloat line = ceil(label.fittingSize.height);
   label.frame = CGRectMake(6, PREVIEW_HEIGHT + 16, PREVIEW_WIDTH + 4, line);
   CGRect box = CGRectMake(8, 8, PREVIEW_WIDTH, PREVIEW_HEIGHT);
-  id picture = previews ? defi_picture((uint64_t)row[0].longLongValue) : nil;
+  id picture = previews ? defi_picture(window) : nil;
   CGSize size = picture ? [[picture valueForKey:@"size"] sizeValue] : CGSizeZero;
-  if (size.width > 0 && size.height > 0) {
+  pictured = size.width > 0 && size.height > 0;
+  if (pictured) {
     double scale = MIN(MIN(PREVIEW_WIDTH / size.width, PREVIEW_HEIGHT / size.height), 1);
     NSView *shot = [[NSView alloc] initWithFrame:defi_centered(CGSizeMake(size.width * scale, size.height * scale), box)];
     shot.wantsLayer = YES;
@@ -345,7 +347,7 @@ static NSImageView *imageView(NSImage *image, CGRect frame) {
 }
 - (void)setSelected:(BOOL)selected { _selected = selected; self.accessibilitySelected = selected; self.needsDisplay = YES; }
 - (BOOL)wantsUpdateLayer { return YES; }
-- (void)updateLayer { self.layer.backgroundColor = self.selected ? NSColor.tertiaryLabelColor.CGColor : nil; }
+- (void)updateLayer { self.layer.backgroundColor = self.selected ? [NSColor.labelColor colorWithAlphaComponent:0.13].CGColor : nil; }
 @end
 
 /// How many windows lie past a side.
@@ -386,6 +388,11 @@ static NSView *badge(void) {
   scroll.contentView.postsBoundsChangedNotifications = YES;
   [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(count) name:NSViewBoundsDidChangeNotification object:scroll.contentView];
   return self;
+}
+/// Whether a card shows an icon although its window now has a picture.
+- (BOOL)lacksPicture {
+  for (RecentCard *card in cards) if (!card->pictured && defi_picture(card->window)) return YES;
+  return NO;
 }
 /// Cards not fully in view on each side.
 - (void)count {
@@ -432,38 +439,44 @@ NSView *defi_recent_content(NSArray<NSString *> *rows, NSUInteger selection, BOO
   return [[DefiSurface alloc] initWithContent:recentView radius:CARD_RADIUS + RECENT_PADDING fade:1];
 }
 
+static void showRecent(NSString *given, NSUInteger selection, uint64_t monitor, BOOL wanted) {
+  NSScreen *screen = defi_screen(monitor, NO);
+  if (!screen) return;
+  BOOL previews = wanted && defi_capture_allowed(), motion = !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+  if (recentPanel.visible && [recentRows isEqual:given] && recentMonitor == monitor && recentPreviews == previews && !(previews && [recentView lacksPicture])) {
+    if (recentView->selection != selection) [recentView select:selection animates:motion];
+    return;
+  }
+  NSArray<NSString *> *rows = defi_rows(given);
+  NSMutableArray *ids = [NSMutableArray new];
+  for (NSString *row in rows) [ids addObject:defi_fields(row)[0]];
+  // The same windows keep their place: a title that changes updates where it is.
+  BOOL same = recentPanel.visible && [recentIDs isEqual:[ids componentsJoinedByString:@","]];
+  CGPoint origin = same ? recentView->scroll.contentView.bounds.origin : CGPointZero;
+  CGSize size;
+  NSView *content = defi_recent_content(rows, selection, previews, screen.visibleFrame.size.width - 96, &size);
+  if (same) {
+    recentView->scroll.contentView.boundsOrigin = origin;
+    [recentView select:selection animates:motion];
+  }
+  recentRows = given; recentIDs = [ids componentsJoinedByString:@","]; recentMonitor = monitor; recentPreviews = previews;
+  if (!recentPanel) {
+    recentPanel = [[DefiPanel alloc] initWithTitle:@"Defi recent windows" label:defi_say(@"Recent windows") style:NSWindowStyleMaskBorderless];
+    // Liquid Glass draws its own shadow.
+    if (@available(macOS 26, *)) {} else recentPanel.hasShadow = YES;
+    // A panel opened before its windows had pictures, as right after Defi starts, shows them as they come.
+    [NSNotificationCenter.defaultCenter addObserverForName:DefiPicturesArrived object:nil queue:nil usingBlock:^(NSNotification *note) {
+      if (recentPanel.visible && recentPreviews && [recentView lacksPicture]) showRecent(recentRows, recentView->selection, recentMonitor, YES);
+    }];
+  }
+  recentPanel.contentView = content;
+  [recentPanel setFrame:defi_centered(size, screen.visibleFrame) display:NO];
+  [recentPanel orderFrontRegardless];
+}
+
 void defi_recent_show(const uint8_t *text, size_t count, uint64_t selection, uint64_t monitor, uint64_t wanted) {
   NSString *given = defi_string(text, count);
-  onMain(^{
-    NSScreen *screen = defi_screen(monitor, NO);
-    if (!screen) return;
-    BOOL previews = wanted && defi_capture_allowed(), motion = !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
-    if (recentPanel.visible && [recentRows isEqual:given] && recentMonitor == monitor && recentPreviews == previews) {
-      if (recentView->selection != selection) [recentView select:selection animates:motion];
-      return;
-    }
-    NSArray<NSString *> *rows = defi_rows(given);
-    NSMutableArray *ids = [NSMutableArray new];
-    for (NSString *row in rows) [ids addObject:defi_fields(row)[0]];
-    // The same windows keep their place: a title that changes updates where it is.
-    BOOL same = recentPanel.visible && [recentIDs isEqual:[ids componentsJoinedByString:@","]];
-    CGPoint origin = same ? recentView->scroll.contentView.bounds.origin : CGPointZero;
-    CGSize size;
-    NSView *content = defi_recent_content(rows, selection, previews, screen.visibleFrame.size.width - 96, &size);
-    if (same) {
-      recentView->scroll.contentView.boundsOrigin = origin;
-      [recentView select:selection animates:motion];
-    }
-    recentRows = given; recentIDs = [ids componentsJoinedByString:@","]; recentMonitor = monitor; recentPreviews = previews;
-    if (!recentPanel) {
-      recentPanel = [[DefiPanel alloc] initWithTitle:@"Defi recent windows" label:defi_say(@"Recent windows") style:NSWindowStyleMaskBorderless];
-      // Liquid Glass draws its own shadow.
-      if (@available(macOS 26, *)) {} else recentPanel.hasShadow = YES;
-    }
-    recentPanel.contentView = content;
-    [recentPanel setFrame:defi_centered(size, screen.visibleFrame) display:NO];
-    [recentPanel orderFrontRegardless];
-  });
+  onMain(^{ showRecent(given, selection, monitor, wanted); });
 }
 
 /// Keeps the panel for the next use, without the pictures.
