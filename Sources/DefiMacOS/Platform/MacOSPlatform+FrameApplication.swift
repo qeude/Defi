@@ -575,6 +575,17 @@ func windowProxyVisibleOverlap(_ frame: Rect, _ area: Rect) -> Double {
   return max(min(frame.x + frame.width, area.x + area.width) - max(frame.x, area.x), 0)
 }
 
+/// Whether a drag or swipe draws a window where it really is, rather than at its ribbon place.
+func windowProxyStartsAtNative(_ native: Rect, logical: Rect?, viewport: Rect, swiping: Bool) -> Bool {
+  guard windowProxyVisibleOverlap(native, viewport) > 1.01 else { return false }
+  guard let logical else { return true }
+  // A window still on its way to or from its parking corner is not on the ribbon yet.
+  guard abs(logical.y - native.y) < 40 else { return false }
+  // Nor is one its app has not moved since the last swipe: drawn there, it hides under the column now
+  // in its place and leaves its own empty. A drag moves the native window itself.
+  return !swiping || abs(logical.x - native.x) < 40
+}
+
 /// The logical ribbon frames the next layout moves from. A display this layout left
 /// out keeps its own: its next layout must not read as every window entering.
 func windowProxyRibbonHistory(_ ribbonFrames: [FrameAssignment], previous: [WindowID: Rect],

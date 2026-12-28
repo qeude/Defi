@@ -256,7 +256,7 @@ public final class MacOSPlatform {
     guard monitor.windowIDs.isDisjoint(
       with: activeNativeFullscreenWindowIDs.subtracting(returnedNativeFullscreenWindowIDs)) else { return nil }
     scrollPanDisplay = display
-    let windows = windowProxyCarryWindows(monitor).filter { neighbors[$0.id] == nil }
+    let windows = windowProxyCarryWindows(monitor, swiping: true).filter { neighbors[$0.id] == nil }
       + lastSnapshotWindows.compactMap { window in
         guard let frame = neighbors[window.id], let processID = window.processID else { return nil }
         return RibbonProxyWindow(id: window.id, appID: window.appID, processID: processID, from: frame, to: frame)
@@ -324,7 +324,7 @@ public final class MacOSPlatform {
 
   /// A display's windows for a drag: the whole ribbon, so windows off screen join it at
   /// their logical place (natively they sit parked at the edge).
-  private func windowProxyCarryWindows(_ monitor: WindowProxyMonitor) -> [RibbonProxyWindow] {
+  private func windowProxyCarryWindows(_ monitor: WindowProxyMonitor, swiping: Bool = false) -> [RibbonProxyWindow] {
     let viewport = monitor.viewport
     let windows = Dictionary(lastSnapshotWindows.filter { monitor.windowIDs.contains($0.id) }
       .map { ($0.id, $0) }) { first, _ in first }
@@ -334,9 +334,7 @@ public final class MacOSPlatform {
     return windows.compactMap { id, window -> RibbonProxyWindow? in
       guard let processID = window.processID, !nativeFullscreenWindowIDs.contains(id) else { return nil }
       let logical = previousLogicalRibbonFrames[id]
-      // A window still on its way to or from its parking corner is not on the ribbon yet.
-      if let frame = native[id], windowProxyVisibleOverlap(frame, viewport) > 1.01,
-        logical.map({ abs($0.y - frame.y) < 40 }) ?? true {
+      if let frame = native[id], windowProxyStartsAtNative(frame, logical: logical, viewport: viewport, swiping: swiping) {
         return RibbonProxyWindow(id: id, appID: window.appID, processID: processID, from: frame, to: frame,
           pinned: pinnedWindowIDs.contains(id))
       }
