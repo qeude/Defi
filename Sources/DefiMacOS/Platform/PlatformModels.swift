@@ -37,7 +37,7 @@ public struct MonitorSnapshot: Equatable, Sendable {
 
   /// Whether a window has the frame of a fullscreen video. A tiled window can fill the area below the notch
   /// too, so callers need another sign, such as a fullscreen Space.
-  func hasFullscreenVideoFrame(_ frame: Rect) -> Bool {
+  public func hasFullscreenVideoFrame(_ frame: Rect) -> Bool {
     let belowNotch = Rect(x: physicalFrame.x, y: physicalFrame.y + notchHeight,
       width: physicalFrame.width, height: physicalFrame.height - notchHeight)
     return fullscreenFrameMatches(frame, physicalFrame) || fullscreenFrameMatches(frame, belowNotch)

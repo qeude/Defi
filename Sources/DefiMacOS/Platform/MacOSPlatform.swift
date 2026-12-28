@@ -93,6 +93,11 @@ public final class MacOSPlatform {
     if let simulatedBackend { return simulatedBackend.windowServerFrame(windowID) }
     return ribbonProxyNativeFrames([windowID])[windowID]
   }
+  /// Whether the WindowServer shows the window on the current Space, even behind other windows.
+  public func isWindowOnScreen(_ windowID: WindowID) -> Bool {
+    if let simulatedBackend { return simulatedBackend.isWindowOnScreen(windowID) }
+    return CGWindowID(exactly: windowID.rawValue).map { ribbonProxyWindowDescriptions([$0]) }?.first?.cgWindowIsOnscreen ?? false
+  }
   /// Marks where a drop at the pointer would land, on the overlay only. `frames` place every
   /// window on every display as the strip stands without the held one, which keeps its
   /// landing slot; `hint` marks the drop, and `rejectedFrame` a column it cannot join. `scroll` names

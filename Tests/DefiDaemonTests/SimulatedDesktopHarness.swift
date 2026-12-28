@@ -108,6 +108,7 @@ final class SimulatedDesktop: SimulatedPlatformBackend {
   var hiddenWindowIDs: Set<WindowID> = []
   var focusedWindowID: WindowID?
   var nativeFullscreenWindowIDs: Set<WindowID> = []
+  var offScreenWindowIDs: Set<WindowID> = []
   /// Those whose fullscreen Space is showing.
   var activeNativeFullscreenWindowIDs: Set<WindowID> = []
 
@@ -351,6 +352,8 @@ final class SimulatedDesktop: SimulatedPlatformBackend {
   func windowServerFrame(_ windowID: WindowID) -> Rect? {
     windows[windowID]?.frame
   }
+
+  func isWindowOnScreen(_ windowID: WindowID) -> Bool { !offScreenWindowIDs.contains(windowID) }
 
   func presentWindowProxyPreview(
     _ frames: [WindowID: Rect],

@@ -34,6 +34,8 @@ package protocol SimulatedPlatformBackend: AnyObject {
 
   func windowServerFrame(_ windowID: WindowID) -> Rect?
 
+  func isWindowOnScreen(_ windowID: WindowID) -> Bool
+
   func presentWindowProxyPreview(
     _ frames: [WindowID: Rect],
     heldWindowID: WindowID,

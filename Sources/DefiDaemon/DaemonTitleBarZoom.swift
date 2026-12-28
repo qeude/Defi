@@ -93,6 +93,10 @@ extension Daemon {
     guard mouseFrameWasResized(from: zoom.initialFrame, to: actual),
       !platform.frameMatchesPendingInternalWrite(windowID: zoom.windowID, actual: actual)
     else { return (nil, false, false) }
+    guard !isEnteringFullscreen(zoom, frame: actual) else {
+      cancelTitleBarZoom()
+      return (nil, false, false)
+    }
     var settlement = MouseGestureSettlement(generation: mouseGestureGeneration, windowID: zoom.windowID,
       initialFrame: zoom.initialFrame, releasedFrame: actual, now: now, maximumDuration: 1)
     settlement.observedPostReleaseChange = true
@@ -100,6 +104,14 @@ extension Daemon {
     zoom.settlement = settlement
     titleBarZoom = zoom
     return (zoom.windowID, true, false)
+  }
+
+  /// A video sent to full screen resizes its window about half a second before macOS shows the fullscreen
+  /// Space: over the display, or out of sight behind the app's own transition. A zoom can also fill the
+  /// display, with the menu bar and the Dock hidden, but only from a title bar.
+  private func isEnteringFullscreen(_ zoom: TitleBarZoom, frame: Rect) -> Bool {
+    !platform.isWindowOnScreen(zoom.windowID)
+      || !zoom.holdsDisplay && latestMonitors.contains { $0.hasFullscreenVideoFrame(frame) }
   }
 
   /// On the first resize, not the last: the overlay then covers macOS's own animation.
