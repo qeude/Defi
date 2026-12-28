@@ -906,8 +906,8 @@ final class RibbonProxyPresenter {
         }
         stop = max(stop - waited, ribbonWindowOpenDuration)
       }
-      // The spring decides how long the motion lasts; the overlay stays until it settles.
-      do { try await Task.sleep(for: .seconds(stop)) } catch { return }
+      // The spring decides how long the motion lasts; the overlay stays until it settles. A default sleep may end a tenth later.
+      do { try await Task.sleep(for: .seconds(stop), tolerance: .zero) } catch { return }
       NavigationActor.enqueue { presenter.stopped(token) }
       // Native windows move from the start, under the opaque overlay: they usually wait
       // here already, and apps that apply moves late still get a short grace.
