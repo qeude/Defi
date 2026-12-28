@@ -4,12 +4,18 @@ The ribbon overlay is the only motion system, on every display. It draws each
 motion from window pictures, and the real windows move once, through public
 Accessibility, underneath it.
 
-## Translucent overlay
+## Pierced overlay
 
-The overlay stays at an alpha just below 1 so macOS never reports the windows
-below as occluded: an opaque overlay made Chromium, Safari, and Electron windows
-pause and resume drawing at every step. An empty `SLSSetWindowOpaqueShape` on the
-overlay did not help; the windows below still flipped to occluded at every step.
+An opaque overlay makes macOS report the windows below as occluded: Chromium,
+Safari, and Electron windows then pause and resume drawing at every step. An
+empty `SLSSetWindowOpaqueShape` on the overlay did not help. An overlay just
+short of opaque keeps them drawing, but the compositor then blends every window
+and shadow below it, at every frame.
+
+So an opaque backing lies under the pictures, with three missing points inside
+each window's first and last frame. A window seen through one point stays
+visible to macOS, and the rest of it is not drawn. The pictures above stay at
+0.997, because macOS takes a layer at 0.999 for opaque.
 
 Defi asks for the rate the display reports, in Low Power Mode too, and leaves any
 limit to macOS. No measurement has been made in that mode.
@@ -167,6 +173,13 @@ worth it. On a 5K display at 120 Hz, under a panel built like the Overview with
 scroll (73 % against 70-72 %, and 72-73 % with no blur at all), because nothing
 behind them changes. Only the fade of the live blur during the zoom costs more:
 81 % against 71-73 %, about 0.8 ms a frame for 0.22 s.
+
+An app that keeps the GPU full costs motions a third to half of their frames,
+and nothing Defi draws changes that. On a 5K display at 120 Hz, with iOS
+simulators holding the GPU at 100 %, a 200-point square moved by Core Animation
+alone reached the screen on time 64 % of the time, and three full columns 57 %.
+A full-screen Metal layer drawing its own frames managed 44-71 %, and 73 % when
+it drew nothing. Check the GPU before a frame measurement.
 
 Measure with rest between actions (`DEFI_PROBE_REST=4` for the probe): one
 second apart, the compositor still holds what the previous action showed, and
