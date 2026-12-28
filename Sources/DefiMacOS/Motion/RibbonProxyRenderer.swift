@@ -218,7 +218,6 @@ final class RibbonProxyPresenter {
   /// Whether the native ring of the focused window, and the dims of these windows, are on screen.
   /// Asked after a pause, in milliseconds.
   static var nativeBordersShown: (@Sendable (WindowID?, Set<WindowID>, Int) async -> Bool)?
-  /// Wakes the daemon when the last moving display stops, so desktop sync resumes without polling.
 
   let display: CGDirectDisplayID
   init(display: CGDirectDisplayID) { self.display = display }
