@@ -61,6 +61,11 @@ DMG_ROOT="$(mktemp -d)"
 trap 'rm -rf "$DMG_ROOT"' EXIT
 /usr/bin/ditto "$APP_BUNDLE" "$DMG_ROOT/$APP_NAME.app"
 ln -s /Applications "$DMG_ROOT/Applications"
+# DS_Store holds the window size, the icon positions, and an alias to /Volumes/Defi/.background/background.png:
+# renaming the volume or the picture needs a new one. background.png is background.svg at 2x and 144 dpi.
+mkdir "$DMG_ROOT/.background"
+cp "$ROOT_DIR/Support/DMG/background.png" "$DMG_ROOT/.background/background.png"
+cp "$ROOT_DIR/Support/DMG/DS_Store" "$DMG_ROOT/.DS_Store"
 unlink "$DMG_PATH" >/dev/null 2>&1 || true
 /usr/bin/hdiutil create -quiet -volname "$APP_NAME" -srcfolder "$DMG_ROOT" -format UDZO "$DMG_PATH"
 /usr/bin/hdiutil verify -quiet "$DMG_PATH"
