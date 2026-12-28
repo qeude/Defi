@@ -386,5 +386,7 @@ struct RibbonProxyLayers: @unchecked Sendable {
   let backdrop: CALayer
   /// Opaque below the pictures, but for points where the windows show.
   let backing: CALayer
+  /// Moves unseen to wake the display before a motion.
+  let warmth: CALayer
   let area: Rect
 }

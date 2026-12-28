@@ -20,6 +20,19 @@ visible to macOS, and the rest of it is not drawn. The pictures above stay at
 Defi asks for the rate the display reports, in Low Power Mode too, and leaves any
 limit to macOS. No measurement has been made in that mode.
 
+## Warm-up on the modifier
+
+A ProMotion display slows down at rest, and so does the GPU: the first 100 ms of
+a motion then lose one or two frames, for plain layers too. The overlay draws
+every frame for 0.4 s when the shortcut's modifier goes down, some 100 ms before
+the key, and again when a motion ends with the modifier still held.
+
+It animates the opacity of a black layer over the whole display between 0.001 and
+0.004, which changes no pixel. A sub-pixel move of the same layer drew one frame,
+after which the display rested again. A command without a modifier, from the CLI
+or a trackpad, starts cold. Each press costs WindowServer about 85 ms of CPU on an
+M6 at 5120x2880, 120 Hz.
+
 ## Ordered at rest
 
 The overlay stays ordered between motions. Ordered at rest, the full-screen
