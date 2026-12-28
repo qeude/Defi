@@ -836,7 +836,7 @@ static void spare(NSNumber *id) {
   // Hidden, a spare cannot fade in: it leaves Mission Control now.
   [ring setSuspended:NO];
   [ring spaceSettled];
-  if (spares.count < 4) [spares addObject:ring]; else [ring close];
+  [spares addObject:ring];
 }
 
 static Ring *ringFor(uint32_t window, NSSet<NSNumber *> *reserved) {
@@ -997,6 +997,12 @@ static void draw(Plan *p) {
     for (Ring *ring in rings.allValues) [ring dropShade];
     for (Ring *ring in spares) [ring dropShade];
   }
+  // First, so the workspace shown now takes over the panels of the one that left.
+  for (NSNumber *id in rings.allKeys) {
+    if ([wanted containsObject:id] || p->rows[id]) continue;
+    if (rings[id]->visible) [rings[id] hide];
+    spare(id);
+  }
   BOOL fades = !defi_ring_skips_fades();
   for (NSNumber *id in wanted) {
     uint32_t window = id.unsignedIntValue;
@@ -1018,10 +1024,11 @@ static void draw(Plan *p) {
     }
     [ring setDim:row->dim fades:shown && fades];
   }
-  for (NSNumber *id in rings.allKeys) {
-    if ([wanted containsObject:id]) continue;
-    if (rings[id]->visible) [rings[id] hide];
-    if (!p->rows[id]) spare(id);
+  for (NSNumber *id in rings) if (![wanted containsObject:id] && rings[id]->visible) [rings[id] hide];
+  // A workspace shows a handful of borders; spares beyond that are released.
+  while (spares.count > 4) {
+    [spares.lastObject close];
+    [spares removeLastObject];
   }
   commit();
   light();
