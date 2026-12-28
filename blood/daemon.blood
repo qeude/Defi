@@ -277,6 +277,8 @@ pub struct Daemon {
     pub unfocused: Table<f64> = Table {}
     pub opened: Option<OpenedFocus> = .None
     pub removed_at: Option<f64> = .None
+    /// An app quit since the last look: on the same workspace, the window macOS brings forward is the next selection.
+    pub app_quit: bool = false
 
     pub drag: Drag = Drag {}
     pub zoom: Option<TitleZoom> = .None

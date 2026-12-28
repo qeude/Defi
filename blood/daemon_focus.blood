@@ -581,9 +581,16 @@ priv fn Daemon.activation_refused(d: Daemon, pid: Option<u64>, at: f64) -> Optio
     .None
 }
 
+priv fn Daemon.on_active_workspace(d: Daemon, id: u64) -> bool {
+    let at = d.state.spot_of(id) ?? { return false }
+    let m = d.state.monitors[at.monitor]
+    d.active == .Some(m.id) && m.active == d.state.workspace_at(at).id
+}
+
 /// Command-Tab or the Dock brought this window's app forward.
 pub fn Daemon.activated(mut d: Daemon, id: u64, at: f64) needs { Text } {
     let refused = d.activation_refused(d.pid_of(id), at)
+    if refused == .Some("window-closed") && d.app_quit && d.on_active_workspace(id) { refused = .None }
     if refused.is_none() && d.button_down { refused = .Some("button-down") }
     if refused is .Some(why) {
         d.trace("activation-skipped window=$id reason=$why")

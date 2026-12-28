@@ -672,6 +672,27 @@ test "quitting an app stays on the workspace and focuses the neighbour" {
     }
 }
 
+test "after a quit, the window macOS picks on the same workspace is selected, in either order" {
+    provide { Text } {
+        for quit_first in [false, true] {
+            let s = Sim.desk("")
+            let picked = s.add()
+            let leaving = s.add()
+            let _ = s.add()
+            s.tell("focus-window-id $leaving")
+            s.now += 0.5
+            add_id(mut s.quitting, leaving + 500)
+            s.front = .None
+            if quit_first { s.quit(leaving + 500) }
+            s.activate(picked + 500)
+            if !quit_first { s.quit(leaving + 500) }
+            s.rest()
+            assert s.d.selected() == .Some(picked)
+            assert s.key() == .Some(picked)
+        }
+    }
+}
+
 test "switching apps on purpose around a quit switches at once" {
     provide { Text } {
         for after in [false, true] {

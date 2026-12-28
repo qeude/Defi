@@ -93,6 +93,7 @@ priv fn Daemon.app_changed(mut d: Daemon, change: AppChange, at: f64, app: Runni
         .Quit => {
             d.intents.forget_app(app.pid)
             d.windows_changed()
+            d.app_quit = true
             d.orders.push(.Forget(app.pid))
             d.look_again_at(SOON)
         }

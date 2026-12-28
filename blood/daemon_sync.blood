@@ -827,6 +827,7 @@ priv fn Daemon.resolve_removal(
         started = true
     }
     d.removed_at = .None
+    d.app_quit = false
     if d.guard.clone() is .Some(guard) {
         let decision = guard.decide(native.window, native.changed, d.intents, d.state)
         match decision {
