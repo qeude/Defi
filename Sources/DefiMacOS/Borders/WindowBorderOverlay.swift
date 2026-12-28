@@ -225,6 +225,7 @@ final class BorderOverlay {
     // its corner radius grows by the same outset so the stroke keeps hugging
     // the real window curvature.
     let radius = placement == .outside ? baseRadius + width : baseRadius
+    let dimRadiusChanged = self.baseRadius != baseRadius
     let drawingChanged =
       windowFrame?.width != frame.width
       || windowFrame?.height != frame.height || self.width != width
@@ -270,7 +271,8 @@ final class BorderOverlay {
     self.baseRadius = baseRadius
     self.captureEnabled = captureEnabled
     self.placement = placement
-    syncDimGeometry(drawingChanged: drawingChanged || geometryNeedsRefresh)
+    // The ring coming or going leaves the dim as it is, and each of its commits is a round trip.
+    syncDimGeometry(drawingChanged: dimRadiusChanged)
     geometryNeedsRefresh = false
     return true
   }
@@ -497,6 +499,11 @@ private final class BorderSegment {
   }
 
   func setPresentationHidden(_ hidden: Bool) {
+    // Under a motion nothing shows a running fade, which would still commit at every refresh.
+    if hidden, let fade, fade.isRunning {
+      fade.apply(at: .infinity)
+      BorderOpacityFades.shared.removeFinished()
+    }
     if !hidden, let pending = pendingPanelFrame {
       pendingPanelFrame = nil
       if !appKitFramesMatch(panel.frame, pending) {

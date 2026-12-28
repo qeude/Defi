@@ -165,6 +165,18 @@ struct FrameCommitTransitionTests {
   }
 
   @Test
+  func bordersStopWaitingOnceTheWrittenFrameShows() {
+    let windowID = WindowID(rawValue: 7), target = expectation.target
+    func unseen(_ expectations: [WindowID: FrameCommitExpectation], shown: Rect?) -> Bool {
+      borderWritesAreUnseen(liveWindowIDs: [windowID], expectations: expectations) { _ in shown }
+    }
+    #expect(!unseen([windowID: expectation], shown: target))
+    #expect(unseen([windowID: expectation], shown: expectation.from))
+    #expect(unseen([windowID: expectation], shown: nil))
+    #expect(!unseen([:], shown: nil))
+  }
+
+  @Test
   func minimumSizeDebtDoesNotBlockFocusReadiness() {
     let windowID = WindowID(rawValue: 1), target = Rect(x: 100, y: 40, width: 800, height: 900)
     #expect(unresolvedPositionDebtWindowIDs(pendingWindowIDs: [], debtWindowIDs: [windowID], targetFrames: [windowID: target],

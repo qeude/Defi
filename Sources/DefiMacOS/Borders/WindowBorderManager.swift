@@ -404,6 +404,15 @@ final class WindowBorderManager {
     let desiredAssignments = (plan.style.inactiveDim > 0 ? plan.tracked : plan.inactive + [plan.active].compactMap { $0 })
       .filter { closingUntil[$0.windowID] == nil }
     let desiredWindowIDs = Set(desiredAssignments.map(\.windowID))
+    // First, so the workspace shown now takes over the panels of the one that left.
+    for windowID in overlays.keys where !desiredWindowIDs.contains(windowID) && !trackedWindowIDs.contains(windowID) {
+      guard let overlay = overlays.removeValue(forKey: windowID) else { continue }
+      if overlay.isVisible { overlay.hide() }
+      // Hidden, a spare cannot fade in: it leaves Mission Control now.
+      overlay.setOrderingSuspended(false)
+      overlay.spaceDidSettle()
+      spareOverlays.append(overlay)
+    }
     for assignment in desiredAssignments where overlays[assignment.windowID] == nil {
       _ = reusableOrNewOverlay(
         for: assignment.windowID,
@@ -448,24 +457,11 @@ final class WindowBorderManager {
       overlay.setDim(dimmedWindowIDs.contains(windowID) ? plan.style.inactiveDim : 0, animated: wasShown && !skipsFades)
     }
 
-    var removedWindowIDs: [WindowID] = []
-    for (windowID, overlay) in overlays
-    where !desiredWindowIDs.contains(windowID) {
-      if overlay.isVisible {
-        overlay.hide()
-      }
-      if !trackedWindowIDs.contains(windowID) {
-        removedWindowIDs.append(windowID)
-      }
+    for (windowID, overlay) in overlays where !desiredWindowIDs.contains(windowID) && overlay.isVisible {
+      overlay.hide()
     }
-    for windowID in removedWindowIDs {
-      // A workspace shows a handful of borders; spares beyond that are released.
-      guard let overlay = overlays.removeValue(forKey: windowID) else { continue }
-      // Hidden, a spare cannot fade in: it leaves Mission Control now.
-      overlay.setOrderingSuspended(false)
-      overlay.spaceDidSettle()
-      if spareOverlays.count < 4 { spareOverlays.append(overlay) } else { overlay.close() }
-    }
+    // A workspace shows a handful of borders; spares beyond that are released.
+    while spareOverlays.count > 4 { spareOverlays.removeLast().close() }
     compositorCommitPending = true
   }
 
