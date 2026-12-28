@@ -387,15 +387,7 @@ public final class DefiSettingsModel {
     set(table: table, key: key, value: nil)
   }
 
-  func setScrollGesturesEnabled(_ enabled: Bool) {
-    let input = config.input
-    guard !enabled || !input.overviewGesture || input.scrollGestureFingers != input.overviewGestureFingers else { return }
-    set(table: "input", key: "scroll_gestures", value: enabled ? "true" : "false")
-  }
-
   func setScrollGestureFingers(_ fingers: Int) {
-    let input = config.input
-    guard !input.overviewGesture || fingers != input.overviewGestureFingers else { return }
     var operations: [SettingsTOMLOperation] = [
       .set(table: "input", key: "scroll_gesture_fingers", value: String(fingers)),
     ]
@@ -406,8 +398,6 @@ public final class DefiSettingsModel {
   }
 
   func setOverviewGestureFingers(_ fingers: Int?) {
-    let input = config.input
-    guard !input.scrollGestures || fingers != input.scrollGestureFingers else { return }
     var operations: [SettingsTOMLOperation] = [
       .set(table: "input", key: "overview_gesture", value: fingers == nil ? "false" : "true"),
     ]

@@ -67,6 +67,9 @@ struct ScrollGestureRecognizer {
   private static let mayBegin: Int64 = 128, momentumEnded: Int64 = 3
   /// GNOME Shell's and Niri's threshold before a swipe picks its axis.
   static let axisLock = 16.0
+  /// Farther when up and down are the Overview's: fingers often lean about a millimeter another way as they set off.
+  /// Any diagonal reaches it before `OverviewSwipe.start`, which counts height unscaled, on trackpads up to 1.75 times as wide as tall.
+  static let sharedAxisLock = 56.0
   /// The release velocity reads this much history, as AppKit's scroll views do: a longer
   /// window carried the slower start of a flick into its release.
   static let velocityHistory = 0.07
@@ -89,6 +92,8 @@ struct ScrollGestureRecognizer {
   let modifierIncludesShift: Bool
   /// The axes a swipe may pan; a swipe locking onto another axis is left alone.
   var horizontal: Bool, vertical: Bool
+  /// The Overview's swipe has the same fingers and takes them up and down.
+  var sharesVertical = false
 
   init(modifierIncludesShift: Bool = false, horizontal: Bool = true, vertical: Bool = true) {
     self.modifierIncludesShift = modifierIncludesShift
@@ -99,6 +104,11 @@ struct ScrollGestureRecognizer {
   /// The running pan and its travel so far.
   var pan: (id: UInt64, travel: Double)? {
     gesture.flatMap { $0.began ? ($0.id, $0.caughtUp) : nil }
+  }
+
+  /// Another gesture took the fingers before this one began to pan.
+  mutating func yield() {
+    if gesture?.began == false { gesture = nil }
   }
 
   /// Returns whether the event is consumed, and what it asks for.
@@ -134,16 +144,22 @@ struct ScrollGestureRecognizer {
         current.x += input.dx
         current.y += input.dy
         // The decision distance is not applied: the content starts from rest, without a jump.
-        if current.x * current.x + current.y * current.y >= Self.axisLock * Self.axisLock {
+        let distance = hypot(current.x, current.y)
+        if distance >= (sharesVertical ? Self.sharedAxisLock : Self.axisLock) {
           let vertical = abs(current.y) > abs(current.x)
+          // The Overview has not answered yet: the fingers may still turn sideways.
+          if sharesVertical, vertical, distance < OverviewSwipe.start {
+            gesture = current
+            return (true, [])
+          }
           // macOS owns that axis for this swipe.
-          guard vertical ? self.vertical : horizontal else {
+          guard vertical ? self.vertical && !sharesVertical : horizontal else {
             gesture = nil
             return (true, [])
           }
           current.vertical = vertical
-          if current.waits {
-            current.travel = (vertical ? current.y : current.x) * (1 - Self.axisLock / hypot(current.x, current.y))
+          if current.waits || sharesVertical {
+            current.travel = (vertical ? current.y : current.x) * (1 - Self.axisLock / distance)
           }
           Self.push(0, at: input.clock, to: &current.history)
         }
@@ -429,8 +445,10 @@ struct OverviewStripSwipe {
   private var vertical = false
   var isPanning: Bool { recognizer.pan != nil }
 
+  mutating func yield() { recognizer.yield() }
+
   /// The travel since the previous step, or nil. `system` is read as the swipe begins.
-  mutating func update(_ input: ScrollGestureInput,
+  mutating func update(_ input: ScrollGestureInput, sharesVertical: Bool = false,
     system: @autoclosure () -> (horizontal: Bool, vertical: Bool)) -> (dx: Double, dy: Double)? {
     var input = input
     // The Overview is Defi's own: its swipe needs no modifier.
@@ -438,6 +456,7 @@ struct OverviewStripSwipe {
     if input.phase == 1 {
       let system = system()
       (recognizer.horizontal, recognizer.vertical) = (!system.horizontal, !system.vertical)
+      recognizer.sharesVertical = sharesVertical
     }
     let before = recognizer.pan
     let actions = recognizer.handle(input, enabled: true).actions

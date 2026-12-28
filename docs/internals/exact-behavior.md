@@ -658,8 +658,9 @@ More Gestures.
 - Swipes follow the scroll direction set in System Settings › Trackpad: with
   **Natural scrolling** off, the strip and the workspaces move against your
   fingers. The Overview gesture always opens with a swipe up.
-- In the Overview, a three- or four-finger swipe scrolls the Overview, modifier or
-  not. Two-finger scrolling works there too, or moves the whole Overview with
+- In the Overview, the strip swipe scrolls the Overview without a modifier.
+  It scrolls only sideways if the Overview swipe shares its finger count.
+  Two-finger scrolling works there too, or moves the whole Overview with
   [`[overview].free_scroll`](../../CONFIGURATION.md#overview).
 - The same finger travel crosses the same share of any display. On a 1,512-point
   laptop display the strip follows two fingers about one to one at the default
@@ -704,10 +705,10 @@ add `overview_gesture_focuses_hovered = true`.
 
 - `overview_gesture_fingers = 3` uses three fingers instead. Three-finger drag, in
   Accessibility › Pointer Control, takes every three-finger swipe.
-- When `scroll_gestures = true` and `scroll_gesture_fingers` equals
-  `overview_gesture_fingers`, those swipes up and down switch workspaces, and the
-  Overview swipe does nothing until one of them uses another number of fingers.
-  Neither setting is rejected, so changing one never invalidates the other.
+- When both gestures use the same finger count, sideways swipes move the strip.
+  Vertical swipes open or close the Overview and never switch workspaces.
+  The strip then follows after about 2% of the trackpad's width instead of 0.5%,
+  so fingers that lean the wrong way at first still get the swipe they meant.
 - Settings shows a button that opens More Gestures while macOS keeps the swipe.
   Defi reads these settings again for each swipe, so no restart is needed.
 

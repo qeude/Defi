@@ -136,35 +136,18 @@ struct ScrollGestureSettings: View {
     let fingers = input.scrollGestureFingers
     let modifier = model.config.scrollGestureModifier
     let system = systemTrackpadSwipes(fingers: fingers)
-    let overviewFingers = input.overviewGesture ? input.overviewGestureFingers : nil
-    let activationBlocked = !input.scrollGestures && fingers == overviewFingers
-    Group {
-      Toggle(SettingsOption.scrollGestures.title, isOn: Binding(
-        get: { input.scrollGestures },
-        set: { model.setScrollGesturesEnabled($0) }
-      ))
-        .settingsSearchTarget(.scrollGestures)
-        .disabled(activationBlocked)
-      if activationBlocked {
-        Text("The Overview uses this gesture. Choose a different number of fingers to enable scrolling.")
-          .settingsNote()
+    Toggle(SettingsOption.scrollGestures.title,
+      isOn: boolBinding(model, table: "input", key: "scroll_gestures", value: input.scrollGestures))
+      .settingsSearchTarget(.scrollGestures)
+    if input.scrollGestures || request.reveals(.scrollGestureFingers, .scrollGestureModifier) {
+      Picker(SettingsOption.scrollGestureFingers.title, selection: Binding(
+        get: { fingers }, set: model.setScrollGestureFingers
+      )) {
+        Text("Two").tag(2)
+        Text("Three").tag(3)
+        Text("Four").tag(4)
       }
-      if input.scrollGestures || activationBlocked || request.reveals(.scrollGestureFingers, .scrollGestureModifier) {
-        details(input: input, fingers: fingers, modifier: modifier, system: system, overviewFingers: overviewFingers)
-      }
-    }
-  }
-
-  @ViewBuilder private func details(
-    input: InputConfig, fingers: Int, modifier: String, system: (horizontal: Bool, vertical: Bool), overviewFingers: Int?
-  ) -> some View {
-      GestureFingersMenu(
-        title: SettingsOption.scrollGestureFingers.title,
-        choices: [(2, "Two"), (3, "Three"), (4, "Four")],
-        selection: fingers, reservedFingers: overviewFingers, reservation: "used by the Overview",
-        select: model.setScrollGestureFingers
-      )
-        .settingsSearchTarget(.scrollGestureFingers)
+      .settingsSearchTarget(.scrollGestureFingers)
       Toggle(isOn: Binding(
         get: { modifier != "none" },
         set: { held in
@@ -187,6 +170,7 @@ struct ScrollGestureSettings: View {
           MoreGesturesButton()
         }
       }
+    }
   }
 
   private func caption(fingers: Int, modifier: String, system: (horizontal: Bool, vertical: Bool)) -> String {
@@ -195,7 +179,7 @@ struct ScrollGestureSettings: View {
     let hand = modifier == "none" ? count : String(localized: "\(count) with \(modifier) held")
     // Only the directions macOS leaves to Defi.
     let axes = [system.horizontal ? nil : String(localized: "left or right for columns"),
-      system.vertical ? nil : String(localized: "up or down for workspaces")].compactMap { $0 }
+      system.vertical || model.config.input.sharesSwipeFingers ? nil : String(localized: "up or down for workspaces")].compactMap { $0 }
     let wheel = modifier == "none" ? "" : String(localized: "The mouse wheel works too.")
     guard !axes.isEmpty else { return wheel }
     let directions = String(localized: "\(hand): \(axes.joined(separator: ", ")).")
@@ -205,7 +189,7 @@ struct ScrollGestureSettings: View {
   private func conflict(fingers: Int, system: (horizontal: Bool, vertical: Bool)) -> String? {
     let three = fingers == 3
     let swipes: String
-    switch (system.horizontal, system.vertical) {
+    switch (system.horizontal, system.vertical && !model.config.input.sharesSwipeFingers) {
     case (true, true):
       swipes = three ? String(localized: "macOS already uses three-finger swipes.")
         : String(localized: "macOS already uses four-finger swipes.")
@@ -272,17 +256,29 @@ struct OverviewGestureSettings: View {
 
   var body: some View {
     let input = model.config.input
-    let scrollFingers = input.scrollGestures ? input.scrollGestureFingers : nil
-    GestureFingersMenu(
-      title: SettingsOption.overviewGesture.title,
-      choices: [(0, "Off"), (3, "Three fingers"), (4, "Four fingers")],
-      selection: input.overviewGesture ? input.overviewGestureFingers : 0,
-      reservedFingers: scrollFingers, reservation: "used by scrolling",
-      select: { model.setOverviewGestureFingers($0 == 0 ? nil : $0) }
-    )
-      .settingsSearchTarget(.overviewGesture)
-    if input.overviewGesture, input.overviewSwipesMoveStrip || systemTrackpadSwipes(fingers: input.overviewGestureFingers).vertical {
-      caption(input)
+    Picker(SettingsOption.overviewGesture.title, selection: Binding(
+      get: { input.overviewGesture ? input.overviewGestureFingers : 0 },
+      set: { model.setOverviewGestureFingers($0 == 0 ? nil : $0) }
+    )) {
+      Text("Off").tag(0)
+      Text("Three fingers").tag(3)
+      Text("Four fingers").tag(4)
+    }
+    .settingsSearchTarget(.overviewGesture)
+    if input.sharesSwipeFingers {
+      Text("Same fingers as the strip: left or right moves the columns, up or down opens and closes the Overview. To swipe between workspaces, choose different numbers of fingers.")
+        .settingsNote()
+    }
+    if input.overviewGesture, systemTrackpadSwipes(fingers: input.overviewGestureFingers).vertical {
+      let three = input.overviewGestureFingers == 3
+      HStack(alignment: .firstTextBaseline) {
+        Label(three ? "macOS already uses three-finger swipes up and down. Set Mission Control's gesture to Off or another number of fingers in More Gestures; Mission Control stays on its key."
+          : "macOS already uses four-finger swipes up and down. Set Mission Control's gesture to Off or another number of fingers in More Gestures; Mission Control stays on its key.",
+          systemImage: "exclamationmark.triangle")
+          .font(.caption)
+        Spacer()
+        MoreGesturesButton()
+      }
     }
     if input.overviewGesture || request.reveals(.overviewGestureFocusesHovered) {
       Toggle(isOn: Binding(
@@ -294,64 +290,6 @@ struct OverviewGestureSettings: View {
       }
         .settingsSearchTarget(.overviewGestureFocusesHovered)
         .disabled(!input.overviewGesture)
-    }
-  }
-
-  @ViewBuilder
-  private func caption(_ input: InputConfig) -> some View {
-    let three = input.overviewGestureFingers == 3
-    if input.overviewSwipesMoveStrip {
-      Label(three ? "Three-finger swipes move the strip. Choose another number of fingers for one of them."
-        : "Four-finger swipes move the strip. Choose another number of fingers for one of them.",
-        systemImage: "exclamationmark.triangle")
-        .font(.caption)
-    } else if systemTrackpadSwipes(fingers: input.overviewGestureFingers).vertical {
-      HStack(alignment: .firstTextBaseline) {
-        Label(three ? "macOS already uses three-finger swipes up and down. Set Mission Control's gesture to Off or another number of fingers in More Gestures; Mission Control stays on its key."
-          : "macOS already uses four-finger swipes up and down. Set Mission Control's gesture to Off or another number of fingers in More Gestures; Mission Control stays on its key.",
-          systemImage: "exclamationmark.triangle")
-          .font(.caption)
-        Spacer()
-        MoreGesturesButton()
-      }
-    }
-  }
-}
-
-struct GestureFingersMenu: View {
-  let title: LocalizedStringResource
-  let choices: [(fingers: Int, title: LocalizedStringResource)]
-  let selection: Int
-  let reservedFingers: Int?
-  let reservation: LocalizedStringResource
-  let select: (Int) -> Void
-
-  var body: some View {
-    let selectedTitle = choices.first { $0.fingers == selection }.map { String(localized: $0.title) } ?? ""
-    LabeledContent {
-      // A macOS menu-style Picker ignores disabled modifiers on individual choices.
-      Menu {
-        ForEach(choices, id: \.fingers) { choice in
-          let name = String(localized: choice.title)
-          let label = choice.fingers == reservedFingers ? "\(name) · \(String(localized: reservation))" : name
-          Button {
-            select(choice.fingers)
-          } label: {
-            if choice.fingers == selection {
-              Label(label, systemImage: "checkmark")
-            } else {
-              Text(label)
-            }
-          }
-          .disabled(choice.fingers == reservedFingers)
-        }
-      } label: {
-        Text(selectedTitle)
-      }
-      .accessibilityLabel(Text(title))
-      .accessibilityValue(selectedTitle)
-    } label: {
-      Text(title)
     }
   }
 }

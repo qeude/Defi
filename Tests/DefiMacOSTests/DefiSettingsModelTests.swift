@@ -838,7 +838,7 @@ struct DefiSettingsModelTests {
   }
 
   @Test
-  func gestureSettingsPreventAndResolveConflicts() throws {
+  func gestureSettingsSaveSharedFingerCounts() throws {
     let toml = """
       [input]
       scroll_gestures = true
@@ -848,26 +848,19 @@ struct DefiSettingsModelTests {
       overview_gesture_fingers = 4
       """
     try withConfig(toml) { url, model in
-      #expect(model.config.input.overviewSwipesMoveStrip)
-      model.setScrollGesturesEnabled(false)
-      model.setScrollGesturesEnabled(true)
-      #expect(!model.config.input.scrollGestures)
-
+      #expect(model.config.input.sharesSwipeFingers)
       model.setScrollGestureFingers(2)
-      model.setScrollGesturesEnabled(true)
-      model.setScrollGestureFingers(4)
-      #expect(model.config.input.scrollGestures && model.config.input.scrollGestureFingers == 2)
-      #expect(model.config.scrollGestureModifier != "none" && model.config.input.overviewGestureActive)
+      #expect(model.config.scrollGestureModifier != "none")
+      #expect(!model.config.input.sharesSwipeFingers)
 
+      model.setScrollGestureFingers(4)
+      #expect(try Config.load(from: url).input.sharesSwipeFingers)
+      model.setOverviewGestureFingers(nil)
+      #expect(!model.config.input.sharesSwipeFingers)
       model.setScrollGestureFingers(3)
       model.setOverviewGestureFingers(3)
-      let firstSaved = try Config.load(from: url)
-      #expect(firstSaved.input.overviewGestureFingers == 4)
-      model.setOverviewGestureFingers(nil)
-      model.setScrollGestureFingers(4)
-      model.setOverviewGestureFingers(3)
-      let secondSaved = try Config.load(from: url)
-      #expect(secondSaved.input.overviewGestureActive)
+      let saved = try Config.load(from: url)
+      #expect(saved.input.sharesSwipeFingers && saved.input.overviewGestureFingers == 3)
     }
   }
 
