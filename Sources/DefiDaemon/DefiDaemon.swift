@@ -170,6 +170,8 @@ final class Daemon {
   var lastMenuBarUpdate: (monitors: [MenuMonitor], config: MenuBarConfig)?
   var timer: DispatchSourceTimer?
   var timerFrequencyHz = 2.0
+  /// When the tick a waiting desktop sync counts on is due; that tick clears it.
+  var followUpWakeAt: TimeInterval?
   var tickScheduled = false
   var ipcSource: DispatchSourceRead?
   var nextPeriodicWindowRefreshAt: TimeInterval = 0
@@ -571,8 +573,23 @@ final class Daemon {
     log("desktop session active; refreshing desktop")
   }
 
+  private var hasPendingWork: Bool {
+    mouseGestureSettlement != nil
+      || !pendingDisplaySyncDeadlines.isEmpty
+      || focus.pendingAnimatedFocus != nil
+      || focus.pendingWorkspaceFocus != nil
+      || pointerFocusPending
+      || platform.hasPendingFocusWrite
+      || platform.hasPendingFrameWrites
+      || platform.hasDueTransientOwnerResolution
+  }
+
+  /// Something only a coming tick can finish.
+  var hasPendingFollowUp: Bool { hasPendingWork || needsDesktopSync || platform.hasPendingFrameDebt }
+
   func tick() {
     guard windowManagementStarted, desktopSessionActive, !shouldShutdown, !restorationInFlight else { return }
+    followUpWakeAt = nil
     processPendingHotKeys()
     finishPendingAnimatedFocusIfReady()
     finishPendingWorkspaceFocusIfReady()
@@ -638,20 +655,22 @@ final class Daemon {
         frameNotificationsSuspended = false
         needsDesktopSync = true
       }
-      let followUpPending =
-        needsDesktopSync
-        || mouseGestureSettlement != nil
-        || !pendingDisplaySyncDeadlines.isEmpty
-        || focus.pendingAnimatedFocus != nil
-        || focus.pendingWorkspaceFocus != nil
-        || pointerFocusPending
-        || platform.hasPendingFocusWrite
-        || platform.hasPendingFrameWrites
-        || platform.hasPendingFrameDebt
-        || platform.hasDueTransientOwnerResolution
-      // A single stuck slow-app write must not pin the timer at 60 Hz:
-      // decay while the pending set is unchanged, reset on any movement.
-      if followUpPending {
+      let otherFollowUp = hasPendingWork
+      let syncPending = needsDesktopSync || platform.hasPendingFrameDebt
+      if syncPending, !otherFollowUp, !liveBorderGesture, !nativeFocusSyncPending,
+        !platform.hasPendingWindowTopologyEvent,
+        let wait = desktopSyncWait(
+          moving: platform.windowProxiesMoving, frameDebtPending: platform.hasPendingFrameDebt,
+          sinceLatestCommand: now - latestCommandInputTimestamp)
+      {
+        // The end of the motion says so itself: a timer would only find the sync still barred.
+        followUpTickSignature = nil
+        followUpBackoffSteps = 0
+        followUpWakeAt = now + wait
+        scheduleTimer(after: wait)
+      } else if otherFollowUp || syncPending {
+        // A single stuck slow-app write must not pin the timer at 60 Hz:
+        // decay while the pending set is unchanged, reset on any movement.
         let focusPending = focus.pendingAnimatedFocus != nil || focus.pendingWorkspaceFocus != nil
           || pointerFocusPending || platform.hasPendingFocusWrite
         let signature =
@@ -713,7 +732,7 @@ final class Daemon {
       latestInputAt: latestInputAt
     )
     let commandQuietPeriodElapsed =
-      now - latestCommandInputTimestamp >= 0.3
+      now - latestCommandInputTimestamp >= desktopSyncCommandQuietPeriod
     // AX reads and WindowServer queries mid-motion cost the overlay frames: they wait
     // until it stops, except while the pointer drives a gesture or the user focused
     // another window (a click, the Dock, Command-Tab).
@@ -755,6 +774,8 @@ final class Daemon {
         targetedWindowRetryRefresh: targetedWindowRetryRefresh,
         consumePeriodicWindowRefresh: periodicWindowRefreshDue
       )
+      // The snapshot's completion decides what follows it.
+      if desktopSnapshotInFlight, !liveBorderGesture, !hasPendingFollowUp { scheduleIdleTick() }
     }
     if liveBorderGesture {
       platform.enqueuePresentation { $0.presentRefreshWindowBorders() }

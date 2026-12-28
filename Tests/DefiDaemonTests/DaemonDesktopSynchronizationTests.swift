@@ -610,6 +610,28 @@ struct DaemonDesktopSynchronizationTests {
     }
   }
 
+  /// The end of a motion says so itself: a sync that waits for it leaves the processor asleep meanwhile.
+  @Test @NavigationActor
+  func aSyncBarredByAMotionDoesNotPoll() async throws {
+    try await withTestDaemon(prefix: "defi-barred-sync", config: "[animation]\nenabled = false\n") { daemon in
+      daemon.windowManagementStarted = true
+      let monitor = attachSingleMonitor(daemon)
+      daemon.applySnapshot(DesktopSnapshot(monitors: [monitor], windows: [], focusedWindowID: nil))
+      daemon.platform.snapshotEngine.overlayMoving = { true }
+      daemon.needsDesktopSync = true
+      daemon.tick()
+      #expect(daemon.needsDesktopSync)
+      #expect(daemon.timerFrequencyHz == 0)
+      // A layout applied meanwhile arms the timer again: it must not wait for the idle one.
+      let now = ProcessInfo.processInfo.systemUptime
+      daemon.nextPeriodicWindowRefreshAt = now + 30
+      daemon.nextWindowListRefreshAt = now + 30
+      daemon.nextApplicationInventoryRefreshAt = now + 30
+      #expect(daemon.idleTickDelay(now: now) <= 0.5)
+      #expect(daemon.idleTickDelay(now: now + 1) == 0, "Overdue, the waiting tick still comes first")
+    }
+  }
+
   /// The selected window's neighbor takes the reveal after a close; when that write fails, the window
   /// the app chose itself must not get focus back from Defi.
   @Test @NavigationActor
