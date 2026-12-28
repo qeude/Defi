@@ -573,6 +573,8 @@ public final class MacOSPlatform {
   var commandDiagnosticHandler: (@NavigationActor @Sendable (CommandDiagnosticSample) -> Void)?
   nonisolated var lastHiddenWindowIDs: Set<WindowID> { get { snapshotEngine.lastHiddenWindowIDs } set { snapshotEngine.lastHiddenWindowIDs = newValue } }
   @MainActor var presentationStatusPending = false
+  @MainActor var lastPresentationStatus: PlatformPresentationStatus?
+  nonisolated let presentationCounters = Mutex(PlatformPresentationCounters())
   @MainActor var cachedReduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
   @MainActor var accessibilityDisplayObserver: NSObjectProtocol?
   @MainActor lazy var delayedObservationCampaigns = DelayedObservationCampaigns()
@@ -661,11 +663,11 @@ public final class MacOSPlatform {
   public var successfulPrivateWindowIDLookupCount: Int { snapshotEngine.privateWindowIDLookupCount }
   public var publicWindowIDLookupFallbackCount: Int { snapshotEngine.publicWindowIDFallbackCount }
   public var isPrivateWindowBoundsLookupAvailable: Bool { presentationStatus.boundsAvailable }
-  public var successfulPrivateWindowBoundsLookupCount: Int { presentationStatus.boundsSuccesses }
-  public var privateWindowBoundsLookupFallbackCount: Int { presentationStatus.boundsFallbacks }
+  public var successfulPrivateWindowBoundsLookupCount: Int { presentationCounters.withLock { $0.boundsSuccesses } }
+  public var privateWindowBoundsLookupFallbackCount: Int { presentationCounters.withLock { $0.boundsFallbacks } }
   public var isPrivateWindowConstraintLookupAvailable: Bool { presentationStatus.constraintsAvailable }
-  public var successfulPrivateWindowConstraintLookupCount: Int { presentationStatus.constraintsSuccesses }
-  public var privateWindowConstraintLookupFallbackCount: Int { presentationStatus.constraintsFallbacks }
+  public var successfulPrivateWindowConstraintLookupCount: Int { presentationCounters.withLock { $0.constraintsSuccesses } }
+  public var privateWindowConstraintLookupFallbackCount: Int { presentationCounters.withLock { $0.constraintsFallbacks } }
   @MainActor var presentedNativeFullscreenWindowIDs = Set<WindowID>()
   @MainActor var presentedSelectedWindowID: WindowID?
 

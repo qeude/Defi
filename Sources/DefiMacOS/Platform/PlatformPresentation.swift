@@ -27,15 +27,24 @@ struct PendingBorderGeometry {
   }
 }
 
+/// Figures only `defi status` reads: they change at every motion, so they skip the hop to the
+/// navigation actor that the rest of the status takes when it changes.
+struct PlatformPresentationCounters: Sendable {
+  var boundsSuccesses = 0
+  var boundsFallbacks = 0
+  var constraintsSuccesses = 0
+  var constraintsFallbacks = 0
+  var borders = WindowBorderPerformance(
+    allocated: 0, visible: 0, dormant: 0, activeOpacity: 0, estimatedSurfacePixels: 0,
+    appliedPlans: 0, skippedPlans: 0, geometryUpdates: 0, captureEnabled: false
+  )
+}
+
 /// A non-authoritative projection of UI effects and observer coverage.
 struct PlatformPresentationStatus: Sendable {
   var windowIDStatus = "unprobed"
   var boundsAvailable = false
-  var boundsSuccesses = 0
-  var boundsFallbacks = 0
   var constraintsAvailable = false
-  var constraintsSuccesses = 0
-  var constraintsFallbacks = 0
   var topologyReliable = false
   var framesReliable = false
   var lifecycleReliable = false
@@ -47,10 +56,19 @@ struct PlatformPresentationStatus: Sendable {
     requiredTopologyWindows: 0, frameWindows: 0, requiredFrameWindows: 0)
   var frontmostProcessID: pid_t?
   var reduceMotion = false
-  var borders = WindowBorderPerformance(
-    allocated: 0, visible: 0, dormant: 0, activeOpacity: 0, estimatedSurfacePixels: 0,
-    appliedPlans: 0, skippedPlans: 0, geometryUpdates: 0, captureEnabled: false
-  )
+}
+
+extension PlatformPresentationStatus: Equatable {
+  // The tuple keeps the compiler from writing it.
+  static func == (lhs: Self, rhs: Self) -> Bool {
+    lhs.windowIDStatus == rhs.windowIDStatus && lhs.boundsAvailable == rhs.boundsAvailable
+      && lhs.constraintsAvailable == rhs.constraintsAvailable && lhs.topologyReliable == rhs.topologyReliable
+      && lhs.framesReliable == rhs.framesReliable && lhs.lifecycleReliable == rhs.lifecycleReliable
+      && lhs.uncoveredTopologyProcesses == rhs.uncoveredTopologyProcesses
+      && lhs.incompatibleProcesses == rhs.incompatibleProcesses && lhs.failures == rhs.failures
+      && lhs.failureCodes == rhs.failureCodes && lhs.coverage == rhs.coverage
+      && lhs.frontmostProcessID == rhs.frontmostProcessID && lhs.reduceMotion == rhs.reduceMotion
+  }
 }
 
 extension MacOSPlatform {
@@ -145,11 +163,7 @@ extension MacOSPlatform {
     let status = PlatformPresentationStatus(
       windowIDStatus: windowIDProvider.probeResult.map(String.init) ?? "unprobed",
       boundsAvailable: borderBoundsProvider.isAvailable,
-      boundsSuccesses: borderBoundsProvider.successfulLookupCount,
-      boundsFallbacks: borderBoundsProvider.failureCount,
       constraintsAvailable: borderBoundsProvider.constraintsAreAvailable,
-      constraintsSuccesses: borderBoundsProvider.successfulConstraintLookupCount,
-      constraintsFallbacks: borderBoundsProvider.constraintFallbackCount,
       topologyReliable: eventMonitor?.hasReliableWindowTopologyCoverage(for: Set(applications.keys)) == true,
       framesReliable: eventMonitor?.hasReliableFrameCoverage() == true,
       lifecycleReliable: eventMonitor?.hasReliableApplicationLifecycleObservation == true,
@@ -162,9 +176,18 @@ extension MacOSPlatform {
         userInputTracker.activeProcessID
         ?? positiveProcessID(NSWorkspace.shared.frontmostApplication?.processIdentifier)
         ?? snapshotEngine.lastResolvedFrontmostProcessID,
-      reduceMotion: cachedReduceMotion,
+      reduceMotion: cachedReduceMotion
+    )
+    let counters = PlatformPresentationCounters(
+      boundsSuccesses: borderBoundsProvider.successfulLookupCount,
+      boundsFallbacks: borderBoundsProvider.failureCount,
+      constraintsSuccesses: borderBoundsProvider.successfulConstraintLookupCount,
+      constraintsFallbacks: borderBoundsProvider.constraintFallbackCount,
       borders: borderManager.performance
     )
+    presentationCounters.withLock { $0 = counters }
+    guard status != lastPresentationStatus else { return }
+    lastPresentationStatus = status
     NavigationActor.enqueue { [self] in presentationStatus = status }
   }
 
@@ -227,5 +250,5 @@ extension MacOSPlatform {
   public func setNativeFullscreenSelectionHandler(_ handler: @escaping @MainActor (WindowID) -> Void) {
     enqueuePresentation { $0.nativeFullscreenPlaceholderManager.selectionHandler = handler }
   }
-  public var windowBorderPerformance: WindowBorderPerformance { presentationStatus.borders }
+  public var windowBorderPerformance: WindowBorderPerformance { presentationCounters.withLock { $0.borders } }
 }

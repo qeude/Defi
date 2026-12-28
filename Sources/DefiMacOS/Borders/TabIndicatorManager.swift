@@ -99,12 +99,16 @@ struct TabLabelState: Equatable {
   }
 }
 
+@MainActor private var lastReportedTabIndicatorColors: TabIndicatorColors?
+
 /// Gives the ribbon overlay, which draws the same rails in motion, the colours of the current appearance.
 @MainActor
 func reportTabIndicatorColors() {
   // NSApp is nil in tests.
   guard let appearance = NSApp?.effectiveAppearance else { return }
   let colors = TabIndicatorColors(appearance: appearance)
+  guard colors != lastReportedTabIndicatorColors else { return }
+  lastReportedTabIndicatorColors = colors
   NavigationActor.enqueue { RibbonProxyPresenter.tabIndicatorColors = colors }
 }
 

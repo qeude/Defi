@@ -5,7 +5,7 @@ import QuartzCore
 
 /// The tab rail's colours, resolved for an appearance on the main thread, so the overlay
 /// can draw them off it.
-package struct TabIndicatorColors: @unchecked Sendable {
+package struct TabIndicatorColors: Equatable, @unchecked Sendable {
   package let fill: CGColor
   package let edge: CGColor
   package let shadowOpacity: Float

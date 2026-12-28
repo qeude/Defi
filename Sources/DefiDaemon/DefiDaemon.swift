@@ -137,6 +137,7 @@ final class Daemon {
   var hotKeyRetrySleep: @NavigationActor (Duration) async -> Void = { try? await Task.sleep(for: $0) }
   var hotKeyRetryTask: Task<Void, Never>?
   var overviewState = OverviewPresentationState()
+  @MainActor var lastPublishedOverviewState: OverviewPresentationState?
   @MainActor var overviewController: OverviewController?
   var cheatsheetState = CheatsheetState()
   @MainActor var cheatsheetController: CheatsheetController?
