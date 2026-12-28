@@ -89,10 +89,55 @@ struct DisplayArrangementControllerTests {
     let external = try #require(technical[second])
     let back = CGPoint(x: external.x + external.width - 1, y: external.y + 600)
     #expect(try push(5, at: back))
+    // Only the part of a fast move that passes the edge counts.
+    #expect(try !push(-100, at: CGPoint(x: -1, y: 491)))
+    #expect(try !push(-90))
+    #expect(try push(-10))
+    // A push ends when the pointer is moved away, or routing stops, without a move back.
+    #expect(try !push(-90))
+    #expect(try !push(0, at: CGPoint(x: 700, y: 491)))
+    #expect(try !push(-90))
+    hidden.setActive(false)
+    hidden.setActive(true)
+    #expect(try !push(-90))
+    hidden.invalidate()
+    hidden.update(technical: technical, desk: desk)
+    #expect(try !push(-90))
     // Without a hidden Dock on that edge, the first push crosses.
     for other in [nil, Direction.down] {
       #expect(try router(other).route(crossingEvent(at: edge, deltaX: -5)))
     }
+  }
+
+  @Test(arguments: [
+    (Direction.right, Rect(x: 1_512, y: 0, width: 1_000, height: 982), CGPoint(x: 1_511, y: 491), CGPoint(x: 1_512, y: 491)),
+    (.down, Rect(x: 0, y: 982, width: 1_512, height: 900), CGPoint(x: 700, y: 981), CGPoint(x: 700, y: 982)),
+  ])
+  func `A hidden Dock on another side holds its edge too`(
+    side: Direction, neighbor: Rect, edge: CGPoint, past: CGPoint
+  ) throws {
+    let laptop = Rect(x: 0, y: 0, width: 1_512, height: 982)
+    var apart = neighbor
+    apart.x = 5_000
+    apart.y = 5_000
+    let warp = Mutex(CGError.success)
+    let router = DisplayPointerRouter(hiddenDockEdge: { side }, warpPointer: { _ in warp.withLock { $0 } })
+    router.update(technical: [first: laptop, second: apart], desk: [first: laptop, second: neighbor])
+    func push(_ delta: Double, at point: CGPoint) throws -> Bool {
+      let event = try crossingEvent(at: point, deltaX: side == .right ? delta : 0)
+      event.setDoubleValueField(.mouseEventDeltaY, value: side == .down ? delta : 0)
+      return router.route(event)
+    }
+    #expect(try !push(100, at: past))
+    #expect(try !push(98, at: edge))
+    // A refused warp keeps the push for the next event.
+    warp.withLock { $0 = .failure }
+    #expect(try !push(1, at: edge))
+    warp.withLock { $0 = .success }
+    #expect(try push(1, at: edge))
+    #expect(try !push(90, at: edge))
+    #expect(try !push(0, at: CGPoint(x: 700, y: 491)))
+    #expect(try !push(90, at: edge))
   }
 
   @Test

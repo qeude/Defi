@@ -48,6 +48,8 @@ private func displayStaircase(
 public struct DisplayPointerDestination: Equatable, Sendable {
   public let monitorID: MonitorID
   public let direction: Direction
+  /// How far the event pushed past the edge.
+  public let push: Double
   public let x: Double
   public let y: Double
 }
@@ -104,6 +106,14 @@ public func displayPointerDestination(
       default: continue
       }
     }
+    // macOS clamped an event that is on the edge, so all its motion counts.
+    let clamped = currentSourceID != nil
+    let push = switch direction {
+    case .left: clamped ? -deltaX : -localX
+    case .right: clamped ? deltaX : localX - source.width + 1
+    case .up: clamped ? -deltaY : -localY
+    default: clamped ? deltaY : localY - source.height + 1
+    }
     for id in orderedIDs where id != sourceID {
       guard let target = desk[id], let native = technical[id] else { continue }
       let deskX = logical.x + (edgeX - source.x) / source.width * logical.width
@@ -111,19 +121,19 @@ public func displayPointerDestination(
       switch direction {
       case .left where abs(target.x + target.width - logical.x) <= 1
         && deskY >= target.y && deskY < target.y + target.height:
-        return DisplayPointerDestination(monitorID: id, direction: direction, x: max(native.x, native.x + native.width + min(localX, -3)),
+        return DisplayPointerDestination(monitorID: id, direction: direction, push: push, x: max(native.x, native.x + native.width + min(localX, -3)),
                                          y: native.y + (deskY - target.y) / target.height * native.height)
       case .right where abs(target.x - logical.x - logical.width) <= 1
         && deskY >= target.y && deskY < target.y + target.height:
-        return DisplayPointerDestination(monitorID: id, direction: direction, x: min(native.x + native.width - 1, native.x + max(localX - source.width, 2)),
+        return DisplayPointerDestination(monitorID: id, direction: direction, push: push, x: min(native.x + native.width - 1, native.x + max(localX - source.width, 2)),
                                          y: native.y + (deskY - target.y) / target.height * native.height)
       case .up where abs(target.y + target.height - logical.y) <= 1
         && deskX >= target.x && deskX < target.x + target.width:
-        return DisplayPointerDestination(monitorID: id, direction: direction, x: native.x + (deskX - target.x) / target.width * native.width,
+        return DisplayPointerDestination(monitorID: id, direction: direction, push: push, x: native.x + (deskX - target.x) / target.width * native.width,
                                          y: max(native.y, native.y + native.height + min(localY, -3)))
       case .down where abs(target.y - logical.y - logical.height) <= 1
         && deskX >= target.x && deskX < target.x + target.width:
-        return DisplayPointerDestination(monitorID: id, direction: direction, x: native.x + (deskX - target.x) / target.width * native.width,
+        return DisplayPointerDestination(monitorID: id, direction: direction, push: push, x: native.x + (deskX - target.x) / target.width * native.width,
                                          y: min(native.y + native.height - 1, native.y + max(localY - source.height, 2)))
       default: continue
       }

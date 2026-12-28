@@ -348,9 +348,9 @@ public final class DisplayPointerRouter: @unchecked Sendable {
   private var active = true
   private var routingChanged: (@Sendable (Bool) -> Void)?
   private var warps = 0
-  /// How far the pointer pushed past the hidden Dock's edge since it last moved away from it.
+  /// How far the pointer pushed past the hidden Dock's edge since it reached it.
   private var dockPush = 0.0
-  /// KWin's default edge barrier, which exists for the same reason: hidden panels between displays.
+  /// The default of KWin's edge barrier setting, which also holds the pointer between displays.
   private static let dockBarrier = 100.0
   private let warpPointer: @Sendable (CGPoint) -> CGError
   private let hiddenDockEdge: @Sendable () -> Direction?
@@ -386,6 +386,7 @@ public final class DisplayPointerRouter: @unchecked Sendable {
       let routed = routesLocked
       self.technical = technical
       self.desk = desk
+      dockPush = 0
       if routesLocked != routed { routingChanged?(routesLocked) }
     }
   }
@@ -407,39 +408,47 @@ public final class DisplayPointerRouter: @unchecked Sendable {
     lock.withLock {
       let routed = routesLocked
       self.active = active
+      dockPush = 0
       if routesLocked != routed { routingChanged?(routesLocked) }
     }
   }
 
   public var warpCount: Int { lock.withLock { warps } }
 
+  /// On a display and off that edge's last pixel, however the pointer got there.
+  private func isInside(_ point: CGPoint, awayFrom edge: Direction) -> Bool {
+    technical.values.contains { frame in
+      let x = point.x - frame.x, y = point.y - frame.y
+      guard x >= 0, x < frame.width, y >= 0, y < frame.height else { return false }
+      return switch edge {
+      case .left: x >= 1
+      case .right: x < frame.width - 1
+      default: y < frame.height - 1
+      }
+    }
+  }
+
   func route(_ event: CGEvent) -> Bool {
     lock.withLock {
-      let deltaX = event.getDoubleValueField(.mouseEventDeltaX)
-      let deltaY = event.getDoubleValueField(.mouseEventDeltaY)
       let dockEdge = hiddenDockEdge()
-      let push = switch dockEdge {
-      case .left: -deltaX
-      case .right: deltaX
-      default: deltaY
-      }
-      if push < 0 { dockPush = 0 }
+      if dockEdge.map({ isInside(event.location, awayFrom: $0) }) ?? true { dockPush = 0 }
       guard active,
         let destination = displayPointerDestination(
           x: event.location.x, y: event.location.y,
-          deltaX: deltaX, deltaY: deltaY,
+          deltaX: event.getDoubleValueField(.mouseEventDeltaX),
+          deltaY: event.getDoubleValueField(.mouseEventDeltaY),
           technical: technical, desk: desk
         )
       else { return false }
       // macOS needs the pointer to rest on the edge to show the Dock.
       if destination.direction == dockEdge {
-        dockPush += push
+        dockPush += destination.push
         guard dockPush >= Self.dockBarrier else { return false }
-        dockPush = 0
       }
       let point = CGPoint(x: destination.x, y: destination.y)
       // Keep invalidation ordered after any in-flight warp, not just map lookup.
       guard warpPointer(point) == .success else { return false }
+      dockPush = 0
       event.location = point
       warps += 1
       return true
