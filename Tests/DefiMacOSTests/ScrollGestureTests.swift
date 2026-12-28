@@ -135,6 +135,8 @@ struct ScrollGestureTests {
         direction: CGPoint(x: 0, y: -1), overviewOpen: true, asks: ["close", "settle"]),
       Hand(testDescription: "four shared fingers flick sideways on a wide trackpad", strip: 4, overview: 4, fingers: hold(4, 5) + [0],
         direction: CGPoint(x: 4, y: 4.8), aspect: 0.6, asks: ["pan", "release"]),
+      Hand(testDescription: "four shared fingers just short of a diagonal on a wide trackpad", strip: 4, overview: 4,
+        fingers: hold(4, 30) + [0], direction: CGPoint(x: 0.24, y: 0.377), aspect: 0.6, asks: ["pan", "release"]),
       Hand(testDescription: "four shared fingers sideways after dipping up", strip: 4, overview: 4, fingers: hold(4, 20) + [0],
         direction: CGPoint(x: 1, y: 0), lead: (2, CGPoint(x: 0, y: 1)), asks: ["pan", "release"]),
       Hand(testDescription: "four shared fingers sideways after dipping down", strip: 4, overview: 4, fingers: hold(4, 20) + [0],

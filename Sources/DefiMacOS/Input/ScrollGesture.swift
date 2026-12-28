@@ -68,7 +68,8 @@ struct ScrollGestureRecognizer {
   /// GNOME Shell's and Niri's threshold before a swipe picks its axis.
   static let axisLock = 16.0
   /// Farther when up and down are the Overview's: fingers often lean about a millimeter another way as they set off.
-  static let sharedAxisLock = 60.0
+  /// Any diagonal reaches it before `OverviewSwipe.start`, which counts height unscaled, on trackpads up to 1.75 times as wide as tall.
+  static let sharedAxisLock = 56.0
   /// The release velocity reads this much history, as AppKit's scroll views do: a longer
   /// window carried the slower start of a flick into its release.
   static let velocityHistory = 0.07
