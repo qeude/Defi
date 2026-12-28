@@ -388,32 +388,44 @@ public struct RuntimeState: Equatable, Sendable {
         workspaces.contains(where: { $0.id == defaultID }) ? defaultID : nil
       } ?? trailing.id
     ))
+    let returningIDs = adoptReturningAffinities(for: monitorID)
+    restoreAffinedWorkspaces(to: monitorID, previousViewports: previousViewports, nextViewports: nextViewports)
+    redistributeConfiguredNamedWorkspaces(
+      previousViewports: previousViewports, nextViewports: nextViewports)
+    restoreActiveWorkspace(on: monitorID, returningIDs: returningIDs)
+    maintainWorkspaceLifecycle()
+  }
+
+  /// Gives the workspaces of a display that returned under a new identifier that identifier,
+  /// and returns its old ones.
+  private mutating func adoptReturningAffinities(for monitorID: MonitorID) -> [MonitorID] {
     let returningIDs = monitorStableIDs[monitorID].map { returningStableID in
       monitorStableIDs.compactMap { $0.value == returningStableID && $0.key != monitorID ? $0.key : nil }
     } ?? []
     for sourceID in returningIDs {
-      for monitorIndex in monitors.indices where monitors[monitorIndex].id != monitorID {
+      for monitorIndex in monitors.indices {
         for workspaceIndex in monitors[monitorIndex].workspaces.indices
         where monitors[monitorIndex].workspaces[workspaceIndex].affinity == sourceID {
           monitors[monitorIndex].workspaces[workspaceIndex].affinity = monitorID
         }
       }
     }
-    restoreAffinedWorkspaces(to: monitorID, previousViewports: previousViewports, nextViewports: nextViewports)
-    redistributeConfiguredNamedWorkspaces(
-      previousViewports: previousViewports, nextViewports: nextViewports)
+    return returningIDs
+  }
+
+  /// Shows the workspace a returning display showed when it left.
+  private mutating func restoreActiveWorkspace(on monitorID: MonitorID, returningIDs: [MonitorID]) {
     let disconnected = disconnectedMonitors.removeValue(forKey: monitorID)
       ?? returningIDs.first(where: { disconnectedMonitors[$0] != nil }).flatMap { disconnectedMonitors.removeValue(forKey: $0) }
     if let disconnected,
-      monitors.last?.workspaces.contains(where: { $0.id == disconnected.activeWorkspace }) == true
+      let index = monitors.firstIndex(where: { $0.id == monitorID }),
+      monitors[index].workspaces.contains(where: { $0.id == disconnected.activeWorkspace })
     {
       // A new Monitor, not a write, so the restore records no visit.
-      let restored = monitors[monitors.count - 1]
-      monitors[monitors.count - 1] = Monitor(
-        id: restored.id, workspaces: restored.workspaces, activeWorkspace: disconnected.activeWorkspace
+      monitors[index] = Monitor(
+        id: monitorID, workspaces: monitors[index].workspaces, activeWorkspace: disconnected.activeWorkspace
       )
     }
-    maintainWorkspaceLifecycle()
   }
 
   public mutating func retainMonitors(
@@ -464,6 +476,7 @@ public struct RuntimeState: Equatable, Sendable {
     }
     let removed = monitors.filter { !monitorIDs.contains($0.id) }
     monitors.removeAll { !monitorIDs.contains($0.id) }
+    let replacesEveryMonitor = monitors.isEmpty && !removed.isEmpty
     for monitor in removed {
       disconnectedMonitors[monitor.id] = DisconnectedMonitor(
         activeWorkspace: monitor.activeWorkspace
@@ -516,6 +529,11 @@ public struct RuntimeState: Equatable, Sendable {
           windows[windowID]?.monitorID = monitors[fallbackIndex].id
         }
       }
+    }
+    if replacesEveryMonitor {
+      // The fallback already holds every workspace, so it is not attached like the others.
+      let fallbackID = monitors[fallbackIndex].id
+      restoreActiveWorkspace(on: fallbackID, returningIDs: adoptReturningAffinities(for: fallbackID))
     }
     monitors.sort {
       (monitorIDs.firstIndex(of: $0.id) ?? .max)

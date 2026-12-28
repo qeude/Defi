@@ -106,6 +106,26 @@ struct DynamicWorkspaceTests {
     #expect(RuntimeState(config: config, topology: legacyTopology).monitorStableIDs.isEmpty)
   }
 
+  @Test(arguments: [false, true])
+  func `Displays all replaced for a moment return to the workspaces they showed`(newIdentifiers: Bool) throws {
+    var state = RuntimeState(config: Config())
+    let placeholder = mid(9)
+    let returned = newIdentifiers ? [mid(3), mid(4)] : [primary, secondary]
+    state.retainMonitors([primary, secondary], stableIDs: [primary: "display-a", secondary: "display-b"])
+    let shown = state.monitors.map(\.activeWorkspace)
+    try discoverWindow(testWindow(1, monitorID: primary), decision: RuleDecision(), state: &state)
+    try discoverWindow(testWindow(2, monitorID: secondary), decision: RuleDecision(), state: &state)
+
+    for _ in 1...2 {
+      state.retainMonitors([placeholder], stableIDs: [placeholder: "placeholder"])
+      state.retainMonitors(returned, stableIDs: [returned[0]: "display-a", returned[1]: "display-b"])
+      #expect(state.monitors.map(\.activeWorkspace) == shown)
+      #expect(state.monitors.map { $0.workspaces.first?.id } == shown)
+      #expect(state.monitors.map(\.previousWorkspace) == [nil, nil])
+      #expect(state.monitors.map { $0.workspaces.first?.affinity } == returned)
+    }
+  }
+
   @Test
   func `Initial primary transfer preserves configured and disconnected affinities`() {
     var state = makeSingleMonitorState(
