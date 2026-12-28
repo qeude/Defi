@@ -499,6 +499,13 @@ still first, so that macOS's own resize never shows; without a resize, the still
 picture lifts 250 ms after the release. A double-click on an edge is no zoom, and a
 floating window keeps the size macOS gives it.
 
+A double-click can also send a video to full screen, which resizes the window about
+half a second before macOS shows the fullscreen Space. That resize is no zoom:
+Firefox and Chrome put the window over the whole display, and Safari and Firefox
+resize it while it is off screen. With the menu bar and the Dock hidden, a real zoom
+fills the display too, so a window covering it still counts as zoomed after a press
+in the top 52 points.
+
 **Widths.** `expand-column-to-available-width` fills the space beside the other
 fully visible columns. Width commands respect the usable width and each window's verified
 minimum and maximum width. `set-column-width` clamps to the whole usable width,
