@@ -72,15 +72,19 @@ one frame, after which the display rested again, and left the loss as it was. A
 command without a modifier, from the CLI or a trackpad, starts cold, as does every
 motion in Low Power Mode, which caps it at 60 Hz.
 
-Frames on time over a column move on an M1 Pro's built-in display, with the
-modifier 50, 120 or 250 ms ahead of the key, read from the display's own frame
-times:
+Frames on time on an M1 Pro's built-in display, read from the display's own frame
+times. The bench announces the modifier 50 to 250 ms ahead of the command:
 
-| | At rest | Every core busy (one run) |
-| --- | --- | --- |
-| Blood | 99.8 % (643 of 644) | 98.6 % |
-| Swift with the same overlay and warm-up | 99.8 % (435 of 436) | 95.3 % |
-| Swift | 91.4 % (one run) | 87.3 % |
+| | Columns | Columns, every core busy | Workspaces | Workspaces, every core busy |
+| --- | --- | --- | --- | --- |
+| Blood | 99.8 % (25 moves) | 98.8 % (16) | 96.4 % (48) | 96.6 % (17) |
+| Swift with the same overlay and warm-up | 99.8 % (16) | 96.1 % (19) | 97.9 % (49) | 96.5 % (17) |
+| Swift, without them | 91.4 % (9) | 87.3 % (9) | 91.4 % (16) | 83.2 % (16) |
+
+Most of what workspaces still lose is one frame between the first picture, which
+looks like the screen it covers, and the first move: the motion starts 8 ms later.
+A workspace motion that ended also waits, still, up to 67 ms for the windows
+below. That wait is no loss and is left out.
 
 Each press costs WindowServer about 85 ms of CPU on an M6 at 5120x2880, 120 Hz.
 
