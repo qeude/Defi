@@ -185,9 +185,12 @@ struct MenuBarTests {
       menuBarColumnsImage(menuBarColumnsLayout(icons, maxWidth: 60, style: .icons, appColors: true))] {
       for appearance in [NSAppearance.Name.vibrantDark, .vibrantLight, .darkAqua, .aqua] {
         let button = NSStatusBarButton(frame: NSRect(x: 0, y: 0, width: image.size.width + 13, height: 24))
+        // As in the menu bar: without a layer the button draws upside down, and glyphs land elsewhere.
+        button.wantsLayer = true
         button.imagePosition = .imageOnly
         button.image = image
         button.appearance = NSAppearance(named: appearance)
+        button.displayIfNeeded()
         let cell = try #require(button.cell as? NSButtonCell)
         let own = try #require(button.menuBarBitmap { cell.draw(withFrame: button.bounds, in: button) })
         let frame = NSBitmapImageRep(cgImage: try #require(button.menuBarFrames([image]).first))

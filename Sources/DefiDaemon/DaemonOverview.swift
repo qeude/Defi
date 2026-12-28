@@ -409,6 +409,9 @@ extension Daemon {
     projection.surfaceFallbacks = controller.surfaceFallbackCount
     projection.previewClosings = controller.previewClosingCount
     projection.openingTransitionHistory = controller.openingTransitionHistory
+    // Every command prepares the closed Overview, which mostly changes nothing here.
+    if !projection.isOpen, projection == lastPublishedOverviewState { return }
+    lastPublishedOverviewState = projection
     NavigationActor.enqueue { [self] in
       overviewState = projection
       if overviewExitPreparationActive { overviewState.usesWorkspaceParking = false }
@@ -702,7 +705,7 @@ extension Daemon {
   }
 }
 
-struct OverviewPresentationState: Sendable {
+struct OverviewPresentationState: Equatable, Sendable {
   var sessionGeneration: UInt64 = 0
   var renderPerformance = "none"
   var captureCache = "none"

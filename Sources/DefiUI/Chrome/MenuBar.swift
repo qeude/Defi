@@ -336,8 +336,8 @@ func menuBarImage(_ layout: MenuBarLayout) -> NSImage {
     placeholder.isTemplate = true
     return placeholder
   }
-  let image = NSImage(size: layout.size, flipped: false) { _ in
-    guard let context = NSGraphicsContext.current?.cgContext else { return false }
+  let image = MenuBarDrawing(size: layout.size, flipped: false) {
+    guard let context = NSGraphicsContext.current?.cgContext else { return }
     for x in layout.dividers {
       context.setFillColor(NSColor.black.withAlphaComponent(0.3).cgColor)
       context.fill(CGRect(x: x - 0.5, y: (menuBarHeight - 10) / 2, width: 1, height: 10))
@@ -368,7 +368,6 @@ func menuBarImage(_ layout: MenuBarLayout) -> NSImage {
         context.restoreGState()
       }
     }
-    return true
   }
   image.isTemplate = true
   return image

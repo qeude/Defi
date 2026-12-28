@@ -398,7 +398,7 @@ func menuBarColumnsImage(_ layout: MenuBarColumnsLayout) -> NSImage {
     path.lineWidth = showsIcons ? 1 : 1.2
     path.stroke()
   }
-  let image = NSImage(size: layout.size, flipped: true) { _ in
+  let image = MenuBarDrawing(size: layout.size, flipped: true) {
     let scale = max(abs(NSGraphicsContext.current?.cgContext.userSpaceToDeviceSpaceTransform.a ?? 2), 1)
     if showsIcons { strokeFrame(scale: scale) }
     for rail in layout.rails {
@@ -416,7 +416,6 @@ func menuBarColumnsImage(_ layout: MenuBarColumnsLayout) -> NSImage {
       }
     }
     if !showsIcons { strokeFrame(scale: scale) }
-    return true
   }
   image.isTemplate = !showsIcons
   return image

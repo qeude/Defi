@@ -1,6 +1,7 @@
 import AppKit
 import Darwin
 import Foundation
+import Synchronization
 
 /// A running third-party window manager or snapper that competes with Defi over window frames.
 public struct ConflictingWindowManager: Equatable, Hashable, Identifiable, Sendable {
@@ -130,10 +131,19 @@ public struct ConflictingWindowManager: Equatable, Hashable, Identifiable, Senda
     }
   }
 
+  private static let knownIdentifiers = Mutex<[NSRunningApplication: String]>([:])
+
   public static func running() -> [ConflictingWindowManager] {
-    // Each app's name is a slow request to Launch Services: ask only for the window managers.
-    let candidates = NSWorkspace.shared.runningApplications.compactMap { app -> RunningAppCandidate? in
-      guard let bundleIdentifier = app.bundleIdentifier, knownBundleIdentifiers[bundleIdentifier.lowercased()] != nil
+    // Each app's identifier and name are slow requests to Launch Services: `defi status` asked for all of them
+    // at every call. An identifier is read once per launch, and only the window managers are asked their name.
+    let applications = NSWorkspace.shared.runningApplications
+    let identifiers = knownIdentifiers.withLock { known in
+      // An app still launching may have none yet: asked again next time.
+      known = Dictionary(applications.compactMap { app in (known[app] ?? app.bundleIdentifier).map { (app, $0) } }) { first, _ in first }
+      return known
+    }
+    let candidates = applications.compactMap { app -> RunningAppCandidate? in
+      guard let bundleIdentifier = identifiers[app], knownBundleIdentifiers[bundleIdentifier.lowercased()] != nil
       else { return nil }
       return RunningAppCandidate(
         bundleIdentifier: bundleIdentifier,

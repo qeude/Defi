@@ -269,6 +269,8 @@ public final class EventStreamHub: @unchecked Sendable {
   private var flushScheduled = false
   private var clients: [Int32: Client] = [:]
   private let clientCount = Atomic<Int>(0)
+  /// Whether `forget` has anything to drop: with no subscriber it is asked at every command.
+  private let remembers = Atomic<Bool>(false)
   private let encoder: JSONEncoder = {
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.sortedKeys]
@@ -290,6 +292,7 @@ public final class EventStreamHub: @unchecked Sendable {
 
 
   public func publish(_ state: EventStreamState) {
+    remembers.store(true, ordering: .relaxed)
     queue.async { [self] in
       latest = state
       guard !flushScheduled else { return }
@@ -304,6 +307,7 @@ public final class EventStreamHub: @unchecked Sendable {
   /// Sends one event that is not a state change, such as a configuration reload, after
   /// any state change already published.
   public func publish(event: StreamEvent) {
+    remembers.store(true, ordering: .relaxed)
     queue.async { [self] in
       if event.event == "idle" || event.event == "busy" { idleEvent = event }
       guard !clients.isEmpty else { return }
@@ -320,8 +324,9 @@ public final class EventStreamHub: @unchecked Sendable {
   /// The daemon stopped publishing while nobody listened: the next subscriber waits for a
   /// fresh state instead of a stale snapshot. A subscriber that already joined keeps its diffs.
   public func forget() {
+    guard remembers.exchange(false, ordering: .relaxed) else { return }
     queue.async { [self] in
-      guard clients.isEmpty else { return }
+      guard clients.isEmpty else { return remembers.store(true, ordering: .relaxed) }
       latest = nil
       sent = nil
       idleEvent = nil

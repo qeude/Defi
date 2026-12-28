@@ -179,6 +179,39 @@ public final class MenuBarController: NSObject {
   }
 }
 
+/// An image that can also draw straight into a frame of a morph: AppKit draws an image into a picture of its own
+/// first, which costs more than what it shows.
+final class MenuBarDrawing: NSImage {
+  nonisolated(unsafe) private var paint: (() -> Void)?
+
+  convenience init(size: NSSize, flipped: Bool, paint: @escaping () -> Void) {
+    self.init(size: size, flipped: flipped) { _ in
+      paint()
+      return true
+    }
+    self.paint = {
+      guard flipped, let context = NSGraphicsContext.current?.cgContext else { return paint() }
+      context.translateBy(x: 0, y: size.height)
+      context.scaleBy(x: 1, y: -1)
+      NSGraphicsContext.saveGraphicsState()
+      defer { NSGraphicsContext.restoreGraphicsState() }
+      // The icons read which way up they are drawn.
+      NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
+      paint()
+    }
+  }
+
+  func paint(in place: CGRect) {
+    guard let paint, let context = NSGraphicsContext.current?.cgContext else { return draw(in: place) }
+    context.saveGState()
+    defer { context.restoreGState() }
+    context.clip(to: place)
+    context.translateBy(x: place.minX, y: place.minY)
+    context.scaleBy(x: place.width / size.width, y: place.height / size.height)
+    paint()
+  }
+}
+
 /// A menu bar image on its way from one layout to another.
 struct MenuBarMorph<Layout: Equatable> {
   static var duration: CFTimeInterval { 0.2 }
@@ -254,7 +287,7 @@ extension NSStatusBarButton {
           context.translateBy(x: 0, y: 2 * place.midY)
           context.scaleBy(x: 1, y: -1)
         }
-        image.draw(in: place)
+        if let image = image as? MenuBarDrawing { image.paint(in: place) } else { image.draw(in: place) }
         guard image.isTemplate else { return }
         tint.setFill()
         place.fill(using: .sourceIn)
