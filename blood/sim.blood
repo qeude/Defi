@@ -53,6 +53,8 @@ pub struct Sim {
     pub slow: Table<f64> = Table {}
     /// Apps that answer nothing.
     pub mute: Vec<u64> = []
+    /// Apps too busy to list their windows, until then.
+    pub busy: Table<f64> = Table {}
     /// Windows whose frame writes fail.
     pub stuck: Vec<u64> = []
     pub stopped: Vec<u64> = []
@@ -232,6 +234,7 @@ priv fn Sim.traits(s: Sim) -> Table<SurfaceTraits> {
 }
 
 priv fn Sim.reading(s: Sim, pid: u64) -> AppReading {
+    if s.busy.find(pid) is .Some(until) && s.now < until { return AppReading { pid, error: 0 - 25204, covered: true, took_ms: 1.0, at: s.now } }
     let windows: Vec<WindowReading> = []
     for w in s.windows {
         if w.pid != pid || w.layer != 0 { continue }

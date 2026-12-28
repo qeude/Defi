@@ -597,7 +597,8 @@ pub fn Desktop.look(mut d: Desktop, in_space: Option<Vec<u64>>, fullscreen_displ
         if d.windows.values[i].fresh { fresh.push(id) } else { kept.push(id) }
         d.windows.values[i].fresh = false
     }
-    let pending = d.retries.pending()
+    // A closed window whose app could not list its windows would stay, and take the focus of its neighbour.
+    let pending = [id for id in d.retries.pending() if !gone.contains(id)]
     for id in masked {
         if !listed.contains(id) { add_id(mut pending, id) }
     }

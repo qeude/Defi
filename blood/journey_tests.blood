@@ -1276,7 +1276,7 @@ test "a pointer request over a window Defi does not manage leaves nothing to do,
 test "closing the focused window closes its gap at once, whatever macOS focuses" {
     provide { Text } {
         for late in [0.0f64, 0.02, 0.04] {
-            for shown in [true, false] {
+            for (shown, busy) in [(true, 0.0f64), (false, 0.0), (true, 0.05)] {
                 let s = Sim.desk("[layout]\ndefault_column_width = 0.5\ngaps = 8\n")
                 let a = s.add()
                 let b = s.add()
@@ -1290,6 +1290,7 @@ test "closing the focused window closes its gap at once, whatever macOS focuses"
                 // The app moves its focus first, and says that a window closed after.
                 s.windows.retain({ w => w.id != b })
                 s.keyed.put(pid, a)
+                s.busy.put(pid, s.now + late + busy)
                 s.send(.Notice { pid, token: .Some(a + 1000), what: .Focused, at: s.now })
                 s.run(late)
                 s.send(.Notice { pid, token: .Some(b + 1000), what: .Destroyed, at: s.now })
@@ -1299,6 +1300,8 @@ test "closing the focused window closes its gap at once, whatever macOS focuses"
                 let x = s.frame(c).x
                 s.run(1.5)
                 assert std.f64.abs(s.frame(c).x - x) < 1.0
+                assert s.d.selected() == .Some(c)
+                assert s.key() == .Some(c)
                 let _ = last
             }
         }
