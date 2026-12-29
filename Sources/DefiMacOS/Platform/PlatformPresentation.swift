@@ -118,6 +118,8 @@ extension MacOSPlatform {
     cover.enabled = hidden
     ParkingEdgeLineManager.shared.enabled = hidden
   }
+  /// Right before the process exits.
+  public nonisolated func awaitScreenReads() { windowAreaReads.stopAndWait(atMost: windowCaptureDeadline * 2) }
   @MainActor public func presentStopReadingScreen() { ParkingCoverManager.shared.stopReading() }
   public nonisolated func enqueuePresentation(
     _ effect: @escaping @MainActor @Sendable (MacOSPlatform) -> Void

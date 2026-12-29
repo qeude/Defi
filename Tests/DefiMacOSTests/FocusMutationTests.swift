@@ -108,6 +108,48 @@ struct FocusMutationTests {
     #expect(result.withLock { $0 } == expected)
   }
 
+  /// Activation may bring back the buried sibling raised just before.
+  @Test func theTargetTakesTheKeyboardBackFromABuriedWindow() {
+    let buried = AXUIElementCreateApplication(-74)
+    var target = request(-71, selectsSpecificWindow: false)
+    target.buriedWindowElements = [buried]
+    let focused = Mutex(false)
+    let writer = AXFocusWriter(operations: AXFocusOperations(
+      targetIsFocused: { _, _ in focused.withLock { $0 } },
+      setMain: { _ in focused.withLock { $0 = true }; return .success },
+      raise: { element in focused.withLock { $0 = !CFEqual(element, buried) }; return .success },
+      applicationIsActive: { _ in false },
+      awaitFrontmostProcess: { _, _, _ in focused.withLock { $0 = false } },
+      prepareActivation: { { _ in .success } },
+      withTimeout: { _, _, perform in perform() }
+    ))
+    writer.submit(target) { completion in #expect(completion.result == .completed) }
+    writer.queue.sync {}
+    #expect(focused.withLock { $0 })
+  }
+
+  @Test(arguments: [false, true])
+  func aRepairStopsAtANewerFocusOrInput(newerFocus: Bool) {
+    let tracker = UserInputTracker(), raised = Mutex(0)
+    let writer = AXFocusWriter(operations: AXFocusOperations(
+      targetIsFocused: { _, _ in true },
+      raise: { _ in raised.withLock { $0 += 1 }; return .success },
+      applicationIsActive: { _ in true },
+      withTimeout: { _, _, perform in perform() }
+    ))
+    let repair = [AXUIElementCreateApplication(-74), AXUIElementCreateApplication(-75)]
+    let guarded = FocusInputGuard(tracker: tracker, maximumTimestamp: tracker.latestEventTimestamp)
+    writer.raise(repair, while: guarded)
+    writer.queue.sync {}
+    #expect(raised.withLock { $0 } == 2)
+    writer.queue.suspend()
+    writer.raise(repair, while: guarded)
+    if newerFocus { writer.submit(request(-71)) { _ in } } else { tracker.record(timestamp: 10, press: true) }
+    writer.queue.resume()
+    writer.queue.sync {}
+    #expect(raised.withLock { $0 } == 2)
+  }
+
   @Test func onlyShownWindowsBehindAParkedOneComeForward() {
     let ids = (1...5).map { WindowID(rawValue: $0) }
     let buried = { windowIDsBuried(ids, shown: $0, target: ids[0]) }
@@ -166,12 +208,12 @@ struct FocusMutationTests {
   }
 
   private func request(
-    _ pid: pid_t, foreground: Bool = false, input: UserInputTracker? = nil, cancelledBy: FocusCancellingInput = .any
+    _ pid: pid_t, selectsSpecificWindow: Bool = true, foreground: Bool = false, input: UserInputTracker? = nil, cancelledBy: FocusCancellingInput = .any
   ) -> AsyncFocusRequest {
     let element = AXUIElementCreateApplication(pid)
     return AsyncFocusRequest(
       element: element, application: element, processID: pid,
-      selectsSpecificWindow: true, validatesSpecificWindowFocus: true,
+      selectsSpecificWindow: selectsSpecificWindow, validatesSpecificWindowFocus: true,
       activatesApplication: true,
       foregroundWindowElements: foreground ? [AXUIElementCreateApplication(-73)] : [],
       inputGuard: input.map { FocusInputGuard(tracker: $0, maximumTimestamp: 1, cancelledBy: cancelledBy) },

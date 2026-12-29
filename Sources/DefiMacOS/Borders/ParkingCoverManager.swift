@@ -81,6 +81,7 @@ final class ParkingCoverManager {
   /// a read makes macOS ask the user about direct access to the screen (macOS 27.3).
   func stopReading() {
     reads = false
+    windowAreaReads.stop()
     wallpaperWatch?.cancel()
     guardArming?.cancel()
     dropGuards()
@@ -347,7 +348,11 @@ final class ParkingCoverManager {
   }
   private var swapping: Task<Void, Never>?, swapAgain = false
 
+  /// Pictures under way when the guards went show windows where they no longer are.
+  private var guardDrops = 0
+
   private func dropGuards() {
+    guardDrops += 1
     swapping?.cancel()
     swapping = nil
     for strip in strips.values { strip.dropGuard() }
@@ -355,13 +360,13 @@ final class ParkingCoverManager {
 
   private func drawGuards(priority: TaskPriority) async {
     guard reads, !Task.isCancelled, !RibbonProxyStore.shared.isMoving else { return }
-    let arrangement = arrangement, hidden = currentHidden()
+    let arrangement = arrangement, hidden = currentHidden(), drops = guardDrops
     let windows = arrangement.windows.filter { !hidden.contains(WindowID(rawValue: UInt64($0))) }
     let areas = arrangement.shown.compactMap { key in strips[key]?.area.map { (key, $0) } }
     let pictures = await Task.detached(priority: priority) {
       areas.compactMap { key, area in captureDesktop(area, under: windows).map { (key, area, $0) } }
     }.value
-    guard !Task.isCancelled, !RibbonProxyStore.shared.isMoving else { return }
+    guard !Task.isCancelled, drops == guardDrops, !RibbonProxyStore.shared.isMoving else { return }
     for (key, area, picture) in pictures { strips[key]?.showGuard(picture, over: area, except: arrangement.openings + coming) }
   }
 

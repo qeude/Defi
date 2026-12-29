@@ -67,9 +67,32 @@ private let windowCaptureAreaRaw: (@Sendable ([CGWindowID], CGRect) -> CGImage?)
     // Raw window numbers, not boxed objects.
     var numbers = windowIDs.map { UnsafeRawPointer(bitPattern: Int($0)) }
     guard let list = CFArrayCreate(nil, &numbers, numbers.count, nil) else { return nil }
-    return capture(area, list, bestResolution)?.takeRetainedValue()
+    return windowAreaReads.read { capture(area, list, bestResolution)?.takeRetainedValue() }
   }
 }()
+
+/// The area captures under way, which must end before the process does (see `ParkingCoverManager.stopReading`).
+final class ScreenReads: Sendable {
+  private let stopped = Mutex(false)
+  private let running = DispatchGroup()
+
+  func read<Output>(_ capture: () -> Output?) -> Output? {
+    guard stopped.withLock({ if !$0 { running.enter() }; return !$0 }) else { return nil }
+    defer { running.leave() }
+    return capture()
+  }
+
+  func stop() { stopped.withLock { $0 = true } }
+
+  /// False when one is still stalled past the deadline.
+  @discardableResult
+  func stopAndWait(atMost seconds: TimeInterval) -> Bool {
+    stop()
+    return running.wait(timeout: .now() + seconds) == .success
+  }
+}
+
+let windowAreaReads = ScreenReads()
 
 /// A capture takes tens of milliseconds; one still running past this has stalled.
 let windowCaptureDeadline: TimeInterval = 0.25

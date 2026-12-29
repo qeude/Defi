@@ -803,6 +803,16 @@ struct RibbonProxyTests {
     #expect(ribbonProxyEdgeColor(image)?.alpha == 1)
   }
 
+  @Test func quittingWaitsForARunningScreenRead() {
+    let reads = ScreenReads(), started = DispatchSemaphore(value: 0), end = DispatchSemaphore(value: 0)
+    Thread.detachNewThread { reads.read { started.signal(); end.wait() } }
+    started.wait()
+    #expect(!reads.stopAndWait(atMost: 0))
+    #expect(reads.read { true } == nil)
+    end.signal()
+    #expect(reads.stopAndWait(atMost: 5))
+  }
+
   @Test func aBlackDesktopIsAWallpaperOnceItLasts() {
     #expect(parkingBlackIsWallpaper(space: 1, seenFor: 0.5))
     #expect(!parkingBlackIsWallpaper(space: 1, seenFor: 0.1))

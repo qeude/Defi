@@ -508,6 +508,7 @@ extension Daemon {
     }
     server.removeSocketFile()
     log(handsOffWindows ? "stopped; windows left for the next daemon" : "stopped; windows restored")
+    platform.awaitScreenReads()
     exit(0)
   }
 

@@ -760,7 +760,11 @@ extension MacOSPlatform {
       return AXUIElementGetPid(element, &processID) == .success && front.contains(processID)
         && target.map { !CFEqual(element, $0) } == true
     }) else { return }
-    raise(shown.compactMap { elements[$0] } + over + [target].compactMap { $0 })
+    focusWriter.raise(shown.compactMap { elements[$0] } + over + [target].compactMap { $0 },
+      while: FocusInputGuard(tracker: userInputTracker, maximumTimestamp: userInputTracker.latestEventTimestamp))
+    let pins = pinnedWindowIDsOverStrip
+    guard !pins.isEmpty else { return }
+    focusWriter.queue.async { [weak self] in self?.enqueuePresentation { $0.borderManager.orderDimsAgain(over: pins) } }
   }
 
   /// Brings the pinned windows back over the strip, and the floating ones back over them.
