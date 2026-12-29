@@ -194,13 +194,13 @@ final class ParkingCoverManager {
         strip.draw(cover, image: image, on: wallpaper.display, coming: coming)
         strip.order(cover, in: order)
         let area = CGRect(cover.area)
-        reach[key] = Shade(openings: stack.filter { !$0.hidden }.map { CGRect($0.frame) }.filter(area.intersects), windows: [],
+        reach[key] = Shade(area: area, openings: stack.filter { !$0.hidden }.map { CGRect($0.frame) }.filter(area.intersects), windows: [],
           parked: cover.parked.compactMap { CGWindowID(exactly: $0.rawValue) }, front: [])
         if !cover.buried.isEmpty {
           // Those behind the visible window leave it alone.
           let front = stack.firstIndex { $0.id == cover.buried.last } ?? 0, parked = Set(cover.parked)
           let shading = stack[..<front].map(\.id).filter(parked.contains)
-          shaded[key] = Shade(openings: cover.openings.map { CGRect($0) }, windows: cover.buried.reversed().compactMap { CGWindowID(exactly: $0.rawValue) },
+          shaded[key] = Shade(area: area, openings: cover.openings.map { CGRect($0) }, windows: cover.buried.reversed().compactMap { CGWindowID(exactly: $0.rawValue) },
             parked: shading.compactMap { CGWindowID(exactly: $0.rawValue) },
             front: stack[..<front].filter { !$0.hidden }.map { CGRect($0.frame) })
         }
@@ -217,6 +217,8 @@ final class ParkingCoverManager {
       !window.hidden && near.contains { $0.intersects(CGRect(window.frame)) }
     }.map { ($0.id, $0.frame) }) { first, _ in first }
     let still = now < landedAt + 0.15 || frames == arrangement.frames
+    // Back in front: the light goes, unless its app brings more windows.
+    if arrangement.shaded.keys.contains(where: { shaded[$0] == nil }) { expectedUntil = 0 }
     arrangement = Arrangement(
       shown: shown, windows: stack.filter { !$0.hidden }.compactMap { CGWindowID(exactly: $0.id.rawValue) },
       openings: stack.filter { !$0.hidden }.map { CGRect($0.frame) } + rings, frames: frames, shaded: shaded, reach: reach)
@@ -228,10 +230,8 @@ final class ParkingCoverManager {
     let hold = new && now < landedAt + 0.15 ? 0.05 : 0
     if hold > 0 { for strip in strips.values { strip.open(Array(frames.values.map { CGRect($0) })) } }
     rearmGuards(swap: still && !new && now >= standsDownUntil, hold: hold)
-    // Back in front: the light goes, unless its app brings more windows.
-    if leavesBuried, buried.isEmpty { expectedUntil = 0 }
     leavesBuried = !buried.isEmpty
-    if buried.isEmpty { if now < expectedUntil { showPrepared() } else { for strip in strips.values { strip.lift(nil) } } }
+    if now < expectedUntil { showPrepared() } else { dropPrepared() }
     raiseAgain(buried)
   }
   private var leavesBuried = false
@@ -292,7 +292,7 @@ final class ParkingCoverManager {
   }
 
   private struct Shade: Hashable {
-    var openings: [CGRect], windows: [CGWindowID], parked: [CGWindowID]
+    var area: CGRect, openings: [CGRect], windows: [CGWindowID], parked: [CGWindowID]
     /// Visible windows in front of the parked ones, which no shadow of theirs reaches.
     var front: [CGRect]
   }
@@ -352,7 +352,7 @@ final class ParkingCoverManager {
   /// An app is coming forward, or about to. The light shows only where a shadow took some (see `ParkingCoverStrip.lift`),
   /// so it may be there too early, or for nothing.
   func expectBuried() {
-    guard enabled, !leavesBuried, !RibbonProxyStore.shared.isMoving, !prepared.isEmpty else { return }
+    guard enabled, !RibbonProxyStore.shared.isMoving, !prepared.isEmpty else { return }
     expectedUntil = ProcessInfo.processInfo.systemUptime + 0.4
     showPrepared()
     guard expecting == nil else { return }
@@ -362,7 +362,7 @@ final class ParkingCoverManager {
       }
       guard let self else { return }
       expecting = nil
-      if !leavesBuried { for strip in strips.values { strip.lift(nil) } }
+      dropPrepared()
     }
   }
 
@@ -372,9 +372,13 @@ final class ParkingCoverManager {
   }
 
   private func showPrepared() {
-    for (key, ready) in prepared where ready.shade == arrangement.reach[key] {
+    for (key, ready) in prepared where arrangement.shaded[key] == nil && ready.shade == arrangement.reach[key] {
       strips[key]?.lift(ready.light, atMost: ready.picture)
     }
+  }
+
+  private func dropPrepared() {
+    for (key, strip) in strips where arrangement.shaded[key] == nil { strip.lift(nil) }
   }
 
   private struct FocusedArrangement: Hashable { let frames: [WindowID: Rect], focused: WindowID }
@@ -533,7 +537,7 @@ final class ParkingCoverManager {
       let pictures = areas.compactMap { key, area in captureDesktop(area, under: windows).map { (key, area, $0) } }
       var lifts: [Key: (light: ParkingShadowLift, content: CGImage, picture: CGImage?)] = [:]
       var ready: [Key: (shade: Shade, light: ParkingShadowLift, picture: CGImage)] = [:]
-      for (key, area, _) in pictures where parkingLiveFilters && shaded.isEmpty && priority == .utility {
+      for (key, area, _) in pictures where parkingLiveFilters && shaded[key] == nil && priority == .utility {
         guard let shade = reach[key], !shade.openings.isEmpty, !shade.parked.isEmpty, let screen = captureScreen(area, under: guards[key], without: own)
         else { continue }
         if let known = known[key], known.0 == shade { ready[key] = (shade, known.1, screen); continue }
@@ -567,7 +571,7 @@ final class ParkingCoverManager {
         strips[key]?.lift(nil)
       }
     }
-    if shaded.isEmpty, priority == .utility { prepared.merge(ready) { $1 } }
+    if priority == .utility { prepared.merge(ready) { $1 } }
     lifted = lifts.mapValues(\.content)
     if !lifted.isEmpty { watchLifted() }
   }
