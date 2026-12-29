@@ -928,7 +928,10 @@ final class OverviewView: NSView {
     mouseDownPoint = nil
     mouseDownWindowID = nil
     mouseDownOverflow = nil
+    let dropped = leftDragStarted
     leftDragStarted = false
+    // A drag sends no move, and closing the Overview meanwhile clears the pointer.
+    if dropped, pointer != nil { pointer = bounds.contains(point) ? point : nil }
   }
 
   override func rightMouseDown(with event: NSEvent) {

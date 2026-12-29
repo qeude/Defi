@@ -139,7 +139,7 @@ struct OverviewNavigationTests {
     #expect(focused() == [ids[option.chosen]])
   }
 
-  @Test func theHandShowsOverACard() {
+  @Test func theHandShowsOverACard() throws {
     let controller = makeController()
     let view = OverviewView(monitorID: testMonitor, delegate: controller)
     view.showsSearchBar = false
@@ -162,6 +162,17 @@ struct OverviewNavigationTests {
     #expect(!view.showsHand, "The card scrolled away under a still pointer")
     show(cardAt: 0)
     #expect(view.showsHand)
+    view.frame = NSRect(x: 0, y: 0, width: 1000, height: 600)
+    func press(_ type: NSEvent.EventType, at point: NSPoint) throws -> NSEvent {
+      try #require(NSEvent.mouseEvent(with: type, location: view.convert(point, to: nil), modifierFlags: [], timestamp: 0,
+        windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+    }
+    let drop = NSPoint(x: 250, y: 150)
+    try view.mouseDown(with: press(.leftMouseDown, at: NSPoint(x: 50, y: 150)))
+    try view.mouseDragged(with: press(.leftMouseDragged, at: drop))
+    try view.mouseUp(with: press(.leftMouseUp, at: drop))
+    #expect(!view.showsHand, "A card was dropped beside the cards")
+    view.pointer = NSPoint(x: 50, y: 150)
     view.pointer = nil
     #expect(!view.showsHand, "The pointer left, or the Overview closed")
   }
