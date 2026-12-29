@@ -237,11 +237,14 @@ struct MenuBarTests {
   @Test
   func morphStartsAndEndsOnItsLayouts() {
     func layout(_ x: CGFloat) -> MenuBarLayout { MenuBarLayout(size: CGSize(width: 40, height: 18), marks: [], dividers: [x]) }
-    let morph = MenuBarMorph(from: layout(0), to: layout(8), mix: interpolate)
+    let morph = MenuBarMorph(from: layout(0), to: layout(8), mix: interpolate, spring: AnimationConfig())
     #expect(morph.layout(at: morph.start - 1) == layout(0))
-    // Eased out: most of the way is done at half time.
-    #expect(morph.layout(at: morph.start + 0.1).dividers.first.map { abs($0 - 7) < 0.001 } == true)
-    #expect(morph.layout(at: morph.start + 0.2 + 0.001) == layout(8))
+    // In step with the strip's spring all the way.
+    for time in [0.03, 0.1, 0.15] {
+      let expected = 8 * (1 - AnimationConfig().remaining(after: time))
+      #expect(morph.layout(at: morph.start + time).dividers.first.map { abs($0 - expected) < 0.001 } == true)
+    }
+    #expect(morph.layout(at: morph.start + morph.duration + 0.001) == layout(8))
   }
 
   @Test
