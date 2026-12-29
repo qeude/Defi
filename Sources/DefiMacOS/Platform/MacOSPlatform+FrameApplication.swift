@@ -14,6 +14,13 @@ extension MacOSPlatform {
     if !frames.isEmpty { handler?(frames) }
   }
 
+  /// The next snapshot may not read a window a layout held back again: its correction must outlive it.
+  public func keepFrameCorrections(of windowIDs: Set<WindowID>) {
+    snapshotEngine.withLockedStorage { storage in
+      storage.pendingFrameDebtWindowIDs.formUnion(windowIDs.filter { storage.pendingFrameCorrections[$0] != nil })
+    }
+  }
+
   public func completedSize(for windowID: WindowID) -> CGSize? {
     frameCoordinator.completedSize(for: windowID)
   }
@@ -216,11 +223,6 @@ extension MacOSPlatform {
       invalidatePointerHitTestCache()
     }
     snapshotEngine.withLockedStorage {
-      // The next snapshot may not read a held-back window again: its correction must outlive it.
-      // Behind a full-screen Space it would keep the desktop sync awake the whole time.
-      if activeNativeFullscreenWindowIDs.isEmpty {
-        $0.pendingFrameDebtWindowIDs.formUnion(requestedSkippedWindowIDs.filter { corrections[$0] != nil })
-      }
       $0.targetFrames = frameTargetsPreservingSkippedWindows(
         previous: $0.targetFrames,
         assignments: assignments,

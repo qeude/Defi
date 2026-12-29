@@ -225,6 +225,7 @@ struct FrameSettlementVerificationTests {
     engine.recordObservation(.frame, processID: 41, windowID: id)
     #expect(snap(engine).targetMismatches == [FrameMismatch(windowID: id, actual: pulledBack, target: column)])
     await platform.apply(assignments, skipping: [id], updateVisibility: false)
+    await platform.keepFrameCorrections(of: [id])
     setNow(start + 0.4, reads: reads)
     _ = snap(engine)
     #expect(frame(of: id, in: reads) == pulledBack)

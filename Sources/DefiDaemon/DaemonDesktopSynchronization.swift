@@ -1275,6 +1275,8 @@ extension Daemon {
     // Nothing else may follow the focus that held these back: the next snapshot writes them.
     // The follow-up timer's back-off paces it while the focus stays pending.
     if !platform.heldBackWindowIDs.isDisjoint(with: nativeFocusSkippedWindowIDs) { needsDesktopSync = true }
+    // Behind a full-screen Space no write comes to settle the debt, which would keep the sync awake.
+    platform.keepFrameCorrections(of: nativeFocusSkippedWindowIDs.subtracting(frozenDesktopWindowIDs))
     // Both keep their selection when the write fails, so native focus must not fall back to
     // the window the app chose and Defi refused.
     if let guardedRemovalFocus {
