@@ -120,7 +120,8 @@ final class ParkingCoverManager {
     guard enabled, !RibbonProxyStore.shared.isMoving else { return }
     apply()
     // The cover hides the shadow of a visible window left under a parked one.
-    if leavesBuried { await drawGuards(priority: .userInitiated) }
+    // macOS can hold a read for minutes, and the overlay is over the windows until this returns.
+    if leavesBuried { _ = await ribbonProxyWait(atMost: 0.1) { await self.drawGuards(priority: .userInitiated) } }
     CATransaction.flush()
   }
 
