@@ -1224,10 +1224,11 @@ Defi follows the arrangement in System Settings › Displays.
 
 **Displays side by side**
 
-Normally, a window half off one display shows up on the next. To prevent that, Defi
-tells macOS that displays side by side touch only at a corner, like steps of a
-staircase. Your pointer still crosses as usual. Only apps that read display
-positions notice.
+By default, macOS shows a window on one display at a time. Once most of a window is
+past the edge between two displays, macOS moves it to the next one. To keep a column
+that scrolls off the edge on its own display, Defi tells macOS that displays side by
+side touch only at a corner, like steps of a staircase. Your pointer still crosses as
+usual. Only apps that read display positions notice.
 
 <!-- figure: staircase -->
 
