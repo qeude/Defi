@@ -19,7 +19,7 @@ struct ParkingCoverTests {
     let cover = try #require(covers[.right])
     #expect(covers[.left] == nil)
     #expect(cover.above == WindowID(rawValue: 2))
-    #expect(cover.area == Rect(x: 2_512, y: 1_380, width: 48, height: 60))
+    #expect(cover.area == Rect(x: 2_512, y: 1_356, width: 48, height: 84))
     #expect(cover.openings.isEmpty && cover.buried.isEmpty)
   }
 
@@ -46,6 +46,6 @@ struct ParkingCoverTests {
     let cover = try #require(parkingCovers(windows: [
       window(1, Rect(x: -1_199, y: 38, width: 1_200, height: 900), hidden: true),
       window(2, Rect(x: -799, y: 400, width: 800, height: 700), hidden: true)], display: display)[.left])
-    #expect(cover.area == Rect(x: 0, y: 10, width: 48, height: 1_162))
+    #expect(cover.area == Rect(x: 0, y: 0, width: 48, height: 1_172))
   }
 }

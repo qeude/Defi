@@ -130,7 +130,7 @@ final class ParkingCoverManager {
     let hidden = currentHidden(), managed = Set(processIDs().keys)
     let own = surfaceWindowIDs, ownProcessID = getpid()
     var stack: [ParkingStackWindow] = [], order: [CGWindowID] = [], rings: [CGRect] = []
-    var missionControl = false
+    var missionControl = false, ownFrames: [CGWindowID: CGRect] = [:]
     for info in cgWindowInfoList() ?? [] {
       // Its Spaces bar: see `missionControlIsShown`.
       if let layer = info.cgWindowLayer, layer > 0, info.cgWindowIsOnscreen,
@@ -141,7 +141,7 @@ final class ParkingCoverManager {
       }
       guard info.cgWindowLayer == NSWindow.Level.normal.rawValue, let number = info.cgWindowID,
         let frame = info.cgWindowRect, info.cgWindowAlpha > 0.01 else { continue }
-      if own.contains(number) { order.append(number); continue }
+      if own.contains(number) { order.append(number); ownFrames[number] = CGRect(frame); continue }
       let id = WindowID(rawValue: UInt64(number))
       // Defi's rings and rails hug a window that counts by itself.
       guard managed.contains(id) || info.cgWindowOwnerPID != ownProcessID else {
@@ -159,7 +159,11 @@ final class ParkingCoverManager {
     }
     let covers = wallpapers.mapValues { parkingCovers(windows: stack, display: $0.display) }
     let parked = Set(covers.values.flatMap(\.values).flatMap(\.parked))
-    guard !waitsForSystem(lost: covered.intersection(hidden).intersection(ids).subtracting(parked), missionControl) else { return }
+    let lost = covered.intersection(hidden).intersection(ids).subtracting(parked)
+    // Leaving a full-screen Space, macOS shows hidden windows of its app for a moment: no wallpaper over those.
+    let away = missionControl || ProcessInfo.processInfo.systemUptime < landsUntil ? [] : stack.filter(\.hidden).map { CGRect($0.frame) }
+    for strip in strips.values { strip.leaveRoom(for: away, at: strip.windowID.flatMap { ownFrames[$0] }) }
+    guard !waitsForSystem(lost: lost, missionControl) else { return }
     covered = parked
     noteHiddenWindows()
     let now = ProcessInfo.processInfo.systemUptime
@@ -172,6 +176,7 @@ final class ParkingCoverManager {
     }
     let spaces = parkingCoverSpaces()
     var shown: Set<Key> = [], buried: [WindowID] = []
+    var shaded: [Key: (openings: [CGRect], windows: [CGWindowID], parked: [CGWindowID])] = [:]
     for (display, wallpaper) in wallpapers {
       guard let space = spaces(display) else { continue }
       let covers = covers[display] ?? [:]
@@ -183,6 +188,13 @@ final class ParkingCoverManager {
         shown.insert(key)
         strip.draw(cover, image: image, on: wallpaper.display, coming: coming)
         strip.order(cover, in: order)
+        if !cover.buried.isEmpty {
+          // Those behind the visible window leave it alone.
+          let front = stack.firstIndex { $0.id == cover.buried.last } ?? 0, parked = Set(cover.parked)
+          let shading = stack[..<front].map(\.id).filter(parked.contains)
+          shaded[key] = (cover.openings.map { CGRect($0) }, cover.buried.reversed().compactMap { CGWindowID(exactly: $0.rawValue) },
+            shading.compactMap { CGWindowID(exactly: $0.rawValue) })
+        }
         for id in cover.buried where managed.contains(id) && !buried.contains(id) { buried.append(id) }
       }
       // An edge is bare for a moment between a window leaving its parking and the next one reaching it.
@@ -198,7 +210,7 @@ final class ParkingCoverManager {
     let still = now < landedAt + 0.15 || frames == arrangement.frames
     arrangement = Arrangement(
       shown: shown, windows: stack.filter { !$0.hidden }.compactMap { CGWindowID(exactly: $0.id.rawValue) },
-      openings: stack.filter { !$0.hidden }.map { CGRect($0.frame) } + rings, frames: frames)
+      openings: stack.filter { !$0.hidden }.map { CGRect($0.frame) } + rings, frames: frames, shaded: shaded)
     // A new window may still be opening: its shadow is not there yet.
     let known = seen
     seen = Set(order)
@@ -208,6 +220,7 @@ final class ParkingCoverManager {
     if hold > 0 { for strip in strips.values { strip.open(Array(frames.values.map { CGRect($0) })) } }
     rearmGuards(swap: still && !new && now >= standsDownUntil, hold: hold)
     leavesBuried = !buried.isEmpty
+    if buried.isEmpty { for strip in strips.values { strip.lift(nil) } }
     raiseAgain(buried)
   }
   private var leavesBuried = false
@@ -268,6 +281,8 @@ final class ParkingCoverManager {
 
   private struct Arrangement {
     var shown: Set<Key> = [], windows: [CGWindowID] = [], openings: [CGRect] = [], frames: [WindowID: Rect] = [:]
+    /// Visible windows left under parked ones, whose shadows fall on them.
+    var shaded: [Key: (openings: [CGRect], windows: [CGWindowID], parked: [CGWindowID])] = [:]
   }
   private var arrangement = Arrangement()
   private var seen: Set<CGWindowID> = []
@@ -456,8 +471,17 @@ final class ParkingCoverManager {
     let arrangement = arrangement, hidden = currentHidden(), drops = guardDrops, focused = focused?.window
     let windows = arrangement.windows.filter { !hidden.contains(WindowID(rawValue: UInt64($0))) }
     let areas = arrangement.shown.compactMap { key in strips[key]?.area.map { (key, $0) } }
-    let pictures = await Task.detached(priority: priority) {
-      areas.compactMap { key, area in captureDesktop(area, under: windows).map { (key, area, $0) } }
+    let shaded = arrangement.shaded
+    let (pictures, lifts) = await Task.detached(priority: priority) {
+      let pictures = areas.compactMap { key, area in captureDesktop(area, under: windows).map { (key, area, $0) } }
+      var lifts: [Key: IOSurface] = [:]
+      for (key, area, picture) in pictures {
+        guard let shade = shaded[key], !shade.openings.isEmpty, let shadows = windowCaptureArea?(shade.parked, area),
+          let shapes = windowCaptureArea?(shade.windows, area) else { continue }
+        lifts[key] = parkingShadowLift(picture, shadows: shadows, shapes: shapes, over: shade.openings.map { $0.offsetBy(dx: -area.minX, dy: -area.minY) },
+          size: area.size)
+      }
+      return (pictures, lifts)
     }.value
     guard !Task.isCancelled, drops == guardDrops, !RibbonProxyStore.shared.isMoving else { return }
     // A window raised behind the others changes no shadow.
@@ -465,7 +489,10 @@ final class ParkingCoverManager {
       self.focused?.process == NSWorkspace.shared.frontmostApplication?.processIdentifier {
       remember(Dictionary(uniqueKeysWithValues: pictures.map { ($0.0, ($0.2, $0.1)) }), for: focused, in: arrangement.frames)
     }
-    for (key, area, picture) in pictures { strips[key]?.showGuard(picture, over: area, except: arrangement.openings + coming) }
+    for (key, area, picture) in pictures {
+      strips[key]?.showGuard(picture, over: area, except: arrangement.openings + coming)
+      strips[key]?.lift(lifts[key])
+    }
   }
 
   /// The wallpaper may have changed: a new Space, display, appearance or picture.
@@ -677,6 +704,59 @@ private func parkingImagesMatch(_ first: CGImage, _ second: CGImage) -> Bool {
   return first.width == second.width && first.height == second.height && pixels(first) == pixels(second)
 }
 
+/// What to draw over visible windows left under parked ones. WindowServer adds premultiplied colour above its
+/// alpha to what lies below, but drops a pixel whose alpha is 0 (macOS 27.3): a shadow of opacity `a` leaves
+/// `1 - a` of the window, and this adds the rest back, over live content. At the rounded corners, whose exact
+/// shape only the window knows, it draws the picture instead.
+func parkingShadowLift(_ picture: CGImage, shadows: CGImage, shapes: CGImage, over openings: [CGRect], size: CGSize) -> IOSurface? {
+  let width = picture.width, height = picture.height, row = width * 4
+  guard width > 0, [shadows, shapes].allSatisfy({ $0.width == width && $0.height == height }) else { return nil }
+  let space = picture.colorSpace ?? CGColorSpaceCreateDeviceRGB()
+  func pixels(_ draw: (CGContext) -> Void) -> [UInt8] {
+    var data = [UInt8](repeating: 0, count: row * height)
+    data.withUnsafeMutableBytes {
+      if let context = CGContext(data: $0.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: row,
+        space: space, bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) {
+        draw(context)
+      }
+    }
+    return data
+  }
+  let whole = CGRect(x: 0, y: 0, width: width, height: height), scale = CGFloat(width) / size.width
+  func within(radius: CGFloat) -> [UInt8] {
+    pixels { context in
+      context.scaleBy(x: scale, y: scale)
+      context.setFillColor(.white)
+      for opening in openings {
+        let rect = CGRect(x: opening.minX, y: size.height - opening.maxY, width: opening.width, height: opening.height)
+        let radius = min(radius, rect.width / 2, rect.height / 2)
+        context.addPath(CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil))
+        context.fillPath()
+      }
+    }
+  }
+  let light = pixels { $0.draw(picture, in: whole) }, shade = pixels { $0.draw(shadows, in: whole) }
+  let shape = pixels { $0.draw(shapes, in: whole) }, frame = within(radius: 0), body = within(radius: 32)
+  guard let surface = IOSurface(properties: [.width: width, .height: height, .bytesPerElement: 4,
+    .pixelFormat: kCVPixelFormatType_32BGRA]) else { return nil }
+  surface.lock(options: [], seed: nil)
+  defer { surface.unlock(options: [], seed: nil) }
+  let out = surface.baseAddress.assumingMemoryBound(to: UInt8.self)
+  for y in 0..<height {
+    for x in 0..<width {
+      let from = y * row + x * 4, to = y * surface.bytesPerRow + x * 4, opacity = Int(shade[from + 3])
+      let corner = frame[from + 3] == 255 && body[from + 3] < 255 && shape[from + 3] < 255
+      let lifts = !corner && opacity > 0 && opacity < 200 && frame[from + 3] == 255
+      for channel in 0..<3 {
+        let value = Int(light[from + channel])
+        out[to + channel] = corner ? UInt8(value) : lifts ? UInt8(min(255, (value * (opacity + 1) + 127) / 255)) : 0
+      }
+      out[to + 3] = corner ? 255 : lifts ? 1 : 0
+    }
+  }
+  return surface
+}
+
 private func roundedPath(_ rect: CGRect) -> CGPath {
   let radius = min(defaultWindowCornerRadius, rect.width / 2, rect.height / 2)
   return CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
@@ -686,6 +766,36 @@ private extension CGRect {
   init(_ rect: Rect) { self.init(x: rect.x, y: rect.y, width: rect.width, height: rect.height) }
 }
 
+/// Opaque where parked shadows reach, then fading out to where they end.
+private final class ParkingFadeLayer: CALayer {
+  private let across = CAGradientLayer(), along = CAGradientLayer()
+
+  override init() {
+    super.init()
+    across.mask = along
+    mask = across
+  }
+  override init(layer: Any) { super.init(layer: layer) }
+  required init?(coder: NSCoder) { nil }
+
+  func fit(_ frame: CGRect, of area: CGRect, on display: Rect, _ edge: ParkingCoverEdge) {
+    guard across.frame != frame else { return }
+    across.frame = frame
+    along.frame = across.bounds
+    let clear = CGColor(gray: 0, alpha: 0), solid = CGColor(gray: 0, alpha: 1)
+    across.startPoint = CGPoint(x: edge == .left ? 1 : 0, y: 0.5)
+    across.endPoint = CGPoint(x: edge == .left ? 0 : 1, y: 0.5)
+    across.colors = [clear, solid]
+    across.locations = [0, NSNumber(value: parkingCoverFade / area.width)]
+    let top = area.minY > display.y, bottom = area.maxY < display.y + display.height
+    let share = min(0.5, parkingCoverFade / area.height)
+    along.startPoint = CGPoint(x: 0.5, y: 0)
+    along.endPoint = CGPoint(x: 0.5, y: 1)
+    along.colors = [bottom ? clear : solid, solid, solid, top ? clear : solid]
+    along.locations = [0, NSNumber(value: share), NSNumber(value: 1 - share), 1]
+  }
+}
+
 /// One strip along the full height of a side edge: only its mask changes, so it never resizes on screen.
 /// Its panels stay ordered in and their layers hide: a panel ordered back in shows its last picture for a frame.
 @MainActor
@@ -693,7 +803,7 @@ private final class ParkingCoverStrip {
   private let panel: NSPanel
   private let picture = CALayer(), mask = CAShapeLayer()
   private let guardPanel = makeOverlayPanel(level: NSWindow.Level(rawValue: elevatedWindowDimLevel))
-  private let guardPicture = CALayer(), guardMask = CAShapeLayer()
+  private let guardPicture = CALayer(), guardMask = CAShapeLayer(), guardFade = ParkingFadeLayer(), guardLift = CALayer()
   private var drawn: ParkingCover?
   private var coming: [CGRect] = []
   private var display: Rect
@@ -717,11 +827,15 @@ private final class ParkingCoverStrip {
     guardMask.fillColor = .black
     guardPicture.isHidden = true
     guardPicture.mask = guardMask
-    guardView.layer?.addSublayer(guardPicture)
+    // A shadow may change a frame or two before the guard does: without an edge, no square shows.
+    guardFade.addSublayer(guardPicture)
+    guardView.layer?.addSublayer(guardFade)
+    guardLift.isHidden = true
+    guardView.layer?.addSublayer(guardLift)
     place(on: display, edge: edge)
   }
 
-  var isShown: Bool { panel.isVisible && !picture.isHidden }
+  var isShown: Bool { panel.isVisible && panel.alphaValue > 0 && !picture.isHidden }
   var area: CGRect? {
     drawn.map { CGRect(x: $0.area.x, y: $0.area.y, width: $0.area.width, height: $0.area.height) }
   }
@@ -747,13 +861,24 @@ private final class ParkingCoverStrip {
       picture.contents = image
       picture.contentsScale = CGFloat(image.height) / display.height
     }
-    guard cover.area != drawn?.area || cover.openings != drawn?.openings || coming != self.coming else { return }
+    guard cover.area != drawn?.area || cover.openings != drawn?.openings || cover.buried.isEmpty != drawn?.buried.isEmpty || coming != self.coming else { return }
     drawn = cover
     self.coming = coming
     let strip = parkingCoverStrip(edge, of: display)
     picture.frame = CGRect(origin: .zero, size: strip.size)
     mask.frame = picture.frame
-    mask.path = cutOut(cover.openings.map { CGRect($0) } + coming, from: CGRect(cover.area), in: strip)
+    mask.path = cutOut(cover.openings.map { CGRect($0) } + coming, from: solid(cover), in: strip)
+  }
+
+  /// It hides the shadow of a visible window left under a parked one, which only the guard then shows: no further
+  /// than where the guard is opaque.
+  private func solid(_ cover: ParkingCover) -> CGRect {
+    var area = CGRect(cover.area)
+    guard !cover.buried.isEmpty else { return area }
+    area = area.divided(atDistance: parkingCoverFade, from: edge == .left ? .maxXEdge : .minXEdge).remainder
+    if area.minY > display.y { area = area.divided(atDistance: parkingCoverFade, from: .minYEdge).remainder }
+    if area.maxY < display.y + display.height { area = area.divided(atDistance: parkingCoverFade, from: .maxYEdge).remainder }
+    return area
   }
 
   /// Windows are about to arrive there.
@@ -778,6 +903,20 @@ private final class ParkingCoverStrip {
     CGRect(x: rect.minX - strip.minX, y: strip.maxY - rect.maxY, width: rect.width, height: rect.height)
   }
 
+  /// Hides while a hidden window shows there. macOS freezes the content of a window whose Space slides, but not its
+  /// opacity (27.3). `place`: where WindowServer has the cover, which slides as those windows do.
+  func leaveRoom(for frames: [CGRect], at place: CGRect?) {
+    let home = parkingCoverStrip(edge, of: display)
+    let slid = place.map { CGVector(dx: home.minX - $0.minX, dy: home.minY - $0.minY) } ?? .zero
+    let taken = frames.contains {
+      let frame = $0.offsetBy(dx: slid.dx, dy: slid.dy)
+      return frame.intersection(CGRect(display)).width > 4 && area.map(frame.intersects) == true
+    }
+    guard taken == (panel.alphaValue > 0) else { return }
+    panel.alphaValue = taken ? 0 : 1
+    if taken { dropGuard() }
+  }
+
   /// Right above the frontmost parked window, unless nothing but parked windows is in between.
   func order(_ cover: ParkingCover, in order: [CGWindowID]) {
     guard let above = CGWindowID(exactly: cover.above.rawValue) else { return }
@@ -794,7 +933,9 @@ private final class ParkingCoverStrip {
     CATransaction.begin(); CATransaction.setDisableActions(true)
     guardPicture.contents = image
     guardPicture.isHidden = false
-    guardPicture.frame = CGRect(x: area.minX - strip.minX, y: strip.maxY - area.maxY, width: area.width, height: area.height)
+    guardFade.frame = CGRect(x: area.minX - strip.minX, y: strip.maxY - area.maxY, width: area.width, height: area.height)
+    guardPicture.frame = guardFade.bounds
+    guardFade.fit(guardFade.bounds, of: area, on: display, edge)
     guardMask.frame = guardPicture.bounds
     guardMask.path = cutOut(openings, from: area, in: area)
     CATransaction.commit()
@@ -804,10 +945,20 @@ private final class ParkingCoverStrip {
     }
   }
 
+  /// Gives back to a visible window left under a parked one the light its shadow takes.
+  func lift(_ light: IOSurface?) {
+    guard light != nil || !guardLift.isHidden else { return }
+    CATransaction.begin(); CATransaction.setDisableActions(true)
+    guardLift.contents = light
+    guardLift.frame = guardFade.frame
+    guardLift.isHidden = light == nil || guardPicture.isHidden
+    CATransaction.commit()
+  }
+
   /// The picture the guard shows.
   var guarded: CGImage? { guardPicture.isHidden ? nil : guardPicture.contents.map { $0 as! CGImage } }
 
-  func dropGuard() { hide(guardPicture) }
+  func dropGuard() { hide(guardPicture); hide(guardLift) }
 
   func hide() {
     dropGuard()

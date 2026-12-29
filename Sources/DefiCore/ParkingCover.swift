@@ -32,7 +32,9 @@ public struct ParkingCover: Equatable, Sendable {
 /// Reach of the shadow macOS 27 draws around a window. Measured: 23 points for an inactive one,
 /// 45 for the key one, which a parked window is while its workspace has nothing else to focus.
 public let parkingCoverWidth = 48.0
-private let shadowAbove = 28.0, shadowBelow = 72.0
+/// Beyond the shadow of an inactive window, over which the guard above every window fades out.
+public let parkingCoverFade = 24.0
+private let shadowAbove = 28.0 + parkingCoverFade, shadowBelow = 72.0
 
 /// `windows` runs front to back.
 public func parkingCovers(windows: [ParkingStackWindow], display: Rect) -> [ParkingCoverEdge: ParkingCover] {

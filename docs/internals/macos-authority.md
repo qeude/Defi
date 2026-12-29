@@ -138,11 +138,16 @@ to an app with nothing parked, or when Defi asks for another window of the app i
 otherwise shows the picture it had the last time that window was focused. A reorder event alone
 proves no focus change: an app can raise its windows from the background. It also hides when a visible window moves. An app raises its windows one by one and buries again
 the one Defi just raised, so Defi asks up to four times. Raising another window of the app in front hands it the keyboard for 13 to 36 ms, so that one
-is raised before the focus moves instead, and otherwise stays under until the next focus. Without the motion overlay, windows
+is raised before the focus moves instead, and otherwise stays under until the next focus: the
+guard then draws its rounded corner, and adds back the light the shadow takes. WindowServer adds
+premultiplied colour above its alpha to what lies below, so the content stays live. The guard fades
+out where parked shadows end, so a shadow that changes before it shows no square. Without the motion overlay, windows
 land one by one, and the guard stays until the last one has, cut out where they arrive.
 Mission Control and a sliding full-screen Space report parked windows elsewhere: the covers
 stay as they are until those are back. macOS takes transient panels away in both, so the
-cover is not transient. The hidden set lags a landing by up to 75 ms, so a managed window
+cover is not transient. Leaving a full-screen Space, macOS puts hidden windows of its app back on
+screen for about 0.25 s. The cover leaves by its opacity while one is over it: the content of a
+window whose Space slides is frozen. The hidden set lags a landing by up to 75 ms, so a managed window
 showing one point counts as parked too, and the overlay lifts only once the covers are placed
 under it. Without the symbols, the cover is put back at the next layout pass. macOS announces no change of the desktop
 picture, so Defi compares the covered corners with the desktop: every frame or two after a

@@ -819,6 +819,32 @@ struct RibbonProxyTests {
     #expect(!parkingFollowsFocus(of: 3, raisesOnly: false, parkedOwners: [1, 2]))
   }
 
+  @Test func aShadowOnAVisibleWindowIsGivenBackAndItsCornerRedrawn() throws {
+    func image(_ draw: (CGContext) -> Void) throws -> CGImage {
+      let context = try #require(CGContext(data: nil, width: 100, height: 100, bitsPerComponent: 8, bytesPerRow: 0,
+        space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+      draw(context)
+      return try #require(context.makeImage())
+    }
+    let whole = CGRect(x: 0, y: 0, width: 100, height: 100)
+    let picture = try image { $0.setFillColor(red: 0.8, green: 0.8, blue: 0.8, alpha: 1); $0.fill(whole) }
+    let shadows = try image { $0.setFillColor(red: 0, green: 0, blue: 0, alpha: 0.2); $0.fill(CGRect(x: 0, y: 0, width: 50, height: 100)) }
+    let shapes = try image {
+      $0.setFillColor(red: 1, green: 1, blue: 1, alpha: 1); $0.fill(whole); $0.clear(CGRect(x: 0, y: 0, width: 4, height: 4))
+    }
+    let surface = try #require(parkingShadowLift(picture, shadows: shadows, shapes: shapes, over: [whole], size: whole.size))
+    surface.lock(options: .readOnly, seed: nil)
+    defer { surface.unlock(options: .readOnly, seed: nil) }
+    func pixel(_ x: Int, _ y: Int) -> [UInt8] {
+      let at = y * surface.bytesPerRow + x * 4
+      return [0, 3].map { surface.baseAddress.load(fromByteOffset: at + $0, as: UInt8.self) }
+    }
+    // A fifth of 204, and what an alpha of 1 takes.
+    #expect(pixel(40, 50) == [42, 1])
+    #expect(pixel(70, 50) == [0, 0])
+    #expect(pixel(1, 98) == [204, 255])
+  }
+
   @Test func aBlackDesktopIsAWallpaperOnceItLasts() {
     #expect(parkingBlackIsWallpaper(space: 1, seenFor: 0.5))
     #expect(!parkingBlackIsWallpaper(space: 1, seenFor: 0.1))
