@@ -761,7 +761,8 @@ extension MacOSPlatform {
         && target.map { !CFEqual(element, $0) } == true
     }) else { return }
     focusWriter.raise(shown.compactMap { elements[$0] } + over + [target].compactMap { $0 },
-      while: FocusInputGuard(tracker: userInputTracker, maximumTimestamp: userInputTracker.latestEventTimestamp))
+      while: FocusInputGuard(tracker: userInputTracker, maximumTimestamp: userInputTracker.snapshot.latestSwitchInput,
+        cancelledBy: .switching))
     let pins = pinnedWindowIDsOverStrip
     guard !pins.isEmpty else { return }
     focusWriter.queue.async { [weak self] in self?.enqueuePresentation { $0.borderManager.orderDimsAgain(over: pins) } }

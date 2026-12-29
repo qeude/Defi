@@ -128,8 +128,9 @@ struct FocusMutationTests {
     #expect(focused.withLock { $0 })
   }
 
-  @Test(arguments: [false, true])
-  func aRepairStopsAtANewerFocusOrInput(newerFocus: Bool) {
+  /// Stopped by typing, a repair under way would leave the windows it raised over the pinned ones.
+  @Test(arguments: [("focus", 2), ("click", 2), ("typing", 4)])
+  func aRepairStopsAtANewerFocusButNotAtTyping(event: String, expected: Int) {
     let tracker = UserInputTracker(), raised = Mutex(0)
     let writer = AXFocusWriter(operations: AXFocusOperations(
       targetIsFocused: { _, _ in true },
@@ -138,16 +139,21 @@ struct FocusMutationTests {
       withTimeout: { _, _, perform in perform() }
     ))
     let repair = [AXUIElementCreateApplication(-74), AXUIElementCreateApplication(-75)]
-    let guarded = FocusInputGuard(tracker: tracker, maximumTimestamp: tracker.latestEventTimestamp)
+    let guarded = FocusInputGuard(
+      tracker: tracker, maximumTimestamp: tracker.snapshot.latestSwitchInput, cancelledBy: .switching)
     writer.raise(repair, while: guarded)
     writer.queue.sync {}
     #expect(raised.withLock { $0 } == 2)
     writer.queue.suspend()
     writer.raise(repair, while: guarded)
-    if newerFocus { writer.submit(request(-71)) { _ in } } else { tracker.record(timestamp: 10, press: true) }
+    switch event {
+    case "focus": writer.submit(request(-71)) { _ in }
+    case "click": tracker.record(timestamp: 10, focusIntent: .mouse(windowID: nil), press: true)
+    default: tracker.record(timestamp: 10, typing: true, press: true)
+    }
     writer.queue.resume()
     writer.queue.sync {}
-    #expect(raised.withLock { $0 } == 2)
+    #expect(raised.withLock { $0 } == expected)
   }
 
   @Test func onlyShownWindowsBehindAParkedOneComeForward() {
