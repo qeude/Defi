@@ -265,6 +265,10 @@ func menuBarContrastAlpha(_ alpha: CGFloat, increaseContrast: Bool, lift: CGFloa
   increaseContrast && alpha > 0 && alpha < 1 ? min(alpha + lift, 0.9) : alpha
 }
 
+/// macOS 27 slides an item that changes width from its old left edge; earlier versions keep its right edge in place.
+/// Content aligned to the other edge jumps by the difference.
+let menuBarItemKeepsRightEdge = if #available(macOS 27, *) { false } else { true }
+
 /// Marks present in both layouts move and morph; marks only in `to` appear at their place.
 func interpolate(_ from: MenuBarLayout, _ to: MenuBarLayout, _ t: CGFloat) -> MenuBarLayout {
   if t <= 0 { return from }
@@ -300,9 +304,8 @@ func interpolate(_ from: MenuBarLayout, _ to: MenuBarLayout, _ t: CGFloat) -> Me
   let dividers = from.dividers.count == to.dividers.count
     ? zip(from.dividers, to.dividers).map { mix($0, $1) } : to.dividers
   // The item keeps its widest size through a morph, so the menu bar lays out once, not every frame.
-  // Content stays right-aligned, where a status item that grows or shrinks keeps its edge.
   let width = max(from.size.width, to.size.width)
-  let dx = width - mix(from.size.width, to.size.width)
+  let dx = menuBarItemKeepsRightEdge ? width - mix(from.size.width, to.size.width) : 0
   return MenuBarLayout(size: CGSize(width: width, height: menuBarHeight),
     marks: marks.map { var mark = $0; mark.rect.origin.x += dx; return mark },
     dividers: dividers.map { $0 + dx })

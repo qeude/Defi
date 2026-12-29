@@ -200,9 +200,9 @@ func interpolate(_ from: MenuBarColumnsLayout, _ to: MenuBarColumnsLayout, _ t: 
   func mix(_ a: CGRect, _ b: CGRect) -> CGRect {
     CGRect(x: mix(a.minX, b.minX), y: mix(a.minY, b.minY), width: mix(a.width, b.width), height: mix(a.height, b.height))
   }
-  // Fixed widest width, content right-aligned: see the workspace marks.
+  // Fixed widest width: see the workspace marks.
   let width = max(from.size.width, to.size.width)
-  let (fromX, toX) = (width - from.size.width, width - to.size.width)
+  let (fromX, toX) = menuBarItemKeepsRightEdge ? (width - from.size.width, width - to.size.width) : (0, 0)
 
   let targets = Set(to.cells.map(\.windowID))
   let sources = Dictionary(from.cells.map { ($0.windowID, $0) }, uniquingKeysWith: { a, _ in a })

@@ -222,8 +222,10 @@ struct MenuBarTests {
       workspaces: workspaces + [MenuWorkspace(id: "3", label: "3")])], config: config)
     let growing = interpolate(from, grown, 0.5)
     #expect(growing.size.width == grown.size.width)
-    #expect(abs((growing.size.width - growing.marks[0].rect.minX)
-      - ((from.size.width - from.marks[0].rect.minX) + (grown.size.width - grown.marks[0].rect.minX)) / 2) < 0.01)
+    func anchored(_ layout: MenuBarLayout) -> CGFloat {
+      menuBarItemKeepsRightEdge ? layout.size.width - layout.marks[0].rect.minX : layout.marks[0].rect.minX
+    }
+    #expect(abs(anchored(growing) - (anchored(from) + anchored(grown)) / 2) < 0.01)
 
     // A renamed workspace fades its old label out before the new one fades in, never both at full strength.
     let renamed = menuBarLayout([MenuMonitor(id: 1, isFocused: true, activeWorkspace: "1",
@@ -342,10 +344,13 @@ struct MenuBarTests {
       focusedColumn: 2, screenWidth: 1000), maxWidth: 60)
     #expect(interpolate(layout, scrolled, 0) == layout && interpolate(layout, scrolled, 1) == scrolled)
     let halfway = interpolate(layout, scrolled, 0.5)
-    // The image keeps its widest size and right-aligns its content, so the item lays out once.
+    // The image keeps its widest size, so the item lays out once.
     #expect(halfway.size.width == max(layout.size.width, scrolled.size.width))
-    #expect(abs((halfway.size.width - halfway.frame.minX)
-      - ((layout.size.width - layout.frame.minX) + (scrolled.size.width - scrolled.frame.minX)) / 2) < 0.01)
+    // Its content keeps the edge macOS moves the item from.
+    func anchored(_ layout: MenuBarColumnsLayout) -> CGFloat {
+      menuBarItemKeepsRightEdge ? layout.size.width - layout.frame.minX : layout.frame.minX
+    }
+    #expect(abs(anchored(halfway) - (anchored(layout) + anchored(scrolled)) / 2) < 0.01)
     #expect(halfway.cells.last?.alpha == (scrolled.cells.last?.alpha ?? 0) / 2)
 
     let many = (0..<40).map { MenuColumn(x: Double($0) * 500, width: 500, windows: 1, windowID: UInt64($0)) }
@@ -401,7 +406,7 @@ struct MenuBarTests {
     let apart = layout([[1], [2]]), joined = layout([[1, 2]])
     let joining = interpolate(apart, joined, 0.5)
     #expect(joining.cells.count == 2)
-    let dx = joining.size.width - joined.size.width
+    let dx = menuBarItemKeepsRightEdge ? joining.size.width - joined.size.width : 0
     #expect(try cell(joining, 2).rect.midX == (cell(apart, 2).rect.midX + cell(joined, 2).rect.midX + dx) / 2)
     #expect(try cell(joining, 2).rect.height == (cell(apart, 2).rect.height + cell(joined, 2).rect.height) / 2)
 
