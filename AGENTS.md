@@ -4,10 +4,10 @@ Defi remains macOS-native, Niri-inspired, and scrolling-columns only. Before you
 propose, judge, or build a behavior, read how Niri does it in its wiki or source
 and link the page or file, never from memory.
 
-Prefer the smallest model that makes the correct behavior unsurprising. Remove
-complexity that no longer earns its place instead of preserving it. If a rule
-here fights the task in front of you, say so plainly and get the maintainer's
-sign-off before breaking it.
+Prefer the smallest model that makes the correct behavior unsurprising, and
+remove complexity that no longer earns its place. If a rule here fights
+the task in front of you, say so plainly and get the maintainer's sign-off
+before breaking it.
 
 ## Answers to the maintainer
 
@@ -30,8 +30,8 @@ sign-off before breaking it.
 
 - **maintainer** means the developer you are talking to. Their Mac is also a
   test bench: its desktop, installed Defi, and `config.toml` are in daily use.
-- **user** means anyone running Defi. Speak of the maintainer's desktop when you
-  mean the real machine you work on.
+- **user** means anyone running Defi. Say the maintainer's desktop for the
+  real machine you work on.
 - **installed build** means `~/Applications/Defi.app` and its single
   `defi-daemon`. Several agents share it; whoever installs last replaces the
   others' builds.
@@ -87,7 +87,7 @@ Never import AppKit, ApplicationServices, or CoreGraphics from pure modules.
 Private macOS APIs are limited to optional read-only metadata, such as window
 IDs, bounds, constraints, and corner radii, to read-only captures of window and
 desktop pixels while Screen Recording is granted, to reading the global hotkey
-operating mode, and to Defi-owned surfaces such as border overlays. Pixel captures fall back to public ScreenCaptureKit. Third-party windows are only observed through private APIs;
+operating mode, and to Defi-owned surfaces such as border overlays. Third-party windows are only observed through private APIs;
 their position and size change only through public Accessibility.
 
 - use private metadata only when it materially improves a user-visible result
@@ -163,8 +163,8 @@ this list and say which entries applied:
 
 All state mutation passes through `DefiRuntime`.
 
-Run exactly one `defi-daemon` instance per user session. Multiple daemons create
-competing event taps, socket ownership, AX writes, and visible layout glitches.
+Run exactly one `defi-daemon` instance per user session. Several compete for
+event taps, the socket, and AX writes, with visible layout glitches.
 
 - acquire the per-user instance lock before creating the IPC socket
 - use `defi service restart` for an installed build; never also use `open -n`
@@ -185,7 +185,7 @@ AX notifications drive discovery, with bounded delayed reads for apps that repor
 
 Scrolling navigation must remain speculative and latest-wins.
 
-Preserve these outcomes without freezing a specific implementation:
+Preserve these outcomes:
 
 - stale asynchronous completions must never restore an older focus, frame, layout, or visibility state
 - observed real frames and logical targets must converge without feedback loops; neither optimistic targets nor delayed native events are authoritative in every situation
@@ -195,7 +195,7 @@ Preserve these outcomes without freezing a specific implementation:
 
 Current strategy may evolve when replacement preserves the same outcomes and tests:
 
-- classify AX latency dynamically per process with stable transitions; never hardcode slow-app behavior for Xcode or any other application
+- classify AX latency dynamically per process with stable transitions; never hardcode slow-app behavior for any app
 - coalesce transient focus changes during rapid navigation; commit real AX focus only for the final target
 - keep focus writes asynchronous so slow applications cannot block command intake
 - keep horizontal navigation position-only unless a replacement proves synchronous size work cannot enter the input path
@@ -272,8 +272,8 @@ Most code changes need no documentation change.
 - Keep a local reason in a short code comment; link to source instead of
   copying it. Leave feature catalogs, field lists, and PR summaries to the code
   and git history.
-- When a documented decision or constraint changes, rewrite or remove the
-  affected text in place, so each page describes Defi as it is now.
+- When a decision or constraint changes, rewrite or remove its text in place, so
+  each page describes Defi as it is now.
 - Track plans and active work in GitHub issues. A merged PR is the
   implementation record. Keep temporary research outside the repository.
 - List every internal page in `docs/README.md`.
@@ -294,8 +294,7 @@ Choose verification by the changed behavior:
   signing, or packaging) and release tagging: run scoped
   `script/dev.sh verify-desktop 'DesktopE2ETests/(testA|testB)$'` only when
   those OS boundaries changed, and unfiltered before tagging a release.
-  Desktop tests use Defi-owned fixture windows only and reserve the desktop
-  automatically; a Mac with one display gets a virtual second one. Name
+  Desktop tests use Defi-owned fixture windows only; a Mac with one display gets a virtual second one. Name
   lanes in `desktop.not_run` in the handoff. The render budget is an opt-in
   perf lane (`DEFI_E2E_PERF=1`), outside pass/fail. Also run
   `script/dev.sh perf-release` on the version bump and commit
@@ -330,7 +329,7 @@ further desktop work.
 
 All installation and real-desktop tests share the per-user desktop reservation.
 Scripts acquire it automatically and exit 75 when busy. Do not take over the
-maintainer's desktop with Computer Use unless the maintainer explicitly asks for it.
+maintainer's desktop with Computer Use unless they explicitly ask.
 
 Desktop tests, benches and repros run on this Mac only while nobody uses it: no
 human input for 30 seconds and an unlocked screen. Input during a run stops it
@@ -347,6 +346,10 @@ Platform smoke tests must report whether Accessibility permission was available.
 Name branches `type/short-kebab` (conventional types).
 Write docs, comments, commits and PRs in English.
 Preserve user changes. Never revert unrelated work.
+
+A PR with a visible change has a `Before | After` table: same view and data,
+`main` against the branch; motion gets the `film` video. A behavior fix shows
+both results. Upload with `gh pr edit --attach`, never commit the files.
 
 Greptile reviews our new PRs; after a rewrite, comment `@greptileai review`.
 If complex, risky or unsure, label `macroscope-review`.

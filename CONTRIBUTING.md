@@ -217,6 +217,10 @@ Use a focused branch with a conventional prefix such as `feat/`, `fix/`,
 `docs/`, or `refactor/`. Describe the user-visible change, the tests you ran,
 and known limitations. Keep changes small and reversible.
 
+A visible change needs before and after screenshots of the same view, or a short
+video when it is about motion. Attach them to the pull request; do not commit
+them.
+
 Automated reviews of an outside pull request start once the maintainer has looked
 at it, so none appears when you open it.
 

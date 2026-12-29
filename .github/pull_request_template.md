@@ -4,7 +4,15 @@
 
 ## How I verified it
 
-<!-- Name the commands you ran and what they showed. See CONTRIBUTING.md. -->
+<!-- Name the commands you ran and what they showed. See CONTRIBUTING.md.
+Visible change: fill in the table with the same view and data on both sides, or
+attach a short video when it is about motion. Behavior fix: put the result on
+`main` and on this branch in the table. Otherwise delete the table.
+Attach the files to the PR; do not commit them. -->
+
+| Before | After |
+| --- | --- |
+|  |  |
 
 - [ ] `script/dev.sh verify`
 - [ ] Desktop tests (`script/dev.sh verify-desktop '…'`): which ones, and why those
