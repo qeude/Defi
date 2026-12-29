@@ -842,6 +842,7 @@ struct RibbonProxyTests {
     #expect(abs(lift.gain - 0.25) < 0.001)
     #expect(pixel(lift.region, 40, 50) == [255, 255] && pixel(lift.share, 40, 50) == [255, 255])
     #expect(pixel(lift.region, 70, 50) == [0, 0])
+    #expect(lift.bounds == CGRect(x: 0, y: 0, width: 50, height: 100))
     // Under a window in front of the parked one.
     #expect(pixel(lift.region, 10, 10) == [0, 0])
     #expect(pixel(lift.region, 1, 98) == [0, 0] && pixel(lift.corners, 1, 98) == [204, 255])

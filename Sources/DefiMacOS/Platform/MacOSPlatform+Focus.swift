@@ -746,8 +746,8 @@ extension MacOSPlatform {
     raise(windowIDs.compactMap { elements[$0] })
   }
 
-  /// Brings visible windows, back to front, over the parked ones macOS stacks above them; what belongs over
-  /// them comes last, then the window that has the focus. Another window of the app in front would take the
+  /// Brings visible windows, back to front, over the parked ones macOS stacks above them, then
+  /// the window that has the focus and what belongs over it. Another window of the app in front would take the
   /// keyboard for a moment: it waits for the next focus, and the guard shows its corner meanwhile.
   func raiseVisibleWindows(_ windowIDs: [WindowID]) {
     let selected = desiredSelectedWindowID
@@ -763,7 +763,7 @@ extension MacOSPlatform {
       return AXUIElementGetPid(element, &processID) == .success && front.contains(processID)
         && target.map { !CFEqual(element, $0) } == true
     }) else { return }
-    focusWriter.raise(shown.compactMap { elements[$0] } + over + [target].compactMap { $0 },
+    focusWriter.raise(shown.compactMap { elements[$0] } + [target].compactMap { $0 } + over,
       while: FocusInputGuard(tracker: userInputTracker, maximumTimestamp: userInputTracker.snapshot.latestSwitchInput,
         cancelledBy: .switching))
     let pins = pinnedWindowIDsOverStrip

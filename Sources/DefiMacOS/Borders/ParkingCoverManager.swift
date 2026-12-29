@@ -680,9 +680,9 @@ final class ParkingCoverManager {
         guard !Task.isCancelled else { return }
         if changed { await captureWallpaper() }
         // Once it rests, and not at launch: this one goes through ScreenCaptureKit, for which macOS may ask again.
-        if !changed, changes > 0 {
-          if !first { WindowCaptureCache.shared.wallpaperChanged() }
-          first = false
+        if !changed {
+          if changes > 0, !first { WindowCaptureCache.shared.wallpaperChanged() }
+          first = first && wallpapers.isEmpty
         }
         changes = changed ? changes + 1 : 0
         // Followed frame by frame for a fade; a picture that never rests is worth ten reads a second.
@@ -696,10 +696,16 @@ final class ParkingCoverManager {
     guard ScreenCaptureAccess.shared.isGranted() else { return !wallpapers.isEmpty }
     guard !lacksWallpaper else { return true }
     let spaces = parkingCoverSpaces()
-    let samples = strips.compactMap { key, strip -> (CGRect, CGImage)? in
+    var samples = strips.compactMap { key, strip -> (CGRect, CGImage)? in
       guard strip.isShown, spaces(key.display) == key.space, let area = strip.area,
         let part = wallpapers[key.display]?.part(key.edge, in: area) else { return nil }
       return (area, part)
+    }
+    // With nothing parked, the motion overlay still shows it, and so will the next cover.
+    for (display, wallpaper) in wallpapers where spaces(display) != nil
+      && !strips.contains(where: { $0.key.display == display && $0.key.space == spaces(display) && $0.value.isShown }) {
+      let area = parkingCoverStrip(.left, of: wallpaper.display)
+      if let part = wallpaper.part(.left, in: area) { samples.append((area, part)) }
     }
     let guards = strips.compactMap { key, strip in
       spaces(key.display) == key.space ? strip.guarded.map { ($0, strip.area ?? .zero) } : nil
@@ -711,7 +717,7 @@ final class ParkingCoverManager {
     }.value
     if stale, armed == guardArming { rearmGuards(swap: true) }
     guard !samples.isEmpty, stale || guards.count < samples.count else { return false }
-    return await Task.detached(priority: .utility) {
+    return await Task.detached(priority: .utility) { [samples] in
       samples.contains { area, image in captureDesktop(area).map { !parkingImagesMatch($0, image) } == true }
     }.value
   }
@@ -843,6 +849,8 @@ struct ParkingShadowLift: @unchecked Sendable {
   /// knows: those come from the picture.
   let region: CGImage, share: CGImage, corners: CGImage
   let gain: Float
+  /// The pixels all this changes, from the top left.
+  let bounds: CGRect
 }
 
 /// `shapes`: the visible windows alone; without them, the corners get light as the rest does, which is right until the
@@ -902,8 +910,11 @@ func parkingShadowLift(_ picture: CGImage, shadows: CGImage, shapes: CGImage?, o
   for pixel in missing.indices where missing[pixel] > 0 {
     share.replaceSubrange(pixel * 4..<pixel * 4 + 4, with: repeatElement(UInt8((missing[pixel] / gain * 255).rounded()), count: 4))
   }
+  let changed = missing.indices.filter { region[$0 * 4 + 3] + corners[$0 * 4 + 3] > 0 }
+  let columns = changed.map { $0 % width }, bounds = CGRect(x: columns.min() ?? 0, y: (changed.first ?? 0) / width,
+    width: columns.max().map { $0 - columns.min()! + 1 } ?? 0, height: changed.last.map { $0 / width - changed[0] / width + 1 } ?? 0)
   guard let region = image(region), let share = image(share), let corners = image(corners) else { return nil }
-  return ParkingShadowLift(region: region, share: share, corners: corners, gain: gain)
+  return ParkingShadowLift(region: region, share: share, corners: corners, gain: gain, bounds: bounds)
 }
 
 private func roundedPath(_ rect: CGRect) -> CGPath {
@@ -1122,18 +1133,22 @@ private final class ParkingCoverStrip {
     CATransaction.begin(); CATransaction.setDisableActions(true)
     defer { CATransaction.commit() }
     // It needs no guard: those leave for a moment at every change.
-    guardLift.isHidden = light == nil || !isShown || !guardPanel.isVisible
+    guardLift.isHidden = light?.bounds.isEmpty != false || !isShown || !guardPanel.isVisible
     guard let light, let area else { return }
-    guardLift.frame = local(area, in: parkingCoverStrip(edge, of: display))
+    // No larger than what it changes: while the window fades to its inactive dim, WindowServer may draw what lies
+    // under it a frame ahead of the rest (macOS 27.3).
+    let scale = area.width / CGFloat(light.region.width)
+    guardLift.frame = local(light.bounds.applying(CGAffineTransform(scaleX: scale, y: scale)).offsetBy(dx: area.minX, dy: area.minY),
+      in: parkingCoverStrip(edge, of: display))
     for layer in [liftLive, liftLight, liftCorners, liftRegion, liftShare, liftMost, liftMostRegion, liftLeast, liftLeastRegion] {
       layer?.frame = guardLift.bounds
     }
-    for layer in [liftRegion, liftMostRegion, liftLeastRegion] { layer.contents = light.region }
-    liftMost.contents = picture
+    for layer in [liftRegion, liftMostRegion, liftLeastRegion] { layer.contents = light.region.cropping(to: light.bounds) }
+    liftMost.contents = picture?.cropping(to: light.bounds)
     liftMost.isHidden = picture == nil
     liftLeast?.isHidden = picture == nil
-    liftShare.contents = light.share
-    liftCorners.contents = light.corners
+    liftShare.contents = light.share.cropping(to: light.bounds)
+    liftCorners.contents = light.corners.cropping(to: light.bounds)
     let filter = (NSClassFromString("CAFilter") as? NSObject.Type)?
       .perform(NSSelectorFromString("filterWithType:"), with: "colorMatrix")?.takeUnretainedValue() as? NSObject
     var matrix: [Float] = (0..<20).map { $0 % 6 != 0 ? 0 : $0 == 18 ? 1 : light.gain }
