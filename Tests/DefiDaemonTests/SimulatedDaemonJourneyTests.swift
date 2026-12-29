@@ -2662,6 +2662,22 @@ struct SimulatedDaemonJourneyTests {
   }
 
   @Test @NavigationActor
+  func `A pending focus keeps corrections except behind a fullscreen Space`() async throws {
+    let displays = [monitor(1, name: "main"), monitor(2, x: 1_440, name: "side")]
+    try await withDesktop(monitors: displays) { desktop in
+      let fullscreen = desktop.openWindow(on: displays[0].id), frozen = desktop.openWindow(on: displays[0].id)
+      let visible = desktop.openWindow(on: displays[1].id)
+      desktop.nativeFullscreenWindowIDs = [fullscreen]
+      desktop.activeNativeFullscreenWindowIDs = [fullscreen]
+      desktop.syncNative(focused: visible, focusEvent: false)
+      let platform = desktop.daemon.platform, narrow = Rect(x: 0, y: 0, width: 300, height: 300)
+      platform.pendingFrameCorrections = [frozen: narrow, visible: narrow]
+      desktop.syncNative(focused: visible, focusPending: true, focusEvent: false)
+      #expect(platform.pendingFrameDebtWindowIDs == [visible])
+    }
+  }
+
+  @Test @NavigationActor
   func `Losing the active display activates a fullscreen window whose Space is showing`() async throws {
     let displays = [monitor(1, name: "main"), monitor(2, x: 1_440, name: "side")]
     try await withDesktop(monitors: displays) { desktop in

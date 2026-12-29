@@ -210,6 +210,29 @@ struct FrameSettlementVerificationTests {
     #expect(engine.frameCommitExpectations[id] == nil && !engine.pendingFrameDebtWindowIDs.contains(id))
   }
 
+  /// A workspace switch moves a window without resizing it, and macOS can stop it short of its place.
+  /// The layout that follows may hold it back for a pending focus: a later one still resizes it.
+  @MainActor @Test func aHeldBackWindowIsResizedOnceReleased() async {
+    let (platform, reads, id, start) = await fixture()
+    defer { withExtendedLifetime(platform) {} }
+    let engine = platform.snapshotEngine
+    let column = Rect(x: target.x + 100, y: 37, width: 1200, height: 902)
+    let assignments = [FrameAssignment(windowID: id, frame: column)]
+    await apply(assignments, platform: platform)
+    let pulledBack = Rect(x: column.x + 300, y: 37, width: target.width, height: 902)
+    setFrame(pulledBack, id: id, reads: reads)
+    setNow(start + 0.2, reads: reads)
+    engine.recordObservation(.frame, processID: 41, windowID: id)
+    #expect(snap(engine).targetMismatches == [FrameMismatch(windowID: id, actual: pulledBack, target: column)])
+    await platform.apply(assignments, skipping: [id], updateVisibility: false)
+    await platform.keepFrameCorrections(of: [id])
+    setNow(start + 0.4, reads: reads)
+    _ = snap(engine)
+    #expect(frame(of: id, in: reads) == pulledBack)
+    await apply(assignments, platform: platform, positionsOnly: false)
+    #expect(frame(of: id, in: reads) == column)
+  }
+
   @MainActor @Test func writtenWindowIsVerifiedBeforeQuarantineAndAgainAtDeadline() async throws {
     let (platform, reads, id, start) = await fixture()
     defer { withExtendedLifetime(platform) {} }

@@ -14,6 +14,13 @@ extension MacOSPlatform {
     if !frames.isEmpty { handler?(frames) }
   }
 
+  /// The next snapshot may not read a window a layout held back again: its correction must outlive it.
+  public func keepFrameCorrections(of windowIDs: Set<WindowID>) {
+    snapshotEngine.withLockedStorage { storage in
+      storage.pendingFrameDebtWindowIDs.formUnion(windowIDs.filter { storage.pendingFrameCorrections[$0] != nil })
+    }
+  }
+
   public func completedSize(for windowID: WindowID) -> CGSize? {
     frameCoordinator.completedSize(for: windowID)
   }
