@@ -1,4 +1,5 @@
 import AppKit
+import DefiConfig
 import DefiCore
 import DefiModel
 import Testing
@@ -136,6 +137,33 @@ struct OverviewNavigationTests {
     #expect(focused().isEmpty, "Pointing only moves the selection")
     controller.handleKey(.select)
     #expect(focused() == [ids[option.chosen]])
+  }
+
+  @Test func theHandShowsOverACard() {
+    let controller = makeController()
+    let view = OverviewView(monitorID: testMonitor, delegate: controller)
+    view.showsSearchBar = false
+    func show(cardAt x: Double) {
+      let card = OverviewWindowProjection(windowID: WindowID(rawValue: 1), frame: Rect(x: x, y: 100, width: 200, height: 150),
+        layer: .tiled(columnIndex: 0, windowIndex: 0), isNativeFullscreen: false, canDrag: true)
+      let row = OverviewWorkspaceProjection(workspaceID: WorkspaceID(rawValue: "a"),
+        frame: Rect(x: x, y: 100, width: 300, height: 150), windows: [card])
+      view.update(snapshot: OverviewSnapshot(monitors: [], monitorFrames: [:], windows: [:]),
+        projection: OverviewProjection(monitorID: testMonitor, workspaces: [row]), selection: nil, drag: nil,
+        borderStyle: WindowBorderStyle(config: BordersConfig()), windowCornerRadius: 12, previews: [:], previewOpacities: [:])
+    }
+    show(cardAt: 0)
+    for (point, hand) in [(NSPoint(x: 50, y: 150), true), (NSPoint(x: 250, y: 150), false), (NSPoint(x: 50, y: 50), false)] {
+      view.pointer = point
+      #expect(view.showsHand == hand, "\(point)")
+    }
+    view.pointer = NSPoint(x: 50, y: 150)
+    show(cardAt: 400)
+    #expect(!view.showsHand, "The card scrolled away under a still pointer")
+    show(cardAt: 0)
+    #expect(view.showsHand)
+    view.pointer = nil
+    #expect(!view.showsHand, "The pointer left, or the Overview closed")
   }
 
   private func filterFixture() -> (OverviewController, [WindowID], () -> [WindowID]) {
