@@ -905,6 +905,8 @@ public final class OverviewController: NSObject {
     let scrollingMonitorIDs = Set(viewportAnimations.keys)
     let closingPictures = snapshot.map(zoomPictures) ?? [:]
     isOpen = false
+    // Before the app it gives the keyboard back to sets its own cursor.
+    for panel in panels.values { panel.view.pointer = nil }
     let restorePID = selectionCommitPending ? nil : previousApplicationPID
     previousApplicationPID = nil
     resignAllFilterInputs(restoreApplicationPID: restorePID)
@@ -2081,6 +2083,7 @@ extension OverviewController: OverviewViewDelegate {
   }
 
   func overviewView(_ view: OverviewView, movedPointerTo point: NSPoint) {
+    if isOpen { view.pointer = point }
     guard case .window(let windowID, let monitorID, let workspaceID)? =
       projections[view.monitorID]?.hitTest(OverviewPoint(x: point.x, y: point.y)),
       snapshot?.windows[windowID] != nil
@@ -2088,9 +2091,9 @@ extension OverviewController: OverviewViewDelegate {
     hover(.window(windowID: windowID, monitorID: monitorID, workspaceID: workspaceID))
   }
 
-  /// The pointer moved onto a card: like a key press, it moves the selection, without scrolling.
+  /// The pointer moved onto a card the closing swipe would focus: like a key press, it moves the selection, without scrolling.
   func hover(_ choice: OverviewSelection) {
-    guard isOpen, !selectionCommitPending, drag == nil, swipe == nil, choice != selection else { return }
+    guard swipeFocusesHoveredWindow, isOpen, !selectionCommitPending, drag == nil, swipe == nil, choice != selection else { return }
     if selection?.location.monitorID != choice.location.monitorID {
       activateMonitorHandler(choice.location.monitorID)
     }

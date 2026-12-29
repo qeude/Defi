@@ -68,6 +68,11 @@ final class OverviewView: NSView {
   private var outgoingPreviews: [WindowID: WindowPicture] = [:]
   /// Previews that arrived below full opacity: their next render starts a Core Animation fade.
   private var revealing = Set<WindowID>()
+  /// Where the pointer last moved while the Overview is open; a hand shows over a card or a scroll arrow.
+  var pointer: NSPoint? {
+    didSet { if pointer != nil || oldValue != nil { showCursor() } }
+  }
+  private(set) var showsHand = false
   private var mouseDownPoint: NSPoint?
   private var mouseDownWindowID: WindowID?
   private var mouseDownOverflow: (workspaceID: WorkspaceID, direction: Int)?
@@ -232,6 +237,7 @@ final class OverviewView: NSView {
     self.snapshot = snapshot
     self.projection = projection
     self.selection = selection
+    if let pointer, !leftDragStarted, pointsAtCardOrArrow(pointer) != showsHand { showCursor() }
     if selectionChanged, !accessibilityCards.isEmpty {
       for (windowID, element) in accessibilityCards {
         element.setAccessibilitySelected(selection?.windowID == windowID)
@@ -853,12 +859,31 @@ final class OverviewView: NSView {
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
     if trackingAreas.isEmpty {
-      addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .activeAlways, .inVisibleRect], owner: self))
+      addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
     }
   }
 
   override func mouseMoved(with event: NSEvent) {
     delegate?.overviewView(self, movedPointerTo: convert(event.locationInWindow, from: nil))
+  }
+
+  override func mouseExited(with event: NSEvent) { pointer = nil }
+
+  private func showCursor() {
+    // The search field sets its own cursor.
+    if let pointer, !filterField.isHidden, filterField.frame.contains(pointer) {
+      showsHand = false
+      return
+    }
+    showsHand = pointer.map(pointsAtCardOrArrow) ?? false
+    (showsHand ? NSCursor.pointingHand : .arrow).set()
+  }
+
+  private func pointsAtCardOrArrow(_ point: NSPoint) -> Bool {
+    if horizontalOverflowAction(at: point) != nil { return true }
+    // A click between the cards goes to that workspace, but rows span the display: a hand there would be everywhere.
+    guard case .window = projection?.hitTest(OverviewPoint(x: point.x, y: point.y)) else { return false }
+    return true
   }
 
   // A drop focuses the dropped window's app, so the next press reaches an inactive panel.
@@ -903,7 +928,10 @@ final class OverviewView: NSView {
     mouseDownPoint = nil
     mouseDownWindowID = nil
     mouseDownOverflow = nil
+    let dropped = leftDragStarted
     leftDragStarted = false
+    // A drag sends no move, and closing the Overview meanwhile clears the pointer.
+    if dropped, pointer != nil { pointer = bounds.contains(point) ? point : nil }
   }
 
   override func rightMouseDown(with event: NSEvent) {

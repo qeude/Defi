@@ -724,9 +724,10 @@ add `overview_gesture_focuses_hovered = true`.
 - Once the Overview has changed since it opened, for example after scrolling, or
   with animations off, closing waits for the fingers to lift.
 - With `overview_gesture_focuses_hovered`, a swipe down focuses the selected
-  window, as Return would. The selection follows the pointer onto a card. A swipe
-  that focuses another window waits for the fingers to lift; with the window that
-  already has focus selected, the swipe closes as usual.
+  window, as Return would, and the selection follows the pointer onto a card. Without
+  it, pointing leaves the selection alone. A swipe that focuses another window waits
+  for the fingers to lift; with the window that already has focus selected, the swipe
+  closes as usual.
 
 ## Mouse reordering
 
@@ -803,7 +804,8 @@ turn them on in Settings › Appearance:
   closes the Overview.
 - Shortcuts, arrows, and keys with Command or Control keep their action. While the
   Overview is open, typed keys never reach the app underneath.
-- Moving the pointer onto a card selects it, without moving the view.
+- With `overview_gesture_focuses_hovered`, moving the pointer onto a card selects it,
+  without moving the view.
 - After Command-W or `close-window`, the selection moves to the neighbor once the
   window is gone; if the app asks to save first, the card stays selected.
 

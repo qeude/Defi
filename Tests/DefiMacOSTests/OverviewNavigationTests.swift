@@ -1,4 +1,5 @@
 import AppKit
+import DefiConfig
 import DefiCore
 import DefiModel
 import Testing
@@ -127,13 +128,53 @@ struct OverviewNavigationTests {
       "A chosen window keeps the Overview open until its focus commits")
   }
 
-  @Test func pointerSelectsTheCardItMovesOnto() {
+  @Test(arguments: [(swipeFocusesHovered: true, chosen: 2), (swipeFocusesHovered: false, chosen: 0)])
+  func pointerSelectsACardOnlyWhenTheSwipeFocusesIt(_ option: (swipeFocusesHovered: Bool, chosen: Int)) {
     let (controller, ids, focused) = filterFixture()
     defer { controller.close() }
+    controller.swipeFocusesHoveredWindow = option.swipeFocusesHovered
     controller.hover(.window(windowID: ids[2], monitorID: MonitorID(rawValue: .max), workspaceID: WorkspaceID(rawValue: "b")))
     #expect(focused().isEmpty, "Pointing only moves the selection")
     controller.handleKey(.select)
-    #expect(focused() == [ids[2]])
+    #expect(focused() == [ids[option.chosen]])
+  }
+
+  @Test func theHandShowsOverACard() throws {
+    let controller = makeController()
+    let view = OverviewView(monitorID: testMonitor, delegate: controller)
+    view.showsSearchBar = false
+    func show(cardAt x: Double) {
+      let card = OverviewWindowProjection(windowID: WindowID(rawValue: 1), frame: Rect(x: x, y: 100, width: 200, height: 150),
+        layer: .tiled(columnIndex: 0, windowIndex: 0), isNativeFullscreen: false, canDrag: true)
+      let row = OverviewWorkspaceProjection(workspaceID: WorkspaceID(rawValue: "a"),
+        frame: Rect(x: x, y: 100, width: 300, height: 150), windows: [card])
+      view.update(snapshot: OverviewSnapshot(monitors: [], monitorFrames: [:], windows: [:]),
+        projection: OverviewProjection(monitorID: testMonitor, workspaces: [row]), selection: nil, drag: nil,
+        borderStyle: WindowBorderStyle(config: BordersConfig()), windowCornerRadius: 12, previews: [:], previewOpacities: [:])
+    }
+    show(cardAt: 0)
+    for (point, hand) in [(NSPoint(x: 50, y: 150), true), (NSPoint(x: 250, y: 150), false), (NSPoint(x: 50, y: 50), false)] {
+      view.pointer = point
+      #expect(view.showsHand == hand, "\(point)")
+    }
+    view.pointer = NSPoint(x: 50, y: 150)
+    show(cardAt: 400)
+    #expect(!view.showsHand, "The card scrolled away under a still pointer")
+    show(cardAt: 0)
+    #expect(view.showsHand)
+    view.frame = NSRect(x: 0, y: 0, width: 1000, height: 600)
+    func press(_ type: NSEvent.EventType, at point: NSPoint) throws -> NSEvent {
+      try #require(NSEvent.mouseEvent(with: type, location: view.convert(point, to: nil), modifierFlags: [], timestamp: 0,
+        windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+    }
+    let drop = NSPoint(x: 250, y: 150)
+    try view.mouseDown(with: press(.leftMouseDown, at: NSPoint(x: 50, y: 150)))
+    try view.mouseDragged(with: press(.leftMouseDragged, at: drop))
+    try view.mouseUp(with: press(.leftMouseUp, at: drop))
+    #expect(!view.showsHand, "A card was dropped beside the cards")
+    view.pointer = NSPoint(x: 50, y: 150)
+    view.pointer = nil
+    #expect(!view.showsHand, "The pointer left, or the Overview closed")
   }
 
   private func filterFixture() -> (OverviewController, [WindowID], () -> [WindowID]) {
