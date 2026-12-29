@@ -290,7 +290,7 @@ final package class RibbonProxyStore: @unchecked Sendable {
   }
   private var springConfig = AnimationConfig()
   /// The configured overlay spring, read by every proxy motion.
-  var spring: AnimationConfig {
+  package var spring: AnimationConfig {
     get { locked { springConfig } }
     set { locked { springConfig = newValue } }
   }

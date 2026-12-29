@@ -1,6 +1,7 @@
 import AppKit
 import QuartzCore
 import SwiftUI
+import DefiConfig
 import DefiMacOS
 
 /// Draws every workspace in the menu bar; a click on a mark switches to it, any other click opens the menu.
@@ -16,9 +17,6 @@ public final class MenuBarController: NSObject {
   private var target: MenuBarLayout?
   private var updateAvailable = false
   private var morph: MenuBarMorph<MenuBarLayout>?
-  /// Defers menu-bar morphs while a full-screen ribbon or Overview motion is running,
-  /// so status-item redraws never compete with WindowServer's 120 Hz compositing.
-  private var motionWait: Task<Void, Never>?
 
   public init(state: MenuBarState, commandHandler: @escaping (String) -> Void) {
     self.state = state
@@ -72,13 +70,9 @@ public final class MenuBarController: NSObject {
       increaseContrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast)
     guard next != target else { return }
     target = next
-    guard let shown = morph?.layout(at: CACurrentMediaTime()), !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+    guard let shown = morph?.layout(at: CACurrentMediaTime()), !overlaySkipsFades(),
       shown.marks.contains(where: { mark in next.marks.contains { $0.workspaceID == mark.workspaceID } })
     else { return show(next) }
-    if RibbonProxyStore.shared.isMoving {
-      deferUntilMotionStops()
-      return
-    }
     show(next, from: shown)
   }
 
@@ -99,12 +93,8 @@ public final class MenuBarController: NSObject {
       increaseContrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast)
     guard next != columnsLayout else { return }
     columnsLayout = next
-    guard let shownColumns = columnsMorph?.layout(at: CACurrentMediaTime()), !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    guard let shownColumns = columnsMorph?.layout(at: CACurrentMediaTime()), !overlaySkipsFades()
     else { return showColumns(next) }
-    if RibbonProxyStore.shared.isMoving {
-      deferUntilMotionStops()
-      return
-    }
     showColumns(next, from: shownColumns)
   }
 
@@ -115,31 +105,6 @@ public final class MenuBarController: NSObject {
       columnsItem.button?.show(morph, image: menuBarColumnsImage) { [weak self] in
         self?.columnsMorph?.start == morph.start
       }
-    }
-  }
-
-  private func deferUntilMotionStops() {
-    guard motionWait == nil else { return }
-    motionWait = Task { [weak self] in
-      await RibbonProxyStore.shared.untilStill()
-      // The spring stops before the landing's 60 ms cross-fade and the workspace border reveal:
-      // a morph started then shared their frames.
-      try? await Task.sleep(for: .milliseconds(140))
-      guard let self, !Task.isCancelled else { return }
-      self.motionWait = nil
-      self.resumeDeferredMorphs()
-    }
-  }
-
-  private func resumeDeferredMorphs() {
-    if RibbonProxyStore.shared.isMoving {
-      deferUntilMotionStops()
-      return
-    }
-    let now = CACurrentMediaTime()
-    if let target, let morph, morph.to != target { show(target, from: morph.layout(at: now)) }
-    if columnsItem.isVisible, let columnsLayout, let columnsMorph, columnsMorph.to != columnsLayout {
-      showColumns(columnsLayout, from: columnsMorph.layout(at: now))
     }
   }
 
@@ -212,18 +177,27 @@ final class MenuBarDrawing: NSImage {
   }
 }
 
-/// A menu bar image on its way from one layout to another.
+/// A menu bar image on its way from one layout to another, on the strip's spring so both move as one.
 struct MenuBarMorph<Layout: Equatable> {
-  static var duration: CFTimeInterval { 0.2 }
   let from: Layout
   let to: Layout
   let mix: (Layout, Layout, CGFloat) -> Layout
+  let spring: AnimationConfig
+  /// Ends with half a percent of the way left, a tenth of a point here.
+  let duration: CFTimeInterval
   let start = CACurrentMediaTime()
 
-  func layout(at time: CFTimeInterval) -> Layout { layout(progress: (time - start) / Self.duration) }
+  init(from: Layout, to: Layout, mix: @escaping (Layout, Layout, CGFloat) -> Layout,
+    spring: AnimationConfig = RibbonProxyStore.shared.spring) {
+    (self.from, self.to, self.mix, self.spring) = (from, to, mix, spring)
+    duration = ribbonProxyVisualStop(travel: 400, spring: spring)
+  }
 
-  func layout(progress: Double) -> Layout {
-    progress >= 1 ? to : mix(from, to, 1 - pow(1 - max(progress, 0), 3))
+  func layout(at time: CFTimeInterval) -> Layout { layout(after: time - start) }
+
+  func layout(after elapsed: CFTimeInterval) -> Layout {
+    // An overshoot would push alphas past their range, and only the end leaves the widest size.
+    elapsed >= duration ? to : mix(from, to, min(max(1 - spring.remaining(after: max(elapsed, 0)), 0), CGFloat(1).nextDown))
   }
 }
 
@@ -242,20 +216,21 @@ extension NSStatusBarButton {
     self.image = settled
     window?.layoutIfNeeded()
     let rate = Double(max(screen.maximumFramesPerSecond, 60))
-    let count = Int((MenuBarMorph<Layout>.duration * rate).rounded())
+    let duration = morph.duration
+    let count = Int((duration * rate).rounded(.up))
     let frames = menuBarFrames((0..<count).map { index in
-      image(morph.layout(progress: (Double(index) + 0.5) / Double(count)))
+      image(morph.layout(after: (Double(index) + 0.5) * duration / Double(count)))
     })
     guard frames.count == count, let pixelLayer else { return self.image = final }
     let animation = CAKeyframeAnimation(keyPath: "contents")
     animation.values = frames
     animation.calculationMode = .discrete
-    animation.duration = MenuBarMorph<Layout>.duration
+    animation.duration = duration
     animation.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: Float(rate), preferred: Float(rate))
     pixelLayer.add(animation, forKey: "morph")
     guard settled.size != final.size else { return }
     Task { [weak self] in
-      try? await Task.sleep(for: .seconds(MenuBarMorph<Layout>.duration))
+      try? await Task.sleep(for: .seconds(duration))
       if stillCurrent() { self?.image = final }
     }
   }

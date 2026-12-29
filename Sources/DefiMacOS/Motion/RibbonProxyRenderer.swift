@@ -2488,7 +2488,7 @@ var ribbonProxySpringDuration: TimeInterval { ribbonProxySpringAnimation("positi
 
 /// When a motion of `travel` points last has two points or more left (an overshoot
 /// counts): the ribbon visibly stops there, and the landing fade glides over the rest.
-func ribbonProxyVisualStop(travel: Double, velocity: Double = 0, spring: AnimationConfig? = nil) -> TimeInterval {
+package func ribbonProxyVisualStop(travel: Double, velocity: Double = 0, spring: AnimationConfig? = nil) -> TimeInterval {
   let config = spring ?? RibbonProxyStore.shared.spring
   let duration = ribbonProxySpringAnimation("position", spring: config).settlingDuration
   let steps = Int((duration * 240).rounded(.up))

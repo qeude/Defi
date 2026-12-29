@@ -6,7 +6,7 @@ import DefiModel
 
 /// Reduce Motion and `[animation] enabled = false` make borders, dims and tab rails change at once.
 @MainActor
-func overlaySkipsFades() -> Bool {
+package func overlaySkipsFades() -> Bool {
   !RibbonProxyStore.shared.spring.enabled || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
 }
 
