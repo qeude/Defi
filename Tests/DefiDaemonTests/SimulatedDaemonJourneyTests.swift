@@ -1305,6 +1305,62 @@ struct SimulatedDaemonJourneyTests {
     }
   }
 
+  /// The Dock hiding, new gaps or a reserved edge change every window's size; a window out of sight must not
+  /// keep the old one until it is shown, where it would visibly jump to its new size.
+  @Test(arguments: ["dock", "gaps", "reserved", "restart"]) @NavigationActor
+  func `Windows out of sight take the new size when the usable area changes`(change: String) async throws {
+    let config = "[workspaces]\nnames = [\"a\", \"b\"]\n"
+    try await withDesktop(config: config) { desktop in
+      let full = desktop.monitors[0]
+      let withDock = MonitorSnapshot(id: full.id, frame: Rect(x: 0, y: 25, width: 1_440, height: 805),
+        physicalFrame: full.physicalFrame, name: full.name)
+      if change == "dock" || change == "restart" { desktop.monitors = [withDock]; desktop.sync() }
+      try desktop.run("workspace b")
+      let elsewhere = desktop.openWindow()
+      try desktop.run("workspace a")
+      let column = desktop.openWindow()
+      for _ in 0..<3 { _ = desktop.openWindow() }
+      let shown = try #require(desktop.selectedWindowID())
+      let before = try #require(desktop.frame(of: shown))
+      #expect(desktop.isParked(column) && desktop.isParked(elsewhere))
+
+      switch change {
+      case "gaps":
+        try desktop.updateConfig(config + "[layout]\ngaps = 30\n")
+        await desktop.reloadConfig()
+      case "reserved": try desktop.run("set-reserved-area bottom 60")
+      case "restart":
+        desktop.monitors = [full]
+        try desktop.restart()
+      default:
+        desktop.monitors = [full]
+        desktop.sync()
+      }
+      desktop.sync()
+      let after = try #require(desktop.frame(of: shown))
+      #expect(after.height != before.height)
+      for window in [column, elsewhere] {
+        let parked = try #require(desktop.frame(of: window))
+        #expect(desktop.isParked(window) && parked.height == after.height && parked.width == after.width)
+      }
+      #expect(desktop.daemon.resizedParkedWindowIDs.isEmpty)
+    }
+  }
+
+  @Test @NavigationActor
+  func `A parked window that keeps its own size stays put when the usable area changes`() async throws {
+    try await withDesktop(config: "[layout]\ngaps = 8\n[[rules]]\napp_id = \"fixed\"\nintrinsic_size = true\n") { desktop in
+      let fixed = desktop.openWindow(appID: "fixed", frame: Rect(x: 0, y: 25, width: 320, height: 640))
+      for _ in 0..<4 { _ = desktop.openWindow() }
+      let before = try #require(desktop.frame(of: fixed))
+      #expect(desktop.isParked(fixed) && before.x < 0)
+      let written = desktop.writes.count
+      try desktop.run("set-reserved-area bottom 60")
+      #expect(desktop.frame(of: fixed)?.width == before.width && desktop.frame(of: fixed)?.height == before.height)
+      #expect(desktop.writes.dropFirst(written).allSatisfy { $0.windowID != fixed || $0.actual.x == before.x })
+    }
+  }
+
   @Test @NavigationActor
   func `A size read while parked corrects the next parking spot`() async throws {
     try await withDesktop { desktop in

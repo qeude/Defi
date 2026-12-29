@@ -374,12 +374,26 @@ extension Daemon {
   /// After an edit of a window, wherever it is: its old and new workspace may both be out of sight.
   func noteResizedParkedWindows(around windowID: WindowID, from sourceWorkspaceID: WorkspaceID) {
     let workspaceIDs = [sourceWorkspaceID, state.location(containing: windowID)?.workspaceID]
+    noteResizedParkedWindows { workspaceIDs.contains($0) }
+  }
+
+  /// After the usable area or the gaps changed: every window's size may have.
+  func noteParkedWindowsResizedByGeometry(viewports: [MonitorID: Rect]) {
+    let geometry = viewports.reduce(into: [MonitorID: ParkedGeometry]()) {
+      $0[$1.key] = ParkedGeometry(viewport: $1.value, settings: state.layout(on: $1.key))
+    }
+    guard geometry != parkedGeometry else { return }
+    parkedGeometry = geometry
+    noteResizedParkedWindows { _ in true }
+  }
+
+  private func noteResizedParkedWindows(in includes: (WorkspaceID) -> Bool) {
     resizedParkedWindowIDs.formIntersection(state.windows.keys)
     for monitor in state.monitors {
       guard let viewport = viewportsByMonitor[monitor.id] else { continue }
-      for workspace in monitor.workspaces where workspaceIDs.contains(workspace.id) {
+      for workspace in monitor.workspaces where includes(workspace.id) {
         let windows = workspace.columns.flatMap(\.windows).compactMap { state.windows[$0] }
-        for target in computeLayout(workspace: workspace, viewport: viewport, windows: windows, settings: state.layout(on: monitor.id)) {
+        for target in computeLayout(workspace: workspace, viewport: viewport, windows: windows, settings: state.layout(on: monitor.id)).map(preserveIntrinsicSize) {
           guard let frame = state.windows[target.windowID]?.frame else { continue }
           if abs(frame.width - target.frame.width) >= 1 || abs(frame.height - target.frame.height) >= 1 {
             resizedParkedWindowIDs.insert(target.windowID)

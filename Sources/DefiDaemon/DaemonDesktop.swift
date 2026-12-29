@@ -48,6 +48,7 @@ extension Daemon {
     var outOfScopeWindowIDs = Set<WindowID>()
     var cachedMonitorIDs = Set<MonitorID>()
     let viewports = viewportsByMonitor
+    noteParkedWindowsResizedByGeometry(viewports: viewports)
     let overviewParksWindows = overviewState.isOpen
       && overviewState.usesWorkspaceParking
     let liveMonitorIDs = Set(state.monitors.map(\.id))
