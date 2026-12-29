@@ -152,6 +152,7 @@ final class PlatformEventMonitor {
       let notificationBundleID = application?.bundleIdentifier
       let notificationProcessID = positiveProcessID(application?.processIdentifier)
       monitor.userInputTracker.activeProcessID = notificationProcessID
+      if let notificationProcessID { ParkingCoverManager.shared.activated(notificationProcessID) }
       // A fullscreen slot's card holding the keyboard: no managed window can confirm that focus, and
       // waiting for one read the desktop nine times over the next second.
       if notificationProcessID == getpid(), NSApplication.shared.activationPolicy() != .regular {

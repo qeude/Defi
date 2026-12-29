@@ -31,7 +31,7 @@ final class ParkingCoverManager {
   }
   /// The windows the layout hides, and what brings buried ones forward; set by the platform.
   var hiddenWindowIDs: () -> Set<WindowID> = { [] }
-  var managedWindowIDs: () -> Set<WindowID> = { [] }
+  var processIDs: () -> [WindowID: pid_t] = { [:] }
   var targetFrames: () -> [WindowID: Rect] = { [:] }
   var raise: ([WindowID]) -> Void = { _ in }
 
@@ -58,6 +58,7 @@ final class ParkingCoverManager {
     observes = true
     SkyLight.observeStacking { [weak self] windowID, reordered in
       guard let self, enabled else { return }
+      if reordered { focusMoves(to: WindowID(rawValue: UInt64(windowID))) }
       if reordered || currentHidden().contains(WindowID(rawValue: UInt64(windowID))) || ProcessInfo.processInfo.systemUptime < landedAt + 0.15 {
         update()
       } else {
@@ -126,7 +127,7 @@ final class ParkingCoverManager {
   private func apply() {
     guard enabled, !RibbonProxyStore.shared.isMoving else { return update() }
     appliedAt = ProcessInfo.processInfo.systemUptime
-    let hidden = currentHidden(), managed = managedWindowIDs()
+    let hidden = currentHidden(), managed = Set(processIDs().keys)
     let own = surfaceWindowIDs, ownProcessID = getpid()
     var stack: [ParkingStackWindow] = [], order: [CGWindowID] = [], rings: [CGRect] = []
     var missionControl = false
@@ -205,7 +206,7 @@ final class ParkingCoverManager {
     // The parked windows may have come over the cover in the same moment.
     let hold = new && now < landedAt + 0.15 ? 0.05 : 0
     if hold > 0 { for strip in strips.values { strip.open(Array(frames.values.map { CGRect($0) })) } }
-    rearmGuards(swap: still && !new, hold: hold)
+    rearmGuards(swap: still && !new && now >= standsDownUntil, hold: hold)
     leavesBuried = !buried.isEmpty
     raiseAgain(buried)
   }
@@ -239,9 +240,11 @@ final class ParkingCoverManager {
     let since = lostSince ?? now
     lostSince = since
     guard missionControl || now - since < 1 else { return false }
+    // The desktop slides with its windows, and the guards would keep the picture of before.
+    if !missionControl { guardArming?.cancel(); dropGuards() }
     systemWait?.cancel()
     systemWait = Task { @MainActor in
-      try? await Task.sleep(for: .seconds(0.1))
+      try? await Task.sleep(for: .seconds(missionControl ? 0.1 : 0.016))
       if !Task.isCancelled { update() }
     }
     return true
@@ -307,6 +310,96 @@ final class ParkingCoverManager {
     for strip in strips.values { strip.open(coming) }
   }
 
+  private struct FocusedArrangement: Hashable { let frames: [WindowID: Rect], focused: WindowID }
+  /// The guards of each window that recently had the focus with the others where they are: its shadow changes with the
+  /// focus, and reading the screen again takes a frame or two.
+  private var knownGuards: [(at: FocusedArrangement, pictures: [Key: (CGImage, CGRect)])] = []
+  private var focused: (window: WindowID?, process: pid_t)? {
+    didSet { if let focused, let window = focused.window { lastFocused[focused.process] = window } }
+  }
+  private var lastFocused: [pid_t: WindowID] = [:]
+  /// The window Defi last asked for, and the one last raised. An app, or Defi for a buried window, may also raise one
+  /// without giving it the focus: no shadow changes then.
+  private var asked: (window: WindowID, until: TimeInterval)?, raised: WindowID?
+
+  private func remember(_ pictures: [Key: (CGImage, CGRect)], for focused: WindowID, in frames: [WindowID: Rect]) {
+    let at = FocusedArrangement(frames: frames, focused: focused)
+    knownGuards.removeAll { $0.at == at }
+    knownGuards.append((at, pictures))
+    if knownGuards.count > 8 { knownGuards.removeFirst() }
+  }
+
+  /// A window about to come forward, or doing so. Its shadow and the one of the window it takes the focus from
+  /// change at once, and the guards show the old ones: they leave, unless its app brings parked windows along.
+  /// `raisesOnly`: Defi asked for this window of the app in front, whose other windows stay where they are.
+  func focusMoves(to windowID: WindowID, raisesOnly: Bool? = nil) {
+    let owners = processIDs()
+    guard let processID = owners[windowID], !currentHidden().contains(windowID) else { return }
+    if raisesOnly == nil {
+      raised = windowID
+      guard focused?.window != windowID else { return }
+    }
+    if raisesOnly != nil { asked = (windowID, ProcessInfo.processInfo.systemUptime + 0.3) }
+    let comes = raisesOnly == nil && asked?.window == windowID && ProcessInfo.processInfo.systemUptime < asked!.until
+    focusMoves(to: windowID, of: processID, owners: owners, raisesOnly: raisesOnly, comes: comes ? 0 : nil)
+  }
+
+  /// macOS says so a frame or two before the app draws its new shadow (macOS 27.3).
+  func activated(_ processID: pid_t) {
+    let owners = processIDs(), hidden = currentHidden()
+    lastFocused = lastFocused.filter { owners[$0.value] == $0.key }
+    let window = [asked?.window, focused?.window, raised, lastFocused[processID]].lazy.compactMap { $0 }
+      .first { owners[$0] == processID && !hidden.contains($0) }
+    focusMoves(to: window, of: processID, owners: owners, raisesOnly: nil,
+      comes: asked.map { $0.until > ProcessInfo.processInfo.systemUptime } == true ? 0 : 0.012)
+  }
+
+  private func focusMoves(to windowID: WindowID?, of processID: pid_t, owners: [WindowID: pid_t], raisesOnly: Bool?, comes delay: TimeInterval?) {
+    guard enabled else { return }
+    if delay != nil || raisesOnly != nil || focused?.process == processID { focused = (windowID, processID) }
+    guard !RibbonProxyStore.shared.isMoving, landsUntil == 0 else { return }
+    guard !parkingFollowsFocus(of: processID, raisesOnly: raisesOnly == true,
+      parkedOwners: Set(covered.compactMap { owners[$0] })) else {
+      guard let delay, let windowID,
+        let known = knownGuards.last(where: { $0.at == FocusedArrangement(frames: arrangement.frames, focused: windowID) }) else {
+        if raisesOnly == nil { followShadows() }
+        return
+      }
+      following?.cancel()
+      let drops = guardDrops
+      knownUntil = ProcessInfo.processInfo.systemUptime + 0.1
+      func show() {
+        for (key, picture) in known.pictures where strips[key]?.guarded != nil {
+          strips[key]?.showGuard(picture.0, over: picture.1, except: arrangement.openings)
+        }
+      }
+      guard delay > 0 else { return show() }
+      following = Task { @MainActor [self] in
+        try? await Task.sleep(for: .seconds(delay))
+        if !Task.isCancelled, drops == guardDrops, !RibbonProxyStore.shared.isMoving { show() }
+      }
+      return
+    }
+    standsDownUntil = ProcessInfo.processInfo.systemUptime + 0.15
+    rearmGuards()
+  }
+  private var standsDownUntil: TimeInterval = 0, knownUntil: TimeInterval = 0
+
+  /// An app draws its new shadow some frames after it came forward, and nothing says when: a read takes 40 to
+  /// 65 ms while an app comes forward (macOS 27.3).
+  private func followShadows() {
+    following?.cancel()
+    following = Task { @MainActor [weak self] in
+      for _ in 0..<4 {
+        try? await Task.sleep(for: .seconds(0.025))
+        guard !Task.isCancelled, let self, enabled, !RibbonProxyStore.shared.isMoving,
+          strips.values.contains(where: { $0.guarded != nil }) else { return }
+        swapGuards()
+      }
+    }
+  }
+  private var following: Task<Void, Never>?
+
   /// Takes the guards away, and draws them again once nothing has changed for a moment.
   /// `swap`: the visible windows are where they were, so the guards only change picture, for a shadow that did.
   func rearmGuards(swap: Bool = false, hold: TimeInterval = 0) {
@@ -321,7 +414,7 @@ final class ParkingCoverManager {
     let landing = max(landsUntil - now, hold)
     if landing <= 0, !swap { dropGuards() }
     guard enabled, !arrangement.shown.isEmpty else { return }
-    if landing <= 0, swap { swapGuards() }
+    if landing <= 0, swap, now >= knownUntil { swapGuards() }
     guardArming = Task { @MainActor [weak self] in
       if landing > 0 {
         try? await Task.sleep(for: .seconds(landing))
@@ -360,13 +453,18 @@ final class ParkingCoverManager {
 
   private func drawGuards(priority: TaskPriority) async {
     guard reads, !Task.isCancelled, !RibbonProxyStore.shared.isMoving else { return }
-    let arrangement = arrangement, hidden = currentHidden(), drops = guardDrops
+    let arrangement = arrangement, hidden = currentHidden(), drops = guardDrops, focused = focused?.window
     let windows = arrangement.windows.filter { !hidden.contains(WindowID(rawValue: UInt64($0))) }
     let areas = arrangement.shown.compactMap { key in strips[key]?.area.map { (key, $0) } }
     let pictures = await Task.detached(priority: priority) {
       areas.compactMap { key, area in captureDesktop(area, under: windows).map { (key, area, $0) } }
     }.value
     guard !Task.isCancelled, drops == guardDrops, !RibbonProxyStore.shared.isMoving else { return }
+    // A window raised behind the others changes no shadow.
+    if priority == .utility, let focused, focused == self.focused?.window,
+      self.focused?.process == NSWorkspace.shared.frontmostApplication?.processIdentifier {
+      remember(Dictionary(uniqueKeysWithValues: pictures.map { ($0.0, ($0.2, $0.1)) }), for: focused, in: arrangement.frames)
+    }
     for (key, area, picture) in pictures { strips[key]?.showGuard(picture, over: area, except: arrangement.openings + coming) }
   }
 
@@ -415,6 +513,7 @@ final class ParkingCoverManager {
       next[display] = wallpaper
     }
     wallpapers = next
+    knownGuards = []
     for (key, strip) in strips where next[key.display] == nil { strip.close(); strips[key] = nil }
     ParkingEdgeLineManager.shared.refresh()
     update()
@@ -490,6 +589,8 @@ final class ParkingCoverManager {
 
   /// A Space that is gone hands its panels over to another one.
   func spaceChanged() {
+    guardArming?.cancel()
+    dropGuards()
     strips = strips.filter { key, strip in
       guard key.space != 0, let number = strip.windowID,
         let spaces = SkyLightSpaceObserver.live.spaceIDsForWindow(number), !spaces.isEmpty,
@@ -500,6 +601,11 @@ final class ParkingCoverManager {
     refreshWallpaper()
     update()
   }
+}
+
+/// An app brings all its windows as it comes forward, and may whenever it likes.
+func parkingFollowsFocus(of processID: pid_t, raisesOnly: Bool, parkedOwners: Set<pid_t>) -> Bool {
+  !raisesOnly && parkedOwners.contains(processID)
 }
 
 /// The desktop Space each display shows, nil for a full-screen one; 0 when macOS cannot tell.

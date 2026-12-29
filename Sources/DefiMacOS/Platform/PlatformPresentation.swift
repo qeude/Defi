@@ -112,7 +112,7 @@ extension MacOSPlatform {
   @MainActor public func presentParkingEdges(_ hidden: Bool) {
     let cover = ParkingCoverManager.shared
     cover.hiddenWindowIDs = { [weak self] in self?.lastHiddenWindowIDs ?? [] }
-    cover.managedWindowIDs = { [weak self] in Set((self?.processIDs ?? [:]).keys) }
+    cover.processIDs = { [weak self] in self?.processIDs ?? [:] }
     cover.targetFrames = { [weak self] in self?.targetFrames ?? [:] }
     cover.raise = { [weak self] windowIDs in NavigationActor.enqueue { self?.raiseVisibleWindows(windowIDs) } }
     cover.enabled = hidden

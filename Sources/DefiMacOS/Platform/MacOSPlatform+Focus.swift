@@ -373,6 +373,9 @@ extension MacOSPlatform {
       focusWritePending: focusWritePending,
       targetWasLastFocused: lastFocusedWindowByProcess[processID] == windowID
     )
+    if ParkingCoverManager.coversNow.load(ordering: .relaxed) {
+      enqueuePresentation { _ in ParkingCoverManager.shared.focusMoves(to: windowID, raisesOnly: !activatesApplication) }
+    }
     let recoveryIntentGeneration = focusRecoveryIntentGeneration
     let frameAcceptedAt = frameCoordinator.lastAcceptedWriteAt(for: windowID)
     let raisesTarget = windowIDRaisedByNextFocus == windowID

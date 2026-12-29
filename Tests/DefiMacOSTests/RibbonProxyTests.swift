@@ -813,6 +813,12 @@ struct RibbonProxyTests {
     #expect(reads.stopAndWait(atMost: 5))
   }
 
+  @Test func onlyAnAppWithParkedWindowsBringsThemWithTheFocus() {
+    #expect(parkingFollowsFocus(of: 1, raisesOnly: false, parkedOwners: [1, 2]))
+    #expect(!parkingFollowsFocus(of: 1, raisesOnly: true, parkedOwners: [1, 2]))
+    #expect(!parkingFollowsFocus(of: 3, raisesOnly: false, parkedOwners: [1, 2]))
+  }
+
   @Test func aBlackDesktopIsAWallpaperOnceItLasts() {
     #expect(parkingBlackIsWallpaper(space: 1, seenFor: 0.5))
     #expect(!parkingBlackIsWallpaper(space: 1, seenFor: 0.1))

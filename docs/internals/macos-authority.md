@@ -132,9 +132,11 @@ changes by up to 38/255 with the focus. An app that comes forward brings its par
 windows with it, over the cover, and only WindowServer says so in time: its reorder event
 comes within 3 to 5 ms, against no Accessibility notification at all. That still left the
 slivers on screen for one or two frames, so at rest a guard above every normal window shows
-the same corner, visible windows' shadows included and their frames cut out. It only changes
-picture while the visible windows stay put, since a shadow changes with a reorder event
-(macOS 27.3), and hides when one moves. An app raises its windows one by one and buries again
+the same corner, visible windows' shadows included and their frames cut out. A shadow
+changes with the focus, before a new picture can be read: the guard leaves when the focus goes
+to an app with nothing parked, or when Defi asks for another window of the app in front, and
+otherwise shows the picture it had the last time that window was focused. A reorder event alone
+proves no focus change: an app can raise its windows from the background. It also hides when a visible window moves. An app raises its windows one by one and buries again
 the one Defi just raised, so Defi asks up to four times. Raising another window of the app in front hands it the keyboard for 13 to 36 ms, so that one
 is raised before the focus moves instead, and otherwise stays under until the next focus. Without the motion overlay, windows
 land one by one, and the guard stays until the last one has, cut out where they arrive.
