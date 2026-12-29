@@ -442,6 +442,8 @@ final class InputMonitor: @unchecked Sendable {
   private var recentWindowsOpen = false
   /// Modifiers that keep a switcher opened by a shortcut open; tap thread only.
   private var recentWindowsHoldBits: UInt64?
+  /// Tap thread only.
+  private var appSwitcherOpen = false
   private var recentWindowsMouseButton: Int?
   private let cheatsheetModifierBits: UInt64?
   private let deliverCheatsheet: @Sendable (CheatsheetInput) -> Void
@@ -774,6 +776,7 @@ final class InputMonitor: @unchecked Sendable {
       // No release follows a shortcut another app posts: a key only shows modifiers that are up.
       lock.withLock { announcedModifierBits = isKeyDown ? announcedModifierBits & bits : bits }
       updateModDragTap()
+      noteAppSwitcher(isKeyDown: isKeyDown, event)
       // Like Command-Tab: releasing the shortcut's modifier confirms the selection.
       if type == .flagsChanged, let held = recentWindowsHoldBits, bits & held != held {
         recentWindowsHoldBits = nil
@@ -995,6 +998,18 @@ final class InputMonitor: @unchecked Sendable {
       let processID = pid_t(exactly: rawProcessID)
         .flatMap { $0 > 0 ? $0 : nil }
       self.closeIntent(timestamp, processID)
+    }
+  }
+
+  /// Releasing Command after Command-Tab brings an app forward a few frames later.
+  private func noteAppSwitcher(isKeyDown: Bool, _ event: CGEvent) {
+    let command = event.flags.contains(.maskCommand)
+    if isKeyDown {
+      if command, event.getIntegerValueField(.keyboardEventKeycode) == 48 { appSwitcherOpen = true }
+    } else if appSwitcherOpen, !command {
+      appSwitcherOpen = false
+      guard ParkingCoverManager.coversNow.load(ordering: .relaxed) else { return }
+      DispatchQueue.main.async { MainActor.assumeIsolated { ParkingCoverManager.shared.expectBuried() } }
     }
   }
 

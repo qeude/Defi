@@ -846,6 +846,9 @@ struct RibbonProxyTests {
     #expect(pixel(lift.region, 10, 10) == [0, 0])
     #expect(pixel(lift.region, 1, 98) == [0, 0] && pixel(lift.corners, 1, 98) == [204, 255])
     #expect(pixel(lift.corners, 40, 50) == [0, 0])
+    // Ready before the cover comes under the corner, which then gets light like the rest.
+    let early = try #require(parkingShadowLift(picture, shadows: shadows, shapes: nil, over: [whole], size: whole.size))
+    #expect(pixel(early.region, 1, 98) == [255, 255] && pixel(early.corners, 1, 98) == [0, 0])
   }
 
   @Test func aBlackDesktopIsAWallpaperOnceItLasts() {

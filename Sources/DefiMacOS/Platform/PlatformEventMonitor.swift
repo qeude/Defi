@@ -276,6 +276,7 @@ final class PlatformEventMonitor {
       if event.type == .leftMouseDown {
         leftDragFromTrackpad.store(event.subtype == .touch, ordering: .relaxed)
         leftPressLocation = event.cgEvent?.location
+        if let leftPressLocation { ParkingCoverManager.shared.pressed(at: leftPressLocation) }
         leftPressPointerTravelled.store(false, ordering: .relaxed)
         leftPressMovesWindowFlag.store(false, ordering: .relaxed)
         lastIdleDragUpdate = -.infinity

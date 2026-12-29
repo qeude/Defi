@@ -139,7 +139,10 @@ otherwise shows the picture it had the last time that window was focused. A reor
 proves no focus change: an app can raise its windows from the background. It also hides when a visible window moves. An app raises its windows one by one and buries again
 the one Defi just raised, so Defi asks up to four times. Raising another window of the app in front hands it the keyboard for 13 to 36 ms, so that one
 is raised before the focus moves instead, and otherwise stays under until the next focus: the
-guard then draws its rounded corner, and adds back the light the shadow takes. `CABackdropLayer`
+guard then draws its rounded corner, and adds back the light the shadow takes. Reading the screen
+for that left the shadow for two to four frames, so the light is ready at rest and shows as
+Command-Tab ends, on a press outside every window, or at the first reorder event. It stays
+between what shows and the last picture without a shadow, so it is invisible where none falls. `CABackdropLayer`
 and its `colorMatrix` filter read what WindowServer draws below, so the content stays live: a
 picture left old colours on content that changed. Without them, the shadow stays. The guard fades
 out where parked shadows end, so a shadow that changes before it shows no square. Without the motion overlay, windows
