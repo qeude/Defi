@@ -216,6 +216,11 @@ extension MacOSPlatform {
       invalidatePointerHitTestCache()
     }
     snapshotEngine.withLockedStorage {
+      // The next snapshot may not read a held-back window again: its correction must outlive it.
+      // Behind a full-screen Space it would keep the desktop sync awake the whole time.
+      if activeNativeFullscreenWindowIDs.isEmpty {
+        $0.pendingFrameDebtWindowIDs.formUnion(requestedSkippedWindowIDs.filter { corrections[$0] != nil })
+      }
       $0.targetFrames = frameTargetsPreservingSkippedWindows(
         previous: $0.targetFrames,
         assignments: assignments,
