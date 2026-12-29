@@ -804,7 +804,8 @@ turn them on in Settings › Appearance:
   closes the Overview.
 - Shortcuts, arrows, and keys with Command or Control keep their action. While the
   Overview is open, typed keys never reach the app underneath.
-- Moving the pointer onto a card selects it, without moving the view.
+- With `overview_gesture_focuses_hovered`, moving the pointer onto a card selects it,
+  without moving the view.
 - After Command-W or `close-window`, the selection moves to the neighbor once the
   window is gone; if the app asks to save first, the card stays selected.
 
