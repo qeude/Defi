@@ -815,9 +815,12 @@ final class InputMonitor: @unchecked Sendable {
     }
     if type == .flagsChanged {
       let bits = sidedModifierBits(event.flags)
+      // Shift added to the modifier is a shortcut too.
+      let modifierHeld = hasRegisteredHotKeys && hotKeyModifierBits(event.flags) != 0
+        && cheatsheetModifierBits.map { bits & $0 == $0 } == true && !keyboardCaptured()
+      NavigationActor.enqueue { RibbonProxyPresenter.expectMotion(modifierHeld: modifierHeld) }
       deliverCheatsheet(.modifiersChanged(
-        matches: hasRegisteredHotKeys && hotKeyModifierBits(event.flags) != 0
-          && cheatsheetModifierBits.map { modifiersMatch(held: bits, wanted: $0) } == true && !keyboardCaptured(),
+        matches: modifierHeld && cheatsheetModifierBits.map { modifiersMatch(held: bits, wanted: $0) } == true,
         released: hotKeyModifierBits(event.flags) == 0
       ))
     } else if type == .keyDown || eventIsMouseButtonDown(type) {
