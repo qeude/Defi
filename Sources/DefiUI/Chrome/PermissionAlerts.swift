@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import DefiMacOS
 
 @MainActor
@@ -82,10 +83,33 @@ public func openDesktopAndDockSettings() {
   NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Desktop-Settings.extension")!)
 }
 
+@MainActor private var openSettingsScene: (() -> Void)?
+
+/// Has the first opening of Settings start SwiftUI's scene.
+@available(macOS 26, *)
+@MainActor
+public func installSettingsScene<Content: Scene>(_ scene: @escaping () -> Content) {
+  var shown: NSHostingSceneRepresentation<Content>?
+  MainMenu.install()
+  openSettingsScene = {
+    let representation = shown ?? {
+      let made = NSHostingSceneRepresentation(rootScene: scene)
+      NSApp.addSceneRepresentation(made)
+      return made
+    }()
+    shown = representation
+    representation.environment.openSettings()
+  }
+}
+
 /// SwiftUI ignores `showSettingsWindow:` from code, so this triggers the app menu's ⌘, item that the
 /// `Settings` scene installs, which also works while the menu bar item is hidden.
 @MainActor
 public func openDefiSettings() {
+  if let openSettingsScene {
+    NSApp.activate(ignoringOtherApps: true)
+    return openSettingsScene()
+  }
   guard let menu = NSApp.mainMenu?.items.first?.submenu,
     let index = menu.items.firstIndex(where: {
       $0.keyEquivalent == "," && $0.keyEquivalentModifierMask == .command
