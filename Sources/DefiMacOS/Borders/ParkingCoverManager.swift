@@ -499,7 +499,7 @@ final class ParkingCoverManager {
     }
     for (key, area, picture) in pictures {
       strips[key]?.showGuard(picture, over: area, except: arrangement.openings + coming)
-      strips[key]?.lift(ProcessInfo.processInfo.systemUptime < contentMovesUntil ? nil : lifts[key]?.light)
+      strips[key]?.lift(contentMoves[key] == nil ? lifts[key]?.light : nil)
     }
     lifted = lifts.mapValues(\.content)
     if !lifted.isEmpty { watchLifted() }
@@ -512,6 +512,10 @@ final class ParkingCoverManager {
     liftWatch = Task { @MainActor [weak self] in
       while let self, enabled, reads, leavesBuried, !lifted.isEmpty, !Task.isCancelled {
         try? await Task.sleep(for: .seconds(0.1))
+        if RibbonProxyStore.shared.isMoving {
+          await RibbonProxyStore.shared.untilStill()
+          continue
+        }
         let shown = lifted.compactMap { key, content in
           arrangement.shaded[key].flatMap { shade in strips[key]?.area.map { (key, $0, shade.windows, content) } }
         }
@@ -523,18 +527,19 @@ final class ParkingCoverManager {
         for (key, old, content) in now where lifted[key] === old {
           strips[key]?.lift(nil)
           lifted[key] = content
-          contentMovesUntil = ProcessInfo.processInfo.systemUptime + 1
+          contentMoves[key] = ProcessInfo.processInfo.systemUptime + 1
         }
-        if contentMovesUntil > 0, ProcessInfo.processInfo.systemUptime >= contentMovesUntil {
-          contentMovesUntil = 0
+        let rested = contentMoves.filter { $0.value <= ProcessInfo.processInfo.systemUptime }.keys
+        if !rested.isEmpty {
+          for key in rested { contentMoves[key] = nil }
           await drawGuards(priority: .userInitiated)
         }
       }
       self?.liftWatch = nil
-      self?.contentMovesUntil = 0
+      self?.contentMoves = [:]
     }
   }
-  private var lifted: [Key: CGImage] = [:], liftWatch: Task<Void, Never>?, contentMovesUntil: TimeInterval = 0
+  private var lifted: [Key: CGImage] = [:], liftWatch: Task<Void, Never>?, contentMoves: [Key: TimeInterval] = [:]
 
   /// The wallpaper may have changed: a new Space, display, appearance or picture.
   func refreshWallpaper() {
