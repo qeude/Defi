@@ -139,8 +139,9 @@ otherwise shows the picture it had the last time that window was focused. A reor
 proves no focus change: an app can raise its windows from the background. It also hides when a visible window moves. An app raises its windows one by one and buries again
 the one Defi just raised, so Defi asks up to four times. Raising another window of the app in front hands it the keyboard for 13 to 36 ms, so that one
 is raised before the focus moves instead, and otherwise stays under until the next focus: the
-guard then draws its rounded corner, and adds back the light the shadow takes. WindowServer adds
-premultiplied colour above its alpha to what lies below, so the content stays live. The guard fades
+guard then draws its rounded corner, and adds back the light the shadow takes. `CABackdropLayer`
+and its `colorMatrix` filter read what WindowServer draws below, so the content stays live: a
+picture left old colours on content that changed. Without them, the shadow stays. The guard fades
 out where parked shadows end, so a shadow that changes before it shows no square. Without the motion overlay, windows
 land one by one, and the guard stays until the last one has, cut out where they arrive.
 Mission Control and a sliding full-screen Space report parked windows elsewhere: the covers

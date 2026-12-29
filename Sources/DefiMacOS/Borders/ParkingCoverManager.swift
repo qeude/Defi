@@ -363,17 +363,18 @@ final class ParkingCoverManager {
     }
     if raisesOnly != nil { asked = (windowID, ProcessInfo.processInfo.systemUptime + 0.3) }
     let comes = raisesOnly == nil && asked?.window == windowID && ProcessInfo.processInfo.systemUptime < asked!.until
-    focusMoves(to: windowID, of: processID, owners: owners, raisesOnly: raisesOnly, comes: comes ? 0 : nil)
+    focusMoves(to: windowID, of: processID, owners: owners, raisesOnly: raisesOnly, comes: comes ? 0.005 : nil)
   }
 
-  /// macOS says so a frame or two before the app draws its new shadow (macOS 27.3).
+  /// macOS says so a frame or two before the app draws its new shadow, and about 5 ms before it
+  /// when Defi asked (macOS 27.3).
   func activated(_ processID: pid_t) {
     let owners = processIDs(), hidden = currentHidden()
     lastFocused = lastFocused.filter { owners[$0.value] == $0.key }
     let window = [asked?.window, focused?.window, raised, lastFocused[processID]].lazy.compactMap { $0 }
       .first { owners[$0] == processID && !hidden.contains($0) }
     focusMoves(to: window, of: processID, owners: owners, raisesOnly: nil,
-      comes: asked.map { $0.until > ProcessInfo.processInfo.systemUptime } == true ? 0 : 0.012)
+      comes: asked.map { $0.until > ProcessInfo.processInfo.systemUptime } == true ? 0.005 : 0.012)
   }
 
   private func focusMoves(to windowID: WindowID?, of processID: pid_t, owners: [WindowID: pid_t], raisesOnly: Bool?, comes delay: TimeInterval?) {
@@ -481,9 +482,9 @@ final class ParkingCoverManager {
     let shaded = arrangement.shaded
     let (pictures, lifts) = await Task.detached(priority: priority) {
       let pictures = areas.compactMap { key, area in captureDesktop(area, under: windows).map { (key, area, $0) } }
-      var lifts: [Key: (light: IOSurface, content: CGImage)] = [:]
+      var lifts: [Key: (light: ParkingShadowLift, content: CGImage)] = [:]
       for (key, area, picture) in pictures {
-        guard let shade = shaded[key], !shade.openings.isEmpty, let shadows = windowCaptureArea?(shade.parked, area),
+        guard parkingLiveFilters, let shade = shaded[key], !shade.openings.isEmpty, let shadows = windowCaptureArea?(shade.parked, area),
           let shapes = windowCaptureArea?(shade.windows, area) else { continue }
         func local(_ frames: [CGRect]) -> [CGRect] { frames.map { $0.offsetBy(dx: -area.minX, dy: -area.minY) } }
         lifts[key] = parkingShadowLift(picture, shadows: shadows, shapes: shapes, over: local(shade.openings), under: local(shade.front),
@@ -499,14 +500,14 @@ final class ParkingCoverManager {
     }
     for (key, area, picture) in pictures {
       strips[key]?.showGuard(picture, over: area, except: arrangement.openings + coming)
-      strips[key]?.lift(contentMoves[key] == nil ? lifts[key]?.light : nil)
+      strips[key]?.lift(lifts[key]?.light)
     }
     lifted = lifts.mapValues(\.content)
     if !lifted.isEmpty { watchLifted() }
   }
 
-  /// The light given back suits the content it was read from, and no event reports that a window draws: while it
-  /// changes, the shadow stays instead of old colours.
+  /// The light given back follows the content, but not the edge of a rounded corner, which mixes both: read again as
+  /// it changes, since no event reports that a window draws.
   private func watchLifted() {
     guard liftWatch == nil else { return }
     liftWatch = Task { @MainActor [weak self] in
@@ -517,29 +518,17 @@ final class ParkingCoverManager {
           continue
         }
         let shown = lifted.compactMap { key, content in
-          arrangement.shaded[key].flatMap { shade in strips[key]?.area.map { (key, $0, shade.windows, content) } }
+          arrangement.shaded[key].flatMap { shade in strips[key]?.area.map { ($0, shade.windows, content) } }
         }
-        let now = await Task.detached(priority: .utility) {
-          shown.compactMap { key, area, windows, content in
-            windowCaptureArea?(windows, area).flatMap { parkingImagesMatch($0, content) ? nil : (key, content, $0) }
-          }
+        let changed = await Task.detached(priority: .utility) {
+          shown.contains { area, windows, content in windowCaptureArea?(windows, area).map { !parkingImagesMatch($0, content) } == true }
         }.value
-        for (key, old, content) in now where lifted[key] === old {
-          strips[key]?.lift(nil)
-          lifted[key] = content
-          contentMoves[key] = ProcessInfo.processInfo.systemUptime + 1
-        }
-        let rested = contentMoves.filter { $0.value <= ProcessInfo.processInfo.systemUptime }.keys
-        if !rested.isEmpty {
-          for key in rested { contentMoves[key] = nil }
-          await drawGuards(priority: .userInitiated)
-        }
+        if changed { await drawGuards(priority: .userInitiated) }
       }
       self?.liftWatch = nil
-      self?.contentMoves = [:]
     }
   }
-  private var lifted: [Key: CGImage] = [:], liftWatch: Task<Void, Never>?, contentMoves: [Key: TimeInterval] = [:]
+  private var lifted: [Key: CGImage] = [:], liftWatch: Task<Void, Never>?
 
   /// The wallpaper may have changed: a new Space, display, appearance or picture.
   func refreshWallpaper() {
@@ -750,24 +739,48 @@ private func parkingImagesMatch(_ first: CGImage, _ second: CGImage) -> Bool {
   return first.width == second.width && first.height == second.height && pixels(first) == pixels(second)
 }
 
-/// What to draw over visible windows left under parked ones. WindowServer adds premultiplied colour above its
-/// alpha to what lies below, but drops a pixel whose alpha is 0 (macOS 27.3): a shadow of opacity `a` leaves
-/// `1 - a` of the window, and this adds the rest back, over live content. At the rounded corners, whose exact
-/// shape only the window knows, it draws the picture instead.
+/// CABackdropLayer shows live what WindowServer draws below its window, through filters.
+let parkingLiveFilters = NSClassFromString("CABackdropLayer") is CALayer.Type
+  && (NSClassFromString("CAFilter") as? NSObject.Type)?.responds(to: NSSelectorFromString("filterWithType:")) == true
+
+@MainActor private func parkingLiveLayer() -> CALayer? {
+  guard parkingLiveFilters, let layer = (NSClassFromString("CABackdropLayer") as? CALayer.Type)?.init() else { return nil }
+  layer.setValue(true, forKey: "windowServerAware")
+  layer.setValue("Defi Parking \(ObjectIdentifier(layer))", forKey: "groupName")
+  layer.setValue(1.0, forKey: "scale")
+  return layer
+}
+
+/// What gives back to visible windows left under parked ones the light a shadow takes. A shadow of opacity `a`
+/// leaves `1 - a` of the window: `a / (1 - a)` times what shows is missing.
+struct ParkingShadowLift: @unchecked Sendable {
+  /// Where to add light, how much as a share of `gain`, and the rounded corners, whose exact shape only the window
+  /// knows: those come from the picture.
+  let region: CGImage, share: CGImage, corners: CGImage
+  let gain: Float
+}
+
 func parkingShadowLift(_ picture: CGImage, shadows: CGImage, shapes: CGImage, over openings: [CGRect],
-  under front: [CGRect] = [], size: CGSize) -> IOSurface? {
+  under front: [CGRect] = [], size: CGSize) -> ParkingShadowLift? {
   let width = picture.width, height = picture.height, row = width * 4
   guard width > 0, [shadows, shapes].allSatisfy({ $0.width == width && $0.height == height }) else { return nil }
   let space = picture.colorSpace ?? CGColorSpaceCreateDeviceRGB()
+  let info = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
   func pixels(_ draw: (CGContext) -> Void) -> [UInt8] {
     var data = [UInt8](repeating: 0, count: row * height)
     data.withUnsafeMutableBytes {
       if let context = CGContext(data: $0.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: row,
-        space: space, bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) {
+        space: space, bitmapInfo: info) {
         draw(context)
       }
     }
     return data
+  }
+  func image(_ pixels: [UInt8]) -> CGImage? {
+    CGDataProvider(data: Data(pixels) as CFData).flatMap {
+      CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: row, space: space,
+        bitmapInfo: CGBitmapInfo(rawValue: info), provider: $0, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+    }
   }
   let whole = CGRect(x: 0, y: 0, width: width, height: height), scale = CGFloat(width) / size.width
   func within(_ frames: [CGRect], radius: CGFloat) -> [UInt8] {
@@ -785,25 +798,25 @@ func parkingShadowLift(_ picture: CGImage, shadows: CGImage, shapes: CGImage, ov
   let light = pixels { $0.draw(picture, in: whole) }, shade = pixels { $0.draw(shadows, in: whole) }
   let shape = pixels { $0.draw(shapes, in: whole) }, frame = within(openings, radius: 0), body = within(openings, radius: 32)
   let above = within(front, radius: 0)
-  guard let surface = IOSurface(properties: [.width: width, .height: height, .bytesPerElement: 4,
-    .pixelFormat: kCVPixelFormatType_32BGRA]) else { return nil }
-  surface.lock(options: [], seed: nil)
-  defer { surface.unlock(options: [], seed: nil) }
-  let out = surface.baseAddress.assumingMemoryBound(to: UInt8.self)
-  for y in 0..<height {
-    for x in 0..<width {
-      let from = y * row + x * 4, to = y * surface.bytesPerRow + x * 4, opacity = Int(shade[from + 3])
-      let bare = frame[from + 3] == 255 && above[from + 3] == 0
-      let corner = bare && body[from + 3] < 255 && shape[from + 3] < 255
-      let lifts = !corner && opacity > 0 && opacity < 200 && bare
-      for channel in 0..<3 {
-        let value = Int(light[from + channel])
-        out[to + channel] = corner ? UInt8(value) : lifts ? UInt8(min(255, (value * (opacity + 1) + 127) / 255)) : 0
-      }
-      out[to + 3] = corner ? 255 : lifts ? 1 : 0
+  var region = [UInt8](repeating: 0, count: row * height), corners = region, missing = [Float](repeating: 0, count: width * height)
+  for pixel in 0..<width * height {
+    let at = pixel * 4, opacity = Int(shade[at + 3])
+    guard frame[at + 3] == 255, above[at + 3] == 0 else { continue }
+    if body[at + 3] < 255, shape[at + 3] < 255 {
+      corners.replaceSubrange(at..<at + 3, with: light[at..<at + 3])
+      corners[at + 3] = 255
+    } else if opacity > 0, opacity < 200 {
+      region.replaceSubrange(at..<at + 4, with: repeatElement(255, count: 4))
+      missing[pixel] = Float(opacity) / Float(255 - opacity)
     }
   }
-  return surface
+  let gain = max(missing.max() ?? 0, 0.01)
+  var share = [UInt8](repeating: 0, count: row * height)
+  for pixel in missing.indices where missing[pixel] > 0 {
+    share.replaceSubrange(pixel * 4..<pixel * 4 + 4, with: repeatElement(UInt8((missing[pixel] / gain * 255).rounded()), count: 4))
+  }
+  guard let region = image(region), let share = image(share), let corners = image(corners) else { return nil }
+  return ParkingShadowLift(region: region, share: share, corners: corners, gain: gain)
 }
 
 private func roundedPath(_ rect: CGRect) -> CGPath {
@@ -852,7 +865,9 @@ private final class ParkingCoverStrip {
   private let panel: NSPanel
   private let picture = CALayer(), mask = CAShapeLayer()
   private let guardPanel = makeOverlayPanel(level: NSWindow.Level(rawValue: elevatedWindowDimLevel))
-  private let guardPicture = CALayer(), guardMask = CAShapeLayer(), guardFade = ParkingFadeLayer(), guardLift = CALayer()
+  private let guardPicture = CALayer(), guardMask = CAShapeLayer(), guardFade = ParkingFadeLayer()
+  private let guardLift = CALayer(), liftLive = parkingLiveLayer(), liftLight = parkingLiveLayer(), liftCorners = CALayer()
+  private let liftRegion = CALayer(), liftShare = CALayer()
   private var drawn: ParkingCover?
   private var coming: [CGRect] = []
   private var display: Rect
@@ -880,6 +895,14 @@ private final class ParkingCoverStrip {
     guardFade.addSublayer(guardPicture)
     guardView.layer?.addSublayer(guardFade)
     guardLift.isHidden = true
+    if let liftLive, let liftLight {
+      liftLive.mask = liftRegion
+      liftLight.mask = liftShare
+      liftLight.compositingFilter = "linearDodgeBlendMode"
+      guardLift.addSublayer(liftLive)
+      guardLift.addSublayer(liftLight)
+    }
+    guardLift.addSublayer(liftCorners)
     guardView.layer?.addSublayer(guardLift)
     place(on: display, edge: edge)
   }
@@ -995,13 +1018,22 @@ private final class ParkingCoverStrip {
   }
 
   /// Gives back to a visible window left under a parked one the light its shadow takes.
-  func lift(_ light: IOSurface?) {
+  func lift(_ light: ParkingShadowLift?) {
     guard light != nil || !guardLift.isHidden else { return }
     CATransaction.begin(); CATransaction.setDisableActions(true)
-    guardLift.contents = light
-    guardLift.frame = guardFade.frame
+    defer { CATransaction.commit() }
     guardLift.isHidden = light == nil || guardPicture.isHidden
-    CATransaction.commit()
+    guard let light else { return }
+    guardLift.frame = guardFade.frame
+    for layer in [liftLive, liftLight, liftCorners, liftRegion, liftShare] { layer?.frame = guardLift.bounds }
+    liftRegion.contents = light.region
+    liftShare.contents = light.share
+    liftCorners.contents = light.corners
+    let filter = (NSClassFromString("CAFilter") as? NSObject.Type)?
+      .perform(NSSelectorFromString("filterWithType:"), with: "colorMatrix")?.takeUnretainedValue() as? NSObject
+    var matrix: [Float] = (0..<20).map { $0 % 6 != 0 ? 0 : $0 == 18 ? 1 : light.gain }
+    filter?.setValue(NSValue(bytes: &matrix, objCType: "{CAColorMatrix=ffffffffffffffffffff}"), forKey: "inputColorMatrix")
+    liftLight?.filters = filter.map { [$0] }
   }
 
   /// The picture the guard shows.

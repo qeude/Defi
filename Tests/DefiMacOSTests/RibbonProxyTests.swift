@@ -832,20 +832,20 @@ struct RibbonProxyTests {
     let shapes = try image {
       $0.setFillColor(red: 1, green: 1, blue: 1, alpha: 1); $0.fill(whole); $0.clear(CGRect(x: 0, y: 0, width: 4, height: 4))
     }
-    let surface = try #require(parkingShadowLift(picture, shadows: shadows, shapes: shapes, over: [whole],
+    let lift = try #require(parkingShadowLift(picture, shadows: shadows, shapes: shapes, over: [whole],
       under: [CGRect(x: 0, y: 0, width: 20, height: 20)], size: whole.size))
-    surface.lock(options: .readOnly, seed: nil)
-    defer { surface.unlock(options: .readOnly, seed: nil) }
-    func pixel(_ x: Int, _ y: Int) -> [UInt8] {
-      let at = y * surface.bytesPerRow + x * 4
-      return [0, 3].map { surface.baseAddress.load(fromByteOffset: at + $0, as: UInt8.self) }
+    func pixel(_ image: CGImage, _ x: Int, _ y: Int) -> [UInt8] {
+      let data = image.dataProvider!.data! as Data, at = y * image.bytesPerRow + x * 4
+      return [data[at], data[at + 3]]
     }
-    // A fifth of 204, and what an alpha of 1 takes.
-    #expect(pixel(40, 50) == [42, 1])
-    #expect(pixel(70, 50) == [0, 0])
+    // A fifth is gone: a quarter of what shows is missing.
+    #expect(abs(lift.gain - 0.25) < 0.001)
+    #expect(pixel(lift.region, 40, 50) == [255, 255] && pixel(lift.share, 40, 50) == [255, 255])
+    #expect(pixel(lift.region, 70, 50) == [0, 0])
     // Under a window in front of the parked one.
-    #expect(pixel(10, 10) == [0, 0])
-    #expect(pixel(1, 98) == [204, 255])
+    #expect(pixel(lift.region, 10, 10) == [0, 0])
+    #expect(pixel(lift.region, 1, 98) == [0, 0] && pixel(lift.corners, 1, 98) == [204, 255])
+    #expect(pixel(lift.corners, 40, 50) == [0, 0])
   }
 
   @Test func aBlackDesktopIsAWallpaperOnceItLasts() {
