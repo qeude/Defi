@@ -2088,9 +2088,9 @@ extension OverviewController: OverviewViewDelegate {
     hover(.window(windowID: windowID, monitorID: monitorID, workspaceID: workspaceID))
   }
 
-  /// The pointer moved onto a card: like a key press, it moves the selection, without scrolling.
+  /// The pointer moved onto a card the closing swipe would focus: like a key press, it moves the selection, without scrolling.
   func hover(_ choice: OverviewSelection) {
-    guard isOpen, !selectionCommitPending, drag == nil, swipe == nil, choice != selection else { return }
+    guard swipeFocusesHoveredWindow, isOpen, !selectionCommitPending, drag == nil, swipe == nil, choice != selection else { return }
     if selection?.location.monitorID != choice.location.monitorID {
       activateMonitorHandler(choice.location.monitorID)
     }

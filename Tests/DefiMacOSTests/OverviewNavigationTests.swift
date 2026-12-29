@@ -127,13 +127,15 @@ struct OverviewNavigationTests {
       "A chosen window keeps the Overview open until its focus commits")
   }
 
-  @Test func pointerSelectsTheCardItMovesOnto() {
+  @Test(arguments: [(swipeFocusesHovered: true, chosen: 2), (swipeFocusesHovered: false, chosen: 0)])
+  func pointerSelectsACardOnlyWhenTheSwipeFocusesIt(_ option: (swipeFocusesHovered: Bool, chosen: Int)) {
     let (controller, ids, focused) = filterFixture()
     defer { controller.close() }
+    controller.swipeFocusesHoveredWindow = option.swipeFocusesHovered
     controller.hover(.window(windowID: ids[2], monitorID: MonitorID(rawValue: .max), workspaceID: WorkspaceID(rawValue: "b")))
     #expect(focused().isEmpty, "Pointing only moves the selection")
     controller.handleKey(.select)
-    #expect(focused() == [ids[2]])
+    #expect(focused() == [ids[option.chosen]])
   }
 
   private func filterFixture() -> (OverviewController, [WindowID], () -> [WindowID]) {

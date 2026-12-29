@@ -889,7 +889,7 @@ Command-Tab, and `defi` commands do not.
 | --- | --- | --- | --- |
 | `overview_gesture` | `false` | boolean | Opens the Overview with a swipe up and closes it with one down. [Free the swipe in macOS](#overview-gesture) first. |
 | `overview_gesture_fingers` | `4` | `3`, `4` | Fingers that swipe the Overview open and closed. |
-| `overview_gesture_focuses_hovered` | `false` | boolean | Swiping the Overview closed goes to the window under the pointer, as in Mission Control. |
+| `overview_gesture_focuses_hovered` | `false` | boolean | Swiping the Overview closed goes to the window under the pointer, as in Mission Control. The selection then follows the pointer. |
 
 ### Scroll gestures
 
