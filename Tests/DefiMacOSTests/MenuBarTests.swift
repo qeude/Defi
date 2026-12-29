@@ -247,6 +247,12 @@ struct MenuBarTests {
       #expect(morph.layout(at: morph.start + time).dividers.first.map { abs($0 - expected) < 0.001 } == true)
     }
     #expect(morph.layout(at: morph.start + morph.duration + 0.001) == layout(8))
+
+    // A bouncy spring passes its target early: a shrinking item keeps its width until the end.
+    let narrow = MenuBarLayout(size: CGSize(width: 20, height: 18), marks: [], dividers: [])
+    let bouncy = MenuBarMorph(from: layout(0), to: narrow, mix: interpolate,
+      spring: AnimationConfig(stiffness: 100, dampingRatio: 0.5))
+    #expect(stride(from: 0, to: bouncy.duration, by: 0.01).allSatisfy { bouncy.layout(after: $0).size.width == 40 })
   }
 
   @Test

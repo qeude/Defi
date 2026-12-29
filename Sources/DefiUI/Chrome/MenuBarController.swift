@@ -1,6 +1,7 @@
 import AppKit
 import QuartzCore
 import SwiftUI
+import DefiConfig
 import DefiMacOS
 
 /// Draws every workspace in the menu bar; a click on a mark switches to it, any other click opens the menu.
@@ -181,17 +182,22 @@ struct MenuBarMorph<Layout: Equatable> {
   let from: Layout
   let to: Layout
   let mix: (Layout, Layout, CGFloat) -> Layout
-  var spring = RibbonProxyStore.shared.spring
+  let spring: AnimationConfig
+  /// Ends with half a percent of the way left, a tenth of a point here.
+  let duration: CFTimeInterval
   let start = CACurrentMediaTime()
 
-  /// Ends with half a percent of the way left, a tenth of a point here.
-  var duration: CFTimeInterval { ribbonProxyVisualStop(travel: 400, spring: spring) }
+  init(from: Layout, to: Layout, mix: @escaping (Layout, Layout, CGFloat) -> Layout,
+    spring: AnimationConfig = RibbonProxyStore.shared.spring) {
+    (self.from, self.to, self.mix, self.spring) = (from, to, mix, spring)
+    duration = ribbonProxyVisualStop(travel: 400, spring: spring)
+  }
 
   func layout(at time: CFTimeInterval) -> Layout { layout(after: time - start) }
 
   func layout(after elapsed: CFTimeInterval) -> Layout {
-    // An overshoot would push alphas past their range.
-    elapsed >= duration ? to : mix(from, to, min(max(1 - spring.remaining(after: max(elapsed, 0)), 0), 1))
+    // An overshoot would push alphas past their range, and only the end leaves the widest size.
+    elapsed >= duration ? to : mix(from, to, min(max(1 - spring.remaining(after: max(elapsed, 0)), 0), CGFloat(1).nextDown))
   }
 }
 
