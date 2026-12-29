@@ -753,8 +753,14 @@ extension MacOSPlatform {
       id != selected && !lastHiddenWindowIDs.contains(id) && processIDs[id].map(front.contains) != true
     }
     guard !shown.isEmpty || selected.map(windowIDs.contains) == true else { return }
-    raise(shown.compactMap { elements[$0] } + (selected.map(foregroundWindowElements) ?? [])
-      + [selected.flatMap { elements[$0] }].compactMap { $0 })
+    let target = selected.flatMap { elements[$0] }, over = selected.map(foregroundWindowElements) ?? []
+    // Raised over the selected window, another one of its app keeps the keyboard; under it, it disappears.
+    guard !over.contains(where: { element in
+      var processID: pid_t = 0
+      return AXUIElementGetPid(element, &processID) == .success && front.contains(processID)
+        && target.map { !CFEqual(element, $0) } == true
+    }) else { return }
+    raise(shown.compactMap { elements[$0] } + over + [target].compactMap { $0 })
   }
 
   /// Brings the pinned windows back over the strip, and the floating ones back over them.

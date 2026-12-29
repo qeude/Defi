@@ -49,6 +49,7 @@ final class ParkingCoverManager {
 
   /// The covers have a wallpaper to draw: no black line, and no sliver in the motion overlay.
   var covers: Bool { enabled && !wallpapers.isEmpty }
+  func covers(_ display: CGDirectDisplayID) -> Bool { enabled && wallpapers[display] != nil }
   nonisolated static let coversNow = Atomic(false)
   var surfaceWindowIDs: Set<CGWindowID> { Set(strips.values.flatMap(\.windowIDs)) }
 
@@ -395,12 +396,33 @@ final class ParkingCoverManager {
     guard enabled else { return }
     let live = Set(displays.map(\.0))
     var next = wallpapers.filter { live.contains($0.key) && granted }
-    // A full-screen Space shows no wallpaper: the last picture waits for the desktop.
-    for (display, wallpaper) in captured where desktopSpace(display) != nil { next[display] = wallpaper }
+    let spaces = parkingCoverSpaces(), now = ProcessInfo.processInfo.systemUptime
+    for (display, wallpaper) in captured {
+      // A full-screen Space shows no wallpaper: the last picture waits for the desktop.
+      guard let space = desktopSpace(display), spaces(display) == space else { blackSince[display] = nil; continue }
+      if wallpaper.isBlack {
+        let since = blackSince[display] ?? now
+        blackSince[display] = since
+        if !parkingBlackIsWallpaper(space: space, seenFor: now - since) { continue }
+      } else {
+        blackSince[display] = nil
+      }
+      next[display] = wallpaper
+    }
     wallpapers = next
     for (key, strip) in strips where next[key.display] == nil { strip.close(); strips[key] = nil }
     ParkingEdgeLineManager.shared.refresh()
     update()
+  }
+
+  private var blackSince: [CGDirectDisplayID: TimeInterval] = [:]
+
+  /// A display on its desktop whose picture could not be read yet.
+  private var lacksWallpaper: Bool {
+    let spaces = parkingCoverSpaces()
+    return NSScreen.screens.contains { screen in
+      screen.displayID.map { wallpapers[$0] == nil && spaces($0) != nil } == true
+    }
   }
 
   /// macOS announces no change of the desktop picture, nor an icon dropped on it: compares what the covers show
@@ -423,7 +445,7 @@ final class ParkingCoverManager {
         }
         changes = changed ? changes + 1 : 0
         // Followed frame by frame for a fade; a picture that never rests is worth ten reads a second.
-        pause = !changed || wallpapers.isEmpty ? min(pause * 1.25, 2) : changes < 120 ? 0.016 : 0.1
+        pause = !changed || lacksWallpaper ? min(pause * 1.25, 2) : changes < 120 ? 0.016 : 0.1
       }
     }
   }
@@ -431,7 +453,7 @@ final class ParkingCoverManager {
   private func wallpaperChanged() async -> Bool {
     guard reads, !RibbonProxyStore.shared.isMoving else { return false }
     guard ScreenCaptureAccess.shared.isGranted() else { return !wallpapers.isEmpty }
-    guard !wallpapers.isEmpty else { return true }
+    guard !lacksWallpaper else { return true }
     let spaces = parkingCoverSpaces()
     let samples = strips.compactMap { key, strip -> (CGRect, CGImage)? in
       guard strip.isShown, spaces(key.display) == key.space, let area = strip.area,
@@ -491,6 +513,7 @@ private func parkingCoverSpaces() -> (CGDirectDisplayID) -> UInt64? {
 struct ParkingWallpaper: @unchecked Sendable {
   let display: Rect
   let images: [ParkingCoverEdge: CGImage]
+  let isBlack: Bool
 
   func part(_ edge: ParkingCoverEdge, in area: CGRect) -> CGImage? {
     guard let image = images[edge] else { return nil }
@@ -510,10 +533,15 @@ private func captureParkingWallpaper(_ display: Rect) -> ParkingWallpaper? {
   var images: [ParkingCoverEdge: CGImage] = [:]
   for edge in ParkingCoverEdge.allCases {
     let area = parkingCoverStrip(edge, of: display)
-    guard let image = captureDesktop(area), !ribbonProxyImageIsBlack(image) else { return nil }
+    guard let image = captureDesktop(area) else { return nil }
     images[edge] = image
   }
-  return ParkingWallpaper(display: display, images: images)
+  return ParkingWallpaper(display: display, images: images, isBlack: images.values.allSatisfy(ribbonProxyImageIsBlack))
+}
+
+/// The desktop reads black up to 85 ms before macOS says that a full-screen Space is in front (macOS 27.3).
+func parkingBlackIsWallpaper(space: UInt64, seenFor seconds: TimeInterval) -> Bool {
+  space != 0 && seconds >= 0.5
 }
 
 /// The desktop in an area, with some windows over it, front to back.

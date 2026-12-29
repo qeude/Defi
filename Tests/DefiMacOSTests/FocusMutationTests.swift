@@ -86,6 +86,28 @@ struct FocusMutationTests {
     #expect(calls.withLock { $0 } == (alreadyFocused ? [] : ["buried", "main"]))
   }
 
+  /// A focus that changed nothing must not be undone; a raise that timed out may still happen.
+  @Test(arguments: [(AXError.invalidUIElement, NativeFocusResult.failed), (.actionUnsupported, .failed),
+    (.cannotComplete, .failedAfterMutation), (.success, .failedAfterMutation)])
+  func onlyABuriedWindowThatMayHaveMovedCountsAsAChange(raise: AXError, expected: NativeFocusResult) {
+    let buried = AXUIElementCreateApplication(-74)
+    var target = request(-71)
+    target.buriedWindowElements = [buried]
+    let writer = AXFocusWriter(operations: AXFocusOperations(
+      targetIsFocused: { _, _ in false },
+      setMain: { _ in .invalidUIElement },
+      raise: { CFEqual($0, buried) ? raise : .invalidUIElement },
+      applicationIsActive: { _ in true },
+      awaitFrontmostProcess: { _, _, _ in },
+      prepareActivation: { { _ in .invalidUIElement } },
+      withTimeout: { _, _, perform in perform() }
+    ))
+    let result = Mutex<NativeFocusResult?>(nil)
+    writer.submit(target) { completion in result.withLock { $0 = completion.result } }
+    writer.queue.sync {}
+    #expect(result.withLock { $0 } == expected)
+  }
+
   @Test func onlyShownWindowsBehindAParkedOneComeForward() {
     let ids = (1...5).map { WindowID(rawValue: $0) }
     let buried = { windowIDsBuried(ids, shown: $0, target: ids[0]) }

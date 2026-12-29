@@ -803,6 +803,12 @@ struct RibbonProxyTests {
     #expect(ribbonProxyEdgeColor(image)?.alpha == 1)
   }
 
+  @Test func aBlackDesktopIsAWallpaperOnceItLasts() {
+    #expect(parkingBlackIsWallpaper(space: 1, seenFor: 0.5))
+    #expect(!parkingBlackIsWallpaper(space: 1, seenFor: 0.1))
+    #expect(!parkingBlackIsWallpaper(space: 0, seenFor: 5))
+  }
+
   @Test func aBlackCaptureReadsBlackAndALitOneDoesNot() throws {
     func image(_ red: CGFloat, dot: Bool = false) throws -> CGImage {
       let context = try #require(CGContext(data: nil, width: 300, height: 200, bitsPerComponent: 8,

@@ -54,8 +54,10 @@ extension AXFocusWriter {
         !operations.applicationIsActive(request.processID) || !readTargetIsFocused() {
         selectsSpecificWindow = true
         for element in request.buriedWindowElements where isCurrent(queued) && inputGuardIsCurrent(request) {
-          operations.withTimeout(frameRefreshInterval, [element]) { _ = operations.raise(element) }
-          focusMutationApplied = true
+          operations.withTimeout(frameRefreshInterval, [element]) {
+            // One that timed out may still happen.
+            if [.success, .cannotComplete].contains(operations.raise(element)) { focusMutationApplied = true }
+          }
         }
       }
       if selectsSpecificWindow {
