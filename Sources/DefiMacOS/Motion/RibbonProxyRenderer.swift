@@ -92,18 +92,18 @@ final class RibbonProxyRenderer {
     panels[display] = panel
     let reframed = panel.frame != appKitFrame
     if reframed { panel.setFrame(appKitFrame, display: false) }
-    guard let host = panel.contentView?.layer?.sublayers, host.count == 2, let backdrop = host[1].sublayers?.first else { return nil }
-    let (backing, root) = (host[0], host[1])
+    guard let host = panel.contentView?.layer?.sublayers, host.count == 3, let backdrop = host[2].sublayers?.first else { return nil }
+    let (backing, warmth, root) = (host[0], host[1], host[2])
     CATransaction.begin(); CATransaction.setDisableActions(true)
     root.frame = CGRect(origin: .zero, size: appKitFrame.size)
     root.isHidden = true
-    backing.frame = root.frame
+    backing.frame = root.frame; warmth.frame = root.frame
     backing.isHidden = true
     CATransaction.commit()
     let ordered = !panel.isVisible
     if ordered { panel.orderFrontRegardless() }
     if created || reframed || ordered { ribbonProxyClearEventShape?(panel.windowNumber) }
-    return RibbonProxyLayers(root: root, backdrop: backdrop, backing: backing, area: area)
+    return RibbonProxyLayers(root: root, backdrop: backdrop, backing: backing, warmth: warmth, area: area)
   }
 
   /// The overlay panel for a display. Building it orders nothing, so tests assert its
@@ -133,9 +133,10 @@ final class RibbonProxyRenderer {
     // Below everything, including the landing zone.
     backdrop.zPosition = -1_000
     root.addSublayer(backdrop)
-    let host = CALayer(), backing = CALayer()
+    let host = CALayer(), backing = CALayer(), warmth = CALayer()
     backing.isHidden = true
-    host.sublayers = [backing, root]
+    warmth.backgroundColor = .black; warmth.opacity = 0
+    host.sublayers = [backing, warmth, root]
     view.layer = host
     panel.contentView = view
     return panel
@@ -226,6 +227,26 @@ final class RibbonProxyPresenter {
     set { Self.cornerRadii = newValue }
   }
   private var hiddenBorderIDs: Set<WindowID> = []
+  private static var modifierHeld = false
+  /// The shortcut's modifier is down: a motion may follow. At rest a ProMotion display and the GPU slow down, and drew
+  /// the first frames of a motion late: some 50 ms of drawing every frame wakes them.
+  static func expectMotion(modifierHeld held: Bool) {
+    modifierHeld = held
+    guard held, enabled else { return }
+    for presenter in presenters.values { presenter.warm() }
+  }
+
+  /// Draws every frame for a moment, without showing anything. A modifier held longer is for something else.
+  private func warm() {
+    guard let warmth = layers?.warmth, !presenting, !RibbonProxyStore.shared.reduceMotion else { return }
+    // A move too small to see draws no frame: the display would rest again. This one draws each of them.
+    let stir = CABasicAnimation(keyPath: "opacity")
+    stir.fromValue = 0.001; stir.toValue = 0.004; stir.duration = 0.1; stir.autoreverses = true; stir.repeatDuration = 0.4
+    CATransaction.begin(); CATransaction.setDisableActions(true)
+    ribbonProxyStartNow(stir, on: warmth, key: "warm")
+    ribbonProxyCommit(#line)
+  }
+
   private var pierced: (rows: [Int: IndexSet], bounds: CGRect) = ([:], .null)
   /// An opaque backing with points missing inside each frame. A window seen through one stays visible to macOS, so its
   /// app keeps drawing, while its shadow, whose redraw at a focus change costs the motion a frame, stays covered.
@@ -1520,6 +1541,8 @@ final class RibbonProxyPresenter {
     pinCovers.forEach { $0.removeFromSuperlayer() }
     pinCovers = []
     ribbonProxyCommit(#line)
+    // Held, the modifier may send the next step.
+    if Self.modifierHeld { warm() }
     // Rapid navigation keeps borders hidden instead of toggling them per step.
     // A click ended the motion: its window's ring shows at once.
     let restoreDelay = reason == "click" ? 0 : 250
