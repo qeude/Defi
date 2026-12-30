@@ -63,7 +63,9 @@ final class ParkingCoverManager {
       if reordered, !(liftIsBrief && brought.windows.contains(WindowID(rawValue: UInt64(windowID)))) {
         focusMoves(to: WindowID(rawValue: UInt64(windowID)))
       }
-      if reordered || currentHidden().contains(WindowID(rawValue: UInt64(windowID))) || ProcessInfo.processInfo.systemUptime < landedAt + 0.15 {
+      // Nothing else tells where a window Defi does not manage went.
+      let unmanaged = processIDs()[WindowID(rawValue: UInt64(windowID))] == nil
+      if reordered || unmanaged || currentHidden().contains(WindowID(rawValue: UInt64(windowID))) || ProcessInfo.processInfo.systemUptime < landedAt + 0.15 {
         update()
       } else {
         rearmGuards()
@@ -634,8 +636,8 @@ final class ParkingCoverManager {
       return result
     }.value
     guard enabled else { return }
-    let live = Set(displays.map(\.0))
-    var next = wallpapers.filter { live.contains($0.key) && granted }
+    let live = Dictionary(uniqueKeysWithValues: displays)
+    var next = wallpapers.filter { live[$0.key] == $0.value.display && granted }
     let spaces = parkingCoverSpaces(), now = ProcessInfo.processInfo.systemUptime
     for (display, wallpaper) in captured {
       // A full-screen Space shows no wallpaper: the last picture waits for the desktop.
