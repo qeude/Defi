@@ -113,13 +113,32 @@ let windowCaptureComposite: (@Sendable (CGWindowID, CGRect) -> CGImage?)? = wind
 struct WindowAreaRead: Sendable { let windows: [CGWindowID], area: CGRect }
 
 /// One thread for several areas: each new one opens its own connection to WindowServer.
-let windowCaptureAreas: (@Sendable ([WindowAreaRead]) -> [CGImage?])? = windowCaptureAreaRaw.map { capture in
-  let bounded = boundedCapture(deadline: { windowCaptureDeadline * Double($0.count) }) { (reads: [WindowAreaRead]) in
-    reads.map { read -> CGImage? in read.windows.isEmpty ? nil : capture(read.windows, read.area) }
+let windowCaptureAreas = windowCaptureAreaRaw.map { boundedAreaCaptures(deadline: windowCaptureDeadline, $0) }
+
+/// `deadline` is for one area. An area that stalls costs the ones after it, never those already read.
+func boundedAreaCaptures(deadline: TimeInterval,
+  _ capture: @escaping @Sendable ([CGWindowID], CGRect) -> CGImage?) -> @Sendable ([WindowAreaRead]) -> [CGImage?] {
+  let bounded = boundedCapture(deadline: { deadline * Double($0.reads.count) }) { (batch: WindowAreaBatch) -> Void? in
+    for (index, read) in batch.reads.enumerated() where !read.windows.isEmpty {
+      let image = capture(read.windows, read.area)
+      batch.images.withLock { $0[index] = image }
+    }
+    return ()
   }
   return { reads in
-    let none = [CGImage?](repeating: nil, count: reads.count)
-    return reads.isEmpty ? none : bounded(reads) ?? none
+    let batch = WindowAreaBatch(reads)
+    if !reads.isEmpty { _ = bounded(batch) }
+    return batch.images.withLock { $0 }
+  }
+}
+
+private final class WindowAreaBatch: Sendable {
+  let reads: [WindowAreaRead]
+  let images: Mutex<[CGImage?]>
+
+  init(_ reads: [WindowAreaRead]) {
+    self.reads = reads
+    images = Mutex(.init(repeating: nil, count: reads.count))
   }
 }
 
