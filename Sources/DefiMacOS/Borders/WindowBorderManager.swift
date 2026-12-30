@@ -577,6 +577,7 @@ final class WindowBorderManager {
   private func corners(for windowID: WindowID, at frame: Rect) -> WindowCorners {
     let corners = radiusProvider.corners(for: windowID, at: frame, screens: roundScreens())
     if radiusProvider.fitsScreen(windowID), reportedFitted.insert(windowID).inserted {
+      WindowRingImage.warmUp
       NavigationActor.enqueue { RibbonProxyPresenter.screenFittedWindowIDs.insert(windowID) }
     }
     return corners

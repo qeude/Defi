@@ -98,6 +98,12 @@ struct WindowRingImage {
   let scale: Double
   let center: CGRect
 
+  /// The first image of a process takes over 2 ms, the next ones far less: drawn before a motion needs one.
+  static let warmUp: Void = DispatchQueue.global(qos: .userInitiated).async {
+    _ = WindowRingImage(corners: WindowCorners(top: 16, bottomLeft: 26, bottomRight: 16), width: 4,
+      color: CGColor(gray: 1, alpha: 1), scale: 2)
+  }
+
   init?(corners: WindowCorners, width: Double, color: CGColor, scale: Double) {
     // A continuous corner reaches about 1.53 times its radius along each side.
     let reach = (corners.largest * 1.6 + width).rounded(.up), side = reach * 2 + 1
