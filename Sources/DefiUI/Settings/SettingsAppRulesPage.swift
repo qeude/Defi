@@ -32,7 +32,8 @@ struct AppRulesSettingsView: View {
           .settingsSearchTarget(.addAppRule)
       } header: {
         HStack {
-          SettingsSectionTitle("Application rules", symbol: "app.badge", color: .orange)
+          SettingsSectionTitle("Application rules", symbol: "app.badge", color: .orange,
+            info: "An app’s settings apply to the windows it opens next. Settings for a display also apply to open windows when you connect it, and are undone when you disconnect it. What you change by hand stays.")
           Spacer()
           let uninstalled = uninstalledRuleIndices(model.config.rules, known: model.applications.map(\.bundleIdentifier),
             isInstalled: applicationIsInstalled)
@@ -52,8 +53,6 @@ struct AppRulesSettingsView: View {
             .font(.body)
             .frame(width: 220)
         }
-      } footer: {
-        Text("An app’s settings apply to the windows it opens next. Settings for a display also apply to open windows when you connect it, and are undone when you disconnect it. What you change by hand stays.")
       }
       .settingsSearchTarget(.appRules)
     }

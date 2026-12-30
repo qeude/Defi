@@ -32,7 +32,7 @@ struct OverviewSettingsView: View {
       }
       Section("In the Overview", symbol: "square.grid.2x2", color: .pink) {
         Toggle(isOn: boolBinding(model, table: "overview", key: "window_previews", value: overview.windowPreviews)) {
-          SettingsLabel(SettingsOption.windowPreviews.title, "Uses Screen Recording. Off, each window is a card with its icon.")
+          SettingsInfoLabel(SettingsOption.windowPreviews.title, "Uses Screen Recording. Off, each window is a card with its icon.")
         }
         .settingsSearchTarget(.windowPreviews)
         settingsToggle(model, title: SettingsOption.overviewSearchBar.title, table: "overview", key: "search_bar", value: overview.searchBar)
@@ -41,8 +41,6 @@ struct OverviewSettingsView: View {
           .settingsSearchTarget(.overviewFreeScroll)
         settingsToggle(model, title: SettingsOption.overviewPinchZoom.title, table: "overview", key: "pinch_zoom", value: overview.pinchZoom)
           .settingsSearchTarget(.overviewPinchZoom)
-      }
-      Section {
         Button { subpage = .fineTune } label: {
           SettingsLabel("Fine-tune", "Zoom \(percent(overview.zoom)), corners \(overview.windowCornerRadius.formatted()) px")
         }
@@ -101,7 +99,7 @@ private struct OverviewGestureSettings: View {
       Text("4 fingers").tag(4)
     } label: {
       if input.sharesSwipeFingers {
-        SettingsLabel(SettingsOption.overviewGesture.title,
+        SettingsInfoLabel(SettingsOption.overviewGesture.title,
           "Same fingers as the strip: left or right moves the columns, up or down opens and closes the Overview. To swipe between workspaces, choose different numbers of fingers.")
       } else {
         Text(SettingsOption.overviewGesture.title)
@@ -117,7 +115,7 @@ private struct OverviewGestureSettings: View {
     }
     if input.overviewGesture || request.reveals(.overviewGestureFocusesHovered) {
       Toggle(isOn: boolBinding(model, table: "input", key: "overview_gesture_focuses_hovered", value: input.overviewGestureFocusesHovered)) {
-        SettingsLabel(SettingsOption.overviewGestureFocusesHovered.title, "As in Mission Control.")
+        SettingsInfoLabel(SettingsOption.overviewGestureFocusesHovered.title, "As in Mission Control.")
       }
       .settingsSearchTarget(.overviewGestureFocusesHovered)
       .disabled(!input.overviewGesture)

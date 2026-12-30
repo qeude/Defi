@@ -29,7 +29,7 @@ private func settingsScene(_ configURL: URL) -> some Scene {
   Settings {
     DefiSettingsView(configURL: configURL)
   }
-  .defaultSize(width: 920, height: 680)
+  .defaultSize(width: 920, height: 740)
 }
 
 @MainActor

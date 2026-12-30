@@ -345,6 +345,16 @@
         }
       }
     },
+    "About %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "关于 %@"
+          }
+        }
+      }
+    },
     "About Defi" : {
       "localizations" : {
         "zh-Hans" : {
@@ -1005,16 +1015,6 @@
         }
       }
     },
-    "Buttons" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "按键"
-          }
-        }
-      }
-    },
     "Cancel" : {
       "localizations" : {
         "zh-Hans" : {
@@ -1662,6 +1662,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "在 %@ 上，“循环宽度”会依次切换这些宽度。"
+          }
+        }
+      }
+    },
+    "Cycle Width switches between these sizes in list order." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“循环宽度”按列表顺序在这些尺寸间切换。"
           }
         }
       }
@@ -2809,16 +2819,6 @@
         }
       }
     },
-    "Give the middle and side buttons a command" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "为中键和侧键指定命令"
-          }
-        }
-      }
-    },
     "Glide between columns" : {
       "localizations" : {
         "zh-Hans" : {
@@ -2895,16 +2895,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "高度预设：%@"
-          }
-        }
-      }
-    },
-    "Heights in a stack" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "堆叠中的高度"
           }
         }
       }
@@ -3709,6 +3699,16 @@
         }
       }
     },
+    "Margins at each screen edge, the gap between windows, and the areas kept free at the top and bottom of the screen." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "屏幕各边的边距、窗口间距，以及屏幕顶部和底部保留的区域。"
+          }
+        }
+      }
+    },
     "Match only some windows" : {
       "localizations" : {
         "zh-Hans" : {
@@ -3815,6 +3815,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "菜单栏"
+          }
+        }
+      }
+    },
+    "Modifier key" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "修饰键"
           }
         }
       }
@@ -6671,6 +6681,16 @@
         }
       }
     },
+    "Switch Preset Window Height gives a stacked window these shares of its column in list order." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“切换窗口高度预设”会按列表顺序为堆叠窗口分配其所在列的这些比例。"
+          }
+        }
+      }
+    },
     "Switch to this workspace" : {
       "localizations" : {
         "zh-Hans" : {
@@ -6847,16 +6867,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "无法读取下载的压缩包。"
-          }
-        }
-      }
-    },
-    "The shortcuts that change the width and height go through these in order." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "更改宽度和高度的快捷键会按此顺序依次切换。"
           }
         }
       }

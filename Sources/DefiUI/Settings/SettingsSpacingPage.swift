@@ -13,19 +13,20 @@ struct SpacingSettingsView: View {
   var body: some View {
     let layout = model.config.layout
     Form {
-      Section {
+      Section(SettingsOption.screenMargins.title, symbol: "square.dashed", color: .green,
+        info: "Margins at each screen edge, the gap between windows, and the areas kept free at the top and bottom of the screen.") {
         SpacingEditor(model: model)
           .settingsEdgeToEdge()
           .settingsSearchTarget(.screenMargins)
       }
       Section("Hidden windows", symbol: "eye.slash", color: .gray) {
         Toggle(isOn: boolBinding(model, table: "layout", key: "hide_parked_edges", value: layout.hideParkedEdges)) {
-          SettingsLabel(SettingsOption.hideParkedEdges.title,
+          SettingsInfoLabel(SettingsOption.hideParkedEdges.title,
             "macOS always keeps one point of a hidden window visible. Defi draws your wallpaper over it, or a thin black line without Screen Recording.")
         }
         .settingsSearchTarget(.hideParkedEdges)
         Toggle(isOn: boolBinding(model, table: "layout", key: "park_in_corners", value: layout.parkInCorners)) {
-          SettingsLabel(SettingsOption.parkInCorners.title, "Their shadows then stay off the sides of the screen.")
+          SettingsInfoLabel(SettingsOption.parkInCorners.title, "Their shadows then stay off the sides of the screen.")
         }
         .settingsSearchTarget(.parkInCorners)
       }
@@ -117,7 +118,7 @@ struct DisplayLayoutEditor: View {
               .foregroundStyle(.secondary)
           }
         } header: {
-          SettingsLabel(SettingsOption.defaultColumnWidth.title, "New windows on \(name) open at this width.")
+          SettingsInfoLabel(SettingsOption.defaultColumnWidth.title, "New windows on \(name) open at this width.")
         }
         Section {
           Toggle("Same as all displays", isOn: Binding(
@@ -129,13 +130,13 @@ struct DisplayLayoutEditor: View {
           ))
           if let presets = override?.presetColumnWidths {
             let save = { model.setMonitorLayout(name, key: "preset_column_widths", value: tomlArray($0)) }
-            PresetsRow(title: "Widths", kind: .width, values: presets, hovered: .constant(nil), save: save)
+            PresetsRow(title: "Widths", kind: .width, values: presets, save: save)
           } else {
             LabeledContent("Presets", value: percentages(layout.presetColumnWidths))
               .foregroundStyle(.secondary)
           }
         } header: {
-          SettingsLabel("Sizes to cycle through", "Cycle Width steps through these on \(name).")
+          SettingsInfoLabel("Sizes to cycle through", "Cycle Width steps through these on \(name).")
         }
         Section {
           ForEach(ScreenEdge.allCases, id: \.self) { edge in
@@ -166,7 +167,7 @@ struct DisplayLayoutEditor: View {
             }
           }
         } header: {
-          SettingsLabel(
+          SettingsInfoLabel(
             "Outer gaps",
             "Each edge uses the same value as all displays until you turn it on for \(name).")
         }

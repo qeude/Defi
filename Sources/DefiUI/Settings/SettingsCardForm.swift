@@ -43,16 +43,7 @@ private struct SettingsCard: View {
   let lazy: Bool
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      if !section.header.isEmpty {
-        section.header
-          .font(.body.weight(.semibold))
-          .foregroundStyle(.primary)
-          .textCase(nil)
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .padding(.horizontal, 12)
-          .accessibilityAddTraits(.isHeader)
-      }
+    VStack(alignment: .leading, spacing: 6) {
       // A mask renders offscreen while scrolling; only a card with an edge-to-edge row needs it.
       if hasEdgeToEdgeRow {
         rows
@@ -83,6 +74,14 @@ private struct SettingsCard: View {
   }
 
   @ViewBuilder private var cardRows: some View {
+    if !section.header.isEmpty {
+      section.header
+        .font(.body.weight(.medium))
+        .foregroundStyle(.primary)
+        .textCase(nil)
+        .settingsRow()
+      if !section.content.isEmpty { Divider().padding(.leading, 12) }
+    }
     ForEach(subviews: section.content) { row in
       if row.containerValues.isSettingsEdgeToEdge {
         row
@@ -127,36 +126,49 @@ extension View {
   func settingsRow() -> some View {
     frame(maxWidth: .infinity, minHeight: 26, alignment: .leading)
       .padding(.horizontal, 12)
-      .padding(.vertical, 7)
+      .padding(.vertical, 8)
   }
 }
 
-/// A card's title: a colored icon beside the title.
+/// A card's title row: a colored icon beside the title, as the first row of the card.
 struct SettingsSectionTitle: View {
   let title: LocalizedStringResource
   let symbol: String
   let color: Color
+  var info: LocalizedStringResource?
 
-  init(_ title: LocalizedStringResource, symbol: String, color: Color) {
+  init(_ title: LocalizedStringResource, symbol: String, color: Color, info: LocalizedStringResource? = nil) {
     self.title = title
     self.symbol = symbol
     self.color = color
+    self.info = info
   }
 
   var body: some View {
-    HStack(spacing: 9) {
-      SettingsIcon(symbol: symbol, color: color, size: 22)
-        .accessibilityHidden(true)
-      Text(title)
+    Label {
+      if let info { SettingsInfoLabel(title, info) } else { Text(title) }
+    } icon: {
+      SettingsIcon(symbol: symbol, color: color, size: 24)
+    }
+    .labelStyle(SettingsTitleLabelStyle())
+    .accessibilityAddTraits(.isHeader)
+  }
+}
+
+private struct SettingsTitleLabelStyle: LabelStyle {
+  func makeBody(configuration: Configuration) -> some View {
+    HStack(spacing: 10) {
+      configuration.icon
+      configuration.title
     }
   }
 }
 
 extension Section where Parent == SettingsSectionTitle, Content: View, Footer == EmptyView {
   @MainActor init(
-    _ title: LocalizedStringResource, symbol: String, color: Color, @ViewBuilder content: () -> Content
+    _ title: LocalizedStringResource, symbol: String, color: Color, info: LocalizedStringResource? = nil, @ViewBuilder content: () -> Content
   ) {
-    self.init(content: content) { SettingsSectionTitle(title, symbol: symbol, color: color) }
+    self.init(content: content) { SettingsSectionTitle(title, symbol: symbol, color: color, info: info) }
   }
 }
 

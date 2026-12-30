@@ -99,7 +99,7 @@ private struct BorderOptions: View {
   var body: some View {
     let floating = model.separatesFloatingBorderColor
     Form {
-      Section("Floating windows") {
+      Section("Floating windows", symbol: "macwindow.on.rectangle", color: .purple) {
         Toggle("Use another color", isOn: Binding(
           get: { floating },
           set: { separate in
@@ -115,7 +115,7 @@ private struct BorderOptions: View {
           ColorPicker("Color", selection: model.borderColorBinding("floating_color"), supportsOpacity: true)
         }
       }
-      Section("Screenshots") {
+      Section("Screenshots", symbol: "camera.viewfinder", color: .gray) {
         settingsToggle(model, title: "Include borders", table: "decorations.borders",
           key: "capture_enabled", value: model.config.decorations.borders.captureEnabled)
       }

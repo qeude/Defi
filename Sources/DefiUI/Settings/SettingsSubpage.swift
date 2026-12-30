@@ -9,7 +9,7 @@ final class SettingsSubpageNavigator {
   fileprivate var close: (() -> Void)?
   fileprivate var discard: (() -> Void)?
 
-  /// Goes back one level. Without the slide, leaves every level at once, as when the page itself changes.
+  /// Goes back to the page, without the slide when the page itself changes.
   func pop(animated: Bool = true) {
     if animated { close?() } else { discard?() }
   }
@@ -31,12 +31,11 @@ extension EnvironmentValues {
 
 extension View {
   /// Slides `destination` over the page while `item` is set, and keeps the page alive underneath.
-  /// An item with a parent opens over it, and closing it goes back there.
   func settingsSubpage<Item: Identifiable, Destination: View>(
-    item: Binding<Item?>, parent: @escaping (Item) -> Item? = { _ in nil }, title: @escaping (Item) -> Text,
+    item: Binding<Item?>, title: @escaping (Item) -> Text,
     @ViewBuilder destination: @escaping (Item) -> Destination
   ) -> some View {
-    modifier(SettingsSubpageModifier(item: item, parent: parent, title: title, destination: destination))
+    modifier(SettingsSubpageModifier(item: item, title: title, destination: destination))
   }
 }
 
@@ -44,7 +43,6 @@ let settingsSubpageAnimation = Animation.smooth(duration: 0.3)
 
 private struct SettingsSubpageModifier<Item: Identifiable, Destination: View>: ViewModifier {
   @Binding var item: Item?
-  let parent: (Item) -> Item?
   let title: (Item) -> Text
   let destination: (Item) -> Destination
   @Environment(SettingsSubpageNavigator.self) private var navigator
@@ -53,29 +51,24 @@ private struct SettingsSubpageModifier<Item: Identifiable, Destination: View>: V
 
   func body(content: Content) -> some View {
     let open = item != nil
-    let below = item.flatMap(parent)
-    let levels = [below, item].compactMap { $0 }
     let binding = $item
     let closingBinding = $closing
     let slide = slide
     let close = {
-      guard let id = binding.wrappedValue?.id, !closingBinding.wrappedValue else { return }
+      guard !closingBinding.wrappedValue else { return }
       withAnimation(settingsSubpageAnimation) { closingBinding.wrappedValue = true }
-      slide.slideOut(AnyHashable(id)) { binding.wrappedValue = below }
+      slide.slideOut { binding.wrappedValue = nil }
     }
     ZStack {
       content
-        .opacity(open && !(closing && below == nil) ? 0 : 1)
+        .opacity(open && !closing ? 0 : 1)
         .allowsHitTesting(!open)
         .accessibilityHidden(open)
-      ForEach(levels) { level in
-        let top = level.id == item?.id
-        SubpageHost(slide: slide, id: AnyHashable(level.id), content: destination(level)
-          .environment(\.closeSettingsSubpage, CloseSettingsSubpageAction(id: AnyHashable(level.id), action: close))
+      if let item {
+        SubpageHost(slide: slide, content: destination(item)
+          .environment(\.closeSettingsSubpage, CloseSettingsSubpageAction(id: AnyHashable(item.id), action: close))
           .onExitCommand(perform: close))
-          .opacity(top || closing ? 1 : 0)
-          .allowsHitTesting(top)
-          .accessibilityHidden(!top)
+          .id(item.id)
       }
     }
     .clipped()
@@ -101,22 +94,19 @@ private struct SettingsSubpageModifier<Item: Identifiable, Destination: View>: V
 /// inside the editor on the main thread each frame, which held the slide well under 120 Hz.
 @MainActor
 private final class SubpageSlide {
-  private struct Level { weak var view: NSView? }
-  private var levels: [AnyHashable: Level] = [:]
+  weak var view: NSView?
 
   private var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
-  func add(_ view: NSView, id: AnyHashable) { levels[id] = Level(view: view) }
-
-  func slideIn(_ id: AnyHashable) {
-    guard let view = levels[id]?.view, let layer = view.layer else { return }
+  func slideIn() {
+    guard let view, let layer = view.layer else { return }
     let offset = reduceMotion ? 0 : view.bounds.width
     layer.add(Self.animation("transform.translation.x", from: offset, to: 0), forKey: "slide")
     layer.add(Self.animation("opacity", from: 0, to: 1), forKey: "fade")
   }
 
-  func slideOut(_ id: AnyHashable, _ done: @escaping @MainActor () -> Void) {
-    guard let view = levels.removeValue(forKey: id)?.view, let layer = view.layer else { return done() }
+  func slideOut(_ done: @escaping @MainActor () -> Void) {
+    guard let view, let layer = view.layer else { return done() }
     let offset = reduceMotion ? 0 : view.bounds.width
     CATransaction.begin()
     CATransaction.setCompletionBlock { Task { @MainActor in done() } }
@@ -142,16 +132,15 @@ private final class SubpageSlide {
 
 private struct SubpageHost<Content: View>: NSViewRepresentable {
   let slide: SubpageSlide
-  let id: AnyHashable
   let content: Content
 
   func makeNSView(context: Context) -> NSHostingView<Content> {
     let view = NSHostingView(rootView: content)
     view.sizingOptions = []
     view.wantsLayer = true
-    slide.add(view, id: id)
+    slide.view = view
     // After the first layout, so the slide knows the page width.
-    DispatchQueue.main.async { slide.slideIn(id) }
+    DispatchQueue.main.async { slide.slideIn() }
     return view
   }
 

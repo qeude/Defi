@@ -151,16 +151,16 @@ struct ShortcutList: View {
       filter.isActive ? filter.includes($0) : search.category == nil || SettingsShortcutActions.category(of: $0) == search.category
     }
     ScrollView {
-      if !filter.isActive {
-        let style = SettingsShortcutActions.style(search.category)
-        SettingsSectionTitle(search.category.map { shortcutSectionTitle(for: $0) } ?? "All actions", symbol: style.symbol, color: style.color)
-          .fontWeight(.semibold)
-          .accessibilityAddTraits(.isHeader)
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .padding(.horizontal, 32)
-          .padding(.top, 10)
-      }
       LazyVStack(alignment: .leading, spacing: 0) {
+        if !filter.isActive {
+          let style = SettingsShortcutActions.style(search.category)
+          SettingsSectionTitle(
+            search.category.map { shortcutSectionTitle(for: $0) } ?? "All actions", symbol: style.symbol, color: style.color,
+            info: "Click a shortcut to change it. Right-click it to choose the left or right key, to reset it, or to remove it. A lock marks a shortcut that pauses in password fields.")
+            .fontWeight(.medium)
+            .settingsRow()
+          Divider().padding(.leading, 12)
+        }
         ForEach(visible, id: \.self) { command in
           VStack(spacing: 0) {
             if command != visible.first { Divider().padding(.leading, 12) }
@@ -178,13 +178,7 @@ struct ShortcutList: View {
       .background(SettingsCardBackground())
       .id(SettingsSearchAnchor.keyboardShortcuts)
       .padding(.horizontal, 20)
-      .padding(.top, filter.isActive ? 10 : 0)
-      Text("Click a shortcut to change it. Right-click it to choose the left or right key, to reset it, or to remove it. A lock marks a shortcut that pauses in password fields.")
-        .font(.footnote)
-        .foregroundStyle(.secondary)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 32)
-        .padding(.vertical, 10)
+      .padding(.vertical, 10)
     }
   }
 }
@@ -228,6 +222,10 @@ struct ShortcutModifierCard: View {
         Text(keyboardMessage).foregroundStyle(.secondary).settingsRow()
         Divider().padding(.leading, 12)
       }
+      SettingsSectionTitle("Modifier key", symbol: "command", color: .gray)
+        .fontWeight(.medium)
+        .settingsRow()
+      Divider().padding(.leading, 12)
       ModKeyRow(model: model)
         .settingsRow()
         .settingsSearchTarget(.modKey)
@@ -638,7 +636,7 @@ struct ModKeySideRow: View {
   var body: some View {
     let selection = ModKeySelection(model: model)
     HStack {
-      SettingsLabel(SettingsOption.modKeySide.title,
+      SettingsInfoLabel(SettingsOption.modKeySide.title,
         "With one side, the same key on the other side stays free for typing and for your apps. Shortcuts then pause while a password field has the keyboard.")
       Spacer()
       ForEach(modifierOrder.filter { selection.contains($0.name) }, id: \.name) { modifier in

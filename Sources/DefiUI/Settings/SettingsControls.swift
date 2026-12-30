@@ -25,7 +25,7 @@ struct SettingsNumberRow: View {
     let format = FloatingPointFormatStyle<Double>.number.precision(.fractionLength(0...2))
     let valueBinding = fieldBinding(value, format: format, commit: onChange)
     HStack(spacing: 8) {
-      if let info { SettingsLabel(title, info) } else { Text(title) }
+      if let info { SettingsInfoLabel(title, info) } else { Text(title) }
       Spacer()
       TextField(title, value: valueBinding, format: format)
         .labelsHidden()
@@ -78,7 +78,7 @@ struct SettingsTextRow: View {
 
   var body: some View {
     HStack(spacing: 12) {
-      if let info { SettingsLabel(title, info, note: note) } else { Text(title) }
+      if let info { SettingsInfoLabel(title, info, note: note) } else { Text(title) }
       Spacer(minLength: 0)
       TextField(title, text: $text, prompt: prompt)
         .labelsHidden()
@@ -199,14 +199,53 @@ struct SettingsAdvancedButton: View {
   }
 }
 
-/// A row's name with a sentence under it.
+/// A row's name with an explanation one click away.
+struct SettingsInfoLabel: View {
+  let title: LocalizedStringResource
+  let text: Text
+  let note: LocalizedStringResource?
+  @State private var isPresented = false
+
+  init(_ title: LocalizedStringResource, _ text: LocalizedStringResource, note: LocalizedStringResource? = nil) {
+    self.title = title
+    self.text = Text(text)
+    self.note = note
+  }
+
+  init(_ title: LocalizedStringResource, verbatim text: String) {
+    self.title = title
+    self.text = Text(verbatim: text)
+    self.note = nil
+  }
+
+  var body: some View {
+    HStack(spacing: 4) {
+      Text(title)
+      Button { isPresented = true } label: { Image(systemName: "info.circle") }
+        .buttonStyle(.borderless)
+        .foregroundStyle(.secondary)
+        .accessibilityLabel("About \(Text(title))")
+        .popover(isPresented: $isPresented, arrowEdge: .trailing) {
+          VStack(alignment: .leading, spacing: 8) {
+            text
+            if let note { Text(note).foregroundStyle(.secondary) }
+          }
+          .fixedSize(horizontal: false, vertical: true)
+          .frame(width: 280, alignment: .leading)
+          .padding()
+        }
+    }
+  }
+}
+
+/// A row's name with its current state, or what it leads to, under it.
 struct SettingsLabel: View {
   let title: LocalizedStringResource
   let caption: Text
 
-  init(_ title: LocalizedStringResource, _ caption: LocalizedStringResource, note: LocalizedStringResource? = nil) {
+  init(_ title: LocalizedStringResource, _ caption: LocalizedStringResource) {
     self.title = title
-    self.caption = note.map { Text("\(Text(caption)) \(Text($0))") } ?? Text(caption)
+    self.caption = Text(caption)
   }
 
   init(_ title: LocalizedStringResource, verbatim caption: String) {

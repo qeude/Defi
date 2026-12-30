@@ -68,7 +68,7 @@ struct SettingsRuleEditor: View {
         workspacePicker($draft.normal)
         if draft.normal.rule.workspace != nil {
           Toggle(isOn: $draft.normal.rule.followFocus) {
-            SettingsLabel("Switch to this workspace", "Switches to that workspace when the new window takes focus.")
+            SettingsInfoLabel("Switch to this workspace", "Switches to that workspace when the new window takes focus.")
           }
         }
         widthRows($draft.normal, unset: "Default")
@@ -77,7 +77,7 @@ struct SettingsRuleEditor: View {
           Text("Focus the window").tag(Optional(true))
           Text("Keep current focus").tag(Optional(false))
         } label: {
-          SettingsLabel("Focus",
+          SettingsInfoLabel("Focus",
             "Automatic focuses a window opened from the app you are using. Keep current focus opens it in the background without scrolling.")
         }
       } header: {
@@ -230,9 +230,9 @@ struct SettingsRuleEditor: View {
       Text("New Workspace…").tag(WorkspaceChoice.new)
     } label: {
       if isDisplay {
-        SettingsLabel("Open in", "This display opens the window on the workspace you see there.")
+        SettingsInfoLabel("Open in", "This display opens the window on the workspace you see there.")
       } else {
-        SettingsLabel("Open in", "Current workspace opens the window where you are. A named workspace always receives it.")
+        SettingsInfoLabel("Open in", "Current workspace opens the window where you are. A named workspace always receives it.")
       }
     }
   }
@@ -289,7 +289,7 @@ struct SettingsRuleEditor: View {
       Divider()
       Text("Custom…").tag(WidthChoice.custom)
     } label: {
-      SettingsLabel("Column width", "The width the window’s column opens at. You can still resize it.")
+      SettingsInfoLabel("Column width", "The width the window’s column opens at. You can still resize it.")
     }
     if isCustom, let width {
       SettingsNumberRow(
@@ -315,7 +315,7 @@ struct SettingsRuleEditor: View {
       Text("Left edge").tag(Optional(ColumnPin.left))
       Text("Right edge").tag(Optional(ColumnPin.right))
     } label: {
-      SettingsLabel(title,
+      SettingsInfoLabel(title,
         "Keeps the window’s column at this edge of the screen, on every workspace, while the other columns scroll beside it.",
         note: "Applies only while this edge has no pinned column.")
     }
@@ -332,16 +332,16 @@ struct SettingsRuleEditor: View {
       Text("Automatic").tag(RuleWindow?.none)
       ForEach(RuleWindow.allCases, id: \.self) { Text($0.settingsTitle).tag(Optional($0)) }
     } label: {
-      SettingsLabel("Tiling",
+      SettingsInfoLabel("Tiling",
         "Automatic suits most apps: app windows tile, while dialogs, progress, and fixed-size windows float.",
         note: "Force only for a window Defi gets wrong. Force tiled also tiles the app’s dialogs; add a title to target one window.")
     }
     Toggle(isOn: $draft.normal.rule.intrinsicSize) {
-      SettingsLabel("Keep the window’s own size", "Keeps the window’s own size inside its column instead of filling it.")
+      SettingsInfoLabel("Keep the window’s own size", "Keeps the window’s own size inside its column instead of filling it.")
     }
     if draft.normal.rule.initialColumnWidth != nil || draft.normal.rule.includeInitialWidthInCycle {
       Toggle(isOn: $draft.normal.rule.includeInitialWidthInCycle) {
-        SettingsLabel("Include width in Cycle Width", "Adds this width to the sizes Cycle Width steps through.")
+        SettingsInfoLabel("Include width in Cycle Width", "Adds this width to the sizes Cycle Width steps through.")
       }
     }
     DisclosureGroup("Match only some windows", isExpanded: $conditionsExpanded) {

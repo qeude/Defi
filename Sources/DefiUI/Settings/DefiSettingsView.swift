@@ -143,7 +143,7 @@ private struct DefiSettingsPane: View {
         select(.page(selection.destination.page))
       }
     }
-    .frame(minWidth: 860, idealWidth: 920, minHeight: 620, idealHeight: 680)
+    .frame(minWidth: 860, idealWidth: 920, minHeight: 620, idealHeight: 740)
     .background(ResizableSettingsWindow())
     .task {
       model.startWatching()
@@ -192,9 +192,9 @@ private struct DefiSettingsPane: View {
       Label {
         Text(page.title)
       } icon: {
-        SettingsIcon(symbol: page.symbol, color: page.color, size: 22)
+        SettingsIcon(symbol: page.symbol, color: page.color, size: 24)
       }
-      .padding(.vertical, 2)
+      .padding(.vertical, 3)
       .tag(SettingsDestination.page(page))
     }
   }
@@ -351,22 +351,27 @@ private struct SettingsPageView: View {
     HStack(spacing: 10) {
       if navigator.title != nil {
         Button { navigator.pop() } label: {
-          Image(systemName: "chevron.backward")
-            .font(.title3.weight(.semibold))
-            .foregroundStyle(.secondary)
-            .frame(width: 24, height: 28)
-            .contentShape(Rectangle())
+          HStack(spacing: 6) {
+            Image(systemName: "chevron.backward")
+              .font(.title3.weight(.semibold))
+              .foregroundStyle(.secondary)
+            SettingsIcon(symbol: page.symbol, color: page.color, size: 30)
+          }
+          .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .help("Back to \(page.title)")
         .accessibilityLabel("Back to \(page.title)")
+      } else {
+        SettingsIcon(symbol: page.symbol, color: page.color, size: 30)
+          .accessibilityHidden(true)
       }
       (navigator.title ?? Text(page.title))
         .font(.title2.bold())
         .lineLimit(1)
         .accessibilityAddTraits(.isHeader)
     }
-    // Lines the title up with the cards' edge below it.
+    // Lines the icon up with the cards' edge below it.
     .padding(.leading, 15)
     // Animating a toolbar item relays out the whole toolbar every frame; only the content slides.
     .transaction { $0.animation = nil }
@@ -551,7 +556,8 @@ struct SettingsRevealModifier: ViewModifier {
           guard !Task.isCancelled else { return }
           let alignment: UnitPoint
           switch anchor {
-          case .keyboardShortcuts, .option(.namedWorkspaces), .option(.appRules):
+          case .keyboardShortcuts, .option(.widthPresets), .option(.heightPresets), .option(.namedWorkspaces),
+            .option(.appRules):
             alignment = .top
           default:
             alignment = .center

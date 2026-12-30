@@ -65,7 +65,7 @@ struct GeneralSettingsView: View {
             .resizable()
             .frame(width: 32, height: 32)
           VStack(alignment: .leading, spacing: 1) {
-            Text(URL(filePath: model.configurationPath).lastPathComponent)
+            Text(URL(filePath: model.configurationPath).lastPathComponent).fontWeight(.medium)
             Text((model.configurationPath as NSString).abbreviatingWithTildeInPath)
               .font(.caption)
               .foregroundStyle(.secondary)
@@ -94,7 +94,7 @@ struct GeneralSettingsView: View {
         HStack {
           Text("Logs")
           Spacer(minLength: 8)
-          Button("Open Folder") { model.openLogs() }
+          Button { model.openLogs() } label: { Label("Open Folder", systemImage: "folder") }
             .help(SettingsOption.logs.title)
         }
         .settingsSearchTarget(.logs)
@@ -141,7 +141,7 @@ struct TriageRow: View {
         SettingsLabel("Investigate a problem",
           failure ?? "Your own coding agent investigates a problem in Terminal and drafts an issue. It asks before it fixes or posts anything.")
         Spacer(minLength: 8)
-        Button("Start Triage") {
+        Button {
           do {
             let launcher = try writeTriageLauncher(
               cli: cliURL, directory: FileManager.default.temporaryDirectory)
@@ -154,6 +154,8 @@ struct TriageRow: View {
           } catch {
             failure = "Could not start triage: \(error.localizedDescription)"
           }
+        } label: {
+          Label("Start Triage", systemImage: "sparkle.magnifyingglass")
         }
       }
     }
