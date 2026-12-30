@@ -263,6 +263,8 @@ public func togglePinnedColumn(
   let offset = min(anchorLeft, max(widths.reduce(0, +) - 1, 0))
   workspace.scrollOffset = offset
   workspace.targetScrollOffset = offset
+  // Counted in the strip width from before the pin.
+  workspace.scrollFocus?.heldOffset = nil
   workspace.targetScrollOffset = focusedColumnTargetScrollOffset(
     workspace: workspace, viewport: viewport, windows: windows, settings: settings)
 }

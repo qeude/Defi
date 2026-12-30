@@ -100,6 +100,17 @@ struct CenterColumnTests {
   }
 
   @Test
+  func `Pinning the centered column drops the held view`() throws {
+    var state = makeState(columns: 3, width: 0.2)
+    try centered(.centerColumn, in: &state)
+    #expect(state.monitors[0].workspaces[0].targetScrollOffset < 0)
+    try centered(.pinColumn(.left), in: &state)
+    #expect(state.monitors[0].workspaces[0].targetScrollOffset == 0)
+    try centered(.focusColumn(.right), in: &state)
+    #expect(state.monitors[0].workspaces[0].targetScrollOffset == 0)
+  }
+
+  @Test
   func `Center column handles empty, floating, pinned, and fullscreen states`() throws {
     #expect(try changedState(after: .centerColumn, on: monitorID, from: makeState(columns: 0)) == nil)
 
