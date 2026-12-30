@@ -141,9 +141,13 @@ private func press(_ chord: Chord) throws {
 }
 
 private func scroll(_ notches: Int, every interval: Int, _ chord: Chord) throws {
-  try requireOwn(NSWorkspace.shared.frontmostApplication?.processIdentifier)
+  // The wheel goes to the window under the pointer.
+  let screen = CGDisplayBounds(CGMainDisplayID()), center = CGPoint(x: screen.midX, y: screen.midY)
+  try requireOwn(owner(at: center))
+  CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: center, mouseButton: .left)?.post(tap: .cghidEventTap)
+  usleep(50_000)
   holding(chord) {
-    for _ in 0..<abs(notches) {
+    for _ in 0..<notches.magnitude {
       let event = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 2, wheel1: 0, wheel2: notches > 0 ? -1 : 1, wheel3: 0)
       event?.flags = chord.flags
       event?.post(tap: .cghidEventTap)

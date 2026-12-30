@@ -444,6 +444,8 @@ final class InputMonitor: @unchecked Sendable {
   private var pointerDeliveryGeneration: UInt64 = 0
   private var lastPointerDeliveryTimestamp: TimeInterval?
   private var capturedModifierReleaseState = CapturedHotKeyModifierReleaseState()
+  /// The modifiers held as a wheel's pan ended, until the event that ended it, which both taps see, is recorded.
+  private var releasedWheelBits: UInt64?
   private var overviewModeEnabled = false
   private var cheatsheetVisible = false
   /// Escape cancels the recent windows switcher while it is open.
@@ -787,7 +789,6 @@ final class InputMonitor: @unchecked Sendable {
       return Unmanaged.passUnretained(event)
     }
     let isKeyDown = type == .keyDown
-    var releasedWheelBits: UInt64?
     if isKeyDown { noteKeyboardType(of: event) }
     if isKeyDown || type == .flagsChanged {
       let bits = sidedModifierBits(event.flags)
@@ -795,8 +796,7 @@ final class InputMonitor: @unchecked Sendable {
       lock.withLock { announcedModifierBits = isKeyDown ? announcedModifierBits & bits : bits }
       updateModDragTap()
       if scrollGestures.wheelPan != nil, let held = scrollGestureModifierBits, isKeyDown || bits & held != held {
-        releaseWheel(at: timestamp)
-        releasedWheelBits = hotKeyModifierBits(event.flags) | held
+        releaseWheel(at: timestamp, flags: event.flags)
       }
       noteAppSwitcher(isKeyDown: isKeyDown, event)
       // Like Command-Tab: releasing the shortcut's modifier confirms the selection.
@@ -813,7 +813,7 @@ final class InputMonitor: @unchecked Sendable {
     let tracksGeneralUserInput: Bool
     if type == .flagsChanged {
       // The keys still held go up one by one: they are no input newer than the focus the released strip asks for.
-      if let releasedWheelBits { capturedModifierReleaseState.capture(modifierBits: releasedWheelBits) }
+      captureReleasedWheel()
       tracksGeneralUserInput = capturedModifierReleaseState.shouldRecord(
         flagsChangedTo: hotKeyModifierBits(event.flags)
       )
@@ -826,7 +826,7 @@ final class InputMonitor: @unchecked Sendable {
       ) && !(type == .scrollWheel && swipeLeftScroll(event))
       if tracksGeneralUserInput {
         capturedModifierReleaseState.reset()
-        if let releasedWheelBits { capturedModifierReleaseState.capture(modifierBits: releasedWheelBits) }
+        if isKeyDown { captureReleasedWheel() }
       }
     }
     // Record once the shortcut is resolved: a captured command must be visible before its
@@ -1057,7 +1057,7 @@ final class InputMonitor: @unchecked Sendable {
     }
     guard type == .keyDown else { return Unmanaged.passUnretained(event) }
     // Before the shortcut: it acts from the column the strip shows.
-    releaseWheel(at: Double(event.timestamp) / 1_000_000_000)
+    releaseWheel(at: Double(event.timestamp) / 1_000_000_000, flags: event.flags)
     if let record = ShortcutCapture.captureHandler.withLock({ $0 }) {
       capturedModifierReleaseState.reset()
       recordGeneralUserInput(type: type, event: event, isDefiTextInput: true)
@@ -1483,7 +1483,15 @@ final class InputMonitor: @unchecked Sendable {
     }
   }
 
-  private func releaseWheel(at timestamp: TimeInterval) {
+  private func captureReleasedWheel() {
+    guard let bits = releasedWheelBits else { return }
+    releasedWheelBits = nil
+    capturedModifierReleaseState.capture(modifierBits: bits)
+  }
+
+  private func releaseWheel(at timestamp: TimeInterval, flags: CGEventFlags = []) {
+    guard scrollGestures.wheelPan != nil else { return }
+    releasedWheelBits = hotKeyModifierBits(flags) | (scrollGestureModifierBits ?? 0)
     if let travel = scrollGestures.wheelPan.flatMap({ RibbonProxyPointerTrack.shared.wheelTravel($0) }) {
       scrollGestures.limitWheel(to: travel)
     }
@@ -1510,7 +1518,7 @@ final class InputMonitor: @unchecked Sendable {
     // Kept after the fingers lift: the overlay holds the last travel until the settle.
     if let pan = scrollGestures.pan, pan.id != before?.id || pan.travel != before?.travel {
       let isWheel = scrollGestures.wheelPan != nil
-      RibbonProxyPointerTrack.shared.setPanTravel(pan, at: input.clock, isWheel: isWheel)
+      RibbonProxyPointerTrack.shared.setPanTravel(pan, at: input.clock, isWheel: isWheel, starts: pan.id != before?.id)
       ScrollPanDetents.shared.setTravel(pan, taps: !isWheel)
     }
     for action in actions { deliverScrollGesture(action) }

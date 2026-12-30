@@ -1157,20 +1157,24 @@ struct ScrollGestureTests {
   /// The keys of the modifier go up after it: newer input would drop the focus the strip asked for.
   @Test
   func `A key press ends a gliding wheel, and letting its modifier go is no newer input`() throws {
-    let held: CGEventFlags = [.maskControl, .maskAlternate], tracker = UserInputTracker()
+    // Shift turns the wheel sideways, and goes up last.
+    let bits = CGEventFlags([.maskControl, .maskAlternate]).rawValue, tracker = UserInputTracker()
+    let held: CGEventFlags = [.maskControl, .maskAlternate, .maskShift]
     let ended = Mutex<TimeInterval?>(nil)
     let monitor = InputMonitor(
       bindings: [:], userInputTracker: tracker, pointerMotionTracker: PointerMotionTracker(),
-      tracksPointerWindowTransitions: false, scrollGestureModifierBits: held.rawValue, wheelGlide: 1,
+      tracksPointerWindowTransitions: false, scrollGestureModifierBits: bits, wheelGlide: 1,
       stripGlides: { true },
       deliverScrollGesture: { if case .panEnded(_, _, _, let time) = $0 { ended.withLock { $0 = time } } },
       deliver: { _ in }, deliverOverview: { _ in }, deliverPointerMotion: { _ in }, tapReenabled: { _ in })
     let wheel = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 2, wheel1: 0, wheel2: -1, wheel3: 0))
     (wheel.flags, wheel.timestamp) = (held, 1_000_000_000)
     _ = monitor.intercept(type: .scrollWheel, event: wheel)
-    for (second, type, flags) in [(2, CGEventType.keyDown, held), (3, .flagsChanged, .maskAlternate), (4, .flagsChanged, [])] {
+    for (second, type, flags) in [(2, CGEventType.keyDown, held), (3, .flagsChanged, [.maskAlternate, .maskShift]), (4, .flagsChanged, .maskShift), (5, .flagsChanged, [])] {
       let event = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true))
       (event.type, event.flags, event.timestamp) = (type, flags, UInt64(second) * 1_000_000_000)
+      // Both taps see a key press.
+      if type == .keyDown { _ = monitor.intercept(type: type, event: event) }
       _ = monitor.handle(type: type, event: event)
     }
     #expect(ended.withLock { $0 } == 2)
