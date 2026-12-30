@@ -7,11 +7,14 @@ struct WheelGlide {
   static let rate = 30.0
   var target = 0.0
   private var travel = 0.0, velocity = 0.0
-  /// The refresh drawn last. The clock starts with the first, so nothing jumps while the overlay comes up.
+  /// The refresh drawn last.
   private var time: TimeInterval?
-  var isDrawn: Bool { time != nil }
+  private(set) var isDrawn = false
 
-  mutating func advance(to now: TimeInterval) -> Double {
+  /// `now` is nil while the overlay comes up: the clock starts with the first refresh, 45 ms later, or the strip jumps.
+  mutating func advance(to now: TimeInterval?) -> Double {
+    isDrawn = true
+    guard let now else { return travel }
     let elapsed = max(now - (time ?? now), 0)
     time = max(now, time ?? now)
     let offset = travel - target, pull = velocity + Self.rate * offset, decay = exp(-Self.rate * elapsed)

@@ -204,6 +204,11 @@ struct RibbonProxyPan {
   func shift(travel: Double) -> Double {
     rubberBanded(start + travel * scale, bounds: bounds, dimension: dimension, stiffness: stiffness)
   }
+
+  /// The travel kept within the strip's ends.
+  func limited(_ travel: Double) -> Double {
+    min(max(travel, (bounds.lowerBound - start) / scale), (bounds.upperBound - start) / scale)
+  }
 }
 
 /// The resting bounds widened to where the overlay drew the strip, so a gesture starting
@@ -263,8 +268,7 @@ final class RibbonProxyPointerTrack: @unchecked Sendable {
       guard case .pan(let drawn) = mode, drawn.id == pan.id else {
         return panTravel?.id == pan.id && panTravel?.wheel?.isDrawn == true ? nil : pan.travel
       }
-      return min(max(pan.travel, (drawn.bounds.lowerBound - drawn.start) / drawn.scale),
-        (drawn.bounds.upperBound - drawn.start) / drawn.scale)
+      return drawn.limited(pan.travel)
     }
   }
 
@@ -304,9 +308,13 @@ final class RibbonProxyPointerTrack: @unchecked Sendable {
       guard let activeMode = self.mode else { return nil }
       var input = point
       if case .pan(let pan) = activeMode {
-        let now = time ?? CACurrentMediaTime()
-        let travel = self.panTravel?.id != pan.id ? nil
-          : self.panTravel?.wheel?.advance(to: now) ?? self.panTravel?.samples.travel(at: now)
+        var travel: Double?
+        if self.panTravel?.id == pan.id {
+          // The first notch came before the strip's ends were known.
+          if let target = self.panTravel?.wheel?.target { self.panTravel?.wheel?.target = pan.limited(target) }
+          travel = self.panTravel?.wheel?.advance(to: time)
+            ?? self.panTravel?.samples.travel(at: time ?? CACurrentMediaTime())
+        }
         input = CGPoint(x: travel ?? 0, y: 0)
       } else if let time {
         self.pointerFrame = (point, time)

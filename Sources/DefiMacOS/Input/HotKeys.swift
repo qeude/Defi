@@ -511,7 +511,7 @@ final class InputMonitor: @unchecked Sendable {
     scrollGestureWheelNotches: Int = 1,
     wheelGlide: Double? = nil,
     stripGlides: @escaping @Sendable () -> Bool = {
-      RibbonProxyPointerTrack.shared.isEnabled && ScreenCaptureAccess.shared.isGranted()
+      RibbonProxyPointerTrack.shared.isEnabled && RibbonProxyStore.shared.isAuthorized
     },
     overviewGestureFingers: Int? = nil,
     overviewPinch: Bool = false,
@@ -787,6 +787,7 @@ final class InputMonitor: @unchecked Sendable {
       return Unmanaged.passUnretained(event)
     }
     let isKeyDown = type == .keyDown
+    var releasedWheelBits: UInt64?
     if isKeyDown { noteKeyboardType(of: event) }
     if isKeyDown || type == .flagsChanged {
       let bits = sidedModifierBits(event.flags)
@@ -795,8 +796,7 @@ final class InputMonitor: @unchecked Sendable {
       updateModDragTap()
       if scrollGestures.wheelPan != nil, let held = scrollGestureModifierBits, isKeyDown || bits & held != held {
         releaseWheel(at: timestamp)
-        // The keys still held go up one by one: they are no input newer than the focus this asks for.
-        if !isKeyDown { capturedModifierReleaseState.capture(modifierBits: hotKeyModifierBits(event.flags) | held) }
+        releasedWheelBits = hotKeyModifierBits(event.flags) | held
       }
       noteAppSwitcher(isKeyDown: isKeyDown, event)
       // Like Command-Tab: releasing the shortcut's modifier confirms the selection.
@@ -812,6 +812,8 @@ final class InputMonitor: @unchecked Sendable {
     ) && (ShortcutCapture.capturesKeyboard || textInputFocused())
     let tracksGeneralUserInput: Bool
     if type == .flagsChanged {
+      // The keys still held go up one by one: they are no input newer than the focus the released strip asks for.
+      if let releasedWheelBits { capturedModifierReleaseState.capture(modifierBits: releasedWheelBits) }
       tracksGeneralUserInput = capturedModifierReleaseState.shouldRecord(
         flagsChangedTo: hotKeyModifierBits(event.flags)
       )
@@ -824,6 +826,7 @@ final class InputMonitor: @unchecked Sendable {
       ) && !(type == .scrollWheel && swipeLeftScroll(event))
       if tracksGeneralUserInput {
         capturedModifierReleaseState.reset()
+        if let releasedWheelBits { capturedModifierReleaseState.capture(modifierBits: releasedWheelBits) }
       }
     }
     // Record once the shortcut is resolved: a captured command must be visible before its
@@ -1481,6 +1484,9 @@ final class InputMonitor: @unchecked Sendable {
   }
 
   private func releaseWheel(at timestamp: TimeInterval) {
+    if let travel = scrollGestures.wheelPan.flatMap({ RibbonProxyPointerTrack.shared.wheelTravel($0) }) {
+      scrollGestures.limitWheel(to: travel)
+    }
     for action in scrollGestures.releaseWheel(at: timestamp) { deliverScrollGesture(action) }
   }
 

@@ -1154,6 +1154,29 @@ struct ScrollGestureTests {
       : [.focusColumn(.right, timestamp: 2), .focusColumn(.right, timestamp: 3)]))
   }
 
+  /// The keys of the modifier go up after it: newer input would drop the focus the strip asked for.
+  @Test
+  func `A key press ends a gliding wheel, and letting its modifier go is no newer input`() throws {
+    let held: CGEventFlags = [.maskControl, .maskAlternate], tracker = UserInputTracker()
+    let ended = Mutex<TimeInterval?>(nil)
+    let monitor = InputMonitor(
+      bindings: [:], userInputTracker: tracker, pointerMotionTracker: PointerMotionTracker(),
+      tracksPointerWindowTransitions: false, scrollGestureModifierBits: held.rawValue, wheelGlide: 1,
+      stripGlides: { true },
+      deliverScrollGesture: { if case .panEnded(_, _, _, let time) = $0 { ended.withLock { $0 = time } } },
+      deliver: { _ in }, deliverOverview: { _ in }, deliverPointerMotion: { _ in }, tapReenabled: { _ in })
+    let wheel = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 2, wheel1: 0, wheel2: -1, wheel3: 0))
+    (wheel.flags, wheel.timestamp) = (held, 1_000_000_000)
+    _ = monitor.intercept(type: .scrollWheel, event: wheel)
+    for (second, type, flags) in [(2, CGEventType.keyDown, held), (3, .flagsChanged, .maskAlternate), (4, .flagsChanged, [])] {
+      let event = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true))
+      (event.type, event.flags, event.timestamp) = (type, flags, UInt64(second) * 1_000_000_000)
+      _ = monitor.handle(type: type, event: event)
+    }
+    #expect(ended.withLock { $0 } == 2)
+    #expect(tracker.snapshot.latestEventTimestamp == 2)
+  }
+
   @Test
   func `A gliding wheel gives way to a workspace step, and starts again once its pan is gone`() {
     var recognizer = ScrollGestureRecognizer(notchesPerColumn: 3, wheelGlide: 1)
