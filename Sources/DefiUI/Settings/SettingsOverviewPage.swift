@@ -19,7 +19,7 @@ struct OverviewSettingsView: View {
     let overview = model.config.overview
     Form {
       Section { SettingsOverviewPreview(overview: overview) }
-      Section("Open it") {
+      Section("Open it", symbol: "hand.draw", color: .teal) {
         Button { DefiSettingsRuntimeStatus.shared.requestedSettings = .shortcut("toggle-overview") } label: {
           HStack {
             Text("Shortcut")
@@ -30,7 +30,7 @@ struct OverviewSettingsView: View {
         .buttonStyle(.settingsNavigation)
         OverviewGestureSettings(model: model, request: request)
       }
-      Section("In the Overview") {
+      Section("In the Overview", symbol: "square.grid.2x2", color: .pink) {
         Toggle(isOn: boolBinding(model, table: "overview", key: "window_previews", value: overview.windowPreviews)) {
           SettingsLabel(SettingsOption.windowPreviews.title, "Uses Screen Recording. Off, each window is a card with its icon.")
         }

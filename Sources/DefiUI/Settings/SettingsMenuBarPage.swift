@@ -15,7 +15,7 @@ struct MenuBarSettingsView: View {
       Section {
         SettingsMenuBarPreview(config: model.config, displayCount: model.displays.count)
       }
-      Section("Workspaces") {
+      Section("Workspaces", symbol: "rectangle.3.group", color: .indigo) {
         settingsToggle(model, title: SettingsOption.menuBar.title, table: "menu_bar", key: "enabled", value: menuBar.enabled)
           .settingsSearchTarget(.menuBar)
         if menuBar.enabled || request.reveals(.workspaceDisplay, .menuBarIndicator, .menuBarInactiveStyle,
@@ -55,7 +55,7 @@ struct MenuBarSettingsView: View {
           .settingsSearchTarget(.menuBarDisplays)
         }
       }
-      Section("Columns") {
+      Section("Columns", symbol: "rectangle.split.3x1", color: .teal) {
         settingsToggle(model, title: SettingsOption.menuBarColumns.title, table: "menu_bar", key: "columns", value: menuBar.columns)
           .settingsSearchTarget(.menuBarColumns)
         if menuBar.columns || request.reveals(.menuBarColumnsStyle, .menuBarColumnsAppColors, .menuBarColumnsWidth) {

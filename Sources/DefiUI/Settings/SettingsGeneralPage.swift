@@ -12,7 +12,7 @@ struct GeneralSettingsView: View {
   var body: some View {
     Form {
       if !model.conflictingWindowManagers.isEmpty {
-        Section("Conflicting Window Manager") {
+        Section("Conflicting Window Manager", symbol: "exclamationmark.triangle.fill", color: .orange) {
           ForEach(model.conflictingWindowManagers) { manager in
             HStack(spacing: 12) {
               SettingsLabel("\(manager.name) is running",
@@ -25,22 +25,24 @@ struct GeneralSettingsView: View {
           }
         }
       }
-      Section("Permissions") {
-        PermissionRow(
-          title: AccessibilityPermissionCopy.displayName, purpose: "Moves and focuses your windows. Defi needs it to work.",
-          granted: model.accessibilityState == .granted,
-          buttonTitle: model.accessibilityState == .limited ? "Fix…" : "Grant…",
-          grant: model.openAccessibilitySettings)
-          .settingsSearchTarget(.accessibility)
+      Section("Permissions", symbol: "lock.shield", color: .green) {
+        HStack(spacing: 10) {
+          PermissionTile(
+            title: AccessibilityPermissionCopy.displayName, symbol: "accessibility", purpose: "Moves and focuses windows",
+            granted: model.accessibilityState == .granted,
+            buttonTitle: model.accessibilityState == .limited ? "Fix…" : "Grant…",
+            grant: model.openAccessibilitySettings)
+            .settingsSearchTarget(.accessibility)
+          PermissionTile(
+            title: SettingsOption.screenRecording.title, symbol: "record.circle", purpose: "Animations and previews",
+            granted: model.screenCaptureAvailable, grant: model.openScreenRecordingSettings)
+            .settingsSearchTarget(.screenRecording)
+        }
         if let note = AccessibilityPermissionCopy.settingsNote(for: model.accessibilityState) {
           Text(note).settingsNote()
         }
-        PermissionRow(
-          title: SettingsOption.screenRecording.title, purpose: "Draws smooth motion and the pictures in the Overview.",
-          granted: model.screenCaptureAvailable, grant: model.openScreenRecordingSettings)
-          .settingsSearchTarget(.screenRecording)
       }
-      Section("Startup and updates") {
+      Section("Startup and updates", symbol: "power", color: .green) {
         Toggle(
           SettingsOption.launchAtLogin.title,
           isOn: Binding(
@@ -57,8 +59,11 @@ struct GeneralSettingsView: View {
         SupportPromptToggle()
           .settingsSearchTarget(.supportPrompt)
       }
-      Section("Configuration file") {
+      Section("Configuration file", symbol: "doc.text", color: .blue) {
         HStack(spacing: 10) {
+          Image(nsImage: NSWorkspace.shared.icon(forFile: model.configurationPath))
+            .resizable()
+            .frame(width: 32, height: 32)
           VStack(alignment: .leading, spacing: 1) {
             Text(URL(filePath: model.configurationPath).lastPathComponent)
             Text((model.configurationPath as NSString).abbreviatingWithTildeInPath)
@@ -84,7 +89,7 @@ struct GeneralSettingsView: View {
             .settingsSearchTarget(.configurationGuide)
         }
       }
-      Section("Something wrong?") {
+      Section("Something wrong?", symbol: "stethoscope", color: .red) {
         TriageRow()
         HStack {
           Text("Logs")
@@ -156,26 +161,39 @@ struct TriageRow: View {
 }
 
 /// One permission: what it is for, and that it is granted or a way to grant it.
-struct PermissionRow: View {
+struct PermissionTile: View {
   let title: LocalizedStringResource
+  let symbol: String
   let purpose: LocalizedStringResource
   let granted: Bool
   var buttonTitle: LocalizedStringResource = "Grant…"
   let grant: () -> Void
 
   var body: some View {
-    HStack(spacing: 12) {
-      SettingsLabel(title, purpose)
-      Spacer(minLength: 8)
+    HStack(spacing: 10) {
+      Image(systemName: symbol)
+        .font(.title2)
+        .foregroundStyle(granted ? Color.green : .orange)
+        .frame(width: 30)
+      VStack(alignment: .leading, spacing: 1) {
+        Text(title).fontWeight(.medium)
+        Text(purpose).font(.caption).foregroundStyle(.secondary)
+      }
+      Spacer(minLength: 6)
       if granted {
-        Label("Allowed", systemImage: "checkmark.circle.fill")
+        Image(systemName: "checkmark.circle.fill")
+          .font(.title3)
           .foregroundStyle(.green)
+          .accessibilityLabel("Granted")
       } else {
         Button(buttonTitle, action: grant)
           .buttonStyle(.borderedProminent)
           .controlSize(.small)
       }
     }
+    .padding(10)
+    .frame(maxWidth: .infinity)
+    .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     .accessibilityElement(children: .combine)
   }
 }

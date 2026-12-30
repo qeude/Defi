@@ -18,7 +18,7 @@ struct SpacingSettingsView: View {
           .settingsEdgeToEdge()
           .settingsSearchTarget(.screenMargins)
       }
-      Section("Hidden windows") {
+      Section("Hidden windows", symbol: "eye.slash", color: .gray) {
         Toggle(isOn: boolBinding(model, table: "layout", key: "hide_parked_edges", value: layout.hideParkedEdges)) {
           SettingsLabel(SettingsOption.hideParkedEdges.title,
             "macOS always keeps one point of a hidden window visible. Defi draws your wallpaper over it, or a thin black line without Screen Recording.")
@@ -63,7 +63,7 @@ struct DisplayLayoutsSection: View {
         .accessibilityHint("Customize widths and outer gaps on this display")
       }
     } header: {
-      Text(SettingsOption.displayLayouts.title)
+      SettingsSectionTitle(SettingsOption.displayLayouts.title, symbol: "display", color: .cyan)
     }
   }
 
@@ -129,7 +129,7 @@ struct DisplayLayoutEditor: View {
           ))
           if let presets = override?.presetColumnWidths {
             let save = { model.setMonitorLayout(name, key: "preset_column_widths", value: tomlArray($0)) }
-            PresetsRow(title: "Widths", kind: .width, values: presets, save: save)
+            PresetsRow(title: "Widths", kind: .width, values: presets, hovered: .constant(nil), save: save)
           } else {
             LabeledContent("Presets", value: percentages(layout.presetColumnWidths))
               .foregroundStyle(.secondary)

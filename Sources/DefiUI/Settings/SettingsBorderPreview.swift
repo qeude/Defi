@@ -20,7 +20,7 @@ struct SettingsBorderPreview: View {
             .init(color: .black, location: 0.92), .init(color: .clear, location: 1)],
           startPoint: .leading, endPoint: .trailing)
       }
-      .settingsStage(height: 190)
+      .settingsStage(height: 270)
       .accessibilityElement()
       .accessibilityLabel("Preview of window borders")
   }

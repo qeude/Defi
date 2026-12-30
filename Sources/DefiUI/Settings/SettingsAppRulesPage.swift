@@ -32,7 +32,7 @@ struct AppRulesSettingsView: View {
           .settingsSearchTarget(.addAppRule)
       } header: {
         HStack {
-          Text("Application rules")
+          SettingsSectionTitle("Application rules", symbol: "app.badge", color: .orange)
           Spacer()
           let uninstalled = uninstalledRuleIndices(model.config.rules, known: model.applications.map(\.bundleIdentifier),
             isInstalled: applicationIsInstalled)

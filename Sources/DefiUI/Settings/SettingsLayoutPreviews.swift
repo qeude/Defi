@@ -22,7 +22,7 @@ struct SettingsColumnsPreview: View {
     }
     .animation(.easeInOut(duration: 0.3), value: rules)
     .animation(.smooth(duration: 0.35), value: layout.defaultColumnWidth)
-    .settingsStage(height: 170)
+    .settingsStage(height: 200)
     .accessibilityElement()
     .accessibilityLabel("Preview of new columns and how the strip follows focus")
   }
@@ -131,11 +131,143 @@ private struct ColumnsCanvas: View, Animatable {
   private static func smooth(_ x: Double) -> Double { x * x * (3 - 2 * x) }
 }
 
+/// One display per preset, side by side. A width preset shows the focused column after its left
+/// neighbor, scrolled the way the focused-column choice scrolls; a height preset shows a stacked column.
+/// Hovering a chip singles its display out.
+struct SettingsPresetsPreview: View {
+  let kind: PresetKind
+  let values: [Double]
+  let held: Int?
+  let centering: CenterFocusedColumn
+
+  private static let tints: [Color] = [.blue, .indigo, .teal, .orange, .pink, .green]
+
+  var body: some View {
+    HStack(alignment: .top, spacing: 16) {
+      ForEach(Array(values.enumerated()), id: \.offset) { index, value in
+        let singled = held == index
+        VStack(spacing: 8) {
+          PresetDisplay(kind: kind, tint: Self.tints[index % Self.tints.count], outlined: singled,
+            geometry: AnimatablePair(value, kind == .width ? Self.scroll(value, centering) : 0))
+            .aspectRatio(16 / 10, contentMode: .fit)
+            .frame(maxWidth: 168)
+          Text("\(Int((value * 100).rounded()))%")
+            .font(.callout.weight(.semibold).monospacedDigit())
+            .foregroundStyle(held == nil || singled ? .primary : .secondary)
+        }
+        .opacity(held == nil || singled ? 1 : 0.4)
+      }
+    }
+    .padding(.horizontal, 20)
+    .animation(.smooth(duration: 0.3), value: values)
+    .animation(.smooth(duration: 0.3), value: centering)
+    .animation(.smooth(duration: 0.2), value: held)
+    .settingsStage(height: 170)
+    .accessibilityElement()
+    .accessibilityLabel(kind == .width
+      ? String(localized: "Width presets: \(percentList)") : String(localized: "Height presets: \(percentList)"))
+  }
+
+  private var percentList: String {
+    values.map { String(localized: "\(Int(($0 * 100).rounded())) percent") }.joined(separator: ", ")
+  }
+
+  /// The strip's left edge, in screen widths, once focus moves from a half-width column onto one of
+  /// `width`: the same rules as the layout engine's focused-column choice.
+  static func scroll(_ preset: Double, _ centering: CenterFocusedColumn) -> Double {
+    let margin = PresetDisplay.margin
+    let width = PresetDisplay.width(preset)
+    let left = PresetDisplay.neighbor + PresetDisplay.gap
+    let fits = margin + left + width <= 1 - margin
+    let centered = (1 - width) / 2 - left
+    switch centering {
+    case .always: return centered
+    case .onOverflow: return fits ? margin : centered
+    case .never: return fits ? margin : 1 - margin - width - left
+    }
+  }
+}
+
+private struct PresetDisplay: View, Animatable {
+  static let margin = 0.03
+  static let gap = 0.02
+  static let neighbor = width(0.5)
+
+  /// A preset is a share of the width between the screen margins.
+  static func width(_ preset: Double) -> Double { preset * (1 - 2 * margin) }
+
+  let kind: PresetKind
+  let tint: Color
+  let outlined: Bool
+  /// The preset, then the strip's scroll.
+  var geometry: AnimatablePair<Double, Double>
+
+  nonisolated var animatableData: AnimatablePair<Double, Double> {
+    get { geometry }
+    set { geometry = newValue }
+  }
+
+  var body: some View {
+    Canvas { context, size in
+      let display = CGRect(origin: .zero, size: size)
+      context.fill(Path(roundedRect: display, cornerRadius: 8), with: .color(Color(hex: 0x0D0E12)))
+      let screen = display.insetBy(dx: 4, dy: 4)
+      var inner = context
+      inner.clip(to: Path(roundedRect: screen, cornerRadius: 5))
+      inner.fill(Path(screen), with: .linearGradient(
+        Gradient(colors: [Color(hex: 0x14295F), Color(hex: 0x0B1330)]),
+        startPoint: CGPoint(x: screen.minX, y: screen.minY), endPoint: CGPoint(x: screen.maxX, y: screen.maxY)))
+      let bar = CGRect(x: screen.minX, y: screen.minY, width: screen.width, height: 5)
+      inner.fill(Path(bar), with: .color(.black.opacity(0.35)))
+      let area = CGRect(x: screen.minX, y: bar.maxY + 4, width: screen.width, height: screen.maxY - bar.maxY - 8)
+      // One scale for every window on this display, whatever its height.
+      let dot = area.height / 22
+      if kind == .width { widths(in: &inner, area: area, dot: dot) } else { heights(in: &inner, area: area, dot: dot) }
+      context.stroke(Path(roundedRect: display.insetBy(dx: 0.5, dy: 0.5), cornerRadius: 8),
+        with: .color(.white.opacity(outlined ? 0.9 : 0.14)), lineWidth: outlined ? 1.5 : 1)
+    }
+  }
+
+  private func widths(in context: inout GraphicsContext, area: CGRect, dot: CGFloat) {
+    let unit = area.width
+    let scroll = geometry.second
+    let previous = CGRect(x: area.minX + scroll * unit, y: area.minY, width: Self.neighbor * unit, height: area.height)
+    let focused = CGRect(x: previous.maxX + Self.gap * unit, y: area.minY, width: Self.width(geometry.first) * unit, height: area.height)
+    let next = CGRect(x: focused.maxX + Self.gap * unit, y: area.minY, width: Self.neighbor * unit, height: area.height)
+    window(in: &context, previous, tint: .gray, focused: false, dot: dot)
+    window(in: &context, next, tint: .gray, focused: false, dot: dot)
+    window(in: &context, focused, tint: tint, focused: true, dot: dot)
+  }
+
+  private func heights(in context: inout GraphicsContext, area: CGRect, dot: CGFloat) {
+    let width = area.width * 0.42
+    let gap = Self.gap * area.width
+    let column = CGRect(x: area.midX - width / 2, y: area.minY, width: width, height: area.height)
+    let top = CGRect(x: column.minX, y: column.minY, width: width, height: (area.height - gap) * geometry.first)
+    let bottom = CGRect(x: column.minX, y: top.maxY + gap, width: width, height: column.maxY - top.maxY - gap)
+    window(in: &context, column.offsetBy(dx: -width - gap, dy: 0), tint: .gray, focused: false, dot: dot)
+    window(in: &context, column.offsetBy(dx: width + gap, dy: 0), tint: .gray, focused: false, dot: dot)
+    window(in: &context, bottom, tint: .gray, focused: false, dot: dot)
+    window(in: &context, top, tint: tint, focused: true, dot: dot)
+  }
+
+  private func window(in context: inout GraphicsContext, _ rect: CGRect, tint: Color, focused: Bool, dot: CGFloat) {
+    guard rect.height > 2 else { return }
+    drawSettingsMockWindow(in: &context, rect: rect, radius: 3, tint: tint, shadow: false, dot: dot)
+    if focused {
+      context.stroke(Path(roundedRect: rect.insetBy(dx: -1, dy: -1), cornerRadius: 4), with: .color(.white), lineWidth: 1.5)
+    } else {
+      context.fill(Path(roundedRect: rect, cornerRadius: 3), with: .color(.black.opacity(0.45)))
+    }
+  }
+}
+
+/// Presets as a row of chips: one click edits a value, the plus adds one.
 struct PresetChips: View {
   let kind: PresetKind
   let values: [Double]
   let save: ([Double]) -> Void
-  @State private var hovered: Int?
+  @Binding var hovered: Int?
   @State private var editing: Int?
 
   var body: some View {

@@ -55,7 +55,7 @@ struct PointerSettingsView: View {
         .buttonStyle(.settingsNavigation)
         .disabled(!input.scrollGestures)
       } header: {
-        Text("Swipes and wheel")
+        SettingsSectionTitle("Swipes and wheel", symbol: "hand.draw", color: .teal)
       } footer: {
         Button("The swipe that opens the Overview is on the Overview page.") {
           DefiSettingsRuntimeStatus.shared.requestedSettings = .option(.overviewGesture)
@@ -97,7 +97,7 @@ struct PointerSettingsView: View {
         Button { subpage = .buttons } label: { SettingsLabel("Buttons", verbatim: buttonsSummary) }
           .buttonStyle(.settingsNavigation)
       } header: {
-        Text("Mouse")
+        SettingsSectionTitle("Mouse", symbol: "cursorarrow", color: .blue)
       }
     }
     .formStyle(.settingsCards)

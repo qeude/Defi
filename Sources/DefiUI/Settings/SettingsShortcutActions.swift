@@ -20,6 +20,18 @@ enum SettingsShortcutActions {
     commandSpec(named: String(command.prefix { $0 != " " }))?.category ?? .other
   }
 
+  static func style(_ category: CommandCategory?) -> (symbol: String, color: Color) {
+    switch category {
+    case .column: ("rectangle.split.3x1", .teal)
+    case .window: ("rectangle.split.1x2", .blue)
+    case .workspace: ("rectangle.3.group", .indigo)
+    case .monitor: ("display.2", .cyan)
+    case .size: ("arrow.up.left.and.arrow.down.right", .orange)
+    case .floating: ("macwindow.on.rectangle", .pink)
+    case .other, nil: ("ellipsis.circle", .gray)
+    }
+  }
+
   static func isKnown(_ action: String) -> Bool {
     actions.contains(action)
   }

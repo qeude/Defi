@@ -131,6 +131,35 @@ extension View {
   }
 }
 
+/// A card's title: a colored icon beside the title.
+struct SettingsSectionTitle: View {
+  let title: LocalizedStringResource
+  let symbol: String
+  let color: Color
+
+  init(_ title: LocalizedStringResource, symbol: String, color: Color) {
+    self.title = title
+    self.symbol = symbol
+    self.color = color
+  }
+
+  var body: some View {
+    HStack(spacing: 9) {
+      SettingsIcon(symbol: symbol, color: color, size: 22)
+        .accessibilityHidden(true)
+      Text(title)
+    }
+  }
+}
+
+extension Section where Parent == SettingsSectionTitle, Content: View, Footer == EmptyView {
+  @MainActor init(
+    _ title: LocalizedStringResource, symbol: String, color: Color, @ViewBuilder content: () -> Content
+  ) {
+    self.init(content: content) { SettingsSectionTitle(title, symbol: symbol, color: color) }
+  }
+}
+
 struct SettingsCardBackground: View {
   var body: some View {
     let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)

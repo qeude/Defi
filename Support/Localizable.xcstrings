@@ -205,6 +205,16 @@
         }
       }
     },
+    "%lld percent" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "百分之 %lld"
+          }
+        }
+      }
+    },
     "%lld uninstalled" : {
       "localizations" : {
         "zh-Hans" : {
@@ -605,16 +615,6 @@
         }
       }
     },
-    "Allowed" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "已允许"
-          }
-        }
-      }
-    },
     "Always center" : {
       "localizations" : {
         "zh-Hans" : {
@@ -661,6 +661,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "窗口动画"
+          }
+        }
+      }
+    },
+    "Animations and previews" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "动画与预览"
           }
         }
       }
@@ -2199,16 +2209,6 @@
         }
       }
     },
-    "Draws smooth motion and the pictures in the Overview." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "用于绘制流畅的动画和概览中的窗口画面。"
-          }
-        }
-      }
-    },
     "e.g. airplane" : {
       "localizations" : {
         "zh-Hans" : {
@@ -2885,6 +2885,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "高度"
+          }
+        }
+      }
+    },
+    "Height presets: %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "高度预设：%@"
           }
         }
       }
@@ -4349,12 +4359,12 @@
         }
       }
     },
-    "Moves and focuses your windows. Defi needs it to work." : {
+    "Moves and focuses windows" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "用于移动和聚焦窗口。Defi 需要此权限才能工作。"
+            "value" : "移动并聚焦窗口"
           }
         }
       }
@@ -7565,6 +7575,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "宽度"
+          }
+        }
+      }
+    },
+    "Width presets: %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "宽度预设：%@"
           }
         }
       }

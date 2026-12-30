@@ -151,6 +151,15 @@ struct ShortcutList: View {
       filter.isActive ? filter.includes($0) : search.category == nil || SettingsShortcutActions.category(of: $0) == search.category
     }
     ScrollView {
+      if !filter.isActive {
+        let style = SettingsShortcutActions.style(search.category)
+        SettingsSectionTitle(search.category.map { shortcutSectionTitle(for: $0) } ?? "All actions", symbol: style.symbol, color: style.color)
+          .fontWeight(.semibold)
+          .accessibilityAddTraits(.isHeader)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .padding(.horizontal, 32)
+          .padding(.top, 10)
+      }
       LazyVStack(alignment: .leading, spacing: 0) {
         ForEach(visible, id: \.self) { command in
           VStack(spacing: 0) {
@@ -169,7 +178,7 @@ struct ShortcutList: View {
       .background(SettingsCardBackground())
       .id(SettingsSearchAnchor.keyboardShortcuts)
       .padding(.horizontal, 20)
-      .padding(.top, 10)
+      .padding(.top, filter.isActive ? 10 : 0)
       Text("Click a shortcut to change it. Right-click it to choose the left or right key, to reset it, or to remove it. A lock marks a shortcut that pauses in password fields.")
         .font(.footnote)
         .foregroundStyle(.secondary)

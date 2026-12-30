@@ -20,7 +20,7 @@ struct AppearanceSettingsView: View {
     let animation = model.config.animation
     Form {
       Section { SettingsBorderPreview(config: model.config) }
-      Section("Focused window") {
+      Section("Focused window", symbol: "square.dashed.inset.filled", color: .purple) {
         settingsToggle(model, title: "Border", table: "decorations.borders", key: "enabled", value: borders.enabled)
           .settingsSearchTarget(.focusedBorder)
         if borders.enabled || request.reveals(.borderWidth, .focusedBorderColor, .borderPlacement) {
@@ -49,7 +49,7 @@ struct AppearanceSettingsView: View {
           .buttonStyle(.settingsNavigation)
         }
       }
-      Section("Other windows") {
+      Section("Other windows", symbol: "circle.lefthalf.filled", color: .gray) {
         SettingsPercentRow(title: "Dim", value: borders.inactiveDim * 100, range: 0...90) {
           model.set(table: "decorations.borders", key: "inactive_dim", value: String($0 / 100))
         }
@@ -61,7 +61,7 @@ struct AppearanceSettingsView: View {
             .settingsSearchTarget(.unfocusedBorderColor)
         }
       }
-      Section("Motion") {
+      Section("Motion", symbol: "wand.and.stars", color: .pink) {
         settingsToggle(model, title: SettingsOption.animations.title, table: "animation", key: "enabled", value: animation.enabled)
           .settingsSearchTarget(.animations)
         if animation.enabled {

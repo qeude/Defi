@@ -20,7 +20,7 @@ struct SettingsPointerDemoView: View {
         draw(in: &context, size: size, phase: time.truncatingRemainder(dividingBy: Self.period) / Self.period)
       }
     }
-    .settingsStage(height: 170)
+    .settingsStage(height: 210)
     .accessibilityElement()
     .accessibilityLabel(String(localized: "Demo: \(input.scrollGestureFingers) fingers swipe the strip"))
   }

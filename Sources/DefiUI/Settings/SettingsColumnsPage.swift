@@ -7,12 +7,14 @@ import DefiMacOS
 struct ColumnsSettingsView: View {
   let model: DefiSettingsModel
   let request: SettingsRevealRequest
+  @State private var hoveredWidth: Int?
+  @State private var hoveredHeight: Int?
 
   var body: some View {
     let layout = model.config.layout
     Form {
       Section { SettingsColumnsPreview(layout: layout) }
-      Section("New windows") {
+      Section("New windows", symbol: "rectangle.split.3x1", color: .teal) {
         SettingsPercentRow(title: SettingsOption.defaultColumnWidth.title, value: layout.defaultColumnWidth * 100, range: 5...100) {
           model.set(table: "layout", key: "default_column_width", value: String($0 / 100))
         }
@@ -34,7 +36,7 @@ struct ColumnsSettingsView: View {
           .buttonStyle(.settingsNavigation)
         }
       }
-      Section(SettingsOption.focusedColumn.title) {
+      Section(SettingsOption.focusedColumn.title, symbol: "arrow.left.and.right", color: .blue) {
         FocusedColumnChoices(selection: Binding(
           get: { layout.centerFocusedColumn },
           set: { model.set(table: "layout", key: "center_focused_column", value: tomlString($0.rawValue)) }
@@ -47,16 +49,20 @@ struct ColumnsSettingsView: View {
         .settingsSearchTarget(.centerLoneColumn)
       }
       Section {
-        PresetsRow(title: "Widths", kind: .width, values: layout.presetColumnWidths) {
+        PresetsRow(title: "Widths", kind: .width, values: layout.presetColumnWidths, hovered: $hoveredWidth) {
           model.set(table: "layout", key: "preset_column_widths", value: tomlArray($0))
         }
         .settingsSearchTarget(.widthPresets)
-        PresetsRow(title: "Heights in a stack", kind: .height, values: layout.presetWindowHeights) {
+        SettingsPresetsPreview(kind: .width, values: layout.presetColumnWidths, held: hoveredWidth, centering: layout.centerFocusedColumn)
+          .settingsEdgeToEdge()
+        PresetsRow(title: "Heights in a stack", kind: .height, values: layout.presetWindowHeights, hovered: $hoveredHeight) {
           model.set(table: "layout", key: "preset_window_heights", value: tomlArray($0))
         }
         .settingsSearchTarget(.heightPresets)
+        SettingsPresetsPreview(kind: .height, values: layout.presetWindowHeights, held: hoveredHeight, centering: layout.centerFocusedColumn)
+          .settingsEdgeToEdge()
       } header: {
-        Text("Sizes to cycle through")
+        SettingsSectionTitle("Sizes to cycle through", symbol: "arrow.up.left.and.arrow.down.right", color: .orange)
       } footer: {
         Text("The shortcuts that change the width and height go through these in order.")
       }
@@ -142,6 +148,7 @@ struct PresetsRow: View {
   let title: LocalizedStringResource
   let kind: PresetKind
   let values: [Double]
+  @Binding var hovered: Int?
   let save: ([Double]) -> Void
 
   var body: some View {
@@ -149,8 +156,10 @@ struct PresetsRow: View {
       Text(title)
       Spacer(minLength: 8)
       ViewThatFits(in: .horizontal) {
-        PresetChips(kind: kind, values: values, save: save)
-        ScrollView(.horizontal, showsIndicators: false) { PresetChips(kind: kind, values: values, save: save) }
+        PresetChips(kind: kind, values: values, save: save, hovered: $hovered)
+        ScrollView(.horizontal, showsIndicators: false) {
+          PresetChips(kind: kind, values: values, save: save, hovered: $hovered)
+        }
       }
       AddPresetMenu(kind: kind, values: values, save: save)
     }
