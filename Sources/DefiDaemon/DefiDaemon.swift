@@ -89,6 +89,11 @@ struct WorkspaceVerticalTransition: Equatable {
   let direction: Int
 }
 
+struct ParkedGeometry: Equatable {
+  let viewport: Rect
+  let settings: LayoutSettings
+}
+
 @NavigationActor
 final class Daemon {
   let instanceLock: DaemonInstanceLock
@@ -151,9 +156,11 @@ final class Daemon {
   var lastActiveWorkspaces: [MonitorID: WorkspaceID] = [:]
   nonisolated let hotKeyGeneration = Mutex<UInt64>(0)
   var overviewEditedMonitorIDs: Set<MonitorID> = []
-  /// Windows whose column was resized out of sight: they take its size where they are parked, since the
+  /// Windows whose slot was resized out of sight: they take its size where they are parked, since the
   /// switch that shows them only moves them.
   var resizedParkedWindowIDs: Set<WindowID> = []
+  /// What the parked windows were last sized for.
+  var parkedGeometry: [MonitorID: ParkedGeometry] = [:]
   var overviewFloatingFrameWriteIDs: Set<WindowID> = []
   var overviewExitPreparationActive = false
   var overviewOpenedAt: TimeInterval?
