@@ -2112,8 +2112,9 @@ final class RibbonProxyPresenter {
     sublayers["content"]?.setWindowCorners(corners)
     setContents(sublayers["content"], picture?.contents)
     sublayers["content"]?.contentsGravity = .topLeft
+    // Uneven corners: the picture can still have those of the place the window leaves, past the dim's.
     sublayers["content"]?.masksToBounds = picture.map {
-      $0.needsCornerClip
+      $0.needsCornerClip || !corners.areEven
         || $0.size.width > window.to.width + 0.5 || $0.size.height > window.to.height + 0.5
         || $0.size.width > window.from.width + 0.5 || $0.size.height > window.from.height + 0.5
     } ?? false
