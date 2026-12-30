@@ -1,3 +1,4 @@
+import AppKit
 import CoreGraphics
 import DefiModel
 import Foundation
@@ -840,6 +841,49 @@ struct ScrollGestureTests {
       return
     }
     #expect(travel != 0)
+  }
+
+  /// Issue #762: waking the Mac can drop the trackpad from AppKit's list, which then reads no touch in any gesture.
+  @MainActor
+  @Test(.enabled(if: TrackpadGesture() != nil, "needs a trackpad"))
+  func `A swipe still pans the strip once AppKit forgot the trackpad`() throws {
+    let trackpad = try #require(TrackpadGesture())
+    let actions = Mutex<[ScrollGestureAction]>([])
+    let monitor = InputMonitor(
+      bindings: [:], userInputTracker: UserInputTracker(), pointerMotionTracker: PointerMotionTracker(),
+      tracksPointerWindowTransitions: false, scrollGestureModifierBits: 0, scrollGestureFingers: 3,
+      systemSwipes: { _ in (false, false) },
+      deliverScrollGesture: { action in actions.withLock { $0.append(action) } },
+      deliver: { _ in }, deliverOverview: { _ in }, deliverPointerMotion: { _ in }, tapReenabled: { _ in })
+    let type = try #require(CGEventType(rawValue: gestureEventType))
+    TrackpadGesture.withTrackpadsForgotten {
+      handOnTapThread(trackpad.swipe(vertical: false), to: monitor, type: type)
+    }
+    let seen = actions.withLock { $0 }
+    guard seen.count == 2, case .panBegan = seen[0], case .panEnded(_, let travel, _, _) = seen[1] else {
+      Issue.record("the swipe must begin and end one pan, got \(seen)")
+      return
+    }
+    #expect(travel != 0)
+  }
+
+  /// The mask bits are IOHIDFamily's: range 1, touch 2, position 4, resting 512.
+  @MainActor
+  @Test(.enabled(if: TrackpadGesture() != nil, "needs a trackpad"), arguments: [
+    (touching: true, mask: 4), (true, 7), (false, 3), (true, 4 | 512), (true, 7 | 512),
+  ] as [(touching: Bool, mask: UInt32)])
+  func `Fingers read from the event are the ones AppKit reports`(last: (touching: Bool, mask: UInt32)) throws {
+    let trackpad = try #require(TrackpadGesture())
+    let event = try #require(trackpad.event(at: CGPoint(x: 0.2, y: 0.1), fingers: 4, flags: [], lastFinger: last))
+    let contacts = try #require(TrackpadContacts(event))
+    let touches = try #require(NSEvent(cgEvent: event)).touches(matching: .touching, in: nil)
+    let sorted = { (points: [CGPoint]) in points.sorted { $0.x < $1.x } }
+    let read = sorted(contacts.touching.map(\.position)), reported = sorted(touches.map { $0.normalizedPosition })
+    #expect(read.count == reported.count && !read.isEmpty)
+    #expect(zip(read, reported).allSatisfy { abs($0.x - $1.x) < 1e-4 && abs($0.y - $1.y) < 1e-4 })
+    let size = try #require(touches.first).deviceSize
+    let aspect = try #require(TrackpadContacts.aspect(ofDevice: contacts.device))
+    #expect(abs(aspect - size.height / size.width) < 1e-6)
   }
 
   /// In the Overview the strip's swipe scrolls the Overview and never pans the strip behind it.
