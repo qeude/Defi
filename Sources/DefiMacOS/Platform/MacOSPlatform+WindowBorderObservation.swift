@@ -36,7 +36,8 @@ extension MacOSPlatform {
   private func hideBorderOfWindowThatLeft(_ windowID: WindowID, rechecks: Bool = true) {
     borderManager.windowLeftScreen(windowID) { [self] windowID in
       guard SkyLight.isOrderedOut(windowID) else { return false }
-      guard let processID = processIDs[windowID], let frame = latestObservedFrames[windowID] else { return true }
+      guard let processID = processIDs[windowID],
+        let frame = borderManager.drawnFrame(of: windowID) ?? latestObservedFrames[windowID] else { return true }
       func tabTakes(_ windows: [RibbonProxyOnScreenWindow]) -> Bool {
         tabTakesPlace(of: windowID, processID: processID, frame: frame, in: windows)
       }

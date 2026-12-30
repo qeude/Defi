@@ -195,7 +195,8 @@ enum SkyLight {
   /// Closed or ordered out. A window on a Space that is not showing is neither.
   static func isOrderedOut(_ windowID: WindowID) -> Bool {
     guard let rawWindowID = UInt32(exactly: windowID.rawValue), let iteratorAttributes else { return false }
-    return withWindowIterator(for: rawWindowID) { iteratorAttributes($0) & 2 == 0 } ?? true
+    // No answer: the window is destroyed, or the query itself is unavailable.
+    return withWindowIterator(for: rawWindowID) { iteratorAttributes($0) & 2 == 0 } ?? !publicWindowExists(rawWindowID)
   }
 
   static func isMinimized(_ windowID: WindowID) -> Bool {
