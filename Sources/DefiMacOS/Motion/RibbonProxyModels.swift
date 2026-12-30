@@ -178,6 +178,15 @@ func ribbonProxyShows(_ frame: CGRect, in bounds: CGRect) -> Bool {
   return visible.width > 4 && visible.height > 4
 }
 
+/// The desktop hides the sliver and shadow of a parked window (`ParkingCoverManager`): a layer frame
+/// that shows only them moves out of reach.
+func ribbonProxyClearOfEdge(_ frame: CGRect, in bounds: CGRect) -> CGRect {
+  let visible = frame.intersection(bounds)
+  guard !visible.isEmpty, min(visible.width, visible.height) <= 1.5 else { return frame }
+  guard visible.width <= visible.height else { return frame.offsetBy(dx: 0, dy: frame.midY < bounds.midY ? -parkingCoverWidth : parkingCoverWidth) }
+  return frame.offsetBy(dx: frame.midX < bounds.midX ? -parkingCoverWidth : parkingCoverWidth, dy: 0)
+}
+
 /// A window the layout keeps parked (another workspace's) moves with a released gesture's
 /// stack, not to its parking slot: retargeted there, it crossed the screen.
 func ribbonProxySettlesWithStack(_ from: CGRect, _ to: CGRect, in bounds: CGRect) -> Bool {
@@ -317,6 +326,7 @@ final package class RibbonProxyStore: @unchecked Sendable {
   /// Captures load the WindowServer, which also composites the motion: none run while
   /// any display moves.
   package var isMoving: Bool { locked { movingLocked } }
+  func covers(_ displayID: CGDirectDisplayID) -> Bool { locked { movingDisplays.contains(displayID) } }
   private var movingLocked: Bool { !movingDisplays.isEmpty || !zoomingOverviews.isEmpty || !movingOverviews.isEmpty }
   private var stillWaiters: [@Sendable () -> Void] = []
   /// Returns once nothing moves, woken by the change itself rather than a poll.

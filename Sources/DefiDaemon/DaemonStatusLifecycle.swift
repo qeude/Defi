@@ -486,6 +486,7 @@ extension Daemon {
   }
 
   private func finishShutdown() async {
+    platform.enqueuePresentation { $0.presentStopReadingScreen() }
     await accessibilityPermissionMonitor.stop()
     handleCheatsheetInput(.dismiss)
     closeRecentWindows()
@@ -507,6 +508,7 @@ extension Daemon {
     }
     server.removeSocketFile()
     log(handsOffWindows ? "stopped; windows left for the next daemon" : "stopped; windows restored")
+    platform.awaitScreenReads()
     exit(0)
   }
 

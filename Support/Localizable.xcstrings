@@ -345,12 +345,12 @@
         }
       }
     },
-    "A thin black line on each side of the screen covers the edge of hidden windows." : {
+    "The wallpaper is drawn over the edge and the shadow of hidden windows. Without Screen Recording, a thin black line covers the edge." : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "屏幕两侧的一条细黑线会遮住隐藏窗口的边缘。"
+            "value" : "用墙纸遮住隐藏窗口的边缘和阴影。未授予屏幕录制权限时，仅用一条细黑线遮住边缘。"
           }
         }
       }

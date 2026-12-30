@@ -152,6 +152,7 @@ final class PlatformEventMonitor {
       let notificationBundleID = application?.bundleIdentifier
       let notificationProcessID = positiveProcessID(application?.processIdentifier)
       monitor.userInputTracker.activeProcessID = notificationProcessID
+      if let notificationProcessID { ParkingCoverManager.shared.activated(notificationProcessID) }
       // A fullscreen slot's card holding the keyboard: no managed window can confirm that focus, and
       // waiting for one read the desktop nine times over the next second.
       if notificationProcessID == getpid(), NSApplication.shared.activationPolicy() != .regular {
@@ -194,6 +195,7 @@ final class PlatformEventMonitor {
       sessionTokens.append(observe(center, name) { monitor, _ in
         guard let change = monitor.desktopSessionNormalizer.consume(event) else { return }
         monitor.desktopSessionActive = change == .becameActive
+        if monitor.desktopSessionActive { ParkingCoverManager.shared.watchWallpaper() }
         if !monitor.desktopSessionActive {
           monitor.activationGeneration &+= 1
           monitor.userInputTracker.activeProcessID = nil
@@ -210,6 +212,7 @@ final class PlatformEventMonitor {
       desktopSessionHandler(.becameInactive)
     }
     workspaceTokens.append(observe(center, NSWorkspace.activeSpaceDidChangeNotification) { monitor, _ in
+      ParkingCoverManager.shared.spaceChanged()
       monitor.handler(.space, nil)
     })
     // NSWorkspace does not report Defi's own activation, as when its Settings window opens.
@@ -246,6 +249,7 @@ final class PlatformEventMonitor {
     })
     defaultCenterTokens.append(observe(defaultCenter, NSApplication.didChangeScreenParametersNotification) { monitor, _ in
       ParkingEdgeLineManager.shared.refresh()
+      ParkingCoverManager.shared.refreshWallpaper()
       monitor.handler(.screens, nil)
     })
     displayCallbackRegistered = CGDisplayRegisterReconfigurationCallback(
@@ -272,6 +276,7 @@ final class PlatformEventMonitor {
       if event.type == .leftMouseDown {
         leftDragFromTrackpad.store(event.subtype == .touch, ordering: .relaxed)
         leftPressLocation = event.cgEvent?.location
+        if let leftPressLocation { ParkingCoverManager.shared.pressed(at: leftPressLocation) }
         leftPressPointerTravelled.store(false, ordering: .relaxed)
         leftPressMovesWindowFlag.store(false, ordering: .relaxed)
         lastIdleDragUpdate = -.infinity
@@ -300,6 +305,10 @@ final class PlatformEventMonitor {
     }
     if event.type == .leftMouseUp {
       NavigationActor.enqueue { RibbonProxyPresenter.endDrag() }
+      // An icon may have been dropped on the desktop.
+      if pressedWindowID == nil, leftPressPointerTravelled.load(ordering: .relaxed) {
+        ParkingCoverManager.shared.watchWallpaper()
+      }
     }
     let actions = mouseGestureNormalizer.actions(
       for: event.type,

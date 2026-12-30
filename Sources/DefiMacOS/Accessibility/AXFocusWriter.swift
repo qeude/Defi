@@ -71,6 +71,19 @@ final class AXFocusWriter: @unchecked Sendable {
     return NativeFocusRequestID(rawValue: generation)
   }
 
+  /// Brings windows forward, the last on top, until a newer focus request or input that may ask for one: raised after it, an older
+  /// window would take the keyboard back. On the focus queue, a raise under way ends before that request starts.
+  func raise(_ elements: [AXUIElement], while inputGuard: FocusInputGuard) {
+    let generation = lock.withLock { latestGeneration }
+    let windows = AssumedThreadSafe(elements)
+    queue.async { [self] in
+      for element in windows.value {
+        guard lock.withLock({ latestGeneration == generation }), inputGuard.isCurrent else { return }
+        operations.withTimeout(frameRefreshInterval, [element]) { _ = operations.raise(element) }
+      }
+    }
+  }
+
   @discardableResult
   func cancel(
     _ requestID: NativeFocusRequestID,

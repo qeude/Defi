@@ -780,6 +780,11 @@ final package class WindowCaptureCache {
     }
   }
 
+  /// The backdrop of the next motion shows the new picture, not the one before it.
+  func wallpaperChanged() {
+    for screen in RibbonProxyStore.shared.allScreens { requestBackground(screen, force: true) }
+  }
+
   /// Keeps pictures warm for the next navigation. Missing or resized pictures are
   /// captured promptly; others refresh rarely.
   package func noteWindows(_ windows: [RibbonProxyRefresh], afterLanding: Bool) {

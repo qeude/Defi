@@ -89,8 +89,8 @@ file applies. `defi config check` and Settings › General name it.
 | `outer_top_gap`, `outer_right_gap`, `outer_bottom_gap`, `outer_left_gap` | `gaps` | `0` to `256` | Override the gap on one display edge. |
 | `reserved_top` | `0` | `0` to `512` | Space kept free below the macOS menu bar, for a status bar such as SketchyBar. |
 | `reserved_bottom` | `0` | `0` to `512` | Space kept free at the bottom. |
-| `hide_parked_edges` | `true` | boolean | Covers the sliver macOS keeps of each hidden window with a thin black line. |
-| `park_in_corners` | `false` | boolean | Keeps hidden windows at the bottom corners, so their shadows do not add up to a dark band along the sides of the display. |
+| `hide_parked_edges` | `true` | boolean | Draws the wallpaper over the sliver and the shadow macOS keeps of each hidden window. Without Screen Recording, a thin black line covers the sliver only. |
+| `park_in_corners` | `true` | boolean | Keeps hidden windows at the bottom corners, away from the side edges, unless both corners touch another display. |
 
 **How widths are measured**
 
@@ -1621,7 +1621,7 @@ outer_left_gap = 8
 reserved_top = 0
 reserved_bottom = 0
 hide_parked_edges = true
-park_in_corners = false
+park_in_corners = true
 
 [input]
 focus_follows_mouse = false

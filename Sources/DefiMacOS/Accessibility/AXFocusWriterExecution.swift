@@ -50,6 +50,19 @@ extension AXFocusWriter {
           targetIsFocused: readTargetIsFocused()
         )
       }
+      let raisesBuried = !request.buriedWindowElements.isEmpty
+        && (!operations.applicationIsActive(request.processID) || !readTargetIsFocused())
+      if raisesBuried {
+        selectsSpecificWindow = true
+        let buriedStart = operations.now()
+        defer { raiseDurationMS += (operations.now() - buriedStart) * 1_000 }
+        for element in request.buriedWindowElements where isCurrent(queued) && inputGuardIsCurrent(request) {
+          operations.withTimeout(frameRefreshInterval, [element]) {
+            // One that timed out may still happen.
+            if [.success, .cannotComplete].contains(operations.raise(element)) { focusMutationApplied = true }
+          }
+        }
+      }
       if selectsSpecificWindow {
         func attemptSelection() -> (main: AXError, raise: AXError) {
           guard isCurrent(queued) else { cancelled = true; return (.cannotComplete, .cannotComplete) }
@@ -123,8 +136,9 @@ extension AXFocusWriter {
         inputGuardIsCurrent(request)
       {
         var foreground = request.foregroundWindowElements
-        let verifySelection = activationAttempted && request.selectsSpecificWindow
-        if activationAttempted, request.selectsSpecificWindow || !foreground.isEmpty {
+        // Activation may also bring back the buried window raised above.
+        let verifySelection = activationAttempted && (request.selectsSpecificWindow || raisesBuried)
+        if verifySelection || activationAttempted && !foreground.isEmpty {
           // Activation may bring a sibling forward elsewhere. Only floating windows need local ordering.
           let display = foreground.isEmpty ? nil : request.targetDisplay
           let waitStartedAt = operations.now()

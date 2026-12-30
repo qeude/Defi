@@ -291,7 +291,7 @@ public struct LayoutConfig: Codable, Equatable, Sendable {
   public var outerLeftGap: Double?
   public var reservedTop: Double
   public var reservedBottom: Double
-  /// A black 1 pt line on each outer display edge, over the slivers parked windows leave there.
+  /// The wallpaper over the slivers and shadows parked windows leave, or a black 1 pt line without Screen Recording.
   public var hideParkedEdges: Bool
   /// Parks hidden windows at the bottom corners, so their shadows do not add up along a side edge.
   public var parkInCorners: Bool
@@ -313,7 +313,7 @@ public struct LayoutConfig: Codable, Equatable, Sendable {
     reservedTop: Double = 0,
     reservedBottom: Double = 0,
     hideParkedEdges: Bool = true,
-    parkInCorners: Bool = false,
+    parkInCorners: Bool = true,
     monitors: [String: MonitorLayoutConfig] = [:]
   ) {
     self.defaultColumnWidth = defaultColumnWidth

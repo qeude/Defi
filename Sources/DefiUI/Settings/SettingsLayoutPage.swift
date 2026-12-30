@@ -74,7 +74,7 @@ struct LayoutSettingsView: View {
           .settingsSearchTarget(.screenMargins)
         Toggle(isOn: boolBinding(model, table: "layout", key: "hide_parked_edges", value: model.config.layout.hideParkedEdges)) {
           SettingsInfoLabel(SettingsOption.hideParkedEdges.title,
-            "A thin black line on each side of the screen covers the edge of hidden windows.")
+            "The wallpaper is drawn over the edge and the shadow of hidden windows. Without Screen Recording, a thin black line covers the edge.")
         }
           .settingsSearchTarget(.hideParkedEdges)
         Toggle(isOn: boolBinding(model, table: "layout", key: "park_in_corners", value: model.config.layout.parkInCorners)) {

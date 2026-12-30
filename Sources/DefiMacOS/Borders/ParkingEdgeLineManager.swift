@@ -1,8 +1,8 @@
 import AppKit
 import DefiCore
 
-/// A black line along both side edges of every display, over the one-point slivers parked
-/// windows leave there. It never changes with the windows, so it never blinks.
+/// Without Screen Recording, for want of the wallpaper `ParkingCoverManager` draws there: a black line along
+/// both side edges of the display, over the one-point slivers parked windows leave. It never blinks.
 @MainActor
 final class ParkingEdgeLineManager {
   static let shared = ParkingEdgeLineManager()
@@ -20,7 +20,8 @@ final class ParkingEdgeLineManager {
   func refresh() {
     // Below the menu bar, where parked windows stay: AppKit pushes a panel there down anyway.
     // No display ever adjoins a side edge: the staircase leaves displays touching at corners only.
-    let lines = !enabled ? [] : NSScreen.screens.flatMap { screen in
+    let uncovered = NSScreen.screens.filter { $0.displayID.map(ParkingCoverManager.shared.covers) != true }
+    let lines = !enabled ? [] : uncovered.flatMap { screen in
       let frame = screen.frame, height = screen.visibleFrame.maxY - frame.minY
       return [frame.minX, frame.maxX - parkedSliverWidth].map {
         CGRect(x: $0, y: frame.minY, width: parkedSliverWidth, height: height)

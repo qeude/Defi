@@ -53,6 +53,47 @@ private let windowCaptureCompositeRaw: (@Sendable (CGWindowID, CGRect) -> CGImag
   }
 }()
 
+/// The windows given, front to back, as WindowServer composes them in an area: pixel for pixel what the
+/// screen shows without the others. Public CoreGraphics too, and it lights no recording indicator.
+private let windowCaptureAreaRaw: (@Sendable ([CGWindowID], CGRect) -> CGImage?)? = {
+  typealias Capture = @convention(c) (CGRect, CFArray, UInt32) -> Unmanaged<CGImage>?
+  guard let coreGraphics = dlopen(
+    "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", RTLD_LAZY),
+    let symbol = dlsym(coreGraphics, "CGWindowListCreateImageFromArray")
+  else { return nil }
+  let capture = unsafeBitCast(symbol, to: Capture.self)
+  let bestResolution: UInt32 = 1 << 3
+  return { windowIDs, area in
+    // Raw window numbers, not boxed objects.
+    var numbers = windowIDs.map { UnsafeRawPointer(bitPattern: Int($0)) }
+    guard let list = CFArrayCreate(nil, &numbers, numbers.count, nil) else { return nil }
+    return windowAreaReads.read { capture(area, list, bestResolution)?.takeRetainedValue() }
+  }
+}()
+
+/// The area captures under way, which must end before the process does (see `ParkingCoverManager.stopReading`).
+final class ScreenReads: Sendable {
+  private let stopped = Mutex(false)
+  private let running = DispatchGroup()
+
+  func read<Output>(_ capture: () -> Output?) -> Output? {
+    guard stopped.withLock({ if !$0 { running.enter() }; return !$0 }) else { return nil }
+    defer { running.leave() }
+    return capture()
+  }
+
+  func stop() { stopped.withLock { $0 = true } }
+
+  /// False when one is still stalled past the deadline.
+  @discardableResult
+  func stopAndWait(atMost seconds: TimeInterval) -> Bool {
+    stop()
+    return running.wait(timeout: .now() + seconds) == .success
+  }
+}
+
+let windowAreaReads = ScreenReads()
+
 /// A capture takes tens of milliseconds; one still running past this has stalled.
 let windowCaptureDeadline: TimeInterval = 0.25
 
@@ -67,6 +108,13 @@ let windowCaptureDirectSpawned = windowCaptureDirectRaw.map {
 
 let windowCaptureComposite: (@Sendable (CGWindowID, CGRect) -> CGImage?)? = windowCaptureCompositeRaw.map {
   boundedCompositeCapture(deadline: windowCaptureDeadline, $0)
+}
+
+let windowCaptureArea: (@Sendable ([CGWindowID], CGRect) -> CGImage?)? = windowCaptureAreaRaw.map { capture in
+  let bounded = boundedCapture(deadline: windowCaptureDeadline) { (input: ([CGWindowID], CGRect)) in
+    capture(input.0, input.1)
+  }
+  return { windowIDs, area in bounded((windowIDs, area)) }
 }
 
 private func boundedCompositeCapture(

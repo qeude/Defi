@@ -65,6 +65,105 @@ struct FocusMutationTests {
       floatingRaiseMS: 8_000))
   }
 
+  /// Raised after the target, a window of the same app takes the keyboard from it for a moment.
+  @Test(arguments: [false, true])
+  func buriedWindowsComeForwardBeforeTheTargetTakesTheKeyboard(alreadyFocused: Bool) {
+    let buried = AXUIElementCreateApplication(-74)
+    var target = request(-71)
+    target.buriedWindowElements = [buried]
+    let calls = Mutex<[String]>([])
+    let writer = AXFocusWriter(operations: AXFocusOperations(
+      targetIsFocused: { _, _ in alreadyFocused || calls.withLock { $0.contains("main") } },
+      setMain: { _ in calls.withLock { $0.append("main") }; return .success },
+      raise: { element in calls.withLock { $0.append(CFEqual(element, buried) ? "buried" : "target") }; return .success },
+      applicationIsActive: { _ in alreadyFocused },
+      awaitFrontmostProcess: { _, _, _ in },
+      prepareActivation: { { _ in .success } },
+      withTimeout: { _, _, perform in perform() }
+    ))
+    writer.submit(target) { _ in }
+    writer.queue.sync {}
+    #expect(calls.withLock { $0 } == (alreadyFocused ? [] : ["buried", "main"]))
+  }
+
+  /// A focus that changed nothing must not be undone; a raise that timed out may still happen.
+  @Test(arguments: [(AXError.invalidUIElement, NativeFocusResult.failed), (.actionUnsupported, .failed),
+    (.cannotComplete, .failedAfterMutation), (.success, .failedAfterMutation)])
+  func onlyABuriedWindowThatMayHaveMovedCountsAsAChange(raise: AXError, expected: NativeFocusResult) {
+    let buried = AXUIElementCreateApplication(-74)
+    var target = request(-71)
+    target.buriedWindowElements = [buried]
+    let writer = AXFocusWriter(operations: AXFocusOperations(
+      targetIsFocused: { _, _ in false },
+      setMain: { _ in .invalidUIElement },
+      raise: { CFEqual($0, buried) ? raise : .invalidUIElement },
+      applicationIsActive: { _ in true },
+      awaitFrontmostProcess: { _, _, _ in },
+      prepareActivation: { { _ in .invalidUIElement } },
+      withTimeout: { _, _, perform in perform() }
+    ))
+    let result = Mutex<NativeFocusResult?>(nil)
+    writer.submit(target) { completion in result.withLock { $0 = completion.result } }
+    writer.queue.sync {}
+    #expect(result.withLock { $0 } == expected)
+  }
+
+  /// Activation may bring back the buried sibling raised just before.
+  @Test func theTargetTakesTheKeyboardBackFromABuriedWindow() {
+    let buried = AXUIElementCreateApplication(-74)
+    var target = request(-71, selectsSpecificWindow: false)
+    target.buriedWindowElements = [buried]
+    let focused = Mutex(false)
+    let writer = AXFocusWriter(operations: AXFocusOperations(
+      targetIsFocused: { _, _ in focused.withLock { $0 } },
+      setMain: { _ in focused.withLock { $0 = true }; return .success },
+      raise: { element in focused.withLock { $0 = !CFEqual(element, buried) }; return .success },
+      applicationIsActive: { _ in false },
+      awaitFrontmostProcess: { _, _, _ in focused.withLock { $0 = false } },
+      prepareActivation: { { _ in .success } },
+      withTimeout: { _, _, perform in perform() }
+    ))
+    writer.submit(target) { completion in #expect(completion.result == .completed) }
+    writer.queue.sync {}
+    #expect(focused.withLock { $0 })
+  }
+
+  /// Stopped by typing, a repair under way would leave the windows it raised over the pinned ones.
+  @Test(arguments: [("focus", 2), ("click", 2), ("typing", 4)])
+  func aRepairStopsAtANewerFocusButNotAtTyping(event: String, expected: Int) {
+    let tracker = UserInputTracker(), raised = Mutex(0)
+    let writer = AXFocusWriter(operations: AXFocusOperations(
+      targetIsFocused: { _, _ in true },
+      raise: { _ in raised.withLock { $0 += 1 }; return .success },
+      applicationIsActive: { _ in true },
+      withTimeout: { _, _, perform in perform() }
+    ))
+    let repair = [AXUIElementCreateApplication(-74), AXUIElementCreateApplication(-75)]
+    let guarded = FocusInputGuard(
+      tracker: tracker, maximumTimestamp: tracker.snapshot.latestSwitchInput, cancelledBy: .switching)
+    writer.raise(repair, while: guarded)
+    writer.queue.sync {}
+    #expect(raised.withLock { $0 } == 2)
+    writer.queue.suspend()
+    writer.raise(repair, while: guarded)
+    switch event {
+    case "focus": writer.submit(request(-71)) { _ in }
+    case "click": tracker.record(timestamp: 10, focusIntent: .mouse(windowID: nil), press: true)
+    default: tracker.record(timestamp: 10, typing: true, press: true)
+    }
+    writer.queue.resume()
+    writer.queue.sync {}
+    #expect(raised.withLock { $0 } == expected)
+  }
+
+  @Test func onlyShownWindowsBehindAParkedOneComeForward() {
+    let ids = (1...5).map { WindowID(rawValue: $0) }
+    let buried = { windowIDsBuried(ids, shown: $0, target: ids[0]) }
+    #expect(buried([ids[0], ids[1]]) == [])
+    #expect(buried([ids[0], ids[2], ids[4]]) == [ids[4], ids[2]])
+    #expect(windowIDsBuried(ids, shown: Set(ids), target: ids[3]) == [])
+  }
+
   /// The app still raises the window once it answers, so asking twice only delays the next focus.
   @Test func aBusyFloatingAppIsAskedOnce() {
     let floating = AXUIElementCreateApplication(-73)
@@ -115,12 +214,12 @@ struct FocusMutationTests {
   }
 
   private func request(
-    _ pid: pid_t, foreground: Bool = false, input: UserInputTracker? = nil, cancelledBy: FocusCancellingInput = .any
+    _ pid: pid_t, selectsSpecificWindow: Bool = true, foreground: Bool = false, input: UserInputTracker? = nil, cancelledBy: FocusCancellingInput = .any
   ) -> AsyncFocusRequest {
     let element = AXUIElementCreateApplication(pid)
     return AsyncFocusRequest(
       element: element, application: element, processID: pid,
-      selectsSpecificWindow: true, validatesSpecificWindowFocus: true,
+      selectsSpecificWindow: selectsSpecificWindow, validatesSpecificWindowFocus: true,
       activatesApplication: true,
       foregroundWindowElements: foreground ? [AXUIElementCreateApplication(-73)] : [],
       inputGuard: input.map { FocusInputGuard(tracker: $0, maximumTimestamp: 1, cancelledBy: cancelledBy) },

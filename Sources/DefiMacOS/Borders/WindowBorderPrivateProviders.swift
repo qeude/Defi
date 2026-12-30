@@ -134,6 +134,33 @@ enum SkyLight {
     }, windowAddedToSpace, nil)
   }
 
+  private typealias RequestNotificationsFunc = @convention(c) (Int32, UnsafePointer<UInt32>, Int32) -> Int32
+  private static let requestNotifications: RequestNotificationsFunc? = symbol("SLSRequestNotificationsForWindows")
+  @MainActor private static var stackingHandler: (@MainActor (CGWindowID, _ reordered: Bool) -> Void)?
+
+  /// WindowServer tells within milliseconds that a window moved or changed place in the stack, by whatever
+  /// app raised it; Accessibility says nothing of the second. Only for the windows last asked for.
+  @MainActor static func observeStacking(_ handler: @escaping @MainActor (CGWindowID, _ reordered: Bool) -> Void) {
+    let registers = stackingHandler == nil
+    stackingHandler = handler
+    guard registers, requestNotifications != nil, let registerNotify else { return }
+    let windowMoved: UInt32 = 806, windowReordered: UInt32 = 808
+    let windowResized: UInt32 = 807
+    for event in [windowMoved, windowResized, windowReordered] {
+      _ = registerNotify({ event, data, length, _ in
+        guard let data, length >= 4 else { return }
+        let number = data.loadUnaligned(as: CGWindowID.self)
+        // Posted on the main run loop: a hop would cost a frame.
+        MainActor.assumeIsolated { SkyLight.stackingHandler?(number, event == 808) }
+      }, event, nil)
+    }
+  }
+
+  @MainActor static func requestStackingEvents(for windowIDs: [CGWindowID]) {
+    guard let mainConnectionID, let requestNotifications, !windowIDs.isEmpty else { return }
+    _ = requestNotifications(mainConnectionID(), windowIDs, Int32(windowIDs.count))
+  }
+
   static func isMinimized(_ windowID: WindowID) -> Bool {
     guard let rawWindowID = UInt32(exactly: windowID.rawValue), let iteratorTags else { return false }
     return withWindowIterator(for: rawWindowID) { iteratorTags($0) & (1 << 60) != 0 } ?? false

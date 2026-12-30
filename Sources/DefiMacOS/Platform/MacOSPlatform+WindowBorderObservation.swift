@@ -459,6 +459,7 @@ extension MacOSPlatform {
       return
     }
     SkyLight.observeShownWindows { [weak self] number in
+      ParkingCoverManager.shared.update()
       self?.holdForShownWindow(number) { handleEvent(.windowCreated, $0, nil) }
     }
     let monitor = makeEventMonitor(

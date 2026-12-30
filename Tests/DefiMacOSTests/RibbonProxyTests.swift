@@ -620,6 +620,11 @@ struct RibbonProxyTests {
   @Test func parkedEdgeStripDoesNotCountAsOnScreen() {
     let bounds = CGRect(x: 0, y: 0, width: 1512, height: 940)
     #expect(!ribbonProxyShows(CGRect(x: 1511, y: 43, width: 1496, height: 898), in: bounds))
+    for sliver in [CGRect(x: 1511, y: -850, width: 1496, height: 898), CGRect(x: -1495, y: 43, width: 1496, height: 898)] {
+      let clear = ribbonProxyClearOfEdge(sliver, in: bounds)
+      #expect(clear.insetBy(dx: -40, dy: 0).intersection(bounds).isEmpty && clear.minY == sliver.minY)
+    }
+    #expect(ribbonProxyClearOfEdge(CGRect(x: 1215, y: 47, width: 489, height: 898), in: bounds).minX == 1215)
     #expect(!ribbonProxyShows(CGRect(x: 8, y: -935, width: 1496, height: 898), in: bounds))
     #expect(ribbonProxyShows(CGRect(x: 8, y: -888, width: 1496, height: 898), in: bounds))
     #expect(ribbonProxyShows(CGRect(x: 1215, y: 47, width: 489, height: 898), in: bounds))
@@ -796,6 +801,61 @@ struct RibbonProxyTests {
     context.fillPath()
     let image = try #require(context.makeImage())
     #expect(ribbonProxyEdgeColor(image)?.alpha == 1)
+  }
+
+  @Test func quittingWaitsForARunningScreenRead() {
+    let reads = ScreenReads(), started = DispatchSemaphore(value: 0), end = DispatchSemaphore(value: 0)
+    Thread.detachNewThread { reads.read { started.signal(); end.wait() } }
+    started.wait()
+    #expect(!reads.stopAndWait(atMost: 0))
+    #expect(reads.read { true } == nil)
+    end.signal()
+    #expect(reads.stopAndWait(atMost: 5))
+  }
+
+  @Test func onlyAnAppWithParkedWindowsBringsThemWithTheFocus() {
+    #expect(parkingFollowsFocus(of: 1, raisesOnly: false, parkedOwners: [1, 2]))
+    #expect(!parkingFollowsFocus(of: 1, raisesOnly: true, parkedOwners: [1, 2]))
+    #expect(!parkingFollowsFocus(of: 3, raisesOnly: false, parkedOwners: [1, 2]))
+  }
+
+  @Test func aShadowOnAVisibleWindowIsGivenBackAndItsCornerRedrawn() throws {
+    func image(_ draw: (CGContext) -> Void) throws -> CGImage {
+      let context = try #require(CGContext(data: nil, width: 100, height: 100, bitsPerComponent: 8, bytesPerRow: 0,
+        space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+      draw(context)
+      return try #require(context.makeImage())
+    }
+    let whole = CGRect(x: 0, y: 0, width: 100, height: 100)
+    let picture = try image { $0.setFillColor(red: 0.8, green: 0.8, blue: 0.8, alpha: 1); $0.fill(whole) }
+    let shadows = try image { $0.setFillColor(red: 0, green: 0, blue: 0, alpha: 0.2); $0.fill(CGRect(x: 0, y: 0, width: 50, height: 100)) }
+    let shapes = try image {
+      $0.setFillColor(red: 1, green: 1, blue: 1, alpha: 1); $0.fill(whole); $0.clear(CGRect(x: 0, y: 0, width: 4, height: 4))
+    }
+    let lift = try #require(parkingShadowLift(picture, shadows: shadows, shapes: shapes, over: [whole],
+      under: [CGRect(x: 0, y: 0, width: 20, height: 20)], size: whole.size))
+    func pixel(_ image: CGImage, _ x: Int, _ y: Int) -> [UInt8] {
+      let data = image.dataProvider!.data! as Data, at = y * image.bytesPerRow + x * 4
+      return [data[at], data[at + 3]]
+    }
+    // A fifth is gone: a quarter of what shows is missing.
+    #expect(abs(lift.gain - 0.25) < 0.001)
+    #expect(pixel(lift.region, 40, 50) == [255, 255] && pixel(lift.share, 40, 50) == [255, 255])
+    #expect(pixel(lift.region, 70, 50) == [0, 0])
+    #expect(lift.bounds == CGRect(x: 0, y: 0, width: 50, height: 100))
+    // Under a window in front of the parked one.
+    #expect(pixel(lift.region, 10, 10) == [0, 0])
+    #expect(pixel(lift.region, 1, 98) == [0, 0] && pixel(lift.corners, 1, 98) == [204, 255])
+    #expect(pixel(lift.corners, 40, 50) == [0, 0])
+    // Ready before the cover comes under the corner, which then gets light like the rest.
+    let early = try #require(parkingShadowLift(picture, shadows: shadows, shapes: nil, over: [whole], size: whole.size))
+    #expect(pixel(early.region, 1, 98) == [255, 255] && pixel(early.corners, 1, 98) == [0, 0])
+  }
+
+  @Test func aBlackDesktopIsAWallpaperOnceItLasts() {
+    #expect(parkingBlackIsWallpaper(space: 1, seenFor: 0.5))
+    #expect(!parkingBlackIsWallpaper(space: 1, seenFor: 0.1))
+    #expect(!parkingBlackIsWallpaper(space: 0, seenFor: 5))
   }
 
   @Test func aBlackCaptureReadsBlackAndALitOneDoesNot() throws {
