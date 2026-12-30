@@ -105,7 +105,8 @@ window can have that same frame, so Defi also asks for a fullscreen Space or the
 ## Private APIs
 
 Other private APIs ship when they are optional read-only metadata, read-only
-captures, reading the global hotkey operating mode, or calls on Defi-owned
+captures, reading the global hotkey operating mode or the fingers in a trackpad
+gesture event, or calls on Defi-owned
 surfaces. Symbols are resolved dynamically, and every use has a fully
 functional public fallback.
 
@@ -168,6 +169,11 @@ hint, then less and less often, down to every 2 seconds. Without Screen Recordin
 no wallpaper to draw, and a 1 pt black line covers the sliver but not the shadow. While
 the daemon restarts, nothing covers either. A process that exits while it reads the screen makes
 macOS ask the user about direct access to the screen, so Defi stops reading it first when it quits.
+
+Defi reads the fingers of a swipe from the event itself. AppKit gives them only for a
+trackpad in its own list, and waking the Mac can drop the trackpad from it: every
+swipe is then empty until the process restarts, and recreating the event tap does not
+help (issue #762). Without the symbols, AppKit reads the fingers, with that defect.
 
 Prototypes may try any other private API within the last two limits. One ships
 only with a gain measured beyond noise and a complete public fallback, and this

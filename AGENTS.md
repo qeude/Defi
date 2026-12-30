@@ -85,9 +85,9 @@ Never import AppKit, ApplicationServices, or CoreGraphics from pure modules.
 ## Private platform API policy
 
 Private macOS APIs are limited to optional read-only metadata, such as window
-IDs, bounds, constraints, and corner radii, to read-only captures of window and
+IDs, bounds, constraints, corner radii, and swipe fingers, to read-only captures of window and
 desktop pixels while Screen Recording is granted, to reading the global hotkey
-operating mode, and to Defi-owned surfaces such as border overlays. Third-party windows are only observed through private APIs;
+operating mode, and to Defi-owned surfaces like border overlays. Private APIs only observe third-party windows;
 their position and size change only through public Accessibility.
 
 - use private metadata only when it materially improves a user-visible result

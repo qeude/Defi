@@ -43,7 +43,8 @@ struct TrackpadGesture {
   }
 
   /// Fingers side by side from `point`, in normalized trackpad coordinates.
-  func event(at point: CGPoint, fingers: Int = 3, touching: Bool = true, flags: CGEventFlags) -> CGEvent? {
+  func event(at point: CGPoint, fingers: Int = 3, touching: Bool = true, flags: CGEventFlags,
+    lastFinger: (touching: Bool, mask: UInt32)? = nil) -> CGEvent? {
     let time = mach_absolute_time(), digitizer: UInt32 = 11, touchAndPosition: UInt32 = 0x6
     let paths = collection(nil, time, 3, 0, 0, touchAndPosition, 0, point.x, point.y, 0, 0, 0,
       touching, touching, 0).takeRetainedValue()
@@ -53,7 +54,8 @@ struct TrackpadGesture {
     let data = withUnsafeBytes(of: &device) { Array($0) } + [UInt8](repeating: 0, count: 8)
     append(paths, vendor(nil, time, 0xff00, 0x1777, 1, data, data.count, 0).takeRetainedValue(), 0)
     for index in 1...fingers {
-      append(paths, finger(nil, time, UInt32(index), UInt32(index), touchAndPosition,
+      let (touching, mask) = (index == fingers ? lastFinger : nil) ?? (touching, touchAndPosition)
+      append(paths, finger(nil, time, UInt32(index), UInt32(index), mask,
         point.x + Double(index) * 0.05, point.y, 0, touching ? 1 : 0, 0, touching, touching, 0).takeRetainedValue(), 0)
     }
     guard let event = CGEvent(source: nil), let type = CGEventType(rawValue: gestureEventType) else { return nil }
@@ -63,6 +65,20 @@ struct TrackpadGesture {
     event.flags = flags
     attach(event, paths)
     return event
+  }
+
+  /// Runs `body` with AppKit's list of trackpads empty, as waking the Mac can leave it.
+  @MainActor
+  static func withTrackpadsForgotten(_ body: () throws -> Void) rethrows {
+    guard let list = NSClassFromString("NSTouchDevice") as? NSObject.Type,
+      let devices = list.perform(NSSelectorFromString("touchDevices"))?.takeUnretainedValue() as? [NSObject]
+    else { return }
+    let changes = devices.compactMap { $0.value(forKey: "deviceID") as? NSNumber }.map {
+      Notification(name: Notification.Name("DefiTestTrackpad"), userInfo: ["Device ID": $0])
+    }
+    for change in changes { list.perform(NSSelectorFromString("_touchDeviceRemoved:"), with: change) }
+    defer { for change in changes { list.perform(NSSelectorFromString("_touchDeviceAdded:"), with: change) } }
+    try body()
   }
 
   /// A swipe a fifth of the trackpad long, then the lift.
