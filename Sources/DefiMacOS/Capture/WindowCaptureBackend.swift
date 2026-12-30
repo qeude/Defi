@@ -110,18 +110,28 @@ let windowCaptureComposite: (@Sendable (CGWindowID, CGRect) -> CGImage?)? = wind
   boundedCompositeCapture(deadline: windowCaptureDeadline, $0)
 }
 
-let windowCaptureArea: (@Sendable ([CGWindowID], CGRect) -> CGImage?)? = windowCaptureAreaRaw.map { capture in
-  let bounded = boundedCapture(deadline: windowCaptureDeadline) { (input: ([CGWindowID], CGRect)) in
-    capture(input.0, input.1)
+struct WindowAreaRead: Sendable { let windows: [CGWindowID], area: CGRect }
+
+/// One thread for several areas: each new one opens its own connection to WindowServer.
+let windowCaptureAreas: (@Sendable ([WindowAreaRead]) -> [CGImage?])? = windowCaptureAreaRaw.map { capture in
+  let bounded = boundedCapture(deadline: { windowCaptureDeadline * Double($0.count) }) { (reads: [WindowAreaRead]) in
+    reads.map { read -> CGImage? in read.windows.isEmpty ? nil : capture(read.windows, read.area) }
   }
-  return { windowIDs, area in bounded((windowIDs, area)) }
+  return { reads in
+    let none = [CGImage?](repeating: nil, count: reads.count)
+    return reads.isEmpty ? none : bounded(reads) ?? none
+  }
+}
+
+let windowCaptureArea: (@Sendable ([CGWindowID], CGRect) -> CGImage?)? = windowCaptureAreas.map { capture in
+  { @Sendable (windowIDs: [CGWindowID], area: CGRect) -> CGImage? in capture([WindowAreaRead(windows: windowIDs, area: area)])[0] }
 }
 
 private func boundedCompositeCapture(
   deadline: TimeInterval,
   _ capture: @escaping @Sendable (CGWindowID, CGRect) -> CGImage?
 ) -> @Sendable (CGWindowID, CGRect) -> CGImage? {
-  let bounded = boundedCapture(deadline: deadline) { (input: (CGWindowID, CGRect)) in
+  let bounded = boundedCapture(deadline: { _ in deadline }) { (input: (CGWindowID, CGRect)) in
     capture(input.0, input.1)
   }
   return { number, rect in bounded((number, rect)) }
@@ -134,12 +144,12 @@ private func boundedCompositeCapture(
 /// abandoned call is still running, every call returns nil at once, so callers fall back.
 func ribbonProxyBoundedCapture(deadline: TimeInterval,
   _ capture: @escaping @Sendable ([CGWindowID]) -> [CGImage]?) -> @Sendable ([CGWindowID]) -> [CGImage]? {
-  let bounded = boundedCapture(deadline: deadline) { (windowIDs: [CGWindowID]) in capture(windowIDs) }
+  let bounded = boundedCapture(deadline: { _ in deadline }) { (windowIDs: [CGWindowID]) in capture(windowIDs) }
   return { windowIDs in bounded(windowIDs) }
 }
 
 private func boundedCapture<Input: Sendable, Output: Sendable>(
-  deadline: TimeInterval,
+  deadline: @escaping @Sendable (Input) -> TimeInterval,
   _ capture: @escaping @Sendable (Input) -> Output?
 ) -> @Sendable (Input) -> Output? {
   let stalled = Mutex(0)
@@ -163,7 +173,7 @@ private func boundedCapture<Input: Sendable, Output: Sendable>(
     }
     thread.qualityOfService = .userInitiated
     thread.start()
-    guard done.wait(timeout: .now() + deadline) == .timedOut else { return call.withLock { $0.output } }
+    guard done.wait(timeout: .now() + deadline(input)) == .timedOut else { return call.withLock { $0.output } }
     // The count rises under the call's lock, so its late completion can only lower it after.
     return call.withLock { state in
       guard !state.finished else { return state.output }
