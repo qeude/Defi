@@ -24,9 +24,8 @@ struct ShortcutsSettingsView: View {
 
     // Only the field and the list read the search, so a keystroke never evaluates this page.
     return VStack(spacing: 0) {
-      ShortcutModifierCard(model: model) { subpage = .modifierOptions }
       ShortcutSearchBar(search: search) { subpage = .newShortcut }
-      ShortcutList(model: model, commands: commands, slots: slots, search: search)
+      ShortcutList(model: model, commands: commands, slots: slots, search: search) { subpage = .modifierOptions }
     }
     .modifier(SettingsRevealModifier(request: request, ready: revealReady, prepare: prepareReveal))
     .onChange(of: commands) { _, commands in
@@ -124,7 +123,7 @@ struct ShortcutSearchBar: View {
       // SwiftUI sets the native field's size from its environment, over one set on the field itself.
       .controlSize(.large)
       .padding(.horizontal, 20)
-      .padding(.top, 16)
+      .padding(.top, 14)
       .padding(.bottom, 4)
       // The filter follows the text a beat later, so a keystroke draws before the rows change.
       .task(id: search.query) {
@@ -136,7 +135,7 @@ struct ShortcutSearchBar: View {
   }
 }
 
-/// The actions of one category, or those a search finds. One card whose rows sit directly in the scroll
+/// The modifier, then the actions of one category; or only the actions a search finds. One card whose rows sit directly in the scroll
 /// view's lazy stack: a card stack nested in it measured every row.
 @MainActor
 struct ShortcutList: View {
@@ -144,6 +143,7 @@ struct ShortcutList: View {
   let commands: [String]
   let slots: SettingsShortcutSlots
   let search: ShortcutSearch
+  let openModifierOptions: () -> Void
 
   var body: some View {
     let filter = search.filter
@@ -151,6 +151,9 @@ struct ShortcutList: View {
       filter.isActive ? filter.includes($0) : search.category == nil || SettingsShortcutActions.category(of: $0) == search.category
     }
     ScrollView {
+      if !filter.isActive {
+        ShortcutModifierCard(model: model, openOptions: openModifierOptions)
+      }
       LazyVStack(alignment: .leading, spacing: 0) {
         if !filter.isActive {
           let style = SettingsShortcutActions.style(search.category)
@@ -245,7 +248,7 @@ struct ShortcutModifierCard: View {
     .toggleStyle(SettingsRowToggleStyle())
     .background(SettingsCardBackground())
     .padding(.horizontal, 20)
-    .padding(.top, 14)
+    .padding(.top, 10)
   }
 }
 

@@ -1666,12 +1666,12 @@
         }
       }
     },
-    "Cycle Width switches between these sizes in list order." : {
+    "Cycle Width switches between these sizes in list order. Click a drawing to change its size or remove it." : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "“循环宽度”按列表顺序在这些尺寸间切换。"
+            "value" : "“循环宽度”按列表顺序在这些尺寸间切换。点按图示可更改或移除该尺寸。"
           }
         }
       }
@@ -2405,16 +2405,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已清除过滤"
-          }
-        }
-      }
-    },
-    "Fine-tune" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "微调"
           }
         }
       }
@@ -4869,16 +4859,6 @@
         }
       }
     },
-    "Open it" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "打开概览"
-          }
-        }
-      }
-    },
     "Open Logs Folder…" : {
       "localizations" : {
         "zh-Hans" : {
@@ -4905,6 +4885,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "打开设置…"
+          }
+        }
+      }
+    },
+    "Open the Overview" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开概览"
           }
         }
       }
@@ -6385,6 +6375,16 @@
         }
       }
     },
+    "Smooth wheel scrolling" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "滚轮平滑滚动"
+          }
+        }
+      }
+    },
     "Something wrong?" : {
       "localizations" : {
         "zh-Hans" : {
@@ -6681,12 +6681,12 @@
         }
       }
     },
-    "Switch Preset Window Height gives a stacked window these shares of its column in list order." : {
+    "Switch Preset Window Height gives a stacked window these shares of its column in list order. Click a drawing to change its size or remove it." : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "“切换窗口高度预设”会按列表顺序为堆叠窗口分配其所在列的这些比例。"
+            "value" : "“切换窗口高度预设”会按列表顺序为堆叠窗口分配其所在列的这些比例。点按图示可更改或移除该尺寸。"
           }
         }
       }
@@ -6867,6 +6867,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "无法读取下载的压缩包。"
+          }
+        }
+      }
+    },
+    "The strip follows the wheel while you hold the modifier, and settles when you release it. Needs Screen Recording and animations; without them, the wheel moves by columns." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按住修饰键时，窗口带会跟随滚轮移动，松开后停靠。需要屏幕录制权限和动画；否则滚轮逐列移动。"
           }
         }
       }
@@ -7533,6 +7543,16 @@
         }
       }
     },
+    "Wheel speed" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "滚轮速度"
+          }
+        }
+      }
+    },
     "When %@ is connected" : {
       "localizations" : {
         "zh-Hans" : {
@@ -7955,42 +7975,22 @@
         }
       }
     },
+    "Zoom and corners" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "缩放和圆角"
+          }
+        }
+      }
+    },
     "Zoom out to Overview" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "缩小到概览"
-          }
-        }
-      }
-    },
-    "Smooth wheel scrolling" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "滚轮平滑滚动"
-          }
-        }
-      }
-    },
-    "Wheel speed" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "滚轮速度"
-          }
-        }
-      }
-    },
-    "The strip follows the wheel while you hold the modifier, and settles when you release it. Needs Screen Recording and animations; without them, the wheel moves by columns." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "按住修饰键时，窗口带会跟随滚轮移动，松开后停靠。需要屏幕录制权限和动画；否则滚轮逐列移动。"
           }
         }
       }

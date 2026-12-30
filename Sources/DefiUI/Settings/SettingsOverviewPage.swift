@@ -19,7 +19,7 @@ struct OverviewSettingsView: View {
     let overview = model.config.overview
     Form {
       Section { SettingsOverviewPreview(overview: overview) }
-      Section("Open it", symbol: "hand.draw", color: .teal) {
+      Section("Open the Overview", symbol: "hand.draw", color: .teal) {
         Button { DefiSettingsRuntimeStatus.shared.requestedSettings = .shortcut("toggle-overview") } label: {
           HStack {
             Text("Shortcut")
@@ -42,14 +42,14 @@ struct OverviewSettingsView: View {
         settingsToggle(model, title: SettingsOption.overviewPinchZoom.title, table: "overview", key: "pinch_zoom", value: overview.pinchZoom)
           .settingsSearchTarget(.overviewPinchZoom)
         Button { subpage = .fineTune } label: {
-          SettingsLabel("Fine-tune", "Zoom \(percent(overview.zoom)), corners \(overview.windowCornerRadius.formatted()) px")
+          SettingsLabel("Zoom and corners", "Zoom \(percent(overview.zoom)), corners \(overview.windowCornerRadius.formatted()) px")
         }
         .buttonStyle(.settingsNavigation)
       }
     }
     .formStyle(.settingsCards)
     .modifier(SettingsRevealModifier(request: request, prepare: prepareReveal))
-    .settingsSubpage(item: $subpage, title: { _ in Text("Fine-tune") }) { _ in
+    .settingsSubpage(item: $subpage, title: { _ in Text("Zoom and corners") }) { _ in
       Form {
         Section {
           SettingsPercentRow(title: SettingsOption.overviewScale.title, value: model.config.overview.zoom * 100, range: 0...75) {

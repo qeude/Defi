@@ -47,7 +47,7 @@ struct ColumnsSettingsView: View {
         .settingsSearchTarget(.centerLoneColumn)
       }
       PresetsSection(
-        title: SettingsOption.widthPresets.title, info: "Cycle Width switches between these sizes in list order.",
+        title: SettingsOption.widthPresets.title, info: "Cycle Width switches between these sizes in list order. Click a drawing to change its size or remove it.",
         kind: .width, values: layout.presetColumnWidths, centering: layout.centerFocusedColumn
       ) {
         model.set(table: "layout", key: "preset_column_widths", value: tomlArray($0))
@@ -55,7 +55,7 @@ struct ColumnsSettingsView: View {
       .settingsSearchTarget(.widthPresets)
       PresetsSection(
         title: SettingsOption.heightPresets.title,
-        info: "Switch Preset Window Height gives a stacked window these shares of its column in list order.",
+        info: "Switch Preset Window Height gives a stacked window these shares of its column in list order. Click a drawing to change its size or remove it.",
         kind: .height, values: layout.presetWindowHeights, centering: layout.centerFocusedColumn
       ) {
         model.set(table: "layout", key: "preset_window_heights", value: tomlArray($0))
@@ -137,7 +137,7 @@ enum PresetKind {
   }
 }
 
-/// Presets with a drawing of each, lit while the pointer is on its chip.
+/// Presets as drawings: a click edits one, the plus adds one.
 @MainActor
 private struct PresetsSection: View {
   let title: LocalizedStringResource
@@ -146,12 +146,10 @@ private struct PresetsSection: View {
   let values: [Double]
   let centering: CenterFocusedColumn
   let save: ([Double]) -> Void
-  @State private var hovered: Int?
 
   var body: some View {
     Section {
-      SettingsPresetsPreview(kind: kind, values: values, held: hovered, centering: centering)
-      PresetChips(kind: kind, values: values, save: save, hovered: $hovered)
+      SettingsPresetsPreview(kind: kind, values: values, centering: centering, save: save)
     } header: {
       HStack {
         SettingsSectionTitle(title, symbol: kind == .width ? "arrow.left.and.right" : "arrow.up.and.down",
@@ -176,9 +174,9 @@ struct PresetsRow: View {
       Text(title)
       Spacer(minLength: 8)
       ViewThatFits(in: .horizontal) {
-        PresetChips(kind: kind, values: values, save: save, hovered: .constant(nil))
+        PresetChips(kind: kind, values: values, save: save)
         ScrollView(.horizontal, showsIndicators: false) {
-          PresetChips(kind: kind, values: values, save: save, hovered: .constant(nil))
+          PresetChips(kind: kind, values: values, save: save)
         }
       }
       AddPresetMenu(kind: kind, values: values, save: save)
