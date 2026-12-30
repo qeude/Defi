@@ -370,7 +370,8 @@ public func reduce(
         let windowID = column.windows[column.focusedWindow]
         let recorded = workspace.scrollFocus
         state.monitors[monitorIndex].workspaces[index].scrollFocus = ScrollFocus(
-          windowID: windowID, centered: recorded?.windowID == windowID && recorded?.centered == true, pinned: true)
+          windowID: windowID, centered: recorded?.windowID == windowID && recorded?.centered == true, pinned: true,
+          heldOffset: recorded?.windowID == windowID && recorded?.pinned == true ? recorded?.heldOffset : nil)
       }
     case .centerVisibleColumns:
       let index = try workspaceIndex(state.monitors[monitorIndex])

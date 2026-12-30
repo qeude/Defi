@@ -62,6 +62,55 @@ struct CenterColumnTests {
   }
 
   @Test
+  func `Centered view holds for columns sized in points on a wide display`() throws {
+    let wide = [monitorID: Rect(x: 0, y: 0, width: 5_000, height: 1_400)]
+    var state = makeState(columns: 2)
+    state.monitors[0].workspaces[0].columns[0].width = .pixels(1_000)
+    state.monitors[0].workspaces[0].columns[1].width = .fraction(0.15)
+    let run = { (command: Command, state: inout RuntimeState) in
+      try reduce(command, on: monitorID, state: &state, viewports: wide)
+      synchronizeScrollOffsets(state: &state, viewports: wide)
+    }
+    try run(.centerColumn, &state)
+    #expect(abs(state.monitors[0].workspaces[0].targetScrollOffset + 0.4) < 1e-9)
+
+    for direction in [Direction.right, .left] {
+      try run(.focusColumn(direction), &state)
+      #expect(abs(state.monitors[0].workspaces[0].targetScrollOffset + 0.4) < 1e-9)
+    }
+  }
+
+  @Test
+  func `Centered view holds through a column pinned to the edge`() throws {
+    for (edge, focused, other) in [(ColumnPin.left, 2, 1), (.right, 0, 1)] {
+      var state = makeState(columns: 3, width: 0.2)
+      let pinnedColumn = edge == .left ? 0 : 2
+      state.monitors[0].workspaces[0].columns[pinnedColumn].pin = edge
+      state.monitors[0].workspaces[0].focusedColumn = focused
+      synchronizeScrollOffsets(state: &state, viewports: vp)
+      try centered(.centerColumn, in: &state)
+      let held = state.monitors[0].workspaces[0].targetScrollOffset
+      #expect(held < 0)
+      for column in [pinnedColumn, other] {
+        try centered(.focusWindowID(wid(UInt64(column + 1))), in: &state)
+        #expect(state.monitors[0].workspaces[0].focusedColumn == column)
+        #expect(abs(state.monitors[0].workspaces[0].targetScrollOffset - held) < 1e-9)
+      }
+    }
+  }
+
+  @Test
+  func `Pinning the centered column drops the held view`() throws {
+    var state = makeState(columns: 3, width: 0.2)
+    try centered(.centerColumn, in: &state)
+    #expect(state.monitors[0].workspaces[0].targetScrollOffset < 0)
+    try centered(.pinColumn(.left), in: &state)
+    #expect(state.monitors[0].workspaces[0].targetScrollOffset == 0)
+    try centered(.focusColumn(.right), in: &state)
+    #expect(state.monitors[0].workspaces[0].targetScrollOffset == 0)
+  }
+
+  @Test
   func `Center column handles empty, floating, pinned, and fullscreen states`() throws {
     #expect(try changedState(after: .centerColumn, on: monitorID, from: makeState(columns: 0)) == nil)
 
