@@ -126,10 +126,9 @@ private func focusedColumnScrollTarget(
     recordedFocus.map { $0.free == true && selectedColumn?.windows.contains($0.windowID) == true }
     ?? false
   // A centered column hands its offset on: the next selection keeps it while fully in view.
-  let held = pinned ? nil : recordedFocus.flatMap { recorded in
-    (recorded.heldOffset
-      ?? (recorded.pinned == true && settings.centerFocusedColumn != .always
-        ? workspace.targetScrollOffset : nil)).flatMap { held in
+  let handsOn = recordedFocus?.pinned != true || settings.centerFocusedColumn != .always
+  let held = pinned || !handsOn ? nil : recordedFocus.flatMap { recorded in
+    recorded.heldOffset.flatMap { held in
       if selectedColumn?.windows.contains(recorded.windowID) == true {
         // Width changes may move the strip only as far as keeps the column in view.
         return min(max(held, focusedRight - 1), focusedLeft)
@@ -164,7 +163,8 @@ private func focusedColumnScrollTarget(
     selectedWindowID.map {
       ScrollFocus(
         windowID: $0, centered: overflows, pinned: pinned ? true : nil, free: free ? true : nil,
-        heldOffset: held.map { _ in offset })
+        // Not read back from the target: commands repair that without the display's size.
+        heldOffset: pinned || held != nil ? offset : nil)
     }
   )
 }

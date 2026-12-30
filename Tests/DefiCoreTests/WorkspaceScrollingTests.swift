@@ -134,7 +134,7 @@ struct WorkspaceScrollingTests {
     ])
     stacked.scrollFocus = ScrollFocus(windowID: wid(1), centered: false, pinned: true)
     let stackTarget = focusedColumnScrollTarget(workspace: stacked, viewport: Self.viewport, settings: settings)
-    #expect(stackTarget.offset == -0.25 && stackTarget.focus == ScrollFocus(windowID: wid(2), centered: false, pinned: true))
+    #expect(stackTarget.offset == -0.25 && stackTarget.focus == ScrollFocus(windowID: wid(2), centered: false, pinned: true, heldOffset: -0.25))
   }
 }
 

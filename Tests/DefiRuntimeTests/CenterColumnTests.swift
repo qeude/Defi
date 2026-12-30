@@ -62,6 +62,25 @@ struct CenterColumnTests {
   }
 
   @Test
+  func `Centered view holds for columns sized in points on a wide display`() throws {
+    let wide = [monitorID: Rect(x: 0, y: 0, width: 5_000, height: 1_400)]
+    var state = makeState(columns: 2)
+    state.monitors[0].workspaces[0].columns[0].width = .pixels(1_000)
+    state.monitors[0].workspaces[0].columns[1].width = .fraction(0.15)
+    let run = { (command: Command, state: inout RuntimeState) in
+      try reduce(command, on: monitorID, state: &state, viewports: wide)
+      synchronizeScrollOffsets(state: &state, viewports: wide)
+    }
+    try run(.centerColumn, &state)
+    #expect(abs(state.monitors[0].workspaces[0].targetScrollOffset + 0.4) < 1e-9)
+
+    for direction in [Direction.right, .left] {
+      try run(.focusColumn(direction), &state)
+      #expect(abs(state.monitors[0].workspaces[0].targetScrollOffset + 0.4) < 1e-9)
+    }
+  }
+
+  @Test
   func `Center column handles empty, floating, pinned, and fullscreen states`() throws {
     #expect(try changedState(after: .centerColumn, on: monitorID, from: makeState(columns: 0)) == nil)
 
