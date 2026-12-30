@@ -185,6 +185,7 @@ final class RibbonProxyPresenter {
         }
       }
       let enabled = enabled
+      RibbonProxyPointerTrack.shared.isEnabled = enabled
       DispatchQueue.main.async { RibbonProxyRenderer.shared.enabled = enabled }
     }
   }

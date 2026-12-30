@@ -204,6 +204,11 @@ struct RibbonProxyPan {
   func shift(travel: Double) -> Double {
     rubberBanded(start + travel * scale, bounds: bounds, dimension: dimension, stiffness: stiffness)
   }
+
+  /// The travel kept within the strip's ends, or `slack` past them.
+  func limited(_ travel: Double, slack: Double = 0) -> Double {
+    min(max(travel, (bounds.lowerBound - start) / scale - slack), (bounds.upperBound - start) / scale + slack)
+  }
 }
 
 /// The resting bounds widened to where the overlay drew the strip, so a gesture starting
@@ -231,7 +236,11 @@ final class RibbonProxyPointerTrack: @unchecked Sendable {
   /// Copies of the carried window on the other displays previewing its drop.
   private var guests: [(layer: CALayer, area: Rect)] = []
   /// The running scroll gesture's travel, written from the input thread.
-  private var panTravel: (id: UInt64, samples: PanResampler)?
+  private var panTravel: (id: UInt64, samples: PanResampler, wheel: WheelGlide?)?
+  /// The last pan the overlay could not draw.
+  private var refusedPan: UInt64?
+  /// Whether motions are drawn on the overlay at all.
+  private var enabled = false
   /// What the layers show: the pointer, or a pan's travel as x. The same input again
   /// changes nothing on screen, so its frame commits nothing.
   private var drawnInput: CGPoint?
@@ -241,12 +250,31 @@ final class RibbonProxyPointerTrack: @unchecked Sendable {
   private var modeGeneration: UInt64 = 0
 
   /// `time` is when the fingers were there, on the display link's clock.
-  func setPanTravel(_ pan: (id: UInt64, travel: Double), at time: TimeInterval) {
+  func setPanTravel(_ pan: (id: UInt64, travel: Double), at time: TimeInterval, isWheel: Bool = false) {
     let now = CACurrentMediaTime()
     lock.withLock {
-      var samples = panTravel.flatMap { $0.id == pan.id ? $0.samples : nil } ?? PanResampler()
-      samples.add(pan.travel, time: time, now: now)
-      panTravel = (pan.id, samples)
+      if panTravel?.id != pan.id { panTravel = (pan.id, PanResampler(), isWheel ? WheelGlide() : nil) }
+      if isWheel { panTravel?.wheel?.target = pan.travel } else { panTravel?.samples.add(pan.travel, time: time, now: now) }
+    }
+  }
+
+  var isEnabled: Bool {
+    get { lock.withLock { enabled } }
+    set { lock.withLock { enabled = newValue } }
+  }
+
+  func refusePan(_ id: UInt64) { lock.withLock { refusedPan = id } }
+  func refused(_ id: UInt64) -> Bool { lock.withLock { refusedPan == id } }
+
+  /// A wheel pan's travel kept within the strip's ends, which a wheel cannot spring back from. A point more, never
+  /// drawn, tells the release it pushed against that end: the column there takes focus, as after a swipe. Nil once
+  /// something else took the overlay from it.
+  func wheelTravel(_ pan: (id: UInt64, travel: Double)) -> Double? {
+    lock.withLock {
+      guard case .pan(let drawn) = mode, drawn.id == pan.id else {
+        return panTravel?.id == pan.id && panTravel?.wheel?.isDrawn == true ? nil : pan.travel
+      }
+      return drawn.limited(pan.travel, slack: 1)
     }
   }
 
@@ -286,9 +314,14 @@ final class RibbonProxyPointerTrack: @unchecked Sendable {
       guard let activeMode = self.mode else { return nil }
       var input = point
       if case .pan(let pan) = activeMode {
-        input = CGPoint(x: self.panTravel.flatMap {
-          $0.id == pan.id ? $0.samples.travel(at: time ?? CACurrentMediaTime()) : nil
-        } ?? 0, y: 0)
+        var travel: Double?
+        if self.panTravel?.id == pan.id {
+          // The first notch came before the strip's ends were known.
+          if let target = self.panTravel?.wheel?.target { self.panTravel?.wheel?.target = pan.limited(target) }
+          travel = self.panTravel?.wheel?.advance(to: time)
+            ?? self.panTravel?.samples.travel(at: time ?? CACurrentMediaTime())
+        }
+        input = CGPoint(x: travel ?? 0, y: 0)
       } else if let time {
         self.pointerFrame = (point, time)
       }

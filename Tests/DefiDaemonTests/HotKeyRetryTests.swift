@@ -115,18 +115,21 @@ struct HotKeyRetryTests {
   }
 
   @Test @NavigationActor
-  func `A new swipe speed or wheel notch count reaches the event tap`() async throws {
+  func `A new swipe speed or wheel setting reaches the event tap`() async throws {
     try await withTap(failures: 0) { daemon, tap in
       daemon.installHotKeys()
       try "[input]\nscroll_gesture_speed = 2\n".write(to: daemon.configURL, atomically: true, encoding: .utf8)
       daemon.reloadConfiguration()
       await daemon.configReloadTask?.value
       #expect(tap.attempts == 2)
-      try "[input]\nscroll_gesture_speed = 2\nscroll_gesture_wheel_notches = 3\n"
-        .write(to: daemon.configURL, atomically: true, encoding: .utf8)
-      daemon.reloadConfiguration()
-      await daemon.configReloadTask?.value
-      #expect(tap.attempts == 3)
+      var toml = "[input]\nscroll_gesture_speed = 2\n"
+      for (attempts, line) in zip(3..., ["wheel_notches = 3", "wheel_smooth = true", "wheel_speed = 2"]) {
+        toml += "scroll_gesture_\(line)\n"
+        try toml.write(to: daemon.configURL, atomically: true, encoding: .utf8)
+        daemon.reloadConfiguration()
+        await daemon.configReloadTask?.value
+        #expect(tap.attempts == attempts)
+      }
     }
   }
 

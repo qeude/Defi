@@ -81,6 +81,8 @@ enum SettingsOption: String, CaseIterable, Sendable {
   case scrollGestureModifier
   case scrollGestureSpeed
   case scrollGestureWheelNotches
+  case scrollGestureWheelSmooth
+  case scrollGestureWheelSpeed
   case scrollGestureSnap
   case haptics
   case overviewGesture
@@ -166,6 +168,8 @@ enum SettingsOption: String, CaseIterable, Sendable {
     case .scrollGestureSnap: (.input, "input.scroll_gesture_snap trackpad swipe free position center snap to columns")
     case .scrollGestureSpeed: (.input, "input.scroll_gesture_speed trackpad swipe gesture faster slower")
     case .scrollGestureWheelNotches: (.input, "input.scroll_gesture_wheel_notches mouse trackball scroll sensitivity slower steps")
+    case .scrollGestureWheelSmooth: (.input, "input.scroll_gesture_wheel_smooth mouse trackball continuous scroll glide")
+    case .scrollGestureWheelSpeed: (.input, "input.scroll_gesture_wheel_speed mouse trackball scroll sensitivity faster slower")
     case .haptics: (.input, "input.haptics trackpad tap vibration force touch swipe drag resize limit")
     case .overviewGesture: (.overview, "input.overview_gesture input.overview_gesture_fingers trackpad swipe gesture three four fingers mission control overview swipe")
     case .overviewGestureFocusesHovered: (.overview, "input.overview_gesture_focuses_hovered trackpad swipe gesture overview close hover mouse mission control swipe down focuses the window under the pointer")
@@ -249,6 +253,8 @@ enum SettingsOption: String, CaseIterable, Sendable {
     case .scrollGestureSnap: "Stop on a column"
     case .scrollGestureSpeed: "Swipe speed"
     case .scrollGestureWheelNotches: "Wheel notches per column"
+    case .scrollGestureWheelSmooth: "Smooth wheel scrolling"
+    case .scrollGestureWheelSpeed: "Wheel speed"
     case .haptics: "Haptic feedback"
     case .overviewGesture: "Trackpad swipe up"
     case .overviewGestureFocusesHovered: "Swipe down goes to the window under the pointer"

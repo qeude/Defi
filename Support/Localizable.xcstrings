@@ -7964,6 +7964,36 @@
           }
         }
       }
+    },
+    "Smooth wheel scrolling" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "滚轮平滑滚动"
+          }
+        }
+      }
+    },
+    "Wheel speed" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "滚轮速度"
+          }
+        }
+      }
+    },
+    "The strip follows the wheel while you hold the modifier, and settles when you release it. Needs Screen Recording and animations; without them, the wheel moves by columns." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按住修饰键时，窗口带会跟随滚轮移动，松开后停靠。需要屏幕录制权限和动画；否则滚轮逐列移动。"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

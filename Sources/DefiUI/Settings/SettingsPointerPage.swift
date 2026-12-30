@@ -121,7 +121,7 @@ struct PointerSettingsView: View {
     .modifier(SettingsRevealModifier(request: request, prepare: prepareReveal))
     .settingsSubpage(item: $subpage, title: \.title) {
       switch $0 {
-      case .fineTune: SwipeOptions(model: model)
+      case .fineTune: SwipeOptions(model: model, request: request)
       case .binding(let accelerator): SettingsShortcutEditor(model: model, recordsMouse: true, mouseBinding: accelerator)
       }
     }
@@ -129,13 +129,15 @@ struct PointerSettingsView: View {
 
   private func prepareReveal() {
     guard request.destination.anchor != nil else { return }
-    subpage = request.reveals(.scrollGestureSpeed, .scrollGestureSnap, .scrollGestureWheelNotches) ? .fineTune : nil
+    subpage = request.reveals(.scrollGestureSpeed, .scrollGestureSnap, .scrollGestureWheelNotches,
+      .scrollGestureWheelSmooth, .scrollGestureWheelSpeed) ? .fineTune : nil
   }
 }
 
 @MainActor
 private struct SwipeOptions: View {
   let model: DefiSettingsModel
+  let request: SettingsRevealRequest
 
   var body: some View {
     let input = model.config.input
@@ -155,13 +157,28 @@ private struct SwipeOptions: View {
       }
       .disabled(!input.scrollGestures)
       Section("Mouse wheel", symbol: "arrow.up.and.down", color: .orange) {
-        SettingsNumberRow(
-          title: SettingsOption.scrollGestureWheelNotches.title, value: Double(input.scrollGestureWheelNotches),
-          range: 1...10, step: 1, unit: "",
-          info: "How far to turn the mouse wheel, with the modifier held, to move one column. Raise it if columns go by too fast.",
-          onChange: { model.set(table: "input", key: "scroll_gesture_wheel_notches", value: wholeNumber($0)) }
-        )
+        Toggle(isOn: boolBinding(model, table: "input", key: "scroll_gesture_wheel_smooth", value: input.scrollGestureWheelSmooth)) {
+          SettingsInfoLabel(SettingsOption.scrollGestureWheelSmooth.title,
+            "The strip follows the wheel while you hold the modifier, and settles when you release it. Needs Screen Recording and animations; without them, the wheel moves by columns.")
+        }
         .disabled(!wheelMoves)
+        if input.scrollGestureWheelSmooth || request.reveals(.scrollGestureWheelSpeed) {
+          SettingsNumberRow(
+            title: SettingsOption.scrollGestureWheelSpeed.title, value: input.scrollGestureWheelSpeed * 100,
+            range: 25...400, step: 5, unit: "%",
+            onChange: { model.set(table: "input", key: "scroll_gesture_wheel_speed", value: String($0 / 100)) }
+          )
+          .disabled(!wheelMoves)
+        }
+        if !input.scrollGestureWheelSmooth || request.reveals(.scrollGestureWheelNotches) {
+          SettingsNumberRow(
+            title: SettingsOption.scrollGestureWheelNotches.title, value: Double(input.scrollGestureWheelNotches),
+            range: 1...10, step: 1, unit: "",
+            info: "How far to turn the mouse wheel, with the modifier held, to move one column. Raise it if columns go by too fast.",
+            onChange: { model.set(table: "input", key: "scroll_gesture_wheel_notches", value: wholeNumber($0)) }
+          )
+          .disabled(!wheelMoves)
+        }
         if !wheelMoves {
           Text(input.scrollGestures
             ? "To use the wheel, turn on “Only while holding the modifier” in Mouse & Trackpad."
@@ -171,6 +188,7 @@ private struct SwipeOptions: View {
       }
     }
     .formStyle(.settingsCards)
+    .animation(.smooth(duration: 0.3), value: input.scrollGestureWheelSmooth)
   }
 }
 

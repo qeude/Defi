@@ -58,6 +58,7 @@ public final class HotKeyManager {
   private let scrollGestureFingers: Int
   private let scrollGestureSpeed: Double
   private let scrollGestureWheelNotches: Int
+  private let wheelGlide: Double?
   private let overviewGestureFingers: Int?
   private let overviewPinch: Bool
   private let userInputTracker: UserInputTracker
@@ -133,6 +134,9 @@ public final class HotKeyManager {
     scrollGestureFingers = config.input.scrollGestureFingers
     scrollGestureSpeed = config.input.scrollGestureSpeed
     scrollGestureWheelNotches = config.input.scrollGestureWheelNotches
+    // The daemon applies the swipe speed to every pan; the wheel has its own.
+    wheelGlide = config.input.scrollGestureWheelSmooth
+      ? config.input.scrollGestureWheelSpeed / config.input.scrollGestureSpeed : nil
     overviewGestureFingers = config.input.overviewGesture ? config.input.overviewGestureFingers : nil
     overviewPinch = config.overview.pinchZoom
     let gestureModifierBits = config.scrollGestureModifier == "none" ? 0 : try? Key(
@@ -223,6 +227,9 @@ public final class HotKeyManager {
       scrollGestureFingers: scrollGestureFingers,
       scrollGestureSpeed: scrollGestureSpeed,
       scrollGestureWheelNotches: scrollGestureWheelNotches,
+      wheelGlide: wheelGlide,
+      // Past every pan of the monitor this one replaces: the overlay tells pans apart by their id alone.
+      lastPanID: UInt64(ProcessInfo.processInfo.systemUptime * 1_000),
       overviewGestureFingers: overviewGestureFingers,
       overviewPinch: overviewPinch,
       // Off the navigation queue: the Overview follows the fingers while layout work waits.
@@ -439,6 +446,8 @@ final class InputMonitor: @unchecked Sendable {
   private var pointerDeliveryGeneration: UInt64 = 0
   private var lastPointerDeliveryTimestamp: TimeInterval?
   private var capturedModifierReleaseState = CapturedHotKeyModifierReleaseState()
+  /// The modifiers held as a wheel's pan ended, until the event that ended it, which both taps see, is recorded.
+  private var releasedWheelBits: UInt64?
   private var overviewModeEnabled = false
   private var cheatsheetVisible = false
   /// Escape cancels the recent windows switcher while it is open.
@@ -454,6 +463,9 @@ final class InputMonitor: @unchecked Sendable {
   private let scrollGestureModifierBits: UInt64?
   private let deliverScrollGesture: @Sendable (ScrollGestureAction) -> Void
   private var scrollGestures: ScrollGestureRecognizer
+  private let stripGlides: @Sendable () -> Bool
+  /// The overlay could not draw the wheel's pan: it moves by columns until the modifier goes up.
+  private var wheelSteps = false
   /// Two for scroll events; three or four for swipes read from the touches.
   private let scrollGestureFingers: Int
   private var fingerSwipe: FingerSwipe
@@ -503,6 +515,11 @@ final class InputMonitor: @unchecked Sendable {
       = { SystemTrackpadSettings.shared.swipes(fingers: $0) },
     scrollGestureSpeed: Double = 1,
     scrollGestureWheelNotches: Int = 1,
+    wheelGlide: Double? = nil,
+    lastPanID: UInt64 = 0,
+    stripGlides: @escaping @Sendable () -> Bool = {
+      RibbonProxyPointerTrack.shared.isEnabled && RibbonProxyStore.shared.isAuthorized
+    },
     overviewGestureFingers: Int? = nil,
     overviewPinch: Bool = false,
     deliverOverviewSwipe: @escaping @Sendable (OverviewSwipeEvent) -> Void = { _ in },
@@ -548,7 +565,8 @@ final class InputMonitor: @unchecked Sendable {
     self.deliverOverviewSwipe = deliverOverviewSwipe
     scrollGestures = ScrollGestureRecognizer(
       modifierIncludesShift: (scrollGestureModifierBits ?? 0) & CGEventFlags.maskShift.rawValue != 0,
-      notchesPerColumn: scrollGestureWheelNotches)
+      notchesPerColumn: scrollGestureWheelNotches, wheelGlide: wheelGlide, lastID: lastPanID)
+    self.stripGlides = stripGlides
     self.userInputTracker = userInputTracker
     self.pointerMotionTracker = pointerMotionTracker
     self.displayPointerRouter = displayPointerRouter
@@ -738,6 +756,7 @@ final class InputMonitor: @unchecked Sendable {
         lock.withLock { recentWindowsMouseButton = nil }
         deliver(HotKeyInvocation(command: "recent-windows cancel", timestamp: timestamp))
       }
+      releaseWheel(at: timestamp)
       swipeStep &+= 1
       if let ended = overviewSwipe?.cancelIfActive(
         at: timestamp, overviewOpen: lock.withLock { self.overviewModeEnabled })
@@ -781,6 +800,10 @@ final class InputMonitor: @unchecked Sendable {
       // No release follows a shortcut another app posts: a key only shows modifiers that are up.
       lock.withLock { announcedModifierBits = isKeyDown ? announcedModifierBits & bits : bits }
       updateModDragTap()
+      if !isKeyDown, let held = scrollGestureModifierBits, bits & held != held { wheelSteps = false }
+      if scrollGestures.wheelPan != nil, let held = scrollGestureModifierBits, isKeyDown || bits & held != held {
+        releaseWheel(at: timestamp, flags: event.flags)
+      }
       noteAppSwitcher(isKeyDown: isKeyDown, event)
       // Like Command-Tab: releasing the shortcut's modifier confirms the selection.
       if type == .flagsChanged, let held = recentWindowsHoldBits, bits & held != held {
@@ -795,6 +818,8 @@ final class InputMonitor: @unchecked Sendable {
     ) && (ShortcutCapture.capturesKeyboard || textInputFocused())
     let tracksGeneralUserInput: Bool
     if type == .flagsChanged {
+      // The keys still held go up one by one: they are no input newer than the focus the released strip asks for.
+      captureReleasedWheel()
       tracksGeneralUserInput = capturedModifierReleaseState.shouldRecord(
         flagsChangedTo: hotKeyModifierBits(event.flags)
       )
@@ -807,6 +832,7 @@ final class InputMonitor: @unchecked Sendable {
       ) && !(type == .scrollWheel && swipeLeftScroll(event))
       if tracksGeneralUserInput {
         capturedModifierReleaseState.reset()
+        if isKeyDown { captureReleasedWheel() }
       }
     }
     // Record once the shortcut is resolved: a captured command must be visible before its
@@ -1036,6 +1062,8 @@ final class InputMonitor: @unchecked Sendable {
       return interceptScroll(event, modifierBits: bits)
     }
     guard type == .keyDown else { return Unmanaged.passUnretained(event) }
+    // Before the shortcut: it acts from the column the strip shows.
+    releaseWheel(at: Double(event.timestamp) / 1_000_000_000, flags: event.flags)
     if let record = ShortcutCapture.captureHandler.withLock({ $0 }) {
       capturedModifierReleaseState.reset()
       recordGeneralUserInput(type: type, event: event, isDefiTextInput: true)
@@ -1461,19 +1489,47 @@ final class InputMonitor: @unchecked Sendable {
     }
   }
 
+  private func captureReleasedWheel() {
+    guard let bits = releasedWheelBits else { return }
+    releasedWheelBits = nil
+    capturedModifierReleaseState.capture(modifierBits: bits)
+  }
+
+  private func releaseWheel(at timestamp: TimeInterval, flags: CGEventFlags = []) {
+    guard scrollGestures.wheelPan != nil else { return }
+    releasedWheelBits = hotKeyModifierBits(flags) | (scrollGestureModifierBits ?? 0)
+    if let travel = scrollGestures.wheelPan.flatMap({ RibbonProxyPointerTrack.shared.wheelTravel($0) }) {
+      scrollGestures.limitWheel(to: travel)
+    }
+    for action in scrollGestures.releaseWheel(at: timestamp) { deliverScrollGesture(action) }
+  }
+
   /// Returns whether the gesture took the input.
   private func route(_ input: ScrollGestureInput) -> Bool {
     let enabled = lock.withLock { !overviewModeEnabled }
+    if let wheel = scrollGestures.wheelPan {
+      wheelSteps = RibbonProxyPointerTrack.shared.refused(wheel.id)
+      if wheelSteps { deliverScrollGesture(.panCancelled(id: wheel.id)) }
+      scrollGestures.limitWheel(to: wheelSteps ? nil : RibbonProxyPointerTrack.shared.wheelTravel(wheel))
+    }
+    if scrollGestures.wheelGlide != nil, scrollGestures.wheelPan == nil, input.phase == 0, input.momentumPhase == 0,
+      input.modifierHeld {
+      scrollGestures.glides = !wheelSteps && stripGlides()
+    }
     let before = scrollGestures.pan
     let (consumed, actions) = scrollGestures.handle(input, enabled: enabled)
+    if let wheel = scrollGestures.wheelPan {
+      scrollGestures.limitWheel(to: RibbonProxyPointerTrack.shared.wheelTravel(wheel))
+    }
     // A held modifier that drives a gesture is not asking for the cheatsheet.
     if consumed, input.momentumPhase == 0, input.phase != 2, input.phase != 4, input.phase != 8 {
       deliverCheatsheet(.dismiss)
     }
     // Kept after the fingers lift: the overlay holds the last travel until the settle.
     if let pan = scrollGestures.pan, pan.id != before?.id || pan.travel != before?.travel {
-      RibbonProxyPointerTrack.shared.setPanTravel(pan, at: input.clock)
-      ScrollPanDetents.shared.setTravel(pan)
+      let isWheel = scrollGestures.wheelPan != nil
+      RibbonProxyPointerTrack.shared.setPanTravel(pan, at: input.clock, isWheel: isWheel)
+      ScrollPanDetents.shared.setTravel(pan, taps: !isWheel)
     }
     for action in actions { deliverScrollGesture(action) }
     return consumed

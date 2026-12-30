@@ -280,6 +280,8 @@ struct ConfigTests {
     ("[input]\nscroll_gesture_speed = 0", .invalidValue("input.scroll_gesture_speed")),
     ("[input]\nscroll_gesture_wheel_notches = 0", .invalidValue("input.scroll_gesture_wheel_notches")),
     ("[input]\nscroll_gesture_wheel_notches = 11", .invalidValue("input.scroll_gesture_wheel_notches")),
+    ("[input]\nscroll_gesture_wheel_speed = 0.0", .invalidValue("input.scroll_gesture_wheel_speed")),
+    ("[input]\nscroll_gesture_wheel_speed = 5.0", .invalidValue("input.scroll_gesture_wheel_speed")),
     ("[input]\nscroll_gesture_fingers = 5", .invalidValue("input.scroll_gesture_fingers")),
     ("[input]\noverview_gesture_fingers = 2", .invalidValue("input.overview_gesture_fingers")),
     ("[input]\nscroll_gesture_modifier = \"none\"", .invalidValue("input.scroll_gesture_modifier")),
@@ -406,6 +408,10 @@ struct ConfigTests {
     #expect(swipe.input.scrollGestureFingers == 3)
     #expect(Config().input.scrollGestureFingers == 2)
     #expect(Config().input.scrollGestureWheelNotches == 1)
+    #expect(!Config().input.scrollGestureWheelSmooth && Config().input.scrollGestureWheelSpeed == 1)
+    let smooth = try Config.decode(
+      Data("[input]\nscroll_gesture_wheel_smooth = true\nscroll_gesture_wheel_speed = 0.5".utf8)).input
+    #expect(smooth.scrollGestureWheelSmooth && smooth.scrollGestureWheelSpeed == 0.5)
     #expect(try Config.decode(Data("[input]\nscroll_gesture_wheel_notches = 3".utf8)).input.scrollGestureWheelNotches == 3)
     #expect(Config().input.scrollGestureSnap)
     #expect(try !Config.decode(Data("[input]\nscroll_gesture_snap = false".utf8)).input.scrollGestureSnap)

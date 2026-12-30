@@ -271,6 +271,11 @@ public final class MacOSPlatform {
       scale: scale, bounds: bounds, dimension: dimension, stiffness: stiffness)
   }
 
+  /// Nothing shows this pan: a wheel that drives it steps by columns instead.
+  public func refuseScrollPan(_ id: UInt64) {
+    if simulatedBackend == nil { RibbonProxyPointerTrack.shared.refusePan(id) }
+  }
+
   /// The gesture released: the next animated layout settles the strip from where it is drawn.
   public func endScrollPan(velocity: Double, vertical: Bool) {
     if let simulatedBackend {
