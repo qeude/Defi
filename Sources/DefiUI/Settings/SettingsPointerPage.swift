@@ -78,6 +78,24 @@ struct PointerSettingsView: View {
         Text("Assign commands to mouse buttons, with optional modifiers. Unassigned buttons keep their normal behavior.")
           .settingsNote()
       }
+      Section("Mouse Wheel", symbol: "arrow.up.and.down", color: .orange) {
+        let wheelMoves = input.scrollGestures && model.config.scrollGestureModifier != "none"
+        SettingsNumberRow(
+          title: SettingsOption.scrollGestureWheelNotches.title,
+          value: Double(input.scrollGestureWheelNotches),
+          range: 1...10, step: 1, unit: "",
+          info: "How far to turn the mouse wheel, with the modifier held, to move one column. Raise it if columns go by too fast.",
+          onChange: { model.set(table: "input", key: "scroll_gesture_wheel_notches", value: wholeNumber($0)) }
+        )
+          .settingsSearchTarget(.scrollGestureWheelNotches)
+          .disabled(!wheelMoves)
+        if !wheelMoves {
+          Text(input.scrollGestures
+            ? "To use the wheel, turn on “Only while holding the modifier” under Trackpad."
+            : "To use the wheel, turn on “Move the strip with swipes” under Trackpad.")
+            .settingsNote()
+        }
+      }
       Section("Trackpad", symbol: "hand.draw", color: .teal) {
         SettingsPointerDemoView(demo: gestureDemo, input: input)
         ScrollGestureSettings(model: model, request: request)

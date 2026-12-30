@@ -278,6 +278,8 @@ struct ConfigTests {
     ("[input]\nscroll_gesture_modifier = \"tab\"", .invalidValue("input.scroll_gesture_modifier")),
     ("[input]\nscroll_gesture_modifier = \"\"", .invalidValue("input.scroll_gesture_modifier")),
     ("[input]\nscroll_gesture_speed = 0", .invalidValue("input.scroll_gesture_speed")),
+    ("[input]\nscroll_gesture_wheel_notches = 0", .invalidValue("input.scroll_gesture_wheel_notches")),
+    ("[input]\nscroll_gesture_wheel_notches = 11", .invalidValue("input.scroll_gesture_wheel_notches")),
     ("[input]\nscroll_gesture_fingers = 5", .invalidValue("input.scroll_gesture_fingers")),
     ("[input]\noverview_gesture_fingers = 2", .invalidValue("input.overview_gesture_fingers")),
     ("[input]\nscroll_gesture_modifier = \"none\"", .invalidValue("input.scroll_gesture_modifier")),
@@ -403,6 +405,8 @@ struct ConfigTests {
     let swipe = try Config.decode(Data("[input]\nscroll_gesture_fingers = 3\nscroll_gesture_modifier = \"none\"".utf8))
     #expect(swipe.input.scrollGestureFingers == 3)
     #expect(Config().input.scrollGestureFingers == 2)
+    #expect(Config().input.scrollGestureWheelNotches == 1)
+    #expect(try Config.decode(Data("[input]\nscroll_gesture_wheel_notches = 3".utf8)).input.scrollGestureWheelNotches == 3)
     #expect(Config().input.scrollGestureSnap)
     #expect(try !Config.decode(Data("[input]\nscroll_gesture_snap = false".utf8)).input.scrollGestureSnap)
     #expect(Config().input.modDragMovesWindows)

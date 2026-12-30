@@ -57,6 +57,7 @@ public final class HotKeyManager {
   private let scrollGestureModifierBits: UInt64
   private let scrollGestureFingers: Int
   private let scrollGestureSpeed: Double
+  private let scrollGestureWheelNotches: Int
   private let overviewGestureFingers: Int?
   private let overviewPinch: Bool
   private let userInputTracker: UserInputTracker
@@ -131,6 +132,7 @@ public final class HotKeyManager {
     self.modDragHandler = config.input.modDragMovesWindows ? modDragHandler : nil
     scrollGestureFingers = config.input.scrollGestureFingers
     scrollGestureSpeed = config.input.scrollGestureSpeed
+    scrollGestureWheelNotches = config.input.scrollGestureWheelNotches
     overviewGestureFingers = config.input.overviewGesture ? config.input.overviewGestureFingers : nil
     overviewPinch = config.overview.pinchZoom
     let gestureModifierBits = config.scrollGestureModifier == "none" ? 0 : try? Key(
@@ -220,6 +222,7 @@ public final class HotKeyManager {
       scrollGestureModifierBits: scrollGestureHandler == nil ? nil : scrollGestureModifierBits,
       scrollGestureFingers: scrollGestureFingers,
       scrollGestureSpeed: scrollGestureSpeed,
+      scrollGestureWheelNotches: scrollGestureWheelNotches,
       overviewGestureFingers: overviewGestureFingers,
       overviewPinch: overviewPinch,
       // Off the navigation queue: the Overview follows the fingers while layout work waits.
@@ -499,6 +502,7 @@ final class InputMonitor: @unchecked Sendable {
     systemSwipes: @escaping @Sendable (_ fingers: Int) -> (horizontal: Bool, vertical: Bool)
       = { SystemTrackpadSettings.shared.swipes(fingers: $0) },
     scrollGestureSpeed: Double = 1,
+    scrollGestureWheelNotches: Int = 1,
     overviewGestureFingers: Int? = nil,
     overviewPinch: Bool = false,
     deliverOverviewSwipe: @escaping @Sendable (OverviewSwipeEvent) -> Void = { _ in },
@@ -543,7 +547,8 @@ final class InputMonitor: @unchecked Sendable {
     self.overviewPinch = overviewPinch
     self.deliverOverviewSwipe = deliverOverviewSwipe
     scrollGestures = ScrollGestureRecognizer(
-      modifierIncludesShift: (scrollGestureModifierBits ?? 0) & CGEventFlags.maskShift.rawValue != 0)
+      modifierIncludesShift: (scrollGestureModifierBits ?? 0) & CGEventFlags.maskShift.rawValue != 0,
+      notchesPerColumn: scrollGestureWheelNotches)
     self.userInputTracker = userInputTracker
     self.pointerMotionTracker = pointerMotionTracker
     self.displayPointerRouter = displayPointerRouter
