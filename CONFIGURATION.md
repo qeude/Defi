@@ -1232,6 +1232,11 @@ usual. Only apps that read display positions notice.
 
 <!-- figure: staircase -->
 
+An automatically hidden Dock on the left or right then opens on the main display. If
+another display sits on that side, the pointer crosses to it before the Dock can open.
+Put the Dock at the bottom, or in System Settings › Displays, make the display at that
+end the main one.
+
 Your own arrangement comes back when Defi quits, and while System Settings ›
 Displays is in front, so you can still change it there.
 
