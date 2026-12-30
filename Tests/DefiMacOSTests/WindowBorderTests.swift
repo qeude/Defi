@@ -364,6 +364,24 @@ struct WindowBorderTests {
   }
 
   @Test
+  func titledWindowStaysRoundWhenWindowServerKeepsReadingZero() {
+    let tab = WindowID(rawValue: 1), sibling = WindowID(rawValue: 2), alone = WindowID(rawValue: 3)
+    var now = 0.0, tabRadius = 0.0
+    // A native tab can read as square for as long as it lives, though it is drawn round.
+    let provider = WindowCornerRadiusProvider(
+      read: { $0 == sibling ? 16 : $0 == tab ? tabRadius : 0 }, hasTitleBar: { _ in true },
+      processID: { $0 == alone ? 20 : 10 }, clock: { now })
+    #expect(provider.radius(for: tab) == defaultWindowCornerRadius && provider.radius(for: alone) == defaultWindowCornerRadius)
+    #expect(provider.radius(for: sibling) == 16)
+    now = 200
+    provider.retain(windowIDs: [tab, alone])
+    #expect(provider.radius(for: tab) == 16, "It takes the corners of its application's other windows")
+    #expect(provider.radius(for: alone) == defaultWindowCornerRadius)
+    tabRadius = 20
+    #expect(provider.radius(for: tab) == 20)
+  }
+
+  @Test
   func displayedBorderFramePrefersNewerWrittenPosition() {
     let observed = Rect(x: 4, y: 34, width: 1977, height: 1360)
     // An unverified position write after the observation moves the border.

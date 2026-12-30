@@ -12,7 +12,7 @@ package func overlaySkipsFades() -> Bool {
 
 @MainActor
 final class WindowBorderManager {
-  private let radiusProvider = WindowCornerRadiusProvider()
+  private let radiusProvider: WindowCornerRadiusProvider
   private let skipsFades: @MainActor () -> Bool
   private var overlays: [WindowID: BorderOverlay] = [:]
   /// Hidden overlays of untracked windows, kept for the next workspace: creating border
@@ -25,9 +25,11 @@ final class WindowBorderManager {
   private(set) var isSuppressed = false
   private let now: () -> CFTimeInterval
   init(
+    radiusProvider: WindowCornerRadiusProvider = WindowCornerRadiusProvider(),
     skipsFades: @escaping @MainActor () -> Bool = overlaySkipsFades,
     now: @escaping () -> CFTimeInterval = CACurrentMediaTime
   ) {
+    self.radiusProvider = radiusProvider
     self.skipsFades = skipsFades
     self.now = now
   }
