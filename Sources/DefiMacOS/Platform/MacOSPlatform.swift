@@ -516,7 +516,10 @@ public final class MacOSPlatform {
   nonisolated let windowIDProvider = AXWindowIDProvider()
 
 
-  @MainActor lazy var borderManager = WindowBorderManager()
+  @MainActor lazy var borderManager = WindowBorderManager(
+    radiusProvider: WindowCornerRadiusProvider(
+      hasTitleBar: { [snapshotEngine] in snapshotEngine.hasTitleBar($0) },
+      processID: { [snapshotEngine] in snapshotEngine.processIDs[$0] }))
   @MainActor lazy var tabIndicatorManager = TabIndicatorManager()
   /// The floating window whose ring already shows in front, until macOS raises it or the wait ends.
   @MainActor var expectedBorderRaise: (windowID: WindowID, deadline: TimeInterval)?

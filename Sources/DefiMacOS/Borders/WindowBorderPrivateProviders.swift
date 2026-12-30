@@ -391,10 +391,17 @@ final class WindowCornerRadiusProvider {
   private let clock: () -> TimeInterval
   private var cache: [WindowID: (radius: Double, retainedAt: TimeInterval)] = [:]
   private var square: [WindowID: (since: TimeInterval, retainedAt: TimeInterval)] = [:]
+  private let hasTitleBar: (WindowID) -> Bool
+  private let processID: (WindowID) -> pid_t?
+  private var radiusByProcess: [pid_t: Double] = [:]
 
   init(read: ((WindowID) -> Double?)? = nil,
+    hasTitleBar: @escaping (WindowID) -> Bool = { _ in false },
+    processID: @escaping (WindowID) -> pid_t? = { _ in nil },
     clock: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
     self.read = read
+    self.hasTitleBar = hasTitleBar
+    self.processID = processID
     self.clock = clock
   }
 
@@ -412,8 +419,15 @@ final class WindowCornerRadiusProvider {
   func radius(for windowID: WindowID) -> Double {
     if let cached = cache[windowID] { return cached.radius }
     let native = read.map { $0(windowID) } ?? readRadius(for: windowID)
-    if let native, native > 0 { cache[windowID] = (native, clock()) }
+    if let native, native > 0 {
+      cache[windowID] = (native, clock())
+      if let process = processID(windowID) { radiusByProcess[process] = native }
+    }
     guard native == 0 else { return resolvedWindowBorderRadius(nativeRadius: native) }
+    // WindowServer can keep reading 0 for a native tab, though macOS draws it round.
+    if hasTitleBar(windowID) {
+      return processID(windowID).flatMap { radiusByProcess[$0] } ?? defaultWindowCornerRadius
+    }
     // Also what a window reads as until its first frame reaches WindowServer: square only once it lasts.
     let now = clock(), since = square[windowID]?.since ?? now
     square[windowID] = (since, now)

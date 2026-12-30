@@ -452,6 +452,14 @@ final class SnapshotEngine: @unchecked Sendable {
     }
   }
 
+  /// Only a window with a title bar has a close button or native tabs.
+  func hasTitleBar(_ windowID: WindowID) -> Bool {
+    withLockedStorage {
+      $0.windowManagementCapabilities[windowID]?.closeButton != nil
+        || $0.nativeTabHiddenMembersByWindowID[windowID]?.isEmpty == false
+    }
+  }
+
   func forgetWindowClassificationTraces(keeping retained: (WindowID) -> Bool) {
     withLockedStorage { $0.windowClassificationTraces = $0.windowClassificationTraces.filter { retained($0.key) } }
   }
