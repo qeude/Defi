@@ -149,20 +149,34 @@ struct DisplayArrangementControllerTests {
   }
 
   @Test
-  func `The hidden Dock's edge follows the Dock's settings`() throws {
-    let domain = "defi-test-\(UUID().uuidString)"
-    let defaults = try #require(UserDefaults(suiteName: domain))
-    defer { defaults.removePersistentDomain(forName: domain) }
-    let dock = DockSettings(domain: domain)
-    #expect(dock.hiddenEdge == nil)
-    defaults.set(true, forKey: "autohide")
-    #expect(dock.hiddenEdge == .down)
-    for (orientation, edge) in [("left", Direction.left), ("right", .right), ("bottom", .down)] {
-      defaults.set(orientation, forKey: "orientation")
-      #expect(dock.hiddenEdge == edge)
+  func `The hidden Dock's edge follows the Dock's settings`() async throws {
+    // A path keeps the scratch settings out of ~/Library/Preferences, where cfprefsd leaves an empty file.
+    let directory = FileManager.default.temporaryDirectory.appending(path: "defi-test-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let domain = directory.appending(path: "dock").path
+    // Another process writes, as the Dock and System Settings do.
+    func defaults(_ arguments: String...) throws {
+      let process = try Process.run(URL(filePath: "/usr/bin/defaults"), arguments: arguments)
+      process.waitUntilExit()
+      #expect(process.terminationStatus == 0)
     }
-    defaults.set(false, forKey: "autohide")
+    let dock = DockSettings(domain: domain)
+    func follows(_ edge: Direction?) async throws -> Bool {
+      let deadline = ContinuousClock.now + .seconds(5)
+      // real-time: cfprefsd reports another process's write when it likes.
+      while dock.hiddenEdge != edge, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(1)) }
+      return dock.hiddenEdge == edge
+    }
     #expect(dock.hiddenEdge == nil)
+    try defaults("write", domain, "autohide", "-bool", "true")
+    #expect(try await follows(.down))
+    for (orientation, edge) in [("left", Direction.left), ("right", .right), ("bottom", .down)] {
+      try defaults("write", domain, "orientation", orientation)
+      #expect(try await follows(edge))
+    }
+    try defaults("write", domain, "autohide", "-bool", "false")
+    #expect(try await follows(nil))
   }
 
   @Test
