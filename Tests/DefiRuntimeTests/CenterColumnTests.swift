@@ -81,6 +81,25 @@ struct CenterColumnTests {
   }
 
   @Test
+  func `Centered view holds through a column pinned to the edge`() throws {
+    for (edge, focused, other) in [(ColumnPin.left, 2, 1), (.right, 0, 1)] {
+      var state = makeState(columns: 3, width: 0.2)
+      let pinnedColumn = edge == .left ? 0 : 2
+      state.monitors[0].workspaces[0].columns[pinnedColumn].pin = edge
+      state.monitors[0].workspaces[0].focusedColumn = focused
+      synchronizeScrollOffsets(state: &state, viewports: vp)
+      try centered(.centerColumn, in: &state)
+      let held = state.monitors[0].workspaces[0].targetScrollOffset
+      #expect(held < 0)
+      for column in [pinnedColumn, other] {
+        try centered(.focusWindowID(wid(UInt64(column + 1))), in: &state)
+        #expect(state.monitors[0].workspaces[0].focusedColumn == column)
+        #expect(abs(state.monitors[0].workspaces[0].targetScrollOffset - held) < 1e-9)
+      }
+    }
+  }
+
+  @Test
   func `Center column handles empty, floating, pinned, and fullscreen states`() throws {
     #expect(try changedState(after: .centerColumn, on: monitorID, from: makeState(columns: 0)) == nil)
 

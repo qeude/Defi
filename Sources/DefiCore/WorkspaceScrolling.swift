@@ -84,7 +84,8 @@ private func focusedColumnScrollTarget(
   let pinnedColumns = strip.pinned
   // A pinned column is always in view, so selecting it leaves the strip where it is heading.
   if pinnedColumns.contains(workspace.focusedColumn) {
-    return (min(max(workspace.targetScrollOffset, 0), maxContentScroll), recordedFocus)
+    return (
+      recordedFocus?.heldOffset ?? min(max(workspace.targetScrollOffset, 0), maxContentScroll), recordedFocus)
   }
   let focusedLeft = left(workspace.focusedColumn)
   let focusedWidth =
