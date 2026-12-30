@@ -228,6 +228,8 @@ public final class HotKeyManager {
       scrollGestureSpeed: scrollGestureSpeed,
       scrollGestureWheelNotches: scrollGestureWheelNotches,
       wheelGlide: wheelGlide,
+      // Past every pan of the monitor this one replaces: the overlay tells pans apart by their id alone.
+      lastPanID: UInt64(ProcessInfo.processInfo.systemUptime * 1_000),
       overviewGestureFingers: overviewGestureFingers,
       overviewPinch: overviewPinch,
       // Off the navigation queue: the Overview follows the fingers while layout work waits.
@@ -512,6 +514,7 @@ final class InputMonitor: @unchecked Sendable {
     scrollGestureSpeed: Double = 1,
     scrollGestureWheelNotches: Int = 1,
     wheelGlide: Double? = nil,
+    lastPanID: UInt64 = 0,
     stripGlides: @escaping @Sendable () -> Bool = {
       RibbonProxyPointerTrack.shared.isEnabled && RibbonProxyStore.shared.isAuthorized
     },
@@ -560,7 +563,7 @@ final class InputMonitor: @unchecked Sendable {
     self.deliverOverviewSwipe = deliverOverviewSwipe
     scrollGestures = ScrollGestureRecognizer(
       modifierIncludesShift: (scrollGestureModifierBits ?? 0) & CGEventFlags.maskShift.rawValue != 0,
-      notchesPerColumn: scrollGestureWheelNotches, wheelGlide: wheelGlide)
+      notchesPerColumn: scrollGestureWheelNotches, wheelGlide: wheelGlide, lastID: lastPanID)
     self.stripGlides = stripGlides
     self.userInputTracker = userInputTracker
     self.pointerMotionTracker = pointerMotionTracker
@@ -1518,7 +1521,7 @@ final class InputMonitor: @unchecked Sendable {
     // Kept after the fingers lift: the overlay holds the last travel until the settle.
     if let pan = scrollGestures.pan, pan.id != before?.id || pan.travel != before?.travel {
       let isWheel = scrollGestures.wheelPan != nil
-      RibbonProxyPointerTrack.shared.setPanTravel(pan, at: input.clock, isWheel: isWheel, starts: pan.id != before?.id)
+      RibbonProxyPointerTrack.shared.setPanTravel(pan, at: input.clock, isWheel: isWheel)
       ScrollPanDetents.shared.setTravel(pan, taps: !isWheel)
     }
     for action in actions { deliverScrollGesture(action) }

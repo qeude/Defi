@@ -248,11 +248,10 @@ final class RibbonProxyPointerTrack: @unchecked Sendable {
   private var modeGeneration: UInt64 = 0
 
   /// `time` is when the fingers were there, on the display link's clock.
-  /// Ids start over with each configuration, so one alone does not tell a new pan: `starts` does.
-  func setPanTravel(_ pan: (id: UInt64, travel: Double), at time: TimeInterval, isWheel: Bool = false, starts: Bool = false) {
+  func setPanTravel(_ pan: (id: UInt64, travel: Double), at time: TimeInterval, isWheel: Bool = false) {
     let now = CACurrentMediaTime()
     lock.withLock {
-      if starts || panTravel?.id != pan.id { panTravel = (pan.id, PanResampler(), isWheel ? WheelGlide() : nil) }
+      if panTravel?.id != pan.id { panTravel = (pan.id, PanResampler(), isWheel ? WheelGlide() : nil) }
       if isWheel { panTravel?.wheel?.target = pan.travel } else { panTravel?.samples.add(pan.travel, time: time, now: now) }
     }
   }

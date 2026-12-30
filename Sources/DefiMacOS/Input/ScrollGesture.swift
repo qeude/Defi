@@ -90,7 +90,7 @@ struct ScrollGestureRecognizer {
 
   private var gesture: Gesture?
   private var swallowsMomentum = false
-  private var nextID: UInt64 = 0
+  private var nextID: UInt64
   private var lastWheelWorkspaceStep = -Double.infinity
   /// Wheel notches turned towards the next column, signed by direction.
   private var columnNotches = 0
@@ -109,7 +109,8 @@ struct ScrollGestureRecognizer {
   var glides = true
 
   init(modifierIncludesShift: Bool = false, horizontal: Bool = true, vertical: Bool = true, notchesPerColumn: Int = 1,
-    wheelGlide: Double? = nil) {
+    wheelGlide: Double? = nil, lastID: UInt64 = 0) {
+    nextID = lastID
     self.wheelGlide = wheelGlide
     self.notchesPerColumn = notchesPerColumn
     self.modifierIncludesShift = modifierIncludesShift

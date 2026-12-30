@@ -1129,7 +1129,7 @@ struct ScrollGestureTests {
     let actions = Mutex<[ScrollGestureAction]>([])
     let monitor = InputMonitor(
       bindings: [:], userInputTracker: UserInputTracker(), pointerMotionTracker: PointerMotionTracker(),
-      tracksPointerWindowTransitions: false, scrollGestureModifierBits: bits, wheelGlide: 0.5,
+      tracksPointerWindowTransitions: false, scrollGestureModifierBits: bits, wheelGlide: 0.5, lastPanID: 40,
       stripGlides: { glides }, deliverScrollGesture: { action in actions.withLock { $0.append(action) } },
       deliver: { _ in }, deliverOverview: { _ in }, deliverPointerMotion: { _ in }, tapReenabled: { _ in })
     var stamp: UInt64 = 1_000_000_000
@@ -1149,8 +1149,8 @@ struct ScrollGestureTests {
     release.timestamp = 4_000_000_000
     _ = monitor.handle(type: .flagsChanged, event: release)
     #expect(actions.withLock { $0 } == (glides
-      ? [.panBegan(id: 1, vertical: false, location: .zero, timestamp: 2),
-        .panEnded(id: 1, travel: -150, velocity: 0, timestamp: 4)]
+      ? [.panBegan(id: 41, vertical: false, location: .zero, timestamp: 2),
+        .panEnded(id: 41, travel: -150, velocity: 0, timestamp: 4)]
       : [.focusColumn(.right, timestamp: 2), .focusColumn(.right, timestamp: 3)]))
   }
 
