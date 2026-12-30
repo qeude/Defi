@@ -644,8 +644,9 @@ More Gestures.
 - A thumb or palm that stays put is no finger of a swipe. The others carry it once they
   went 4% of the trackpad. Two fingers scrolling beside a resting thumb never move
   the strip.
-- The mouse wheel moves one column or workspace per notch, at most one every
-  150 ms.
+- The mouse wheel moves one workspace per notch, at most one every 150 ms, and one
+  column every `scroll_gesture_wheel_notches` notches, without that limit. Turning back
+  or releasing the modifier as the wheel turns starts the count over.
 - On a Force Touch trackpad, a light tap marks each column or workspace the swipe
   would land on if you let go there. A fast flick taps once. `haptics = false`
   turns the taps off.

@@ -881,6 +881,7 @@ Command-Tab, and `defi` commands do not.
 | `scroll_gesture_fingers` | `2` | `2`, `3`, `4` | Fingers that swipe the strip. Two-finger swipes are scrolls, so they need the modifier. |
 | `scroll_gesture_snap` | `true` | boolean | Stops a sideways swipe on a column. `false` stops it where you let go. |
 | `scroll_gesture_speed` | `1.0` | `0.25` to `4` | Multiplies how far a swipe goes. |
+| `scroll_gesture_wheel_notches` | `1` | `1` to `10` | Mouse wheel notches to move one column. Raise it if a trackball or a free-spinning wheel goes past the column you want. |
 | `haptics` | `true` | boolean | Taps your finger when a swipe or a dragged window reaches another place. Force Touch trackpads only. |
 
 **Overview swipe**
@@ -924,7 +925,8 @@ System Settings › Trackpad › More Gestures.
 - Sideways, the strip stops on the nearest column. A quick flick goes one column
   at most.
 - Up or down, a swipe goes one workspace at most.
-- The mouse wheel goes one column or workspace per notch.
+- The mouse wheel goes one column or workspace per notch. For columns,
+  `scroll_gesture_wheel_notches` asks for more notches.
 
 </details>
 
@@ -1638,6 +1640,7 @@ scroll_gestures = false
 scroll_gesture_modifier = "ctrl+alt"   # follows mod when unset
 scroll_gesture_fingers = 2
 scroll_gesture_speed = 1.0
+scroll_gesture_wheel_notches = 1
 scroll_gesture_snap = true
 haptics = true
 overview_gesture = false

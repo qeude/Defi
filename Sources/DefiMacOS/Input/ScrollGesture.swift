@@ -88,6 +88,9 @@ struct ScrollGestureRecognizer {
   private var swallowsMomentum = false
   private var nextID: UInt64 = 0
   private var lastWheelWorkspaceStep = -Double.infinity
+  /// Wheel notches turned towards the next column, signed by direction.
+  private var columnNotches = 0
+  let notchesPerColumn: Int
   /// Whether the shift key itself is the gesture modifier: shift then cannot turn a wheel sideways.
   let modifierIncludesShift: Bool
   /// The axes a swipe may pan; a swipe locking onto another axis is left alone.
@@ -95,7 +98,8 @@ struct ScrollGestureRecognizer {
   /// The Overview's swipe has the same fingers and takes them up and down.
   var sharesVertical = false
 
-  init(modifierIncludesShift: Bool = false, horizontal: Bool = true, vertical: Bool = true) {
+  init(modifierIncludesShift: Bool = false, horizontal: Bool = true, vertical: Bool = true, notchesPerColumn: Int = 1) {
+    self.notchesPerColumn = notchesPerColumn
     self.modifierIncludesShift = modifierIncludesShift
     self.horizontal = horizontal
     self.vertical = vertical
@@ -191,11 +195,19 @@ struct ScrollGestureRecognizer {
       if input.momentumPhase == Self.momentumEnded { swallowsMomentum = false }
       return (true, [])
     }
-    // A wheel, or a smooth device without phases: one step per line, like Niri's
-    // Mod+Wheel binds (workspaces rate-limited to one per 150 ms).
-    guard enabled, input.modifierHeld, gesture == nil else { return (false, []) }
+    // A wheel, or a smooth device without phases, like Niri's Mod+Wheel binds: columns step every
+    // `notchesPerColumn` events, workspaces at most once per 150 ms.
+    guard enabled, input.modifierHeld, gesture == nil else {
+      columnNotches = 0
+      return (false, [])
+    }
     let lineX = input.lineX != 0 || modifierIncludesShift || !input.shiftHeld ? input.lineX : input.lineY
     if lineX != 0 {
+      let notch = lineX < 0 ? -1 : 1
+      // Turning back starts over, as in Niri's scroll tracker.
+      columnNotches = columnNotches * notch < 0 ? notch : columnNotches + notch
+      guard abs(columnNotches) >= notchesPerColumn else { return (true, []) }
+      columnNotches = 0
       return (true, [.focusColumn(lineX < 0 ? .right : .left, timestamp: input.timestamp)])
     }
     guard input.lineY != 0 else { return (true, []) }

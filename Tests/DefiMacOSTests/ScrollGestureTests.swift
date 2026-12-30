@@ -1106,6 +1106,23 @@ struct ScrollGestureTests {
   }
 
   @Test
+  func `More wheel notches per column slow the columns and leave workspaces alone`() {
+    var recognizer = ScrollGestureRecognizer(notchesPerColumn: 3), time = 0.0
+    func turn(x: Int64 = 0, y: Int64 = 0, held: Bool = true) -> [ScrollGestureAction] {
+      time += 1
+      return recognizer.handle(
+        ScrollGestureInput(lineX: x, lineY: y, modifierHeld: held, timestamp: time), enabled: true).actions
+    }
+    // A fast wheel reports several lines for one notch.
+    #expect([-1, -5, -1, -1, -1].map { turn(x: $0) } == [[], [], [.focusColumn(.right, timestamp: 3)], [], []])
+    // Turning back starts over.
+    #expect([1, 1, 1].map { turn(x: $0) } == [[], [], [.focusColumn(.left, timestamp: 8)]])
+    // So does scrolling without the modifier.
+    #expect(turn(x: 1).isEmpty && turn(x: 1).isEmpty && turn(x: 1, held: false).isEmpty && turn(x: 1).isEmpty)
+    #expect(turn(y: -1) == [.focusWorkspace(.down, timestamp: 13)])
+  }
+
+  @Test
   func `A software Hyper announced by flags events arms a trackpad swipe without flags`() throws {
     let hyper = CGEventFlags([.maskControl, .maskAlternate, .maskCommand]).rawValue
     let event = try #require(CGEvent(

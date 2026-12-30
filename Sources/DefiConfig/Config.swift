@@ -147,6 +147,9 @@ public struct Config: Equatable, Sendable {
     guard (0.25...4).contains(input.scrollGestureSpeed) else {
       throw ConfigError.invalidValue("input.scroll_gesture_speed")
     }
+    guard (1...10).contains(input.scrollGestureWheelNotches) else {
+      throw ConfigError.invalidValue("input.scroll_gesture_wheel_notches")
+    }
     let columnWidths: [(String, Double?, [Double]?)] =
       [("layout", layout.defaultColumnWidth, layout.presetColumnWidths)]
       + layout.monitors.sorted { $0.key < $1.key }.map {

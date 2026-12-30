@@ -235,46 +235,6 @@
         }
       }
     },
-    "App icons" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "App 图标"
-          }
-        }
-      }
-    },
-    "Bars" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "条形"
-          }
-        }
-      }
-    },
-    "Fill columns with app colors" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "用 App 颜色填充列"
-          }
-        }
-      }
-    },
-    "Show columns as" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "列显示为"
-          }
-        }
-      }
-    },
     "↩  Open" : {
       "localizations" : {
         "zh-Hans" : {
@@ -341,16 +301,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "原生 macOS 滚动列窗口管理器。"
-          }
-        }
-      }
-    },
-    "The wallpaper is drawn over the edge and the shadow of hidden windows. Without Screen Recording, a thin black line covers the edge." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "用墙纸遮住隐藏窗口的边缘和阴影。未授予屏幕录制权限时，仅用一条细黑线遮住边缘。"
           }
         }
       }
@@ -708,6 +658,16 @@
         }
       }
     },
+    "App icons" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "App 图标"
+          }
+        }
+      }
+    },
     "App Rules" : {
       "localizations" : {
         "zh-Hans" : {
@@ -837,6 +797,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "返回 %@"
+          }
+        }
+      }
+    },
+    "Bars" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "条形"
           }
         }
       }
@@ -2207,6 +2177,16 @@
         }
       }
     },
+    "Fill columns with app colors" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "用 App 颜色填充列"
+          }
+        }
+      }
+    },
     "Fill free width" : {
       "localizations" : {
         "zh-Hans" : {
@@ -2843,6 +2823,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "聚焦指针下的窗口时，窗口带最多可滚动的距离（占屏幕宽度的百分比）。0% 表示仅聚焦已完全可见的窗口。"
+          }
+        }
+      }
+    },
+    "How far to turn the mouse wheel, with the modifier held, to move one column. Raise it if columns go by too fast." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按住修饰键时，鼠标滚轮需转动多少格才会移动一列。如果列切换得太快，请调高此值。"
           }
         }
       }
@@ -3670,6 +3660,16 @@
     },
     "Mouse Middle" : {
 
+    },
+    "Mouse Wheel" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "鼠标滚轮"
+          }
+        }
+      }
     },
     "Move column left" : {
       "localizations" : {
@@ -5554,6 +5554,16 @@
         }
       }
     },
+    "Same fingers as the strip: left or right moves the columns, up or down opens and closes the Overview. To swipe between workspaces, choose different numbers of fingers." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "与窗口带使用相同的手指数：向左或向右轻扫移动列，向上或向下轻扫打开和关闭概览。若要通过轻扫切换工作区，请选择不同的手指数。"
+          }
+        }
+      }
+    },
     "same presets" : {
       "localizations" : {
         "zh-Hans" : {
@@ -5570,16 +5580,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "相同宽度"
-          }
-        }
-      }
-    },
-    "Same fingers as the strip: left or right moves the columns, up or down opens and closes the Overview. To swipe between workspaces, choose different numbers of fingers." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "与窗口带使用相同的手指数：向左或向右轻扫移动列，向上或向下轻扫打开和关闭概览。若要通过轻扫切换工作区，请选择不同的手指数。"
           }
         }
       }
@@ -5840,6 +5840,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "按住主修饰键时显示快捷键速查表"
+          }
+        }
+      }
+    },
+    "Show columns as" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "列显示为"
           }
         }
       }
@@ -6447,6 +6457,16 @@
         }
       }
     },
+    "The wallpaper is drawn over the edge and the shadow of hidden windows. Without Screen Recording, a thin black line covers the edge." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "用墙纸遮住隐藏窗口的边缘和阴影。未授予屏幕录制权限时，仅用一条细黑线遮住边缘。"
+          }
+        }
+      }
+    },
     "The width the window’s column opens at. You can still resize it." : {
       "localizations" : {
         "zh-Hans" : {
@@ -6589,6 +6609,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "标题：%@"
+          }
+        }
+      }
+    },
+    "To use the wheel, turn on “Move the strip with swipes” under Trackpad." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "若要使用滚轮，请在“触控板”中打开“轻扫移动窗口带”。"
+          }
+        }
+      }
+    },
+    "To use the wheel, turn on “Only while holding the modifier” under Trackpad." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "若要使用滚轮，请在“触控板”中打开“仅在按住修饰键时”。"
           }
         }
       }
@@ -7045,6 +7085,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "新功能…"
+          }
+        }
+      }
+    },
+    "Wheel notches per column" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "每列滚轮格数"
           }
         }
       }
