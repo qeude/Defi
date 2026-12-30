@@ -716,7 +716,7 @@ final class ParkingCoverManager {
       guards.contains { image, area in captureDesktop(area, under: windows).map { !parkingImagesMatch($0, image) } == true }
     }.value
     if stale, armed == guardArming { rearmGuards(swap: true) }
-    guard !samples.isEmpty, stale || guards.count < samples.count else { return false }
+    // Even under a fresh guard, which fades out over the cover: something else may have redrawn it since the change.
     return await Task.detached(priority: .utility) { [samples] in
       samples.contains { area, image in captureDesktop(area).map { !parkingImagesMatch($0, image) } == true }
     }.value
