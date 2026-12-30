@@ -101,6 +101,7 @@ final class WindowBorderManager {
   }
   /// Corner radii last sent to the ribbon overlay, which draws the same rings.
   private var reportedRadii: [WindowID: Double] = [:]
+  private var reportedFitted: Set<WindowID> = []
   private var appliedPlans = 0
   private var skippedPlans = 0
   private var geometryUpdateCount = 0
@@ -287,7 +288,7 @@ final class WindowBorderManager {
           replaced.setStacking(.inactive(for: previousActiveWindowID))
           replaced.setDim(0, animated: false)
           _ = replaced.syncGeometry(
-            frame: previousFrame, width: style.width, windowRadius: radius(for: previousActiveWindowID),
+            frame: previousFrame, width: style.width, windowCorners: corners(for: previousActiveWindowID, at: previousFrame),
             captureEnabled: style.captureEnabled, placement: style.placement)
           overlays[previousActiveWindowID] = replaced
         }
@@ -332,7 +333,7 @@ final class WindowBorderManager {
       _ = overlay.syncGeometry(
         frame: displayedFrame,
         width: style.width,
-        windowRadius: radius(for: windowID),
+        windowCorners: corners(for: windowID, at: displayedFrame),
         captureEnabled: style.captureEnabled,
         placement: style.placement
       )
@@ -360,7 +361,7 @@ final class WindowBorderManager {
       let changed = overlay.syncGeometry(
         frame: frame,
         width: style.width,
-        windowRadius: radius(for: windowID),
+        windowCorners: corners(for: windowID, at: frame),
         captureEnabled: style.captureEnabled,
         placement: style.placement
       )
@@ -409,10 +410,15 @@ final class WindowBorderManager {
     radiusProvider.retain(
       windowIDs: trackedWindowIDs.union(overlays.keys)
     )
-    let radii = Dictionary(uniqueKeysWithValues: trackedWindowIDs.map { ($0, radius(for: $0)) })
-    if radii != reportedRadii {
+    let radii = Dictionary(uniqueKeysWithValues: trackedWindowIDs.map { ($0, radiusProvider.radius(for: $0)) })
+    let fitted = trackedWindowIDs.filter(radiusProvider.fitsScreen)
+    if radii != reportedRadii || fitted != reportedFitted {
       reportedRadii = radii
-      NavigationActor.enqueue { RibbonProxyPresenter.cornerRadii.merge(radii) { $1 } }
+      reportedFitted = fitted
+      NavigationActor.enqueue {
+        RibbonProxyPresenter.cornerRadii.merge(radii) { $1 }
+        RibbonProxyPresenter.screenFittedWindowIDs.formUnion(fitted)
+      }
     }
     // With a dim, the focused window keeps its overlay too: refocusing only changes opacities.
     let desiredAssignments = (plan.style.inactiveDim > 0 ? plan.tracked : plan.inactive + [plan.active].compactMap { $0 })
@@ -457,7 +463,7 @@ final class WindowBorderManager {
         frame: frame,
         width: plan.style.width,
         color: ringColor,
-        windowRadius: radius(for: windowID),
+        windowCorners: corners(for: windowID, at: frame),
         captureEnabled: plan.style.captureEnabled,
         placement: plan.style.placement
       )
@@ -566,8 +572,8 @@ final class WindowBorderManager {
     if let pendingPulse { pulseActiveRing(for: pendingPulse.windowID, requestedAt: pendingPulse.requestedAt) }
   }
 
-  private func radius(for windowID: WindowID) -> Double {
-    radiusProvider.radius(for: windowID)
+  private func corners(for windowID: WindowID, at frame: Rect) -> WindowCorners {
+    radiusProvider.corners(for: windowID, at: frame, screens: BorderScreens.current.round)
   }
 
   private func reusableOrNewOverlay(

@@ -15,7 +15,7 @@ struct ResourceFluidityPolicyTests {
     defer { overlay.hide() }
     func move(_ x: Double) {
       overlay.sync(frame: Rect(x: x, y: 100, width: 800, height: 600), width: 4,
-        color: 0xffff_ffff, windowRadius: 12, captureEnabled: false, placement: .inside)
+        color: 0xffff_ffff, windowCorners: WindowCorners(12), captureEnabled: false, placement: .inside)
       overlay.applyCompositorFallback()
     }
     move(100)
@@ -54,7 +54,7 @@ struct ResourceFluidityPolicyTests {
     let overlay = BorderOverlay(windowID: WindowID(rawValue: 1), now: { 0 })
     defer { overlay.hide() }
     overlay.sync(frame: Rect(x: 100, y: 100, width: 800, height: 600), width: 4,
-      color: 0xffff_ffff, windowRadius: 12, captureEnabled: false, placement: .inside)
+      color: 0xffff_ffff, windowCorners: WindowCorners(12), captureEnabled: false, placement: .inside)
     overlay.setDim(0.4, animated: false)
     let count = overlay.orderingCount
     overlay.orderDimAgain()

@@ -1011,7 +1011,7 @@ struct RibbonProxyTests {
     let layer = CALayer(), ring = CALayer()
     ring.name = "border"; ring.borderWidth = 4
     layer.addSublayer(ring)
-    layer.setValue(16.0, forKey: "defiWindowRadius")
+    layer.setValue(WindowCorners(16), forKey: ribbonProxyCornersKey)
     let frames = ribbonProxySublayerFrames(layer, size: CGSize(width: 800, height: 600),
       borderStyle: WindowBorderStyle(config: BordersConfig(placement: "outside")))
     #expect(frames.first?.1 == CGRect(x: -4, y: -4, width: 808, height: 608))
