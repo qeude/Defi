@@ -658,14 +658,26 @@ struct OverviewSwipe {
 /// such as macOS starting its own scroll mid-swipe, or fewer than `minFingers` while no
 /// multi-finger gesture is active. Lifted fingers still come, as ended touches.
 /// `aspect` is the trackpad's height over its width, 1 when it does not say.
-/// AppKit returns no touches off the main thread.
+/// Without `TrackpadContacts`, AppKit reads them, and only on the main thread.
 func trackpadTouches(
   _ event: CGEvent,
   minFingers: Int = 1,
   active: inout Bool,
-  cachedAspect: inout Double
+  cachedAspect: inout (device: UInt64, value: Double)
 ) -> (touches: [(id: Int, position: CGPoint)], aspect: Double)? {
   precondition(Thread.isMainThread)
+  if let contacts = TrackpadContacts(event) {
+    if !active {
+      guard contacts.touching.count >= minFingers else { return nil }
+      active = true
+    } else if contacts.touching.isEmpty {
+      active = false
+    }
+    if contacts.device != cachedAspect.device {
+      cachedAspect = (contacts.device, TrackpadContacts.aspect(ofDevice: contacts.device) ?? cachedAspect.value)
+    }
+    return (contacts.touching, cachedAspect.value)
+  }
   guard let event = NSEvent(cgEvent: event) else { return nil }
   let touching = event.touches(matching: .touching, in: nil)
   if !active {
@@ -676,9 +688,9 @@ func trackpadTouches(
     active = false
   }
   if let size = touching.first?.deviceSize, size.width > 0, size.height > 0 {
-    cachedAspect = size.height / size.width
+    cachedAspect.value = size.height / size.width
   }
-  return (touching.map { (($0.identity as AnyObject).hash, $0.normalizedPosition) }, cachedAspect)
+  return (touching.map { (($0.identity as AnyObject).hash, $0.normalizedPosition) }, cachedAspect.value)
 }
 
 extension ScrollGestureInput {

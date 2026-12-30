@@ -489,7 +489,7 @@ final class InputMonitor: @unchecked Sendable {
   private var stripSwipeHeld = false
   /// Main-thread state for filtering single- and two-finger touches before waking this thread.
   private var multiFingerGestureActive = false
-  private var cachedTrackpadAspect = 1.0
+  private var cachedTrackpadAspect: (device: UInt64, value: Double) = (0, 1)
   /// Modifiers the latest flags event announced. A Hyper key remapped in software
   /// announces them only there: the trackpad's scroll events never carry them.
   private var announcedModifierBits: UInt64 = 0
