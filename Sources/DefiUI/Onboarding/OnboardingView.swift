@@ -30,7 +30,7 @@ struct OnboardingView: View {
           case .modKey:
             ModKeyStepView(state: state)
           case .navigation:
-            NavigationStepView(state: state, onOpenSettings: { onOpenSettings(.keyboard) })
+            NavigationStepView(state: state, onOpenSettings: { onOpenSettings(.shortcuts) })
           }
         }
         .id(state.step)

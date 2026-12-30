@@ -57,7 +57,7 @@ public final class DefiSettingsRuntimeStatus {
   public private(set) var lastValidConfig: Config?
   /// Accelerators another app reserves. Their rows read "Held by another app" the next time Settings refreshes.
   public private(set) var heldShortcuts: Set<String> = []
-  var requestedSettingsPage: SettingsPage?
+  var requestedSettings: SettingsDestination?
   /// Told of each configuration Settings has just written to the file.
   @ObservationIgnored public var onSave: ((Config) -> Void)?
 
@@ -68,7 +68,7 @@ public final class DefiSettingsRuntimeStatus {
   public func updateConfiguration(_ config: Config) { lastValidConfig = config }
 }
 
-/// What the Keyboard page reads instead of the configuration. The page stays built while hidden, so it must
+/// What the Shortcuts page reads instead of the configuration. The page stays built while hidden, so it must
 /// change only when something the page shows does.
 struct SettingsKeyboardState {
   struct Shown: Equatable {
@@ -408,7 +408,7 @@ public final class DefiSettingsModel {
   }
 
   /// An explicit link choice for the spacing editor; `nil` links edges whose values match.
-  /// Kept here so leaving the Layout page does not forget an unlink.
+  /// Kept here so leaving the Spacing page does not forget an unlink.
   public var linksHorizontalEdges: Bool?
   public var linksVerticalEdges: Bool?
 

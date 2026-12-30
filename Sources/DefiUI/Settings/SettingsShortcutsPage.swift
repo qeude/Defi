@@ -4,39 +4,29 @@ import DefiModel
 import SwiftUI
 import DefiMacOS
 
+private enum ShortcutsSubpage: Identifiable {
+  case modifierOptions, newShortcut
+  var id: Self { self }
+}
+
 @MainActor
-struct KeyboardSettingsView: View {
+struct ShortcutsSettingsView: View {
   let model: DefiSettingsModel
   let request: SettingsRevealRequest
   @AppStorage(displayModDefaultsKey) private var displayMod = false
-  @State private var shortcutSheet: ShortcutSheet?
+  @State private var subpage: ShortcutsSubpage?
   @State private var search = ShortcutSearch()
   @State private var slotsCache = SettingsShortcutSlotsCache()
 
   var body: some View {
     let commands = SettingsShortcutActions.commands(workspaces: model.keyboard.shown.workspaceNames, rows: model.keyboard.shown.rows)
     let slots = slotsCache.slots(model: model, displayMod: displayMod)
-    let active = search.active
 
-    // The full list is built once and only hidden while results show: rebuilding hundreds of rows on
-    // every search or scroll dropped frames. Only the field and the results read the search, so a
-    // keystroke never evaluates this page.
+    // Only the field and the list read the search, so a keystroke never evaluates this page.
     return VStack(spacing: 0) {
-      ShortcutSearchBar(search: search)
-      ZStack {
-        // Its own hosting view, which AppKit skips while hidden: in the page's view graph its rows
-        // weighed on every keystroke's update.
-        SettingsIsolatedHost(hidden: active, content: SettingsShortcutListForm(
-          model: model, commands: commands, slots: slots, request: request,
-          onAdd: { shortcutSheet = ShortcutSheet() }
-        ).equatable())
-        ShortcutSearchResults(model: model, commands: commands, slots: slots, search: search)
-          .opacity(active ? 1 : 0)
-          .allowsHitTesting(active)
-          .accessibilityHidden(!active)
-          // The shown list sits on top, so scroll events reach it.
-          .zIndex(active ? 1 : -1)
-      }
+      ShortcutModifierCard(model: model) { subpage = .modifierOptions }
+      ShortcutSearchBar(search: search) { subpage = .newShortcut }
+      ShortcutList(model: model, commands: commands, slots: slots, search: search)
     }
     .modifier(SettingsRevealModifier(request: request, ready: revealReady, prepare: prepareReveal))
     .onChange(of: commands) { _, commands in
@@ -44,8 +34,11 @@ struct KeyboardSettingsView: View {
         search.set(.query(""))
       }
     }
-    .settingsSubpage(item: $shortcutSheet, title: { _ in Text("New Shortcut") }) { _ in
-      SettingsShortcutEditor(model: model)
+    .settingsSubpage(item: $subpage, title: { $0 == .newShortcut ? Text("New Shortcut") : Text("Modifier options") }) {
+      switch $0 {
+      case .modifierOptions: ShortcutModifierOptions(model: model)
+      case .newShortcut: SettingsShortcutEditor(model: model)
+      }
     }
   }
 
@@ -63,10 +56,12 @@ struct KeyboardSettingsView: View {
     if let filter = shortcutFilter(revealing: request.destination, from: search.filter, commands: commands) {
       search.set(filter)
     }
+    guard request.destination.anchor != nil else { return }
+    subpage = request.reveals(.modKeySide, .modSymbol) ? .modifierOptions : nil
   }
 }
 
-/// The shortcut search a reveal leaves the Keyboard page on; nil keeps the current one.
+/// The shortcut search a reveal leaves the Shortcuts page on; nil keeps the current one.
 func shortcutFilter(
   revealing destination: SettingsDestination, from current: SettingsShortcutFilter, commands: [String]
 ) -> SettingsShortcutFilter? {
@@ -81,18 +76,20 @@ func shortcutFilter(
   return nil
 }
 
-/// The shortcut search, apart from the page: the field writes the text, the results read the filter,
-/// and the page reads only whether a search is showing.
+/// The shortcut search, apart from the page: the field writes the text and the list reads the filter.
 @MainActor
 @Observable
 final class ShortcutSearch {
   var query = ""
   private(set) var filter = SettingsShortcutFilter.query("")
-  private(set) var active = false
+  /// The actions listed while no search is showing; nil lists them all.
+  private(set) var category: CommandCategory? = .column
 
-  func filter(_ filter: SettingsShortcutFilter) {
-    self.filter = filter
-    if active != filter.isActive { active = filter.isActive }
+  func filter(_ filter: SettingsShortcutFilter) { self.filter = filter }
+
+  func show(_ category: CommandCategory?) {
+    self.category = category
+    set(.query(""))
   }
 
   /// Shows `filter` and puts its text in the field.
@@ -107,13 +104,27 @@ final class ShortcutSearch {
 @MainActor
 struct ShortcutSearchBar: View {
   let search: ShortcutSearch
+  let add: () -> Void
 
   var body: some View {
-    SettingsSearchField(text: Bindable(search).query, prompt: "Search shortcuts")
+    HStack(spacing: 10) {
+      SettingsSearchField(text: Bindable(search).query, prompt: "Search shortcuts")
+      Picker("Category", selection: Binding(get: { search.category }, set: { search.show($0) })) {
+        ForEach(CommandCategory.allCases, id: \.self) { Text(shortcutSectionTitle(for: $0)).tag(Optional($0)) }
+        Divider()
+        Text("All actions").tag(CommandCategory?.none)
+      }
+      .labelsHidden()
+      .fixedSize()
+      Button("Add…", action: add)
+        .buttonStyle(.borderedProminent)
+        .help(SettingsOption.customShortcut.title)
+        .id(SettingsSearchAnchor.option(.customShortcut))
+    }
       // SwiftUI sets the native field's size from its environment, over one set on the field itself.
       .controlSize(.large)
       .padding(.horizontal, 20)
-      .padding(.top, 10)
+      .padding(.top, 16)
       .padding(.bottom, 4)
       // The filter follows the text a beat later, so a keystroke draws before the rows change.
       .task(id: search.query) {
@@ -125,10 +136,10 @@ struct ShortcutSearchBar: View {
   }
 }
 
-/// Kept alive while empty, so the first keystroke fills a list instead of building one. One card whose
-/// rows sit directly in the scroll view's lazy stack: a card stack nested in it measured every row.
+/// The actions of one category, or those a search finds. One card whose rows sit directly in the scroll
+/// view's lazy stack: a card stack nested in it measured every row.
 @MainActor
-struct ShortcutSearchResults: View {
+struct ShortcutList: View {
   let model: DefiSettingsModel
   let commands: [String]
   let slots: SettingsShortcutSlots
@@ -136,7 +147,9 @@ struct ShortcutSearchResults: View {
 
   var body: some View {
     let filter = search.filter
-    let visible = filter.isActive ? commands.filter(filter.includes) : []
+    let visible = commands.filter {
+      filter.isActive ? filter.includes($0) : search.category == nil || SettingsShortcutActions.category(of: $0) == search.category
+    }
     ScrollView {
       LazyVStack(alignment: .leading, spacing: 0) {
         ForEach(visible, id: \.self) { command in
@@ -144,23 +157,25 @@ struct ShortcutSearchResults: View {
             if command != visible.first { Divider().padding(.leading, 12) }
             SettingsShortcutActionRow(command: command, slots: slots[command], live: filter == .command(command), model: model)
               .equatable()
-              .frame(maxWidth: .infinity, minHeight: 26, alignment: .leading)
-              .padding(.horizontal, 12)
-              .padding(.vertical, 8)
+              .settingsRow()
           }
         }
         if filter.isActive && visible.isEmpty {
           Text("No matching actions.")
             .foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity, minHeight: 26, alignment: .leading)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
+            .settingsRow()
         }
       }
       .background(SettingsCardBackground())
       .id(SettingsSearchAnchor.keyboardShortcuts)
       .padding(.horizontal, 20)
-      .padding(.vertical, 14)
+      .padding(.top, 10)
+      Text("Click a shortcut to change it. Right-click it to choose the left or right key, to reset it, or to remove it. A lock marks a shortcut that pauses in password fields.")
+        .font(.footnote)
+        .foregroundStyle(.secondary)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 32)
+        .padding(.vertical, 10)
     }
   }
 }
@@ -188,80 +203,67 @@ struct SettingsShortcutSlots: Equatable {
   subscript(command: String) -> [Slot] { byCommand[command] ?? [Slot(row: nil, label: String(localized: "Record Shortcut…"))] }
 }
 
-/// Every action in its group's card, built once: a search only hides it, and typing never rebuilds it.
+/// The modifier every built-in shortcut uses, above the list of them.
 @MainActor
-struct SettingsShortcutListForm: View, Equatable {
+struct ShortcutModifierCard: View {
   let model: DefiSettingsModel
-  let commands: [String]
-  let slots: SettingsShortcutSlots
-  /// Scrolls this list to a revealed option, as the page's own reader cannot reach into its host.
-  let request: SettingsRevealRequest
-  let onAdd: () -> Void
+  let openOptions: () -> Void
   @AppStorage(displayModDefaultsKey) private var displayMod = false
 
-  nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
-    lhs.commands == rhs.commands && lhs.slots == rhs.slots && lhs.request == rhs.request
+  var body: some View {
+    let selection = ModKeySelection(model: model)
+    let sides = modifierOrder.filter { selection.contains($0.name) }
+      .map { ModifierSidePicker.title(of: selection.side(of: $0.name), $0.symbol) }
+    VStack(alignment: .leading, spacing: 0) {
+      if let keyboardMessage = DefiSettingsRuntimeStatus.shared.keyboardMessage {
+        Text(keyboardMessage).foregroundStyle(.secondary).settingsRow()
+        Divider().padding(.leading, 12)
+      }
+      ModKeyRow(model: model)
+        .settingsRow()
+        .settingsSearchTarget(.modKey)
+      Divider().padding(.leading, 12)
+      settingsToggle(model, title: SettingsOption.cheatsheet.title, table: "",
+        key: "show_cheatsheet_on_modifier_hold", value: model.keyboard.shown.showsCheatsheetOnModifierHold)
+        .settingsRow()
+        .settingsSearchTarget(.cheatsheet)
+      Divider().padding(.leading, 12)
+      Button(action: openOptions) {
+        SettingsLabel("Modifier options",
+          verbatim: (sides + (displayMod ? [String(localized: "shown as ✧")] : [])).joined(separator: " · "))
+      }
+      .buttonStyle(.settingsNavigation)
+      .settingsRow()
+    }
+    .toggleStyle(SettingsRowToggleStyle())
+    .background(SettingsCardBackground())
+    .padding(.horizontal, 20)
+    .padding(.top, 14)
   }
+}
+
+@MainActor
+private struct ShortcutModifierOptions: View {
+  let model: DefiSettingsModel
+  @AppStorage(displayModDefaultsKey) private var displayMod = false
 
   var body: some View {
     Form {
-      if let keyboardMessage = DefiSettingsRuntimeStatus.shared.keyboardMessage {
-        Section {
-          Text(keyboardMessage)
-            .foregroundStyle(.secondary)
-        }
-      }
-      Section("Modifier key", symbol: "command", color: .gray) {
-        ModKeyRow(model: model)
-          .settingsSearchTarget(.modKey)
+      Section {
         ModKeySideRow(model: model)
-          .settingsSearchTarget(.modKeySide)
         Toggle(
           String(localized: "Show mod (\(shortcutKeyLabel("mod-a", aliases: model.keyboard.shown.modifierAliases).dropLast())) as ✧"),
           isOn: $displayMod
         )
-          .settingsSearchTarget(.modSymbol)
-        settingsToggle(model, title: SettingsOption.cheatsheet.title, table: "",
-          key: "show_cheatsheet_on_modifier_hold", value: model.keyboard.shown.showsCheatsheetOnModifierHold)
-        .settingsSearchTarget(.cheatsheet)
-      }
-      Section("Keyboard shortcuts", symbol: "keyboard", color: .indigo,
-        info: "Click a shortcut to change it. Right-click it to choose the left or right key, or to reset it. A lock marks a shortcut that pauses in password fields.") {
-        Button(action: onAdd) {
-          SettingsAddLabel(title: SettingsOption.customShortcut.title)
-        }
-          .buttonStyle(.settingsNavigation)
-          .settingsSearchTarget(.customShortcut)
-      }
-      .id(SettingsSearchAnchor.keyboardShortcuts)
-      ForEach(SettingsShortcutGroup.groups(commands), id: \.symbol) { group in
-        Section(group.title, symbol: group.symbol, color: group.color) {
-          ForEach(group.commands, id: \.self) { command in
-            SettingsShortcutActionRow(command: command, slots: slots[command], live: false, model: model)
-              .equatable()
-          }
+        HStack {
+          Text("Default modifier")
+          Spacer(minLength: 8)
+          Button("Use Control–Option") { model.set(table: "", key: "mod", value: nil) }
+            .disabled(model.keyboard.shown.mod == Config.defaultMod)
         }
       }
     }
     .formStyle(.settingsCards)
-    .modifier(SettingsRevealModifier(request: request))
-  }
-}
-
-/// A view in a hosting view of its own, hidden by AppKit rather than by opacity.
-struct SettingsIsolatedHost<Content: View>: NSViewRepresentable {
-  let hidden: Bool
-  let content: Content
-
-  func makeNSView(context: Context) -> NSHostingView<Content> {
-    let host = NSHostingView(rootView: content)
-    host.sizingOptions = []
-    return host
-  }
-
-  func updateNSView(_ host: NSHostingView<Content>, context: Context) {
-    host.rootView = content
-    host.isHidden = hidden
   }
 }
 
@@ -288,35 +290,57 @@ struct SettingsShortcutActionRow: View, Equatable {
   let live: Bool
   let model: DefiSettingsModel
 
+  @State private var hovered = false
+
   nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
     lhs.command == rhs.command && lhs.slots == rhs.slots && lhs.live == rhs.live
   }
 
+  private var removable: [(row: SettingsShortcutRow, label: String)] {
+    slots.compactMap { slot in slot.row.flatMap { $0.isEnabled ? ($0, slot.label) : nil } }
+  }
+
   var body: some View {
-    HStack {
+    HStack(spacing: 8) {
       Text(SettingsSearchCatalog.commandTitle(command))
         .frame(maxWidth: .infinity, alignment: .leading)
       // Keyed by position, not by keys: a new shortcut morphs the same pill instead of replacing it.
-      VStack(alignment: .trailing) {
-        ForEach(Array(slots.enumerated()), id: \.offset) { _, slot in
-          HStack {
-            if let row = slot.row, !row.isEnabled {
-              Text("Disabled").foregroundStyle(.secondary)
-              Button("Reset to Default") { model.restoreShortcut(row) }
-            } else {
-              recorder(slot)
-            }
-            Button { if let row = slot.row { model.removeShortcut(row) } } label: {
-              Image(systemName: "minus.circle").foregroundStyle(.secondary)
-            }
-            // Plain, not borderless: a borderless button is an AppKit control, costly in every row.
-            .buttonStyle(.plain)
-            .accessibilityLabel("Remove shortcut for \(command)")
-            .disabled(slot.row?.isEnabled != true)
-            .opacity(slot.row == nil ? 0 : 1)
-          }
+      ForEach(Array(slots.enumerated()), id: \.offset) { _, slot in
+        if let row = slot.row, !row.isEnabled {
+          Text("Disabled").foregroundStyle(.secondary)
+          Button("Reset to Default") { model.restoreShortcut(row) }
+        } else {
+          recorder(slot)
         }
       }
+      // Built under the pointer only: a control in every row made the list slow to scroll.
+      Group { if hovered { removeControl } }
+        .frame(width: 18)
+    }
+    .contentShape(Rectangle())
+    .onHover { hovered = $0 }
+    .accessibilityActions {
+      ForEach(removable, id: \.row.accelerator) { shortcut in
+        Button("Remove \(shortcut.label)") { model.removeShortcut(shortcut.row) }
+      }
+    }
+  }
+
+  @ViewBuilder private var removeControl: some View {
+    let icon = Image(systemName: "minus.circle").foregroundStyle(.secondary)
+    if let only = removable.first, removable.count == 1 {
+      Button { model.removeShortcut(only.row) } label: { icon }
+        .buttonStyle(.plain)
+        .help("Remove \(only.label)")
+    } else if !removable.isEmpty {
+      Menu {
+        ForEach(removable, id: \.row.accelerator) { shortcut in
+          Button("Remove \(shortcut.label)") { model.removeShortcut(shortcut.row) }
+        }
+      } label: { icon }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
     }
   }
 
@@ -325,7 +349,7 @@ struct SettingsShortcutActionRow: View, Equatable {
       label: slot.label, command: command, live: live, unset: slot.row == nil, pause: slot.pause,
       onRecord: { model.saveShortcut(slot.row, accelerator: $0, command: command) }
     )
-    .frame(width: 170, height: 28)
+    .fixedSize()
     // One branch whatever the row: a new shortcut becomes restorable, and swapping views lost the morph.
     .contextMenu {
       if let row = slot.row {
@@ -334,17 +358,14 @@ struct SettingsShortcutActionRow: View, Equatable {
             get: { model.side(of: modifier.name, in: row) }, set: { model.setSide($0, of: modifier.name, in: row) }
           ))
         }
+        Divider()
         if row.canRestore {
-          Divider()
           Button("Reset to Default") { model.restoreShortcut(row) }
         }
+        Button("Remove \(slot.label)") { model.removeShortcut(row) }
       }
     }
   }
-}
-
-struct ShortcutSheet: Identifiable {
-  let id = UUID()
 }
 
 @MainActor
@@ -387,6 +408,7 @@ struct SettingsShortcutEditor: View {
             unset: accelerator.isEmpty,
             onRecord: { accelerator = $0; return true }
           )
+          .frame(maxWidth: .infinity, alignment: .trailing)
           Text("Use Control, Option, or Command with a supported key.")
             .settingsNote()
           if !accelerator.isEmpty, let pause = passwordFieldPause(
@@ -525,7 +547,7 @@ struct ModifierSidePicker: View {
 
   var body: some View {
     Picker(modifier.title, selection: $side) {
-      ForEach(sides, id: \.self) { Text(title(of: $0)) }
+      ForEach(sides, id: \.self) { Text(Self.title(of: $0, modifier.symbol)) }
     }
     // In a menu, the choices are toggles: the settings row style splits each into two dead items.
     .toggleStyle(.automatic)
@@ -534,12 +556,12 @@ struct ModifierSidePicker: View {
   // Only a config file asks for the two keys at once.
   private var sides: [ModifierSide] { side == .both ? [.either, .left, .right, .both] : [.either, .left, .right] }
 
-  private func title(of side: ModifierSide) -> String {
+  static func title(of side: ModifierSide, _ symbol: String) -> String {
     switch side {
-    case .either: String(localized: "Left or right \(modifier.symbol)")
-    case .left: String(localized: "Left \(modifier.symbol)")
-    case .right: String(localized: "Right \(modifier.symbol)")
-    case .both: String(localized: "Both \(modifier.symbol)")
+    case .either: String(localized: "Left or right \(symbol)")
+    case .left: String(localized: "Left \(symbol)")
+    case .right: String(localized: "Right \(symbol)")
+    case .both: String(localized: "Both \(symbol)")
     }
   }
 }
@@ -580,14 +602,15 @@ struct ModKeyRow: View {
 
   var body: some View {
     let selection = ModKeySelection(model: model)
+    let held = Set(modifierOrder.map(\.name).filter(selection.contains))
     HStack {
-      SettingsInfoLabel(SettingsOption.modKey.title,
-        "Every built-in shortcut and each mod- shortcut you write uses these modifiers.")
+      Text(SettingsOption.modKey.title)
+        .help("Every built-in shortcut and each mod- shortcut you write uses these modifiers.")
       Spacer()
       HStack(spacing: 4) {
         ForEach(modifierOrder, id: \.name) { modifier in
           Toggle(modifier.symbol, isOn: Binding(
-            get: { selection.contains(modifier.name) },
+            get: { held.contains(modifier.name) },
             set: { selection.set(modifier.name, held: $0) }
           ))
           .toggleStyle(.button)
@@ -595,9 +618,6 @@ struct ModKeyRow: View {
           .accessibilityLabel(modifier.title)
         }
       }
-      Button("Reset") { model.set(table: "", key: "mod", value: nil) }
-        .disabled(model.keyboard.shown.mod == Config.defaultMod)
-        .help("Use Control–Option")
     }
   }
 }
@@ -609,7 +629,7 @@ struct ModKeySideRow: View {
   var body: some View {
     let selection = ModKeySelection(model: model)
     HStack {
-      SettingsInfoLabel(SettingsOption.modKeySide.title,
+      SettingsLabel(SettingsOption.modKeySide.title,
         "With one side, the same key on the other side stays free for typing and for your apps. Shortcuts then pause while a password field has the keyboard.")
       Spacer()
       ForEach(modifierOrder.filter { selection.contains($0.name) }, id: \.name) { modifier in

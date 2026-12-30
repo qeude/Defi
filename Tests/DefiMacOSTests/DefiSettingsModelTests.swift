@@ -623,14 +623,13 @@ struct DefiSettingsModelTests {
     }
   }
 
-  /// How many of the Keyboard page's views `change` makes SwiftUI evaluate again.
+  /// How many of the Shortcuts page's views `change` makes SwiftUI evaluate again.
   private func keyboardViewsInvalidated(_ model: DefiSettingsModel, by change: () throws -> Void) rethrows -> Set<String> {
-    let request = SettingsRevealRequest(destination: .page(.keyboard))
-    let slots = SettingsShortcutSlotsCache().slots(model: model, displayMod: false)
+    let request = SettingsRevealRequest(destination: .page(.shortcuts))
     let row = model.shortcutRows.first { $0.isEnabled }!
     let views: [(String, () -> Void)] = [
-      ("page", { _ = KeyboardSettingsView(model: model, request: request).body }),
-      ("list", { _ = SettingsShortcutListForm(model: model, commands: [row.command], slots: slots, request: request, onAdd: {}).body }),
+      ("page", { _ = ShortcutsSettingsView(model: model, request: request).body }),
+      ("card", { _ = ShortcutModifierCard(model: model, openOptions: {}).body }),
       ("mod", { _ = ModKeyRow(model: model).body }),
       ("mod side", { _ = ModKeySideRow(model: model).body }),
       ("shortcut menu", { _ = model.modifiers(of: row).map { model.side(of: $0.name, in: row) } }),
@@ -666,7 +665,7 @@ struct DefiSettingsModelTests {
     }
   }
 
-  /// What the Keyboard page shows, computed from the configuration as it is now.
+  /// What the Shortcuts page shows, computed from the configuration as it is now.
   private func expectKeyboardPageIsFresh(
     _ model: DefiSettingsModel, _ cache: SettingsShortcutSlotsCache, displayMod: Bool, _ name: String
   ) {
@@ -725,7 +724,7 @@ struct DefiSettingsModelTests {
       let cache = SettingsShortcutSlotsCache()
       for (index, step) in steps.enumerated() {
         let invalidated = try keyboardViewsInvalidated(model, by: step.change)
-        #expect(invalidated.isSuperset(of: ["page", "list"]), "\(step.name)")
+        #expect(invalidated.isSuperset(of: ["page", "card"]), "\(step.name)")
         expectKeyboardPageIsFresh(model, cache, displayMod: index % 2 == 1, step.name)
       }
       let keyboard = model.keyboard.version

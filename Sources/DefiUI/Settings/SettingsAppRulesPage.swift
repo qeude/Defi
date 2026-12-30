@@ -32,8 +32,7 @@ struct AppRulesSettingsView: View {
           .settingsSearchTarget(.addAppRule)
       } header: {
         HStack {
-          SettingsSectionTitle("Application rules", symbol: "app.badge", color: .orange,
-            info: "An app’s settings apply to the windows it opens next. Settings for a display also apply to open windows when you connect it, and are undone when you disconnect it. What you change by hand stays.")
+          Text("Application rules")
           Spacer()
           let uninstalled = uninstalledRuleIndices(model.config.rules, known: model.applications.map(\.bundleIdentifier),
             isInstalled: applicationIsInstalled)
@@ -53,6 +52,8 @@ struct AppRulesSettingsView: View {
             .font(.body)
             .frame(width: 220)
         }
+      } footer: {
+        Text("An app’s settings apply to the windows it opens next. Settings for a display also apply to open windows when you connect it, and are undone when you disconnect it. What you change by hand stays.")
       }
       .settingsSearchTarget(.appRules)
     }
@@ -73,7 +74,10 @@ struct AppRulesSettingsView: View {
     } message: {
       Text((uninstalledToRemove ?? []).joined(separator: ", "))
     }
-    .modifier(SettingsRevealModifier(request: request, prepare: { search = "" }))
+    .modifier(SettingsRevealModifier(request: request, prepare: {
+      search = ""
+      if request.destination.anchor != nil { editor = nil }
+    }))
     // The page is built hidden while the window idles; scan apps only once it shows.
     .onChange(of: visibility?.visible ?? true, initial: true) { _, visible in
       if visible { model.refreshApplications() }

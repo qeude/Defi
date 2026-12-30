@@ -15,7 +15,7 @@ description: Choose the modifier, bind your own shortcuts, and run scripts from 
 
 <!-- search: change shortcuts, change a shortcut, change shortcut, rebind, remap, disable shortcut, unbind, unbind shortcut -->
 
-Right-click Defi in the menu bar, choose **Settings…**, then Keyboard. Click a shortcut and press the new keys, or click **Add Custom Shortcut** for a new one. You can do the same in the config file.
+Right-click Defi in the menu bar, choose **Settings…**, then Shortcuts. Click a shortcut and press the new keys, or click **Add…** for a new one. You can do the same in the config file.
 
 <!-- CONFIGURATION.md#keys -->
 

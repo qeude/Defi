@@ -26,7 +26,7 @@ struct WorkspaceSettingsView: View {
         .settingsReorderable()
       } header: {
         HStack {
-          SettingsSectionTitle("Named workspaces", symbol: "tag", color: .indigo)
+          Text("Named workspaces")
           Spacer()
           Button {
             newName = ""
@@ -40,7 +40,7 @@ struct WorkspaceSettingsView: View {
         }
       }
       .settingsSearchTarget(.namedWorkspaces)
-      Section("Startup workspace", symbol: "power", color: .green) {
+      Section("Startup workspace") {
         Picker(
           SettingsOption.defaultWorkspace.title,
           selection: Binding(
@@ -51,12 +51,12 @@ struct WorkspaceSettingsView: View {
             }
           )
         ) {
-          Text("First declared workspace").tag("")
+          Text("First in the list").tag("")
           ForEach(model.config.workspaces.names, id: \.self) { name in Text(name).tag(name) }
         }
         .settingsSearchTarget(.defaultWorkspace)
       }
-      Section("Switching", symbol: "arrow.up.arrow.down", color: .orange) {
+      Section("Switching") {
         settingsToggle(
           model, title: SettingsOption.workspaceNameOnSwitch.title, table: "workspaces",
           key: "show_name_on_switch", value: model.config.workspaces.showNameOnSwitch
@@ -64,7 +64,7 @@ struct WorkspaceSettingsView: View {
           .settingsSearchTarget(.workspaceNameOnSwitch)
       }
       if model.displays.isEmpty {
-        Section("Displays", symbol: "display", color: .cyan) {
+        Section("Displays") {
           Text("No display identity is available. Display affinity remains unchanged.")
             .foregroundStyle(.secondary)
         }

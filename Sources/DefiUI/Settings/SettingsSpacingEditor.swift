@@ -58,12 +58,12 @@ struct SpacingEditor: View {
     switch callout.zone {
     case .reserved(let top):
       self.field(callout.zone).position(field)
-      Text(top ? "Space for a top bar" : "Space for a bottom bar").font(.caption).foregroundStyle(.secondary)
+      Text(top ? "Kept free for a top bar" : "Kept free for a bottom bar").font(.caption).foregroundStyle(.secondary)
         .frame(width: 130, alignment: .leading)
         .position(x: field.x + Self.fieldWidth / 2 + 8 + 65, y: field.y)
     case .between:
       self.field(.between).position(field)
-      Text("Gap").font(.caption).foregroundStyle(.secondary)
+      Text("Between").font(.caption).foregroundStyle(.secondary)
         .frame(width: 90, alignment: .leading)
         .position(x: field.x + Self.fieldWidth / 2 + 8 + 45, y: field.y)
     case .edge(let edge) where edge == .left || edge == .right:

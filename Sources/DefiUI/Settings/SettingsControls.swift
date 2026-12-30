@@ -25,15 +25,44 @@ struct SettingsNumberRow: View {
     let format = FloatingPointFormatStyle<Double>.number.precision(.fractionLength(0...2))
     let valueBinding = fieldBinding(value, format: format, commit: onChange)
     HStack(spacing: 8) {
-      if let info { SettingsInfoLabel(title, info) } else { Text(title) }
+      if let info { SettingsLabel(title, info) } else { Text(title) }
       Spacer()
       TextField(title, value: valueBinding, format: format)
         .labelsHidden()
         .multilineTextAlignment(.trailing)
-        .frame(width: 88)
-      Text(unit).foregroundStyle(.secondary).frame(width: 25, alignment: .leading)
+        .frame(width: 64)
+      Text(unit).foregroundStyle(.secondary).frame(width: 20, alignment: .leading)
       Stepper(title, value: valueBinding, in: range, step: step)
         .labelsHidden()
+    }
+  }
+}
+
+/// A percentage set by dragging or typing.
+struct SettingsPercentRow: View {
+  let title: LocalizedStringResource
+  let value: Double
+  let range: ClosedRange<Double>
+  var step = 5.0
+  let onChange: (Double) -> Void
+
+  var body: some View {
+    let format = FloatingPointFormatStyle<Double>.number.precision(.fractionLength(0...2))
+    let commit = fieldBinding(value, format: format, commit: onChange)
+    HStack(spacing: 8) {
+      Text(title)
+      Spacer()
+      // Rounded here: a slider given the step itself draws a tick for each one.
+      Slider(value: Binding(get: { value }, set: { commit.wrappedValue = ($0 / step).rounded() * step }), in: range)
+        .labelsHidden()
+        .controlSize(.small)
+        .frame(width: 170)
+        .accessibilityLabel(Text(title))
+      TextField(title, value: commit, format: format)
+        .labelsHidden()
+        .multilineTextAlignment(.trailing)
+        .frame(width: 48)
+      Text(verbatim: "%").foregroundStyle(.secondary).frame(width: 20, alignment: .leading)
     }
   }
 }
@@ -49,7 +78,7 @@ struct SettingsTextRow: View {
 
   var body: some View {
     HStack(spacing: 12) {
-      if let info { SettingsInfoLabel(title, info, note: note) } else { Text(title) }
+      if let info { SettingsLabel(title, info, note: note) } else { Text(title) }
       Spacer(minLength: 0)
       TextField(title, text: $text, prompt: prompt)
         .labelsHidden()
@@ -150,10 +179,6 @@ struct SettingsReorderContainer<Item, ID: Hashable & Sendable>: ViewModifier {
   }
 }
 
-/// Shows fine-tuning a card keeps folded by default. One preference for every card, so opening it once
-/// keeps it open everywhere.
-let settingsShowAdvancedKey = "DefiSettingsShowAdvanced"
-
 struct SettingsAdvancedButton: View {
   @Binding var expanded: Bool
 
@@ -174,41 +199,53 @@ struct SettingsAdvancedButton: View {
   }
 }
 
-struct SettingsInfoLabel: View {
-  let title: LocalizedStringResource?
-  let text: Text
-  let note: LocalizedStringResource?
-  @State private var isPresented = false
+/// A row's name with a sentence under it.
+struct SettingsLabel: View {
+  let title: LocalizedStringResource
+  let caption: Text
 
-  init(_ title: LocalizedStringResource?, _ text: LocalizedStringResource, note: LocalizedStringResource? = nil) {
+  init(_ title: LocalizedStringResource, _ caption: LocalizedStringResource, note: LocalizedStringResource? = nil) {
     self.title = title
-    self.text = Text(text)
-    self.note = note
+    self.caption = note.map { Text("\(Text(caption)) \(Text($0))") } ?? Text(caption)
   }
 
-  init(_ title: LocalizedStringResource?, verbatim text: String) {
+  init(_ title: LocalizedStringResource, verbatim caption: String) {
     self.title = title
-    self.text = Text(verbatim: text)
-    self.note = nil
+    self.caption = Text(verbatim: caption)
   }
 
   var body: some View {
-    HStack(spacing: 4) {
-      if let title { Text(title) }
-      Button { isPresented = true } label: { Image(systemName: "info.circle") }
-        .buttonStyle(.borderless)
+    VStack(alignment: .leading, spacing: 2) {
+      Text(title)
+      caption
+        .font(.caption)
         .foregroundStyle(.secondary)
-        .accessibilityLabel(title.map { Text("About \(Text($0))") } ?? Text("More information"))
-        .popover(isPresented: $isPresented, arrowEdge: .trailing) {
-          VStack(alignment: .leading, spacing: 8) {
-            text
-            if let note { Text(note).foregroundStyle(.secondary) }
-          }
-          .fixedSize(horizontal: false, vertical: true)
-          .frame(width: 280, alignment: .leading)
-          .padding()
-        }
+        .multilineTextAlignment(.leading)
+        .fixedSize(horizontal: false, vertical: true)
     }
+  }
+}
+
+/// Something outside Defi that keeps the setting above it from working, with a way to fix it.
+struct SettingsWarning<Action: View>: View {
+  let text: String
+  @ViewBuilder let action: Action
+
+  var body: some View {
+    HStack(spacing: 10) {
+      Image(systemName: "exclamationmark.triangle.fill")
+        .foregroundStyle(.orange)
+        .accessibilityHidden(true)
+      Text(text)
+        .font(.caption)
+        .fixedSize(horizontal: false, vertical: true)
+      Spacer(minLength: 8)
+      action
+    }
+    .padding(.horizontal, 12)
+    .padding(.vertical, 8)
+    .background(Color.orange.opacity(0.12))
+    .settingsEdgeToEdge()
   }
 }
 

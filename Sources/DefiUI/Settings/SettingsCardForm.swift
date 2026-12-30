@@ -43,7 +43,16 @@ private struct SettingsCard: View {
   let lazy: Bool
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 6) {
+    VStack(alignment: .leading, spacing: 8) {
+      if !section.header.isEmpty {
+        section.header
+          .font(.body.weight(.semibold))
+          .foregroundStyle(.primary)
+          .textCase(nil)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .padding(.horizontal, 12)
+          .accessibilityAddTraits(.isHeader)
+      }
       // A mask renders offscreen while scrolling; only a card with an edge-to-edge row needs it.
       if hasEdgeToEdgeRow {
         rows
@@ -74,14 +83,6 @@ private struct SettingsCard: View {
   }
 
   @ViewBuilder private var cardRows: some View {
-    if !section.header.isEmpty {
-      section.header
-        .font(.body.weight(.medium))
-        .foregroundStyle(.primary)
-        .textCase(nil)
-        .modifier(SettingsRowFrame())
-      if !section.content.isEmpty { Divider().padding(.leading, 12) }
-    }
     ForEach(subviews: section.content) { row in
       if row.containerValues.isSettingsEdgeToEdge {
         row
@@ -95,7 +96,7 @@ private struct SettingsCard: View {
         if row.id != section.content.first?.id {
           Divider().padding(.leading, 12)
         }
-        row.modifier(SettingsRowFrame())
+        row.settingsRow()
       }
     }
   }
@@ -122,54 +123,11 @@ extension View {
   }
 }
 
-private struct SettingsRowFrame: ViewModifier {
-  func body(content: Content) -> some View {
-    content
-      .frame(maxWidth: .infinity, minHeight: 26, alignment: .leading)
+extension View {
+  func settingsRow() -> some View {
+    frame(maxWidth: .infinity, minHeight: 26, alignment: .leading)
       .padding(.horizontal, 12)
-      .padding(.vertical, 8)
-  }
-}
-
-/// A card's title row: a colored icon beside the title, as the first row of the card.
-struct SettingsSectionTitle: View {
-  let title: LocalizedStringResource
-  let symbol: String
-  let color: Color
-  var info: LocalizedStringResource?
-
-  init(_ title: LocalizedStringResource, symbol: String, color: Color, info: LocalizedStringResource? = nil) {
-    self.title = title
-    self.symbol = symbol
-    self.color = color
-    self.info = info
-  }
-
-  var body: some View {
-    Label {
-      if let info { SettingsInfoLabel(title, info) } else { Text(title) }
-    } icon: {
-      SettingsIcon(symbol: symbol, color: color, size: 24)
-    }
-    .labelStyle(SettingsTitleLabelStyle())
-    .accessibilityAddTraits(.isHeader)
-  }
-}
-
-private struct SettingsTitleLabelStyle: LabelStyle {
-  func makeBody(configuration: Configuration) -> some View {
-    HStack(spacing: 10) {
-      configuration.icon
-      configuration.title
-    }
-  }
-}
-
-extension Section where Parent == SettingsSectionTitle, Content: View, Footer == EmptyView {
-  @MainActor init(
-    _ title: LocalizedStringResource, symbol: String, color: Color, info: LocalizedStringResource? = nil, @ViewBuilder content: () -> Content
-  ) {
-    self.init(content: content) { SettingsSectionTitle(title, symbol: symbol, color: color, info: info) }
+      .padding(.vertical, 7)
   }
 }
 

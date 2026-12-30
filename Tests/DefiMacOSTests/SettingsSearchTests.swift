@@ -27,7 +27,7 @@ struct SettingsSearchTests {
     #expect(results.first?.destination == destination)
   }
 
-  @Test(arguments: ["display gaps", "monitor outer gap", "per-display layout", "layout.monitors"])
+  @Test(arguments: ["monitor outer gap", "per-display layout", "layout.monitors"])
   func findsPerDisplayLayout(query: String) {
     let results = SettingsSearchCatalog.results(matching: query, config: Config(), shortcuts: [])
     #expect(results.first?.destination == .option(.displayLayouts))
@@ -38,8 +38,8 @@ struct SettingsSearchTests {
     let results = SettingsSearchCatalog.results(matching: query, config: Config(), shortcuts: [])
     let result = try #require(results.first)
     #expect(result.destination == .option(.reservedTop))
-    #expect(result.title == "Reserved top area")
-    #expect(result.context == "Layout")
+    #expect(result.title == "Kept free for a top bar")
+    #expect(result.context == "Spacing & Displays")
     #expect(result.destination.anchor == .option(.reservedTop))
   }
 
@@ -104,13 +104,13 @@ struct SettingsSearchTests {
     #expect(commands.filter(query.includes) == commands)
   }
 
-  // A page switch keeps a typed shortcut search; an option on the Keyboard page needs the full list.
+  // A page switch keeps a typed shortcut search; an option on the Shortcuts page needs the full list.
   @Test(arguments: [
-    (.page(.keyboard), .query("cen"), nil),
+    (.page(.shortcuts), .query("cen"), nil),
     (.page(.general), .query("cen"), nil),
     (.option(.cheatsheet), .query("cen"), .query("")),
     (.option(.cheatsheet), .query(" "), nil),
-    (.page(.keyboard), .command("center-column"), .query("")),
+    (.page(.shortcuts), .command("center-column"), .query("")),
     (.shortcut("center-column"), .query("cen"), .command("center-column")),
     (.shortcut("gone"), .command("center-column"), .query("")),
     (.shortcut("gone"), .query("cen"), nil),
@@ -154,7 +154,7 @@ struct SettingsSearchTests {
     #expect(SettingsSearchCatalog.contains(custom, config: config,
       shortcuts: [binding("ctrl-a", "focus-workspace-position 12")]))
     #expect(!SettingsSearchCatalog.contains(custom, config: config, shortcuts: []))
-    #expect(custom.page == .keyboard)
+    #expect(custom.page == .shortcuts)
   }
 
   private func binding(_ accelerator: String, _ command: String, enabled: Bool = true) -> SettingsShortcutRow {

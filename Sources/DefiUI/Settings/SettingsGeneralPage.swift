@@ -12,17 +12,11 @@ struct GeneralSettingsView: View {
   var body: some View {
     Form {
       if !model.conflictingWindowManagers.isEmpty {
-        Section("Conflicting Window Manager", symbol: "exclamationmark.triangle.fill", color: .orange) {
+        Section("Conflicting Window Manager") {
           ForEach(model.conflictingWindowManagers) { manager in
-            HStack(alignment: .center, spacing: 10) {
-              VStack(alignment: .leading, spacing: 2) {
-                Text("\(manager.name) is running")
-                  .fontWeight(.medium)
-                Text("Another window manager can fight Defi over window sizes and shortcuts. Quit it while using Defi to avoid layout glitches.")
-                  .font(.caption)
-                  .foregroundStyle(.secondary)
-                  .fixedSize(horizontal: false, vertical: true)
-              }
+            HStack(spacing: 12) {
+              SettingsLabel("\(manager.name) is running",
+                "Another window manager can fight Defi over window sizes and shortcuts. Quit it while using Defi to avoid layout glitches.")
               Spacer(minLength: 8)
               Button("Quit \(manager.name)") {
                 model.quitConflictingWindowManager(manager)
@@ -31,24 +25,22 @@ struct GeneralSettingsView: View {
           }
         }
       }
-      Section("Permissions", symbol: "lock.shield", color: .green) {
-        HStack(spacing: 10) {
-          PermissionTile(
-            title: AccessibilityPermissionCopy.displayName, symbol: "accessibility", purpose: "Moves and focuses windows",
-            granted: model.accessibilityState == .granted,
-            buttonTitle: model.accessibilityState == .limited ? "Fix…" : "Grant…",
-            grant: model.openAccessibilitySettings)
-            .settingsSearchTarget(.accessibility)
-          PermissionTile(
-            title: SettingsOption.screenRecording.title, symbol: "record.circle", purpose: "Animations and previews",
-            granted: model.screenCaptureAvailable, grant: model.openScreenRecordingSettings)
-            .settingsSearchTarget(.screenRecording)
-        }
+      Section("Permissions") {
+        PermissionRow(
+          title: AccessibilityPermissionCopy.displayName, purpose: "Moves and focuses your windows. Defi needs it to work.",
+          granted: model.accessibilityState == .granted,
+          buttonTitle: model.accessibilityState == .limited ? "Fix…" : "Grant…",
+          grant: model.openAccessibilitySettings)
+          .settingsSearchTarget(.accessibility)
         if let note = AccessibilityPermissionCopy.settingsNote(for: model.accessibilityState) {
           Text(note).settingsNote()
         }
+        PermissionRow(
+          title: SettingsOption.screenRecording.title, purpose: "Draws smooth motion and the pictures in the Overview.",
+          granted: model.screenCaptureAvailable, grant: model.openScreenRecordingSettings)
+          .settingsSearchTarget(.screenRecording)
       }
-      Section("Startup", symbol: "power", color: .green) {
+      Section("Startup and updates") {
         Toggle(
           SettingsOption.launchAtLogin.title,
           isOn: Binding(
@@ -65,13 +57,10 @@ struct GeneralSettingsView: View {
         SupportPromptToggle()
           .settingsSearchTarget(.supportPrompt)
       }
-      Section("Configuration", symbol: "doc.text", color: .blue) {
+      Section("Configuration file") {
         HStack(spacing: 10) {
-          Image(nsImage: NSWorkspace.shared.icon(forFile: model.configurationPath))
-            .resizable()
-            .frame(width: 32, height: 32)
           VStack(alignment: .leading, spacing: 1) {
-            Text(URL(filePath: model.configurationPath).lastPathComponent).fontWeight(.medium)
+            Text(URL(filePath: model.configurationPath).lastPathComponent)
             Text((model.configurationPath as NSString).abbreviatingWithTildeInPath)
               .font(.caption)
               .foregroundStyle(.secondary)
@@ -95,14 +84,15 @@ struct GeneralSettingsView: View {
             .settingsSearchTarget(.configurationGuide)
         }
       }
-      Section("Diagnostics", symbol: "stethoscope", color: .red) {
-        HStack(spacing: 8) {
-          Button { model.openLogs() } label: { Label("Logs", systemImage: "folder") }
+      Section("Something wrong?") {
+        TriageRow()
+        HStack {
+          Text("Logs")
+          Spacer(minLength: 8)
+          Button("Open Folder") { model.openLogs() }
             .help(SettingsOption.logs.title)
-            .settingsSearchTarget(.logs)
-          TriageButton()
-          Spacer(minLength: 0)
         }
+        .settingsSearchTarget(.logs)
       }
     }
     .formStyle(.settingsCards)
@@ -133,7 +123,7 @@ struct SupportPromptToggle: View {
 }
 
 @MainActor
-struct TriageButton: View {
+struct TriageRow: View {
   @State private var failure: LocalizedStringResource?
 
   private var cliURL: URL? {
@@ -142,8 +132,11 @@ struct TriageButton: View {
 
   var body: some View {
     if let cliURL, FileManager.default.isExecutableFile(atPath: cliURL.path) {
-      HStack(spacing: 6) {
-        Button {
+      HStack(spacing: 12) {
+        SettingsLabel("Investigate a problem",
+          failure ?? "Your own coding agent investigates a problem in Terminal and drafts an issue. It asks before it fixes or posts anything.")
+        Spacer(minLength: 8)
+        Button("Start Triage") {
           do {
             let launcher = try writeTriageLauncher(
               cli: cliURL, directory: FileManager.default.temporaryDirectory)
@@ -156,52 +149,33 @@ struct TriageButton: View {
           } catch {
             failure = "Could not start triage: \(error.localizedDescription)"
           }
-        } label: {
-          Label("Start Triage", systemImage: "sparkle.magnifyingglass")
-        }
-        SettingsInfoLabel(nil, failure ?? "Your own coding agent investigates a problem in Terminal and drafts an issue. It asks before it fixes or posts anything.")
-        if let failure {
-          Text(failure).font(.caption).foregroundStyle(.red).lineLimit(2)
         }
       }
     }
   }
 }
 
-/// One permission at a glance: what it is for, and a check or a way to grant it.
-struct PermissionTile: View {
+/// One permission: what it is for, and that it is granted or a way to grant it.
+struct PermissionRow: View {
   let title: LocalizedStringResource
-  let symbol: String
   let purpose: LocalizedStringResource
   let granted: Bool
   var buttonTitle: LocalizedStringResource = "Grant…"
   let grant: () -> Void
 
   var body: some View {
-    HStack(spacing: 10) {
-      Image(systemName: symbol)
-        .font(.title2)
-        .foregroundStyle(granted ? Color.green : .orange)
-        .frame(width: 30)
-      VStack(alignment: .leading, spacing: 1) {
-        Text(title).fontWeight(.medium)
-        Text(purpose).font(.caption).foregroundStyle(.secondary)
-      }
-      Spacer(minLength: 6)
+    HStack(spacing: 12) {
+      SettingsLabel(title, purpose)
+      Spacer(minLength: 8)
       if granted {
-        Image(systemName: "checkmark.circle.fill")
-          .font(.title3)
+        Label("Allowed", systemImage: "checkmark.circle.fill")
           .foregroundStyle(.green)
-          .accessibilityLabel("Granted")
       } else {
         Button(buttonTitle, action: grant)
           .buttonStyle(.borderedProminent)
           .controlSize(.small)
       }
     }
-    .padding(10)
-    .frame(maxWidth: .infinity)
-    .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     .accessibilityElement(children: .combine)
   }
 }

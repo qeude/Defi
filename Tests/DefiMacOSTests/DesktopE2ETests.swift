@@ -1212,9 +1212,9 @@ final class DesktopE2ETests: XCTestCase {
       windowNumber: window.windowNumber, context: nil, characters: "\u{f701}",
       charactersIgnoringModifiers: "\u{f701}", isARepeat: false, keyCode: 125))
     NSApplication.shared.sendEvent(down)
-    XCTAssertTrue(pumpRunLoop(until: { sidebar.selectedRow == 1 && descendants().contains { $0 is NSStepper } }, timeout: 2),
-      "Layout must be open before searching")
-    // The Keyboard page, prebuilt hidden while the window idles, has a search field of its own.
+    XCTAssertTrue(pumpRunLoop(until: { sidebar.selectedRow == SettingsPage.sidebarRowIndex(of: .columns) && descendants().contains { $0 is NSSlider } }, timeout: 2),
+      "Columns must be open before searching")
+    // The Shortcuts page, prebuilt hidden while the window idles, has a search field of its own.
     let search = try XCTUnwrap(descendants().compactMap { $0 as? NSSearchField }
       .first { $0.placeholderString == "Search settings" })
     // Pumping leaves a stale window-less NSApp.currentEvent, which the field's focus guard refuses.

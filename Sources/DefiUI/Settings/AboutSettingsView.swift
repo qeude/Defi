@@ -13,7 +13,7 @@ struct AboutSettingsView: View {
           .id(SettingsSearchAnchor.option(.about))
           .settingsEdgeToEdge()
       }
-      Section("Links", symbol: "link", color: .blue) {
+      Section("Links") {
         Button {
           OnboardingController.show()
         } label: {

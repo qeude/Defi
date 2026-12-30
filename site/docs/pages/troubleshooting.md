@@ -44,7 +44,7 @@ Open it again. Your workspaces come back as they were, unless you logged out. If
 
 <!-- search: held by another app, shortcut conflict, shortcut clash -->
 
-Open Settings › Keyboard and find it. The label beside it says why. To choose other keys, click the shortcut and press them.
+Open Settings › Shortcuts and find it. The label beside it says why. To choose other keys, click the shortcut and press them.
 
 - **Held by another app.** Quit that app, or pick other keys.
 - **Held by ⌃⌥R**, or another shortcut. Two shortcuts want the same key; change one.
@@ -131,7 +131,7 @@ When the file has an error, Defi keeps the last valid version. Check the file fr
 
 [Open an issue](https://github.com/qeude/Defi/issues/new/choose) with your Defi and macOS versions, the app, your displays, and the steps. You need a free GitHub account. The output of `defi status` and `defi trace` helps. Remove window titles and paths you want to keep private.
 
-If you use Claude Code or Codex, choose **Start Triage** in Settings › General › Diagnostics, or run `defi triage`. It looks for the cause and writes the report with you. It asks before it posts anything.
+If you use Claude Code or Codex, choose **Start Triage** in Settings › General, or run `defi triage`. It looks for the cause and writes the report with you. It asks before it posts anything.
 
 You can also [ask a question](https://github.com/qeude/Defi/discussions).
 

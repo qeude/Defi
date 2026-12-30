@@ -48,7 +48,7 @@ public final class OnboardingController: NSObject, NSWindowDelegate {
       onOpenSettings: { [weak self] page in
         self?.finishAndClose()
         if let page {
-          openDefiSettings(page: page)
+          openDefiSettings(at: .page(page))
         } else {
           openDefiSettings()
         }

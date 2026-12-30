@@ -41,7 +41,7 @@ func recordedAccelerator(
 
 /// A shortcut pill that morphs into a tinted "Type keys…" capsule while it records, then settles on the
 /// new keys. The AppKit recorder that captures the keys sits invisibly over it only while needed: the
-/// Keyboard page lists one per action, and an AppKit view in every row made the page slow to open.
+/// Shortcuts page lists one per action, and an AppKit view in every row made the page slow to open.
 struct SettingsShortcutField: View {
   let label: String
   let command: String
@@ -80,7 +80,6 @@ struct SettingsShortcutField: View {
       }
       field
     }
-    .frame(maxWidth: .infinity, alignment: .trailing)
   }
 
   private var field: some View {
