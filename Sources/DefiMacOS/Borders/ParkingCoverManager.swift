@@ -65,6 +65,7 @@ final class ParkingCoverManager {
       }
       // Nothing else tells where a window Defi does not manage went.
       let unmanaged = processIDs()[WindowID(rawValue: UInt64(windowID))] == nil
+      if unmanaged, !reordered { standsDownUntil = ProcessInfo.processInfo.systemUptime + 0.15 }
       if reordered || unmanaged || currentHidden().contains(WindowID(rawValue: UInt64(windowID))) || ProcessInfo.processInfo.systemUptime < landedAt + 0.15 {
         update()
       } else {
@@ -636,7 +637,7 @@ final class ParkingCoverManager {
       return result
     }.value
     guard enabled else { return }
-    let live = Dictionary(uniqueKeysWithValues: displays)
+    let live = Dictionary(displays) { first, _ in first }
     var next = wallpapers.filter { live[$0.key] == $0.value.display && granted }
     let spaces = parkingCoverSpaces(), now = ProcessInfo.processInfo.systemUptime
     for (display, wallpaper) in captured {
