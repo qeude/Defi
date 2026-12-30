@@ -464,6 +464,8 @@ final class InputMonitor: @unchecked Sendable {
   private let deliverScrollGesture: @Sendable (ScrollGestureAction) -> Void
   private var scrollGestures: ScrollGestureRecognizer
   private let stripGlides: @Sendable () -> Bool
+  /// The overlay could not draw the wheel's pan: it moves by columns until the modifier goes up.
+  private var wheelSteps = false
   /// Two for scroll events; three or four for swipes read from the touches.
   private let scrollGestureFingers: Int
   private var fingerSwipe: FingerSwipe
@@ -798,6 +800,7 @@ final class InputMonitor: @unchecked Sendable {
       // No release follows a shortcut another app posts: a key only shows modifiers that are up.
       lock.withLock { announcedModifierBits = isKeyDown ? announcedModifierBits & bits : bits }
       updateModDragTap()
+      if !isKeyDown, let held = scrollGestureModifierBits, bits & held != held { wheelSteps = false }
       if scrollGestures.wheelPan != nil, let held = scrollGestureModifierBits, isKeyDown || bits & held != held {
         releaseWheel(at: timestamp, flags: event.flags)
       }
@@ -1505,9 +1508,12 @@ final class InputMonitor: @unchecked Sendable {
   private func route(_ input: ScrollGestureInput) -> Bool {
     let enabled = lock.withLock { !overviewModeEnabled }
     if let wheel = scrollGestures.wheelPan {
-      scrollGestures.limitWheel(to: RibbonProxyPointerTrack.shared.wheelTravel(wheel))
-    } else if scrollGestures.wheelGlide != nil, input.phase == 0, input.momentumPhase == 0, input.modifierHeld {
-      scrollGestures.glides = stripGlides()
+      wheelSteps = RibbonProxyPointerTrack.shared.refused(wheel.id)
+      scrollGestures.limitWheel(to: wheelSteps ? nil : RibbonProxyPointerTrack.shared.wheelTravel(wheel))
+    }
+    if scrollGestures.wheelGlide != nil, scrollGestures.wheelPan == nil, input.phase == 0, input.momentumPhase == 0,
+      input.modifierHeld {
+      scrollGestures.glides = !wheelSteps && stripGlides()
     }
     let before = scrollGestures.pan
     let (consumed, actions) = scrollGestures.handle(input, enabled: enabled)

@@ -651,8 +651,9 @@ More Gestures.
   Releasing the modifier, a key press, or a workspace step ends it, and the strip then
   settles as after a swipe released at rest. It stops at the strip's ends instead of
   stretching, since a wheel cannot let it spring back. Without the overlay nothing
-  would move before the release, so the wheel then moves by columns. In a native
-  fullscreen Space it moves one column at most, on release, as a swipe does.
+  would move before the release, so the wheel then moves by columns. Where the
+  overlay turns out unable to draw, as in a native fullscreen Space, the notches after
+  the first move by columns until the modifier goes up.
 - On a Force Touch trackpad, a light tap marks each column or workspace the swipe
   would land on if you let go there. A fast flick taps once. `haptics = false`
   turns the taps off.

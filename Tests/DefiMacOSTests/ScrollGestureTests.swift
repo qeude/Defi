@@ -1154,6 +1154,35 @@ struct ScrollGestureTests {
       : [.focusColumn(.right, timestamp: 2), .focusColumn(.right, timestamp: 3)]))
   }
 
+  @Test
+  func `A wheel whose pan cannot be drawn steps by columns until its modifier is released`() throws {
+    let bits = CGEventFlags([.maskControl, .maskAlternate]).rawValue
+    let actions = Mutex<[ScrollGestureAction]>([])
+    let monitor = InputMonitor(
+      bindings: [:], userInputTracker: UserInputTracker(), pointerMotionTracker: PointerMotionTracker(),
+      tracksPointerWindowTransitions: false, scrollGestureModifierBits: bits, wheelGlide: 1, lastPanID: 90,
+      stripGlides: { true }, deliverScrollGesture: { action in actions.withLock { $0.append(action) } },
+      deliver: { _ in }, deliverOverview: { _ in }, deliverPointerMotion: { _ in }, tapReenabled: { _ in })
+    func turn(_ second: UInt64) throws {
+      let event = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 2, wheel1: 0, wheel2: -1, wheel3: 0))
+      (event.flags, event.location, event.timestamp) = ([.maskControl, .maskAlternate], .zero, second * 1_000_000_000)
+      _ = monitor.intercept(type: .scrollWheel, event: event)
+    }
+    try turn(1)
+    RibbonProxyPointerTrack.shared.refusePan(91)
+    try turn(2)
+    try turn(3)
+    let release = try #require(CGEvent(source: nil))
+    (release.type, release.flags, release.timestamp) = (.flagsChanged, [], 4_000_000_000)
+    _ = monitor.handle(type: .flagsChanged, event: release)
+    try turn(5)
+    #expect(actions.withLock { $0 } == [
+      .panBegan(id: 91, vertical: false, location: .zero, timestamp: 1),
+      .focusColumn(.right, timestamp: 2), .focusColumn(.right, timestamp: 3),
+      .panBegan(id: 92, vertical: false, location: .zero, timestamp: 5),
+    ])
+  }
+
   /// The keys of the modifier go up after it: newer input would drop the focus the strip asked for.
   @Test
   func `A key press ends a gliding wheel, and letting its modifier go is no newer input`() throws {

@@ -237,6 +237,8 @@ final class RibbonProxyPointerTrack: @unchecked Sendable {
   private var guests: [(layer: CALayer, area: Rect)] = []
   /// The running scroll gesture's travel, written from the input thread.
   private var panTravel: (id: UInt64, samples: PanResampler, wheel: WheelGlide?)?
+  /// The last pan the overlay could not draw.
+  private var refusedPan: UInt64?
   /// Whether motions are drawn on the overlay at all.
   private var enabled = false
   /// What the layers show: the pointer, or a pan's travel as x. The same input again
@@ -260,6 +262,9 @@ final class RibbonProxyPointerTrack: @unchecked Sendable {
     get { lock.withLock { enabled } }
     set { lock.withLock { enabled = newValue } }
   }
+
+  func refusePan(_ id: UInt64) { lock.withLock { refusedPan = id } }
+  func refused(_ id: UInt64) -> Bool { lock.withLock { refusedPan == id } }
 
   /// A wheel pan's travel kept within the strip's ends, which a wheel cannot spring back from. Nil once
   /// something else took the overlay from it.
