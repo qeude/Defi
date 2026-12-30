@@ -1177,7 +1177,7 @@ struct ScrollGestureTests {
     _ = monitor.handle(type: .flagsChanged, event: release)
     try turn(5)
     #expect(actions.withLock { $0 } == [
-      .panBegan(id: 91, vertical: false, location: .zero, timestamp: 1),
+      .panBegan(id: 91, vertical: false, location: .zero, timestamp: 1), .panCancelled(id: 91),
       .focusColumn(.right, timestamp: 2), .focusColumn(.right, timestamp: 3),
       .panBegan(id: 92, vertical: false, location: .zero, timestamp: 5),
     ])

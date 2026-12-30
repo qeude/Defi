@@ -205,9 +205,9 @@ struct RibbonProxyPan {
     rubberBanded(start + travel * scale, bounds: bounds, dimension: dimension, stiffness: stiffness)
   }
 
-  /// The travel kept within the strip's ends.
-  func limited(_ travel: Double) -> Double {
-    min(max(travel, (bounds.lowerBound - start) / scale), (bounds.upperBound - start) / scale)
+  /// The travel kept within the strip's ends, or `slack` past them.
+  func limited(_ travel: Double, slack: Double = 0) -> Double {
+    min(max(travel, (bounds.lowerBound - start) / scale - slack), (bounds.upperBound - start) / scale + slack)
   }
 }
 
@@ -266,14 +266,15 @@ final class RibbonProxyPointerTrack: @unchecked Sendable {
   func refusePan(_ id: UInt64) { lock.withLock { refusedPan = id } }
   func refused(_ id: UInt64) -> Bool { lock.withLock { refusedPan == id } }
 
-  /// A wheel pan's travel kept within the strip's ends, which a wheel cannot spring back from. Nil once
+  /// A wheel pan's travel kept within the strip's ends, which a wheel cannot spring back from. A point more, never
+  /// drawn, tells the release it pushed against that end: the column there takes focus, as after a swipe. Nil once
   /// something else took the overlay from it.
   func wheelTravel(_ pan: (id: UInt64, travel: Double)) -> Double? {
     lock.withLock {
       guard case .pan(let drawn) = mode, drawn.id == pan.id else {
         return panTravel?.id == pan.id && panTravel?.wheel?.isDrawn == true ? nil : pan.travel
       }
-      return drawn.limited(pan.travel)
+      return drawn.limited(pan.travel, slack: 1)
     }
   }
 

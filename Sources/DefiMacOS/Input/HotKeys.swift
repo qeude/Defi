@@ -1509,6 +1509,7 @@ final class InputMonitor: @unchecked Sendable {
     let enabled = lock.withLock { !overviewModeEnabled }
     if let wheel = scrollGestures.wheelPan {
       wheelSteps = RibbonProxyPointerTrack.shared.refused(wheel.id)
+      if wheelSteps { deliverScrollGesture(.panCancelled(id: wheel.id)) }
       scrollGestures.limitWheel(to: wheelSteps ? nil : RibbonProxyPointerTrack.shared.wheelTravel(wheel))
     }
     if scrollGestures.wheelGlide != nil, scrollGestures.wheelPan == nil, input.phase == 0, input.momentumPhase == 0,

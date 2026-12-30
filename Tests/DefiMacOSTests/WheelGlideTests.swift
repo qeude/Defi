@@ -29,6 +29,6 @@ struct WheelGlideTests {
       vertical: false, start: 0, scale: 1, bounds: -500...0, dimension: 1500, stiffness: 0.55)))
     for frame in 0...60 { track.move(to: .zero, at: 5 + Double(frame) / 120) }
     #expect(layer.position.x == 0)
-    #expect(track.wheelTravel((id: 7, travel: 100)) == 0)
+    #expect(track.wheelTravel((id: 7, travel: 100)) == 1, "Still past it, for the column there to take focus")
   }
 }
