@@ -122,11 +122,70 @@ extension View {
   }
 }
 
+extension EnvironmentValues {
+  /// The height of the bar pinned over the page, under which rows blur.
+  @Entry var settingsPinnedBarHeight: CGFloat?
+}
+
 extension View {
-  func settingsRow() -> some View {
-    frame(maxWidth: .infinity, minHeight: 26, alignment: .leading)
+  /// Pins `bar` over a scrolling page, whose rows blur and fade away under it. The system's soft scroll
+  /// edge still ends in a line in this window, and a masked material tints its glass.
+  func settingsPinnedBar(@ViewBuilder _ bar: () -> some View) -> some View {
+    modifier(SettingsPinnedBarModifier(bar: bar()))
+  }
+
+  func settingsRow() -> some View { modifier(SettingsRowModifier()) }
+}
+
+private struct SettingsPinnedBarModifier<Bar: View>: ViewModifier {
+  let bar: Bar
+  @State private var height: CGFloat = 46
+
+  func body(content: Content) -> some View {
+    ZStack(alignment: .top) {
+      content
+        .contentMargins(.top, height, for: .scrollContent)
+        .environment(\.settingsPinnedBarHeight, height)
+        .modifier(HiddenTopScrollEdge())
+        .mask {
+          VStack(spacing: 0) {
+            Color.clear.frame(height: height - 14)
+            LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 24)
+            Color.black
+          }
+        }
+      bar.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+    }
+    .coordinateSpace(.named("settingsPinnedBar"))
+  }
+}
+
+private struct HiddenTopScrollEdge: ViewModifier {
+  func body(content: Content) -> some View {
+    if #available(macOS 26, *) {
+      content.scrollEdgeEffectHidden(true, for: .top)
+    } else {
+      content
+    }
+  }
+}
+
+private struct SettingsRowModifier: ViewModifier {
+  @Environment(\.settingsPinnedBarHeight) private var barHeight
+
+  func body(content: Content) -> some View {
+    let row = content
+      .frame(maxWidth: .infinity, minHeight: 26, alignment: .leading)
       .padding(.horizontal, 12)
       .padding(.vertical, 8)
+    if let barHeight {
+      row.visualEffect { row, geometry in
+        let depth = barHeight + 16 - geometry.frame(in: .named("settingsPinnedBar")).midY
+        return row.blur(radius: min(max(depth / 3, 0), 8))
+      }
+    } else {
+      row
+    }
   }
 }
 

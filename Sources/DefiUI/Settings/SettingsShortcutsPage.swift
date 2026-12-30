@@ -23,10 +23,8 @@ struct ShortcutsSettingsView: View {
     let slots = slotsCache.slots(model: model, displayMod: displayMod)
 
     // Only the field and the list read the search, so a keystroke never evaluates this page.
-    return VStack(spacing: 0) {
-      ShortcutSearchBar(search: search) { subpage = .newShortcut }
-      ShortcutList(model: model, commands: commands, slots: slots, search: search) { subpage = .modifierOptions }
-    }
+    return ShortcutList(model: model, commands: commands, slots: slots, search: search) { subpage = .modifierOptions }
+    .settingsPinnedBar { ShortcutSearchBar(search: search) { subpage = .newShortcut } }
     .modifier(SettingsRevealModifier(request: request, ready: revealReady, prepare: prepareReveal))
     .onChange(of: commands) { _, commands in
       if case .command(let command) = search.filter, !commands.contains(command) {
@@ -135,8 +133,8 @@ struct ShortcutSearchBar: View {
   }
 }
 
-/// The modifier, then the actions of one category; or only the actions a search finds. One card whose rows sit directly in the scroll
-/// view's lazy stack: a card stack nested in it measured every row.
+/// The modifier, then the actions of one category; or only the actions a search finds. One card whose
+/// rows sit directly in the scroll view's lazy stack: a card stack nested in it measured every row.
 @MainActor
 struct ShortcutList: View {
   let model: DefiSettingsModel
