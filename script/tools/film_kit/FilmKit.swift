@@ -6,6 +6,7 @@
 //        defi-dev film-kit click X Y           clicks; X and Y are fractions of the main display
 //        defi-dev film-kit doubleclick X Y
 //        defi-dev film-kit drag X Y X2 Y2 [MODIFIERS]
+//        defi-dev film-kit scroll NOTCHES INTERVAL_MS MODIFIERS   turns the wheel sideways, right when positive
 //        defi-dev film-kit montage BASE_DIR HEAD_DIR OUT_DIR
 // Events go to $DEFI_FILM_EVENTS as "UPTIME<tab>KIND<tab>TEXT". Input is refused unless a window of a process
 // in $DEFI_FILM_PIDS, or Defi, would receive it.
@@ -135,6 +136,22 @@ private func press(_ chord: Chord) throws {
       event?.flags = chord.flags
       event?.post(tap: .cghidEventTap)
       usleep(50_000)
+    }
+  }
+}
+
+private func scroll(_ notches: Int, every interval: Int, _ chord: Chord) throws {
+  // The wheel goes to the window under the pointer.
+  let screen = CGDisplayBounds(CGMainDisplayID()), center = CGPoint(x: screen.midX, y: screen.midY)
+  try requireOwn(owner(at: center))
+  CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: center, mouseButton: .left)?.post(tap: .cghidEventTap)
+  usleep(50_000)
+  holding(chord) {
+    for _ in 0..<notches.magnitude {
+      let event = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 2, wheel1: 0, wheel2: notches > 0 ? -1 : 1, wheel3: 0)
+      event?.flags = chord.flags
+      event?.post(tap: .cghidEventTap)
+      usleep(UInt32(interval) * 1_000)
     }
   }
 }
@@ -453,6 +470,12 @@ public enum FilmKit {
       let chord = try Chord(rest[0])
       try log("action", rest[0])
       try press(chord)
+    case ("scroll", 3):
+      guard let notches = Int(rest[0]), let interval = Int(rest[1]), (0...1_000).contains(interval) else {
+        throw FilmError("scroll takes a number of notches, and the milliseconds between two")
+      }
+      try log("action", "\(rest[2])-wheel \(notches)")
+      try scroll(notches, every: interval, Chord(rest[2]))
     case ("click", 2), ("doubleclick", 2), ("drag", 4), ("drag", 5):
       let points = rest.prefix(4).compactMap(Double.init).filter { (0...1).contains($0) }
       guard points.count == min(rest.count, 4) else { throw FilmError("points are fractions of the display, from 0 to 1") }
@@ -475,7 +498,7 @@ public enum FilmKit {
         } catch { fail(error) }
       }
       dispatchMain()
-    default: throw FilmError("usage: defi-dev film-kit record|rate|mark|key|click|doubleclick|drag|montage ...; see script/dev.sh film")
+    default: throw FilmError("usage: defi-dev film-kit record|rate|mark|key|click|doubleclick|drag|scroll|montage ...; see script/dev.sh film")
     }
   }
 }

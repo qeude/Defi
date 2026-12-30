@@ -328,6 +328,7 @@ extension Daemon {
     let start = fullscreenStep ? nil : platform.beginScrollPan(id, viewport: viewport, vertical: vertical,
       moving: moving, neighbors: neighbors, scale: scale, bounds: resting, dimension: dimension,
       stiffness: stiffness)
+    if start == nil { platform.refuseScrollPan(id) }
     scrollPan = ScrollPan(id: id, vertical: vertical, fullscreenStep: fullscreenStep, monitorID: monitorID,
       workspaceID: workspace.id, viewport: viewport, start: start ?? 0, scale: scale,
       bounds: ribbonPanBounds(resting, start: start ?? 0), dimension: dimension, stiffness: stiffness,

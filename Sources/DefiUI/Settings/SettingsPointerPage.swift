@@ -80,15 +80,33 @@ struct PointerSettingsView: View {
       }
       Section("Mouse Wheel", symbol: "arrow.up.and.down", color: .orange) {
         let wheelMoves = input.scrollGestures && model.config.scrollGestureModifier != "none"
-        SettingsNumberRow(
-          title: SettingsOption.scrollGestureWheelNotches.title,
-          value: Double(input.scrollGestureWheelNotches),
-          range: 1...10, step: 1, unit: "",
-          info: "How far to turn the mouse wheel, with the modifier held, to move one column. Raise it if columns go by too fast.",
-          onChange: { model.set(table: "input", key: "scroll_gesture_wheel_notches", value: wholeNumber($0)) }
-        )
-          .settingsSearchTarget(.scrollGestureWheelNotches)
+        Toggle(isOn: boolBinding(model, table: "input", key: "scroll_gesture_wheel_smooth", value: input.scrollGestureWheelSmooth)) {
+          SettingsInfoLabel(SettingsOption.scrollGestureWheelSmooth.title,
+            "The strip follows the wheel while you hold the modifier, and settles when you release it. Needs Screen Recording and animations; without them, the wheel moves by columns.")
+        }
+          .settingsSearchTarget(.scrollGestureWheelSmooth)
           .disabled(!wheelMoves)
+        if input.scrollGestureWheelSmooth || request.reveals(.scrollGestureWheelSpeed) {
+          SettingsNumberRow(
+            title: SettingsOption.scrollGestureWheelSpeed.title,
+            value: input.scrollGestureWheelSpeed * 100,
+            range: 25...400, step: 5, unit: "%",
+            onChange: { model.set(table: "input", key: "scroll_gesture_wheel_speed", value: String($0 / 100)) }
+          )
+            .settingsSearchTarget(.scrollGestureWheelSpeed)
+            .disabled(!wheelMoves)
+        }
+        if !input.scrollGestureWheelSmooth || request.reveals(.scrollGestureWheelNotches) {
+          SettingsNumberRow(
+            title: SettingsOption.scrollGestureWheelNotches.title,
+            value: Double(input.scrollGestureWheelNotches),
+            range: 1...10, step: 1, unit: "",
+            info: "How far to turn the mouse wheel, with the modifier held, to move one column. Raise it if columns go by too fast.",
+            onChange: { model.set(table: "input", key: "scroll_gesture_wheel_notches", value: wholeNumber($0)) }
+          )
+            .settingsSearchTarget(.scrollGestureWheelNotches)
+            .disabled(!wheelMoves)
+        }
         if !wheelMoves {
           Text(input.scrollGestures
             ? "To use the wheel, turn on “Only while holding the modifier” under Trackpad."
@@ -130,6 +148,7 @@ struct PointerSettingsView: View {
     .formStyle(.settingsCards)
     .animation(.smooth(duration: 0.3), value: input.focusFollowsMouse)
     .animation(.smooth(duration: 0.3), value: input.scrollGestures)
+    .animation(.smooth(duration: 0.3), value: input.scrollGestureWheelSmooth)
     .modifier(SettingsRevealModifier(request: request))
     .settingsSubpage(item: $mouseBindingSheet, title: { _ in Text("Mouse Button Binding") }) { sheet in
       SettingsShortcutEditor(model: model, recordsMouse: true, mouseBinding: sheet.accelerator)
