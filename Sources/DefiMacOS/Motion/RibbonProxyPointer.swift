@@ -231,7 +231,9 @@ final class RibbonProxyPointerTrack: @unchecked Sendable {
   /// Copies of the carried window on the other displays previewing its drop.
   private var guests: [(layer: CALayer, area: Rect)] = []
   /// The running scroll gesture's travel, written from the input thread.
-  private var panTravel: (id: UInt64, samples: PanResampler)?
+  private var panTravel: (id: UInt64, samples: PanResampler, wheel: WheelGlide?)?
+  /// Whether motions are drawn on the overlay at all.
+  private var enabled = false
   /// What the layers show: the pointer, or a pan's travel as x. The same input again
   /// changes nothing on screen, so its frame commits nothing.
   private var drawnInput: CGPoint?
@@ -241,12 +243,28 @@ final class RibbonProxyPointerTrack: @unchecked Sendable {
   private var modeGeneration: UInt64 = 0
 
   /// `time` is when the fingers were there, on the display link's clock.
-  func setPanTravel(_ pan: (id: UInt64, travel: Double), at time: TimeInterval) {
+  func setPanTravel(_ pan: (id: UInt64, travel: Double), at time: TimeInterval, isWheel: Bool = false) {
     let now = CACurrentMediaTime()
     lock.withLock {
-      var samples = panTravel.flatMap { $0.id == pan.id ? $0.samples : nil } ?? PanResampler()
-      samples.add(pan.travel, time: time, now: now)
-      panTravel = (pan.id, samples)
+      if panTravel?.id != pan.id { panTravel = (pan.id, PanResampler(), isWheel ? WheelGlide() : nil) }
+      if isWheel { panTravel?.wheel?.target = pan.travel } else { panTravel?.samples.add(pan.travel, time: time, now: now) }
+    }
+  }
+
+  var isEnabled: Bool {
+    get { lock.withLock { enabled } }
+    set { lock.withLock { enabled = newValue } }
+  }
+
+  /// A wheel pan's travel kept within the strip's ends, which a wheel cannot spring back from. Nil once
+  /// something else took the overlay from it.
+  func wheelTravel(_ pan: (id: UInt64, travel: Double)) -> Double? {
+    lock.withLock {
+      guard case .pan(let drawn) = mode, drawn.id == pan.id else {
+        return panTravel?.id == pan.id && panTravel?.wheel?.isDrawn == true ? nil : pan.travel
+      }
+      return min(max(pan.travel, (drawn.bounds.lowerBound - drawn.start) / drawn.scale),
+        (drawn.bounds.upperBound - drawn.start) / drawn.scale)
     }
   }
 
@@ -286,9 +304,10 @@ final class RibbonProxyPointerTrack: @unchecked Sendable {
       guard let activeMode = self.mode else { return nil }
       var input = point
       if case .pan(let pan) = activeMode {
-        input = CGPoint(x: self.panTravel.flatMap {
-          $0.id == pan.id ? $0.samples.travel(at: time ?? CACurrentMediaTime()) : nil
-        } ?? 0, y: 0)
+        let now = time ?? CACurrentMediaTime()
+        let travel = self.panTravel?.id != pan.id ? nil
+          : self.panTravel?.wheel?.advance(to: now) ?? self.panTravel?.samples.travel(at: now)
+        input = CGPoint(x: travel ?? 0, y: 0)
       } else if let time {
         self.pointerFrame = (point, time)
       }

@@ -4,6 +4,7 @@
 #   STEPS is a bash file or a string, such as 'key mod-right; sleep 1.5; key mod-r; sleep 1.5'. It can call:
 #     key mod-shift-left       a real key press; mod is Control-Option, the default
 #     drag X Y X2 Y2 [mod]     a real drag, click X Y and doubleclick X Y, in fractions of the display from 0 to 1
+#     scroll 6 80 mod          turns the wheel 6 notches to the right (-6: left), 80 ms apart, with mod held
 #     defi COMMAND...          the filmed build's CLI
 #     app NAME FILE...         another real app, in an instance of its own
 #     mark TEXT                a caption for what key, drag and click do not say
@@ -15,7 +16,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 if [[ "${1:-}" != __sides ]]; then
-  [[ "${1:---help}" != --help ]] || { sed -n "3,18s/^# \{0,1\}//p" "$0"; exit 2; }
+  [[ "${1:---help}" != --help ]] || { sed -n "3,19s/^# \{0,1\}//p" "$0"; exit 2; }
   exec "$ROOT/script/prove.sh" --film "$@"
 fi
 
@@ -31,6 +32,7 @@ key() { "$DEV" film-kit key "$@"; }
 drag() { "$DEV" film-kit drag "$@"; }
 click() { "$DEV" film-kit click "$@"; }
 doubleclick() { "$DEV" film-kit doubleclick "$@"; }
+scroll() { "$DEV" film-kit scroll "$@"; }
 mark() { "$DEV" film-kit mark "$*"; }
 defi() { "$DEFI_CLI" "$@"; }
 settle() { # wait-idle also waits seconds for the owner of windows that have none

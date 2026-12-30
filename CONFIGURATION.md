@@ -882,6 +882,8 @@ Command-Tab, and `defi` commands do not.
 | `scroll_gesture_snap` | `true` | boolean | Stops a sideways swipe on a column. `false` stops it where you let go. |
 | `scroll_gesture_speed` | `1.0` | `0.25` to `4` | Multiplies how far a swipe goes. |
 | `scroll_gesture_wheel_notches` | `1` | `1` to `10` | Mouse wheel notches to move one column. Raise it if a trackball or a free-spinning wheel goes past the column you want. |
+| `scroll_gesture_wheel_smooth` | `false` | boolean | Moves the strip with the mouse wheel [without stopping at each column](#scroll-gestures). |
+| `scroll_gesture_wheel_speed` | `1.0` | `0.25` to `4` | Multiplies how far each notch moves the strip with `scroll_gesture_wheel_smooth`. |
 | `haptics` | `true` | boolean | Taps your finger when a swipe or a dragged window reaches another place. Force Touch trackpads only. |
 
 **Overview swipe**
@@ -905,6 +907,11 @@ config file:
 [input]
 scroll_gestures = true
 ```
+
+To glide along the columns with the mouse wheel instead of stepping, set
+`scroll_gesture_wheel_smooth = true`. The strip follows the wheel while you hold
+the modifier, and settles when you release it. This needs animations and the
+Screen Recording permission; without them, the wheel moves by columns.
 
 To swipe without holding a key, use three fingers:
 
@@ -1641,6 +1648,8 @@ scroll_gesture_modifier = "ctrl+alt"   # follows mod when unset
 scroll_gesture_fingers = 2
 scroll_gesture_speed = 1.0
 scroll_gesture_wheel_notches = 1
+scroll_gesture_wheel_smooth = false
+scroll_gesture_wheel_speed = 1.0
 scroll_gesture_snap = true
 haptics = true
 overview_gesture = false
