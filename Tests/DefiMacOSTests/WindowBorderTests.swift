@@ -418,6 +418,27 @@ struct WindowBorderTests {
     #expect(!provider.fitsScreen(borderless) && !provider.fitsScreen(optedOut) && provider.fitsScreen(window))
   }
 
+  @Test(arguments: [false, true]) @MainActor
+  func overlayLearnsOfAFittedWindowBeforeItsFirstMotion(fittedAfterThePlan: Bool) {
+    let window = WindowID(rawValue: 771), frame = Rect(x: -9990, y: -9945, width: 852, height: 1068)
+    let screen = RoundScreen(frame: Rect(x: -10000, y: -10000, width: 1736, height: 1133), radius: 31)
+    var native = 16.0
+    let provider = WindowCornerRadiusProvider(read: { _ in native }, hasTitleBar: { _ in true }, clock: { 0 })
+    let manager = WindowBorderManager(radiusProvider: provider, roundScreens: { [screen] })
+    defer { manager.hide() }
+    if !fittedAfterThePlan { native = 0 }
+    let item = FrameAssignment(windowID: window, frame: frame)
+    manager.sync(WindowBorderRenderPlan(active: item, inactive: [], tracked: [item], style: style),
+      displayedFrames: [window: frame], stacking: .inactive(for: window))
+    if fittedAfterThePlan {
+      #expect(manager.reportedFitted.isEmpty)
+      native = 0
+      manager.prepareForSelection(window, displayedFrame: frame)
+      manager.updateGeometry(frames: [window: frame], style: style)
+    }
+    #expect(manager.reportedFitted == [window])
+  }
+
   /// Fails when macOS changes the private corner property the resting ring relies on, or when the
   /// overlay's stretched ring no longer looks like it.
   @Test(.enabled(if: MTLCreateSystemDefaultDevice() != nil))

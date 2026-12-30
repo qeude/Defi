@@ -13,6 +13,7 @@ package func overlaySkipsFades() -> Bool {
 @MainActor
 final class WindowBorderManager {
   private let radiusProvider: WindowCornerRadiusProvider
+  private let roundScreens: @MainActor () -> [RoundScreen]
   private let skipsFades: @MainActor () -> Bool
   private var overlays: [WindowID: BorderOverlay] = [:]
   /// Hidden overlays of untracked windows, kept for the next workspace: creating border
@@ -26,10 +27,12 @@ final class WindowBorderManager {
   private let now: () -> CFTimeInterval
   init(
     radiusProvider: WindowCornerRadiusProvider = WindowCornerRadiusProvider(),
+    roundScreens: @escaping @MainActor () -> [RoundScreen] = { BorderScreens.current.round },
     skipsFades: @escaping @MainActor () -> Bool = overlaySkipsFades,
     now: @escaping () -> CFTimeInterval = CACurrentMediaTime
   ) {
     self.radiusProvider = radiusProvider
+    self.roundScreens = roundScreens
     self.skipsFades = skipsFades
     self.now = now
   }
@@ -101,7 +104,8 @@ final class WindowBorderManager {
   }
   /// Corner radii last sent to the ribbon overlay, which draws the same rings.
   private var reportedRadii: [WindowID: Double] = [:]
-  private var reportedFitted: Set<WindowID> = []
+  /// Windows the ribbon overlay knows macOS fits to a round display.
+  private(set) var reportedFitted: Set<WindowID> = []
   private var appliedPlans = 0
   private var skippedPlans = 0
   private var geometryUpdateCount = 0
@@ -411,15 +415,13 @@ final class WindowBorderManager {
       windowIDs: trackedWindowIDs.union(overlays.keys)
     )
     let radii = Dictionary(uniqueKeysWithValues: trackedWindowIDs.map { ($0, radiusProvider.radius(for: $0)) })
-    let fitted = trackedWindowIDs.filter(radiusProvider.fitsScreen)
-    if radii != reportedRadii || fitted != reportedFitted {
+    if radii != reportedRadii {
       reportedRadii = radii
-      reportedFitted = fitted
       NavigationActor.enqueue {
         RibbonProxyPresenter.cornerRadii.merge(radii) { $1 }
-        RibbonProxyPresenter.screenFittedWindowIDs.formUnion(fitted)
       }
     }
+    reportedFitted.formIntersection(trackedWindowIDs)
     // With a dim, the focused window keeps its overlay too: refocusing only changes opacities.
     let desiredAssignments = (plan.style.inactiveDim > 0 ? plan.tracked : plan.inactive + [plan.active].compactMap { $0 })
       .filter { !isClosing($0.windowID) }
@@ -573,7 +575,11 @@ final class WindowBorderManager {
   }
 
   private func corners(for windowID: WindowID, at frame: Rect) -> WindowCorners {
-    radiusProvider.corners(for: windowID, at: frame, screens: BorderScreens.current.round)
+    let corners = radiusProvider.corners(for: windowID, at: frame, screens: roundScreens())
+    if radiusProvider.fitsScreen(windowID), reportedFitted.insert(windowID).inserted {
+      NavigationActor.enqueue { RibbonProxyPresenter.screenFittedWindowIDs.insert(windowID) }
+    }
+    return corners
   }
 
   private func reusableOrNewOverlay(
