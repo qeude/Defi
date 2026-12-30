@@ -1503,7 +1503,8 @@ final class RibbonProxyPresenter {
     content.backgroundColor = ribbonProxyEdgeFill(picture, covering: CGSize(
       width: max(shown.width, content.bounds.width), height: max(shown.height, content.bounds.height)))
     // A slot-sized picture arriving while the window still grows is cropped by it.
-    if picture.needsCornerClip || picture.size.width > min(shown.width, content.bounds.width) + 0.5
+    if picture.needsCornerClip || content.superlayer.map({ !ribbonProxyCorners($0).areEven }) == true
+      || picture.size.width > min(shown.width, content.bounds.width) + 0.5
       || picture.size.height > min(shown.height, content.bounds.height) + 0.5 {
       content.masksToBounds = true
     }
@@ -1781,7 +1782,7 @@ final class RibbonProxyPresenter {
       // so un-previewing a stack does not pop the full-height picture out before the frame grows.
       if let content = layer.sublayers?.first(where: { $0.name == "content" }),
         let picture = WindowCaptureStore.shared.picture(id) {
-        content.masksToBounds = ribbonProxyNeedsContentMask(picture, from: current.size, to: to.size)
+        content.masksToBounds = ribbonProxyNeedsContentMask(picture, corners: ribbonProxyCorners(layer), from: current.size, to: to.size)
         content.backgroundColor = ribbonProxyEdgeFill(picture, drawn: ribbonProxyDrawnSize(content), covering: CGSize(
           width: max(current.width, to.width), height: max(current.height, to.height)))
       }
@@ -1860,7 +1861,7 @@ final class RibbonProxyPresenter {
         slides[id] = (from, landing, now, launched.position, launched.size)
         if let content = layer.sublayers?.first(where: { $0.name == "content" }),
           let picture = WindowCaptureStore.shared.picture(id) {
-          content.masksToBounds = ribbonProxyNeedsContentMask(picture, from: from.size, to: landing.size)
+          content.masksToBounds = ribbonProxyNeedsContentMask(picture, corners: ribbonProxyCorners(layer), from: from.size, to: landing.size)
           content.backgroundColor = ribbonProxyEdgeFill(picture, drawn: ribbonProxyDrawnSize(content), covering: CGSize(
             width: max(from.width, landing.width), height: max(from.height, landing.height)))
         }
@@ -2112,11 +2113,9 @@ final class RibbonProxyPresenter {
     sublayers["content"]?.setWindowCorners(corners)
     setContents(sublayers["content"], picture?.contents)
     sublayers["content"]?.contentsGravity = .topLeft
-    // Uneven corners: the picture can still have those of the place the window leaves, past the dim's.
     sublayers["content"]?.masksToBounds = picture.map {
-      $0.needsCornerClip || !corners.areEven
-        || $0.size.width > window.to.width + 0.5 || $0.size.height > window.to.height + 0.5
-        || $0.size.width > window.from.width + 0.5 || $0.size.height > window.from.height + 0.5
+      ribbonProxyNeedsContentMask($0, corners: corners, from: CGSize(width: window.from.width, height: window.from.height),
+        to: CGSize(width: window.to.width, height: window.to.height))
     } ?? false
     sublayers["content"]?.contentsScale = picture?.pixelScale ?? 1
     sublayers["content"]?.backgroundColor = window.unmanaged ? nil : picture.map {
@@ -2637,8 +2636,10 @@ func ribbonProxyNeedsContentMask(picture: CGSize, from: CGSize, to: CGSize) -> B
     || picture.width > from.width + 0.5 || picture.height > from.height + 0.5
 }
 
-func ribbonProxyNeedsContentMask(_ picture: WindowPicture, from: CGSize, to: CGSize) -> Bool {
-  picture.needsCornerClip || ribbonProxyNeedsContentMask(picture: picture.size, from: from, to: to)
+/// Uneven corners: the picture can still have those of the place the window leaves, past the dim's.
+func ribbonProxyNeedsContentMask(_ picture: WindowPicture, corners: WindowCorners, from: CGSize, to: CGSize) -> Bool {
+  picture.needsCornerClip || !corners.areEven
+    || ribbonProxyNeedsContentMask(picture: picture.size, from: from, to: to)
 }
 
 /// Glides a small landing adjustment over the exact fade duration so the card meets its native frame.

@@ -969,6 +969,17 @@ struct RibbonProxyTests {
     #expect(pos.duration == 0.11 && size.duration == 0.11)
   }
 
+  @Test(arguments: [16.0, 26]) @NavigationActor
+  func pictureArrivingInUnevenCornersIsClippedToThem(bottomLeft: Double) throws {
+    let layer = CALayer(), content = CALayer()
+    layer.addSublayer(content)
+    content.bounds = CGRect(x: 0, y: 0, width: 40, height: 40)
+    layer.setValue(WindowCorners(top: 16, bottomLeft: bottomLeft, bottomRight: 16), forKey: ribbonProxyCornersKey)
+    let picture = WindowPicture(contents: try solidImage(40, green: 1), size: CGSize(width: 40, height: 40), capturedAt: 0)
+    RibbonProxyPresenter(display: 0).show(picture, in: content)
+    #expect(content.masksToBounds == (bottomLeft != 16))
+  }
+
   @Test func previewContentMaskStaysClippedWhileGrowingBack() {
     let picture = CGSize(width: 800, height: 1000)
     let half = CGSize(width: 800, height: 492)

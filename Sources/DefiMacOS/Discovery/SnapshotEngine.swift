@@ -820,8 +820,9 @@ extension SnapshotEngine {
         maximumHeight: window.maximumTiledHeight
       ) ? true : nil)
     if rule != nil || window.role != kAXWindowRole || window.subrole != kAXStandardWindowSubrole {
-      // The rule decides without it, but the corners of the outline need it.
-      if rule != nil, withLockedStorage({ $0.closeButtonPresence[window.id] == nil }) {
+      // Nothing here decides on it, but the corners of the outline need it.
+      if rule != nil || window.subrole == kAXFloatingWindowSubrole,
+        withLockedStorage({ $0.closeButtonPresence[window.id] == nil }) {
         _ = readCloseButton(of: window.id, element)
       }
       if rule == nil, window.subrole == kAXDialogSubrole {
