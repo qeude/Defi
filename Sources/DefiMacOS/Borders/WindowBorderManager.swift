@@ -392,6 +392,9 @@ final class WindowBorderManager {
     }
     let now = CACurrentMediaTime()
     closingUntil = closingUntil.filter { $0.value > now && trackedWindowIDs.contains($0.key) }
+    orderedOutWindowIDs.formIntersection(trackedWindowIDs)
+    SkyLight.requestEvents(
+      for: Set(trackedWindowIDs.compactMap { CGWindowID(exactly: $0.rawValue) }), subscriber: .borders)
     radiusProvider.retain(
       windowIDs: trackedWindowIDs.union(overlays.keys)
     )
@@ -477,6 +480,22 @@ final class WindowBorderManager {
     guard let overlay = overlays[windowID], overlay.isVisible else { return }
     overlay.hide()
     CATransaction.flush()
+  }
+
+  private var orderedOutWindowIDs: Set<WindowID> = []
+  /// A window gone from the screen takes its ring along, even when its app has not said so yet.
+  func windowLeftScreen(_ windowID: WindowID, isOrderedOut: (WindowID) -> Bool = SkyLight.isOrderedOut) {
+    guard overlays[windowID] != nil, isOrderedOut(windowID) else { return }
+    orderedOutWindowIDs.insert(windowID)
+    hideClosing(windowID)
+  }
+
+  /// Whether the window had left the screen: it was hidden, not closed, and the next plan draws its ring again.
+  func windowReturned(_ windowID: WindowID) -> Bool {
+    guard orderedOutWindowIDs.remove(windowID) != nil else { return false }
+    closingUntil[windowID] = nil
+    lastDisplayedFrames.removeAll(keepingCapacity: true)
+    return true
   }
 
   /// A minimizing window's ring goes with it into the Dock, not once it has landed there.
