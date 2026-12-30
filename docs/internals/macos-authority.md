@@ -124,6 +124,18 @@ and each request replaces the last one of the whole process: every request goes 
 `SkyLight.requestEvents`, which adds up what the borders and the parking cover ask for.
 Without the symbols, the ring leaves at the Accessibility notification.
 
+On a display with round corners, macOS 27 enlarges the bottom corners of a window near them,
+and WindowServer then reads 0 for all four radii of that window. A titled window that reads 0 is
+therefore never square. No symbol tells the fitted radii, so Defi computes them with the rule
+measured on AppKit's own windows, from the radius of the display. The resting ring, the dim and the
+overlay's cards use the private `cornerRadii` of their own layers. Without the display's radius or that
+property, all corners keep the window's own radius.
+
+Only a clip draws uneven corners cheaply. A border with them cost the GPU 0.37 ms per full-size window
+and frame against 0.03 ms (M5 Pro, Retina), so the dim is a square fill under a rounded clip, and the
+overlay's ring is a stretched image, at 0.05 ms. The resting ring keeps its border: its thin strips
+cost 0.05 ms, and only when something under them changes.
+
 WindowServer also posts an event as it shows a window on a Space. Accessibility reports a
 new window later, and never reports the first window of an app just launched, whose
 observer does not exist yet: macOS's own placement showed for 60 to 115 ms before the

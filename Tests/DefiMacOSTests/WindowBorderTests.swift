@@ -5,6 +5,8 @@ import DefiCore
 import DefiModel
 import DefiRuntime
 import Synchronization
+import Metal
+import QuartzCore
 import Testing
 
 @testable import DefiMacOS
@@ -364,6 +366,165 @@ struct WindowBorderTests {
   }
 
   @Test
+  func titledWindowStaysRoundWhenWindowServerReadsZero() {
+    let tab = WindowID(rawValue: 1), sibling = WindowID(rawValue: 2), alone = WindowID(rawValue: 3)
+    var now = 0.0, tabRadius = 0.0
+    // A window reads as square for as long as macOS fits its corners to the display's.
+    let provider = WindowCornerRadiusProvider(
+      read: { $0 == sibling ? 16 : $0 == tab ? tabRadius : 0 }, hasTitleBar: { _ in true },
+      processID: { $0 == alone ? 20 : 10 }, clock: { now })
+    #expect(provider.radius(for: tab) == defaultWindowCornerRadius && provider.radius(for: alone) == defaultWindowCornerRadius)
+    #expect(provider.radius(for: sibling) == 16)
+    now = 200
+    provider.retain(windowIDs: [tab, alone])
+    #expect(provider.radius(for: tab) == 16, "It takes the corners of its application's other windows")
+    #expect(provider.radius(for: alone) == 16, "Else those of the last window read")
+    tabRadius = 20
+    #expect(provider.radius(for: tab) == 20)
+  }
+
+  /// Radii AppKit gave its own windows on a 1736 x 1133 display with 31-point corners (macOS 27.3).
+  @Test(arguments: [
+    (Rect(x: 10, y: 55, width: 852, height: 1068), 26.16, 16), (Rect(x: 874, y: 55, width: 852, height: 1068), 16, 26.16),
+    (Rect(x: 10, y: 55, width: 1716, height: 1068), 26.16, 26.16), (Rect(x: 0, y: 0, width: 1736, height: 1133), 31, 31),
+    (Rect(x: 5, y: 713, width: 600, height: 400), 21.32, 16), (Rect(x: 25, y: 723, width: 600, height: 400), 18.90, 16),
+    (Rect(x: -20, y: 723, width: 600, height: 400), 21.32, 16), (Rect(x: 0, y: 702, width: 600, height: 400), 16, 16),
+    (Rect(x: 0, y: 0, width: 600, height: 400), 16, 16),
+  ])
+  func bottomCornersFollowTheDisplay(_ frame: Rect, bottomLeft: Double, bottomRight: Double) {
+    let screen = RoundScreen(frame: Rect(x: 0, y: 0, width: 1736, height: 1133), radius: 31)
+    let corners = windowCorners(radius: 16, frame: frame, screens: [screen])
+    #expect(corners.top == 16)
+    #expect(abs(corners.bottomLeft - bottomLeft) < 0.01 && abs(corners.bottomRight - bottomRight) < 0.01, "\(corners)")
+    #expect(windowCorners(radius: 16, frame: frame, screens: []) == WindowCorners(16))
+    #expect(windowCorners(radius: 0, frame: frame, screens: [screen]) == WindowCorners(0))
+  }
+
+  @Test
+  func onlyWindowsMacOSFitsToTheDisplayFollowItsCorners() {
+    let window = WindowID(rawValue: 1), optedOut = WindowID(rawValue: 2), borderless = WindowID(rawValue: 3)
+    let screens = [RoundScreen(frame: Rect(x: 0, y: 0, width: 1736, height: 1133), radius: 31)]
+    let corner = Rect(x: 10, y: 55, width: 852, height: 1068), middle = Rect(x: 400, y: 55, width: 852, height: 900)
+    var native = 16.0
+    let provider = WindowCornerRadiusProvider(
+      read: { $0 == window ? native : $0 == optedOut ? 16 : 0 }, hasTitleBar: { $0 != borderless }, clock: { 0 })
+    // Parked first, so its own radius is known before macOS stops telling it.
+    #expect(provider.corners(for: window, at: middle, screens: screens) == WindowCorners(16))
+    native = 0
+    #expect(provider.corners(for: window, at: corner, screens: screens).bottomLeft > 26)
+    #expect(provider.corners(for: window, at: middle, screens: screens) == WindowCorners(16))
+    #expect(provider.corners(for: optedOut, at: corner, screens: screens) == WindowCorners(16))
+    _ = provider.corners(for: borderless, at: corner, screens: screens)
+    #expect(!provider.fitsScreen(borderless) && !provider.fitsScreen(optedOut) && provider.fitsScreen(window))
+  }
+
+  @Test(arguments: [false, true]) @MainActor
+  func overlayLearnsOfAFittedWindowBeforeItsFirstMotion(fittedAfterThePlan: Bool) {
+    let window = WindowID(rawValue: 771), frame = Rect(x: -9990, y: -9945, width: 852, height: 1068)
+    let screen = RoundScreen(frame: Rect(x: -10000, y: -10000, width: 1736, height: 1133), radius: 31)
+    var native = 16.0
+    let provider = WindowCornerRadiusProvider(read: { _ in native }, hasTitleBar: { _ in true }, clock: { 0 })
+    let manager = WindowBorderManager(radiusProvider: provider, roundScreens: { [screen] })
+    defer { manager.hide() }
+    if !fittedAfterThePlan { native = 0 }
+    let item = FrameAssignment(windowID: window, frame: frame)
+    manager.sync(WindowBorderRenderPlan(active: item, inactive: [], tracked: [item], style: style),
+      displayedFrames: [window: frame], stacking: .inactive(for: window))
+    if fittedAfterThePlan {
+      #expect(manager.reportedFitted.isEmpty)
+      native = 0
+      manager.prepareForSelection(window, displayedFrame: frame)
+      manager.updateGeometry(frames: [window: frame], style: style)
+    }
+    #expect(manager.reportedFitted == [window])
+  }
+
+  @Test(arguments: [
+    (RuleWindow.forceTiled, kAXStandardWindowSubrole), (.forceFloating, kAXStandardWindowSubrole),
+    (nil, kAXDialogSubrole), (nil, kAXFloatingWindowSubrole),
+  ])
+  func windowsOutsideAutomaticTilingKeepTheirTitleBar(rule: RuleWindow?, subrole: String) {
+    let engine = makeTestPlatform().snapshotEngine, reads = Mutex(0)
+    let answers: [WindowButtonRead] = [.unavailable, .present(enabled: false)]
+    var access = DiscoveryMeasurementAccess(now: { 0 }, applicationWindows: { _, _ in nil },
+      windowAttributes: { _, _ in fatalError() }, relationships: { _ in (nil, []) })
+    access.closeButton = { _ in reads.withLock { defer { $0 += 1 }; return answers[min($0, 1)] } }
+    engine.discoveryMeasurementAccess = access
+    let window = Window(id: WindowID(rawValue: 772), appID: "test", title: "Test",
+      frame: Rect(x: 0, y: 0, width: 800, height: 600), role: kAXWindowRole,
+      subrole: subrole)
+    func classify() {
+      _ = engine.windowDisposition(window, element: AXUIElementCreateApplication(-772), rule: rule,
+        previousDisposition: nil, reuseCachedCapabilities: true, preparedModalState: false)
+    }
+    classify()
+    #expect(!engine.hasTitleBar(window.id), "An application that does not answer is asked again")
+    for _ in 0..<3 { classify() }
+    #expect(engine.hasTitleBar(window.id))
+    if subrole != kAXDialogSubrole { #expect(reads.withLock { $0 } == 2, "Asked once it has answered, never again") }
+  }
+
+  /// The overlay's ring image draws uneven corners even when layers no longer can.
+  @Test @MainActor
+  func everyCornerStaysEvenWhenLayersTakeOnlyOneRadius() {
+    let screen = RoundTestScreen()
+    #expect(screenCornerRadius(screen, layersTakeCornerRadii: true) == 31)
+    #expect(screenCornerRadius(screen, layersTakeCornerRadii: false) == 0)
+  }
+
+  /// Fails when macOS changes the private corner property the resting ring relies on, or when the
+  /// overlay's stretched ring no longer looks like it.
+  @Test(.enabled(if: MTLCreateSystemDefaultDevice() != nil))
+  func eachCornerOfARingIsDrawnWithItsOwnRadius() throws {
+    let corners = WindowCorners(top: 20, bottomLeft: 40, bottomRight: 60)
+    let red = CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1)
+    let native = CALayer(), stretched = CALayer()
+    native.borderWidth = 4; native.borderColor = red; native.cornerCurve = .continuous
+    native.setWindowCorners(WindowCorners(60))
+    native.setWindowCorners(corners)
+    let image = try #require(WindowRingImage(corners: corners, width: 4, color: red, scale: 1))
+    stretched.contents = image.contents; stretched.contentsScale = image.scale; stretched.contentsCenter = image.center
+    let drawn = try drawnRed(native), copy = try drawnRed(stretched)
+    /// Points along the diagonal from the corner to the ring.
+    func distance(_ pixels: [[Int]], right: Bool, top: Bool) -> Int {
+      (0..<150).first { pixels[top ? 299 - $0 : $0][right ? 299 - $0 : $0] > 128 } ?? -1
+    }
+    let topLeft = distance(drawn, right: false, top: true), topRight = distance(drawn, right: true, top: true)
+    let bottomLeft = distance(drawn, right: false, top: false), bottomRight = distance(drawn, right: true, top: false)
+    #expect(topLeft == topRight && topLeft > 0 && topRight < bottomLeft && bottomLeft < bottomRight,
+      "\(topLeft) \(topRight) \(bottomLeft) \(bottomRight)")
+    let differing = zip(drawn.joined(), copy.joined()).filter { abs($0 - $1) > 96 }.count
+    #expect(differing < 12, "\(differing) pixels differ")
+  }
+
+  /// The red of each pixel of a 300-point layer over black, rows from the bottom.
+  private func drawnRed(_ layer: CALayer) throws -> [[Int]] {
+    let side = 300, bounds = CGRect(x: 0, y: 0, width: side, height: side)
+    let device = try #require(MTLCreateSystemDefaultDevice()), queue = try #require(device.makeCommandQueue())
+    let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: side, height: side, mipmapped: false)
+    descriptor.usage = [.renderTarget, .shaderRead]; descriptor.storageMode = .shared
+    let texture = try #require(device.makeTexture(descriptor: descriptor))
+    let renderer = CARenderer(mtlTexture: texture, options: [kCARendererMetalCommandQueue: queue])
+    let root = CALayer(), bottom = CALayer()
+    CATransaction.begin(); CATransaction.setDisableActions(true)
+    root.frame = bounds; root.backgroundColor = CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1)
+    layer.frame = bounds
+    // Tells which texture row is the bottom.
+    bottom.frame = CGRect(x: 145, y: 20, width: 10, height: 10); bottom.backgroundColor = CGColor(srgbRed: 0, green: 1, blue: 0, alpha: 1)
+    root.addSublayer(layer); root.addSublayer(bottom)
+    renderer.layer = root; renderer.bounds = bounds
+    CATransaction.commit(); CATransaction.flush()
+    renderer.beginFrame(atTime: CACurrentMediaTime(), timeStamp: nil)
+    renderer.addUpdate(bounds); renderer.render(); renderer.endFrame()
+    let done = try #require(queue.makeCommandBuffer())
+    done.commit(); done.waitUntilCompleted()
+    var pixels = [UInt8](repeating: 0, count: side * side * 4)
+    texture.getBytes(&pixels, bytesPerRow: side * 4, from: MTLRegionMake2D(0, 0, side, side), mipmapLevel: 0)
+    let rows = (0..<side).map { y in (0..<side).map { Int(pixels[(y * side + $0) * 4 + 2]) } }
+    return pixels[(25 * side + 150) * 4 + 1] > 128 ? rows : rows.reversed()
+  }
+
+  @Test
   func displayedBorderFramePrefersNewerWrittenPosition() {
     let observed = Rect(x: 4, y: 34, width: 1977, height: 1360)
     // An unverified position write after the observation moves the border.
@@ -718,7 +879,7 @@ struct WindowBorderTests {
     defer { overlay.hide() }
     overlay.sync(
       frame: Rect(x: 100, y: 100, width: 800, height: 600),
-      width: 4, color: 0xffff_ffff, windowRadius: 12,
+      width: 4, color: 0xffff_ffff, windowCorners: WindowCorners(12),
       captureEnabled: false, placement: .inside
     )
     overlay.applyCompositorFallback()
@@ -735,7 +896,7 @@ struct WindowBorderTests {
     #expect(panels.allSatisfy { $0.alphaValue == 0 })
     overlay.sync(
       frame: Rect(x: 120, y: 100, width: 800, height: 600),
-      width: 4, color: 0xffff_ffff, windowRadius: 12,
+      width: 4, color: 0xffff_ffff, windowCorners: WindowCorners(12),
       captureEnabled: false, placement: .inside
     )
     overlay.applyCompositorFallback()
@@ -1046,4 +1207,8 @@ struct WindowBorderTests {
       windowBorderAuditReport(expected: [:], actual: [:], backend: "fallback:move")
         == "backend=fallback:move no-comparable-borders")
   }
+}
+
+private final class RoundTestScreen: NSScreen {
+  @objc(_cornerRadius) var testCornerRadius: CGFloat { 31 }
 }

@@ -214,6 +214,7 @@ package struct RibbonProxyScreen: Sendable {
   package let visibleFrame: Rect
   package let scale: Double
   package let refreshRate: Double
+  package let cornerRadius: Double
 
   package var frameInterval: CFTimeInterval { 1 / max(refreshRate, 1) }
 
@@ -225,8 +226,9 @@ package struct RibbonProxyScreen: Sendable {
   }
 
   package init(displayID: CGDirectDisplayID, frame: Rect, visibleFrame: Rect, scale: Double,
-    refreshRate: Double = 60) {
+    refreshRate: Double = 60, cornerRadius: Double = 0) {
     self.displayID = displayID
+    self.cornerRadius = cornerRadius
     self.frame = frame
     self.visibleFrame = visibleFrame
     self.scale = scale

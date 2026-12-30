@@ -452,6 +452,21 @@ final class SnapshotEngine: @unchecked Sendable {
     }
   }
 
+  /// Only a window with a title bar has a close button or native tabs.
+  func hasTitleBar(_ windowID: WindowID) -> Bool {
+    withLockedStorage {
+      $0.windowManagementCapabilities[windowID]?.closeButton != nil
+        || $0.closeButtonPresence[windowID] == true
+        || $0.nativeTabHiddenMembersByWindowID[windowID]?.isEmpty == false
+    }
+  }
+
+  private func readCloseButton(of windowID: WindowID, _ element: AXUIElement) -> WindowButtonRead {
+    let read = self.discoveryMeasurementAccess?.closeButton?(element) ?? windowButtonState(element, kAXCloseButtonAttribute)
+    if read != .unavailable { withLockedStorage { $0.closeButtonPresence[windowID] = read.value != nil } }
+    return read
+  }
+
   func forgetWindowClassificationTraces(keeping retained: (WindowID) -> Bool) {
     withLockedStorage { $0.windowClassificationTraces = $0.windowClassificationTraces.filter { retained($0.key) } }
   }
@@ -805,10 +820,15 @@ extension SnapshotEngine {
         maximumHeight: window.maximumTiledHeight
       ) ? true : nil)
     if rule != nil || window.role != kAXWindowRole || window.subrole != kAXStandardWindowSubrole {
+      // Nothing here decides on it, but the corners of the outline need it.
+      if rule != nil || window.subrole == kAXFloatingWindowSubrole,
+        withLockedStorage({ $0.closeButtonPresence[window.id] == nil }) {
+        _ = readCloseButton(of: window.id, element)
+      }
       if rule == nil, window.subrole == kAXDialogSubrole {
         var modal: CFTypeRef?
         AXUIElementCopyAttributeValue(element, kAXModalAttribute as CFString, &modal)
-        let closeButton = windowButtonState(element, kAXCloseButtonAttribute)
+        let closeButton = readCloseButton(of: window.id, element)
         if closeButton == .unavailable {
           return WindowClassification(disposition: previousDisposition ?? .unavailable, reason: "AX-metadata-unavailable")
         }

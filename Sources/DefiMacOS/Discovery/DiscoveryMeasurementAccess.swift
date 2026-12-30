@@ -8,6 +8,7 @@ struct DiscoveryMeasurementAccess: Sendable {
   var cachedWindowState: (@Sendable (AXUIElement) -> (error: AXError, minimized: Bool?))? = nil
   /// Fails the batched attribute read, which `windowAttributes` otherwise replaces.
   var batchedAttributeReadError: (@Sendable (AXUIElement) -> AXError)? = nil
+  var closeButton: (@Sendable (AXUIElement) -> WindowButtonRead)? = nil
   var leftMouseButtonDown: (@Sendable () -> Bool)? = nil
   var now: @Sendable () -> TimeInterval
   var applicationWindows: @Sendable (AXUIElement, pid_t) -> [AXUIElement]?
