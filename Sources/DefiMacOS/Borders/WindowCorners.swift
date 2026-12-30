@@ -49,10 +49,10 @@ func windowCorners(radius: Double, frame: Rect, screens: [RoundScreen]) -> Windo
   return corners
 }
 
-/// Zero when macOS does not say: every corner then keeps the window's own radius.
+/// Zero when macOS does not say or layers cannot draw uneven corners: every corner then keeps the window's radius.
 @MainActor
-func screenCornerRadius(_ screen: NSScreen) -> Double {
-  guard screen.responds(to: NSSelectorFromString("_cornerRadius")),
+func screenCornerRadius(_ screen: NSScreen, layersTakeCornerRadii: Bool = layersTakeCornerRadii) -> Double {
+  guard layersTakeCornerRadii, screen.responds(to: NSSelectorFromString("_cornerRadius")),
     let radius = (screen.value(forKey: "_cornerRadius") as? NSNumber)?.doubleValue, radius.isFinite
   else { return 0 }
   return max(radius, 0)

@@ -439,6 +439,37 @@ struct WindowBorderTests {
     #expect(manager.reportedFitted == [window])
   }
 
+  @Test(arguments: [RuleWindow.forceTiled, .forceFloating, nil])
+  func windowsOutsideAutomaticTilingKeepTheirTitleBar(rule: RuleWindow?) {
+    let engine = makeTestPlatform().snapshotEngine, reads = Mutex(0)
+    let answers: [WindowButtonRead] = [.unavailable, .present(enabled: false)]
+    var access = DiscoveryMeasurementAccess(now: { 0 }, applicationWindows: { _, _ in nil },
+      windowAttributes: { _, _ in fatalError() }, relationships: { _ in (nil, []) })
+    access.closeButton = { _ in reads.withLock { defer { $0 += 1 }; return answers[min($0, 1)] } }
+    engine.discoveryMeasurementAccess = access
+    // Without a rule, a dialog is the window Defi floats before reading what tiling needs.
+    let window = Window(id: WindowID(rawValue: 772), appID: "test", title: "Test",
+      frame: Rect(x: 0, y: 0, width: 800, height: 600), role: kAXWindowRole,
+      subrole: rule == nil ? kAXDialogSubrole : kAXStandardWindowSubrole)
+    func classify() {
+      _ = engine.windowDisposition(window, element: AXUIElementCreateApplication(-772), rule: rule,
+        previousDisposition: nil, reuseCachedCapabilities: true, preparedModalState: false)
+    }
+    classify()
+    #expect(!engine.hasTitleBar(window.id), "An application that does not answer is asked again")
+    for _ in 0..<3 { classify() }
+    #expect(engine.hasTitleBar(window.id))
+    if rule != nil { #expect(reads.withLock { $0 } == 2, "Asked once it has answered, never again") }
+  }
+
+  /// The overlay's ring image draws uneven corners even when layers no longer can.
+  @Test @MainActor
+  func everyCornerStaysEvenWhenLayersTakeOnlyOneRadius() {
+    let screen = RoundTestScreen()
+    #expect(screenCornerRadius(screen, layersTakeCornerRadii: true) == 31)
+    #expect(screenCornerRadius(screen, layersTakeCornerRadii: false) == 0)
+  }
+
   /// Fails when macOS changes the private corner property the resting ring relies on, or when the
   /// overlay's stretched ring no longer looks like it.
   @Test(.enabled(if: MTLCreateSystemDefaultDevice() != nil))
@@ -1174,4 +1205,8 @@ struct WindowBorderTests {
       windowBorderAuditReport(expected: [:], actual: [:], backend: "fallback:move")
         == "backend=fallback:move no-comparable-borders")
   }
+}
+
+private final class RoundTestScreen: NSScreen {
+  @objc(_cornerRadius) var testCornerRadius: CGFloat { 31 }
 }

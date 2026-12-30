@@ -84,6 +84,8 @@ struct Storage {
   var fallbackWindowAttributeReadCount = 0
   var windowManagementCapabilities: [WindowID: WindowManagementCapabilities] =
     [:]
+  /// Close buttons of windows floated or tiled without reading their capabilities.
+  var closeButtonPresence: [WindowID: Bool] = [:]
   var windowClassificationTraces: [WindowID: String] = [:]
   var nativeTabHiddenMembersByWindowID: [WindowID: Set<WindowID>] = [:]
   var nativeTabSettleDeadlines: [pid_t: TimeInterval] = [:]

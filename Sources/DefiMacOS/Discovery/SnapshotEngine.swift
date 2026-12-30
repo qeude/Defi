@@ -456,8 +456,15 @@ final class SnapshotEngine: @unchecked Sendable {
   func hasTitleBar(_ windowID: WindowID) -> Bool {
     withLockedStorage {
       $0.windowManagementCapabilities[windowID]?.closeButton != nil
+        || $0.closeButtonPresence[windowID] == true
         || $0.nativeTabHiddenMembersByWindowID[windowID]?.isEmpty == false
     }
+  }
+
+  private func readCloseButton(of windowID: WindowID, _ element: AXUIElement) -> WindowButtonRead {
+    let read = self.discoveryMeasurementAccess?.closeButton?(element) ?? windowButtonState(element, kAXCloseButtonAttribute)
+    if read != .unavailable { withLockedStorage { $0.closeButtonPresence[windowID] = read.value != nil } }
+    return read
   }
 
   func forgetWindowClassificationTraces(keeping retained: (WindowID) -> Bool) {
@@ -813,10 +820,14 @@ extension SnapshotEngine {
         maximumHeight: window.maximumTiledHeight
       ) ? true : nil)
     if rule != nil || window.role != kAXWindowRole || window.subrole != kAXStandardWindowSubrole {
+      // The rule decides without it, but the corners of the outline need it.
+      if rule != nil, withLockedStorage({ $0.closeButtonPresence[window.id] == nil }) {
+        _ = readCloseButton(of: window.id, element)
+      }
       if rule == nil, window.subrole == kAXDialogSubrole {
         var modal: CFTypeRef?
         AXUIElementCopyAttributeValue(element, kAXModalAttribute as CFString, &modal)
-        let closeButton = windowButtonState(element, kAXCloseButtonAttribute)
+        let closeButton = readCloseButton(of: window.id, element)
         if closeButton == .unavailable {
           return WindowClassification(disposition: previousDisposition ?? .unavailable, reason: "AX-metadata-unavailable")
         }
