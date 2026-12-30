@@ -612,6 +612,42 @@ struct WindowBorderTests {
     #expect(!manager.showsActiveRing(for: windowID))
   }
 
+  @Test func onlyATabOfTheSameAppTakesTheRingOfAWindowThatLeft() {
+    let left = WindowID(rawValue: 1), other = WindowID(rawValue: 2)
+    let frame = Rect(x: 100, y: 100, width: 800, height: 600)
+    func takes(_ id: WindowID, _ processID: pid_t, _ place: Rect) -> Bool {
+      tabTakesPlace(of: left, processID: 41, frame: frame,
+        in: [(id: id, processID: processID, layer: 0, frame: place)])
+    }
+    #expect(takes(other, 41, frame))
+    #expect(!takes(left, 41, frame))
+    #expect(!takes(other, 42, frame))
+    #expect(!takes(other, 41, Rect(x: 900, y: 100, width: 800, height: 600)))
+  }
+
+  @Test(.enabled(if: desktopVisibleTestsRun, "Shows real border panels on screen")) @MainActor
+  func windowGoneFromTheScreenTakesItsRingAndBringsItBack() {
+    var now = 0.0
+    let manager = WindowBorderManager(now: { now })
+    defer { manager.hide() }
+    let windowID = WindowID(rawValue: 1), frame = Rect(x: 100, y: 100, width: 800, height: 600)
+    syncSingle(manager, id: windowID, frame: frame, reveal: true)
+    // Another Space shows: the window is still there, and its ring slides back with it.
+    manager.windowLeftScreen(windowID) { _ in false }
+    #expect(manager.showsActiveRing(for: windowID))
+    #expect(!manager.windowReturned(windowID))
+
+    manager.windowLeftScreen(windowID) { _ in true }
+    #expect(!manager.showsActiveRing(for: windowID))
+    // Its app still lists it long after: a new plan draws nothing around the empty place.
+    now = 5
+    syncSingle(manager, id: windowID, frame: Rect(x: 104, y: 104, width: 792, height: 592), prepare: false, reveal: true)
+    #expect(!manager.showsActiveRing(for: windowID))
+    #expect(manager.windowReturned(windowID))
+    syncSingle(manager, id: windowID, frame: frame, prepare: false, reveal: true)
+    #expect(manager.showsActiveRing(for: windowID))
+  }
+
   @Test(.enabled(if: desktopVisibleTestsRun, "Shows real border panels on screen")) @MainActor
   func closingWindowRingStaysHiddenWhilePlansStillTrackIt() {
     let manager = WindowBorderManager()

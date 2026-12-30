@@ -114,6 +114,15 @@ flags the window, then posts an event as the animation starts, 0.5 s earlier, so
 ring leaves with the window (macOS 27.3). Without the symbols, the ring leaves at the
 Accessibility notification.
 
+An app that is quitting can report its window gone 100 ms after it left the screen, and the
+ring stayed around nothing meanwhile. WindowServer posts an event as the window leaves. It
+posts the same one for every window of a Space that stops showing, so the ring goes only
+when the window is ordered out or closed, and no other window of its app shows in its exact
+place, as when a native tab replaces another. These events come only for the windows asked for,
+and each request replaces the last one of the whole process: every request goes through
+`SkyLight.requestEvents`, which adds up what the borders and the parking cover ask for.
+Without the symbols, the ring leaves at the Accessibility notification.
+
 WindowServer also posts an event as it shows a window on a Space. Accessibility reports a
 new window later, and never reports the first window of an app just launched, whose
 observer does not exist yet: macOS's own placement showed for 60 to 115 ms before the

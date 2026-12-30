@@ -163,7 +163,7 @@ final class ParkingCoverManager {
     let ids = Set(stack.map(\.id))
     if ids != observed {
       observed = ids
-      SkyLight.requestStackingEvents(for: ids.compactMap { CGWindowID(exactly: $0.rawValue) })
+      SkyLight.requestEvents(for: Set(ids.compactMap { CGWindowID(exactly: $0.rawValue) }), subscriber: .parkingCover)
     }
     let covers = wallpapers.mapValues { parkingCovers(windows: stack, display: $0.display) }
     let parked = Set(covers.values.flatMap(\.values).flatMap(\.parked))

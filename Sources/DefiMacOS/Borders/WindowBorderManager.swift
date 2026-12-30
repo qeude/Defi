@@ -23,7 +23,14 @@ final class WindowBorderManager {
   private var lastDisplayedFrames: [WindowID: Rect] = [:]
   private var compositorCommitPending = false
   private(set) var isSuppressed = false
-  init(skipsFades: @escaping @MainActor () -> Bool = overlaySkipsFades) { self.skipsFades = skipsFades }
+  private let now: () -> CFTimeInterval
+  init(
+    skipsFades: @escaping @MainActor () -> Bool = overlaySkipsFades,
+    now: @escaping () -> CFTimeInterval = CACurrentMediaTime
+  ) {
+    self.skipsFades = skipsFades
+    self.now = now
+  }
   /// Windows each display's ribbon overlay draws itself: their native borders hide
   /// without teardown.
   private var presentationHiddenByDisplay: [UInt32: Set<WindowID>] = [:]
@@ -218,6 +225,8 @@ final class WindowBorderManager {
     abs(a.x - b.x) + abs(a.y - b.y) + abs(a.width - b.width) + abs(a.height - b.height) <= 1
   }
 
+  func drawnFrame(of windowID: WindowID) -> Rect? { overlays[windowID]?.frame }
+
   func hasVisibleOverlay(for windowID: WindowID, at frame: Rect) -> Bool {
     guard let overlay = overlays[windowID], overlay.isVisible, let current = overlay.frame else { return false }
     return framesMatch(current, frame)
@@ -390,8 +399,11 @@ final class WindowBorderManager {
       departedFrames = remainingBorderDepartures(departedFrames, tracked: plan.tracked)
       updatePresentationHidden()
     }
-    let now = CACurrentMediaTime()
+    let now = now()
     closingUntil = closingUntil.filter { $0.value > now && trackedWindowIDs.contains($0.key) }
+    orderedOutWindowIDs.formIntersection(trackedWindowIDs)
+    SkyLight.requestEvents(
+      for: Set(trackedWindowIDs.compactMap { CGWindowID(exactly: $0.rawValue) }), subscriber: .borders)
     radiusProvider.retain(
       windowIDs: trackedWindowIDs.union(overlays.keys)
     )
@@ -402,7 +414,7 @@ final class WindowBorderManager {
     }
     // With a dim, the focused window keeps its overlay too: refocusing only changes opacities.
     let desiredAssignments = (plan.style.inactiveDim > 0 ? plan.tracked : plan.inactive + [plan.active].compactMap { $0 })
-      .filter { closingUntil[$0.windowID] == nil }
+      .filter { !isClosing($0.windowID) }
     let desiredWindowIDs = Set(desiredAssignments.map(\.windowID))
     // First, so the workspace shown now takes over the panels of the one that left.
     for windowID in overlays.keys where !desiredWindowIDs.contains(windowID) && !trackedWindowIDs.contains(windowID) {
@@ -467,16 +479,34 @@ final class WindowBorderManager {
 
   /// Windows closing: plans keep them until the next snapshot drops them.
   private var closingUntil: [WindowID: CFTimeInterval] = [:]
-  func isClosing(_ windowID: WindowID) -> Bool { closingUntil[windowID].map { $0 > CACurrentMediaTime() } ?? false }
+  func isClosing(_ windowID: WindowID) -> Bool {
+    orderedOutWindowIDs.contains(windowID) || closingUntil[windowID].map { $0 > now() } ?? false
+  }
   /// A closing window's ring goes at once: macOS shrinks the window for ~180 ms first,
   /// which the ring would outline.
   func hideClosing(_ windowID: WindowID) {
     // shortcut: a window wrongly reported closed gets its ring back only with the next
     // plan change after 1 s; track destroyed elements if one ever stays.
-    closingUntil[windowID] = CACurrentMediaTime() + 1
+    closingUntil[windowID] = now() + 1
     guard let overlay = overlays[windowID], overlay.isVisible else { return }
     overlay.hide()
     CATransaction.flush()
+  }
+
+  private var orderedOutWindowIDs: Set<WindowID> = []
+  /// A window gone from the screen takes its ring along, even when its app has not said so yet.
+  func windowLeftScreen(_ windowID: WindowID, isOrderedOut: (WindowID) -> Bool = SkyLight.isOrderedOut) {
+    guard overlays[windowID] != nil, isOrderedOut(windowID) else { return }
+    orderedOutWindowIDs.insert(windowID)
+    hideClosing(windowID)
+  }
+
+  /// Whether the window had left the screen: it was hidden, not closed, and the next plan draws its ring again.
+  func windowReturned(_ windowID: WindowID) -> Bool {
+    guard orderedOutWindowIDs.remove(windowID) != nil else { return false }
+    closingUntil[windowID] = nil
+    lastDisplayedFrames.removeAll(keepingCapacity: true)
+    return true
   }
 
   /// A minimizing window's ring goes with it into the Dock, not once it has landed there.

@@ -21,8 +21,36 @@ func windowOpenedBefore(_ number: CGWindowID?, processID: pid_t, shown: Bool = f
   }
 }
 
+/// Switching native tabs orders one window out and shows another in its place: the ring stays for that one.
+func tabTakesPlace(
+  of windowID: WindowID, processID: pid_t, frame: Rect, in windows: [RibbonProxyOnScreenWindow]
+) -> Bool {
+  windows.contains {
+    $0.id != windowID && $0.processID == processID && $0.layer == 0 && frameDistance($0.frame, frame) <= 2
+  }
+}
+
 @MainActor
 extension MacOSPlatform {
+
+  private func hideBorderOfWindowThatLeft(_ windowID: WindowID, rechecks: Bool = true) {
+    borderManager.windowLeftScreen(windowID) { [self] windowID in
+      guard SkyLight.isOrderedOut(windowID) else { return false }
+      guard let processID = processIDs[windowID],
+        let frame = borderManager.drawnFrame(of: windowID) ?? latestObservedFrames[windowID] else { return true }
+      func tabTakes(_ windows: [RibbonProxyOnScreenWindow]) -> Bool {
+        tabTakesPlace(of: windowID, processID: processID, frame: frame, in: windows)
+      }
+      if tabTakes(ribbonProxyOnScreenWindows()) { return false }
+      // The event can come before the next tab shows: it has two frames to.
+      guard rechecks, tabTakes((cgWindowInfoList(options: .optionAll) ?? []).compactMap(ribbonProxyOnScreenWindow))
+      else { return true }
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.032) { [weak self] in
+        self?.hideBorderOfWindowThatLeft(windowID, rechecks: false)
+      }
+      return false
+    }
+  }
 
   /// `created` is a window its app just announced: the screen holds still until the ribbon opens it.
   private func holdForCreatedWindow(
@@ -192,6 +220,16 @@ extension MacOSPlatform {
     }
     }
     SkyLight.observeMinimizeAnimations { [weak self] in self?.borderManager.hideMinimizing() }
+    SkyLight.observeVisibility { [weak self] number, shown in
+      guard let self else { return }
+      let windowID = WindowID(rawValue: UInt64(number))
+      if !shown {
+        hideBorderOfWindowThatLeft(windowID)
+      } else if borderManager.windowReturned(windowID) {
+        presentRefreshWindowBorders()
+        presentScheduleWindowBorderStackingRefresh()
+      }
+    }
     let handleEvent: (PlatformEventKind, pid_t?, AXUIElement?) -> Void = {
       [weak self] kind, processID, element in
       let processID = positiveProcessID(processID)

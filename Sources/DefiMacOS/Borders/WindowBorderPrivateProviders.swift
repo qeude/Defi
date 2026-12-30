@@ -136,6 +136,9 @@ enum SkyLight {
 
   private typealias RequestNotificationsFunc = @convention(c) (Int32, UnsafePointer<UInt32>, Int32) -> Int32
   private static let requestNotifications: RequestNotificationsFunc? = symbol("SLSRequestNotificationsForWindows")
+  /// Each caller's windows: a request replaces the one before it for the whole process.
+  @MainActor private static var requestedWindowIDs: [EventSubscriber: Set<CGWindowID>] = [:]
+  enum EventSubscriber { case parkingCover, borders }
   @MainActor private static var stackingHandler: (@MainActor (CGWindowID, _ reordered: Bool) -> Void)?
 
   /// WindowServer tells within milliseconds that a window moved or changed place in the stack, by whatever
@@ -156,9 +159,44 @@ enum SkyLight {
     }
   }
 
-  @MainActor static func requestStackingEvents(for windowIDs: [CGWindowID]) {
-    guard let mainConnectionID, let requestNotifications, !windowIDs.isEmpty else { return }
-    _ = requestNotifications(mainConnectionID(), windowIDs, Int32(windowIDs.count))
+  @MainActor static func requestEvents(for windowIDs: Set<CGWindowID>, subscriber: EventSubscriber) {
+    guard let mainConnectionID, let requestNotifications else { return }
+    let before = requestedWindowIDs.values.reduce(into: Set()) { $0.formUnion($1) }
+    requestedWindowIDs[subscriber] = windowIDs
+    let all = requestedWindowIDs.values.reduce(into: Set()) { $0.formUnion($1) }
+    guard all != before, !all.isEmpty else { return }
+    _ = requestNotifications(mainConnectionID(), Array(all), Int32(all.count))
+  }
+
+  @MainActor private static var visibilityHandler: (@MainActor (CGWindowID, _ shown: Bool) -> Void)?
+
+  /// WindowServer tells at once that a window left the screen; Accessibility tells when the app
+  /// does, which one that is quitting does late. Destruction is posted for every window, the rest
+  /// only for the windows asked for.
+  @MainActor static func observeVisibility(_ handler: @escaping @MainActor (CGWindowID, _ shown: Bool) -> Void) {
+    let registers = visibilityHandler == nil
+    visibilityHandler = handler
+    guard registers, iteratorAttributes != nil, let registerNotify else { return }
+    let windowShown: UInt32 = 815, windowHidden: UInt32 = 816, windowRemovedFromSpace: UInt32 = 1326
+    for event in [windowShown, windowHidden, windowRemovedFromSpace] {
+      _ = registerNotify({ event, data, length, _ in
+        // Removed from a Space: the Space's ID, then the window's number.
+        let offset = event == 1326 ? 8 : 0
+        guard let data, length >= offset + 4 else { return }
+        let number = data.loadUnaligned(fromByteOffset: offset, as: CGWindowID.self)
+        // Posted on the main run loop: a hop would cost a frame.
+        MainActor.assumeIsolated { SkyLight.visibilityHandler?(number, event == 815) }
+      }, event, nil)
+    }
+  }
+
+  private static let iteratorAttributes: IteratorTagsFunc? = symbol("SLSWindowIteratorGetAttributes")
+
+  /// Closed or ordered out. A window on a Space that is not showing is neither.
+  static func isOrderedOut(_ windowID: WindowID) -> Bool {
+    guard let rawWindowID = UInt32(exactly: windowID.rawValue), let iteratorAttributes else { return false }
+    // No answer: the window is destroyed, or the query itself is unavailable.
+    return withWindowIterator(for: rawWindowID) { iteratorAttributes($0) & 2 == 0 } ?? !publicWindowExists(rawWindowID)
   }
 
   static func isMinimized(_ windowID: WindowID) -> Bool {
