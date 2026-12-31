@@ -121,8 +121,15 @@ posts the same one for every window of a Space that stops showing, so the ring g
 when the window is ordered out or closed, and no other window of its app shows in its exact
 place, as when a native tab replaces another. These events come only for the windows asked for,
 and each request replaces the last one of the whole process: every request goes through
-`SkyLight.requestEvents`, which adds up what the borders and the parking cover ask for.
-Without the symbols, the ring leaves at the Accessibility notification.
+`SkyLight.requestEvents`, which adds up what the borders, the parking cover, and the motions
+ask for. Without the symbols, the ring leaves at the Accessibility notification.
+
+The overlay leaves out a window that left, whatever starts it: its app still lists it, so the
+strip would bring its picture back over the desktop. A layout still draws one gone for less
+than 80 ms, so the window of an app that quits at once leaves with the motion; a gesture or a
+hold does not, as it would keep the picture until it ends. One that leaves during a motion
+fades out at the next one. Defi keeps asking for the events of a window
+that left, or it would not learn that a hidden app shows again.
 
 On a display with round corners, macOS 27 enlarges the bottom corners of a window near them,
 and WindowServer then reads 0 for all four radii of that window. A titled window that reads 0 is
@@ -158,7 +165,10 @@ the same corner, visible windows' shadows included and their frames cut out. A s
 changes with the focus, before a new picture can be read: the guard leaves when the focus goes
 to an app with nothing parked, or when Defi asks for another window of the app in front, and
 otherwise shows the picture it had the last time that window was focused. A reorder event alone
-proves no focus change: an app can raise its windows from the background. It also hides when a visible window moves. An app raises its windows one by one and buries again
+proves no focus change: an app can raise its windows from the background. It also hides when a visible window moves.
+Several layout passes follow each motion, and each picture read costs the processor time: a pass that finds
+the windows, their order and the focus as they were reads no new picture, but for one check in the next 0.6 s, for an
+app slow to draw its shadow. An app raises its windows one by one and buries again
 the one Defi just raised, so Defi asks up to four times. Raising another window of the app in front hands it the keyboard for 13 to 36 ms, so that one
 is raised before the focus moves instead, and otherwise stays under until the next focus: the
 guard then draws its rounded corner, and adds back the light the shadow takes. Reading the screen

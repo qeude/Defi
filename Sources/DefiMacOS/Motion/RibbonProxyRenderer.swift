@@ -223,7 +223,10 @@ final class RibbonProxyPresenter {
   static var nativeBordersShown: (@Sendable (WindowID?, Set<WindowID>, Int) async -> Bool)?
 
   let display: CGDirectDisplayID
-  init(display: CGDirectDisplayID) { self.display = display }
+  init(display: CGDirectDisplayID, store: RibbonProxyStore = .shared) { self.display = display; self.store = store }
+  private let store: RibbonProxyStore
+  /// A test gives a store of its own: enabling every presenter would put real panels on screen.
+  private var isEnabled: Bool { Self.enabled || store !== RibbonProxyStore.shared }
   private var borderStyle: WindowBorderStyle? { Self.borderStyle }
   private var cornerRadii: [WindowID: Double] {
     get { Self.cornerRadii }
@@ -408,6 +411,26 @@ final class RibbonProxyPresenter {
     }
   }
 
+  /// Shrinks and fades the picture of a window that is gone, wherever it is drawn.
+  private func close(_ card: CALayer, at now: CFTimeInterval) {
+    let shrink = CABasicAnimation(keyPath: "transform.scale")
+    shrink.fromValue = 1; shrink.toValue = 0.92
+    let fade = CABasicAnimation(keyPath: "opacity")
+    fade.fromValue = (card.presentation() ?? card).opacity; fade.toValue = 0
+    let close = CAAnimationGroup()
+    close.animations = [shrink, fade]
+    close.duration = ribbonWindowCloseDuration
+    close.timingFunction = CAMediaTimingFunction(name: .easeOut)
+    card.opacity = 0
+    card.transform = CATransform3DMakeScale(0.92, 0.92, 1)
+    ribbonProxyStartNow(close, on: card, key: "close", at: now)
+    closingCards.append(card)
+    Task { [weak self] in
+      try? await Task.sleep(for: .seconds(ribbonWindowCloseDuration + 0.02))
+      self?.removeClosingCard(card)
+    }
+  }
+
   private func removeClosingCard(_ card: CALayer) {
     guard let index = closingCards.firstIndex(where: { $0 === card }) else { return }
     closingCards.remove(at: index)
@@ -433,9 +456,15 @@ final class RibbonProxyPresenter {
       cancel()
       return false
     }
-    let store = RibbonProxyStore.shared, pictures = WindowCaptureStore.shared
-    guard Self.enabled, duration > 0, !store.reduceMotion
+    let pictures = WindowCaptureStore.shared
+    // Every overlay starts here, so none brings back a window that already left the screen. Only a layout
+    // leaves a grace: a hold or a gesture would keep the picture over the desktop until it ends.
+    let left = store.leftWindowIDs(after: held || holds ? 0 : ribbonProxyLeftGrace)
+    let requestedIDs = Set(windows.map(\.id))
+    let windows = windows.filter { $0.card != nil || !left.contains($0.id) }
+    guard isEnabled, duration > 0, !store.reduceMotion
     else { return fallback("disabled") }
+    if let carriedWindowID, left.contains(carriedWindowID) { return fallback("carried-left") }
     guard store.isAuthorized else {
       DispatchQueue.main.async { RibbonProxyRenderer.shared.refreshEnvironment() }
       return fallback("permission")
@@ -483,7 +512,7 @@ final class RibbonProxyPresenter {
     let onScreen = cached.isEmpty ? ribbonProxyOnScreenWindows() : cached
     // Managed windows outside this motion are never stills: the cached list can still
     // show one at the place it just left, which would cross the new workspace.
-    let managed = Set(windows.map(\.id)).union(managedWindowIDs)
+    let managed = requestedIDs.union(managedWindowIDs)
     // The cached list still shows a window just closed (macOS may still be animating it
     // out): drawn as a still from its old picture, it lingered over the reflow.
     let onScreenIDs = Set(onScreen.map(\.id))
@@ -581,8 +610,14 @@ final class RibbonProxyPresenter {
     pictures.restore(inView.filter { pictures.picture($0)?.isReduced == true })
     // One command can submit twice (layout, then scroll) with a narrower window set;
     // mid-motion, a window left out keeps travelling instead of vanishing.
-    for (id, layer) in windowLayers where !shownIDs.contains(id) && previous[id] == nil {
-      layer.removeFromSuperlayer(); windowLayers[id] = nil
+    for (id, layer) in windowLayers where !shownIDs.contains(id) {
+      if previous[id] == nil {
+        layer.removeFromSuperlayer(); windowLayers[id] = nil
+      } else if id != draggedWindowID, left.contains(id) || closed.contains(id) {
+        // One that is gone must not travel on until the overlay lifts.
+        windowLayers[id] = nil
+        close(layer, at: now)
+      }
     }
     let phaseLayers = CACurrentMediaTime()
     // A motion from rest starts two frames after this commit: its pictures and layers reach
@@ -800,7 +835,7 @@ final class RibbonProxyPresenter {
     }
     // A closed window macOS takes away under the overlay shrinks and fades behind the reflow, as in Niri.
     // Not a minimized or hidden one: macOS has already taken it away, so it would show twice.
-    for id in closed where windowLayers[id] == nil && !hiddenWindowIDs.contains(id) {
+    for id in closed where previous[id] == nil && !hiddenWindowIDs.contains(id) && !left.contains(id) {
       guard let window = onScreen.first(where: { $0.id == id }), let picture = pictures.picture(id),
         ribbonProxyPictureMatches(captured: picture.size, native: window.frame) else { continue }
       let frame = local(window.frame, area)
@@ -815,23 +850,8 @@ final class RibbonProxyPresenter {
         card.masksToBounds = true
       }
       card.zPosition = -10
-      card.opacity = 0
-      card.transform = CATransform3DMakeScale(0.92, 0.92, 1)
-      let shrink = CABasicAnimation(keyPath: "transform.scale")
-      shrink.fromValue = 1; shrink.toValue = 0.92
-      let fade = CABasicAnimation(keyPath: "opacity")
-      fade.fromValue = 1; fade.toValue = 0
-      let close = CAAnimationGroup()
-      close.animations = [shrink, fade]
-      close.duration = ribbonWindowCloseDuration
-      close.timingFunction = CAMediaTimingFunction(name: .easeOut)
       layers.root.addSublayer(card)
-      ribbonProxyStartNow(close, on: card, key: "close", at: now)
-      closingCards.append(card)
-      Task { [weak self] in
-        try? await Task.sleep(for: .seconds(ribbonWindowCloseDuration + 0.02))
-        self?.removeClosingCard(card)
-      }
+      close(card, at: now)
     }
     if let releasedPan {
       // Nothing shown moves (an empty workspace, or only stills): the stack returns by itself.
@@ -869,7 +889,7 @@ final class RibbonProxyPresenter {
     holdRelease?.cancel(); holdRelease = nil
     holdStart = CACurrentMediaTime()
     // A hold is still: the snapshot that opens the window and fresh pictures must not wait for it.
-    RibbonProxyStore.shared.setMoving(!holds, display)
+    store.setMoving(!holds, display)
     if !holds { MotionSignpost.begin("ribbon", UInt64(display)) }
     // This display's borders only: another display's stay as they are.
     let borders = borderWindowIDs.map { $0.union(shownIDs) } ?? managed
@@ -877,7 +897,7 @@ final class RibbonProxyPresenter {
       bordersHidden = true; hiddenBorderIDs = borders; setBordersHidden(true)
     }
 
-    expectedTargets = ribbonProxyLandingTargets(nativeTargets.filter { $0.key != draggedWindowID }, area: area)
+    expectedTargets = ribbonProxyLandingTargets(nativeTargets.filter { $0.key != draggedWindowID && !left.contains($0.key) }, area: area)
     requestedTargets = requested.filter { expectedTargets[$0.key] != nil }
     presentedSubmission = submission
     landedRefresh = windows.filter { $0.card == nil }.map {
@@ -1186,7 +1206,7 @@ final class RibbonProxyPresenter {
   }
 
   private func stopMoving() {
-    RibbonProxyStore.shared.setMoving(false, display)
+    store.setMoving(false, display)
   }
 
   /// Freezes the screen as it is when an app creates a window: macOS's own placement
@@ -2022,7 +2042,7 @@ final class RibbonProxyPresenter {
   }
 
   func adopt(_ prepared: RibbonProxyLayers) {
-    guard Self.enabled, !presenting, layers?.area != prepared.area || layers?.root !== prepared.root else { return }
+    guard isEnabled, !presenting, layers?.area != prepared.area || layers?.root !== prepared.root else { return }
     layers = prepared
     windowLayers.values.forEach { $0.removeFromSuperlayer() }
     windowLayers = [:]

@@ -283,6 +283,10 @@ package struct RibbonProxyRefresh: Sendable {
   }
 }
 
+/// An app that quits at once has its window drawn 8 to 60 ms after it left, so it still leaves with the
+/// motion; one that says so 100 ms late, 118 ms or more (macOS 27.3).
+let ribbonProxyLeftGrace: TimeInterval = 0.08
+
 /// Screen and motion state shared between the main thread and the navigation
 /// presenter, so a navigation never waits for the main thread.
 final package class RibbonProxyStore: @unchecked Sendable {
@@ -324,6 +328,18 @@ final package class RibbonProxyStore: @unchecked Sendable {
   var onScreen: [RibbonProxyOnScreenWindow] {
     get { locked { onScreenCache } }
     set { locked { onScreenCache = newValue } }
+  }
+  private var leftAt: [WindowID: TimeInterval] = [:]
+  func noteLeft(_ windowID: WindowID, at time: TimeInterval, managed: Set<WindowID>) {
+    locked { leftAt = leftAt.filter { managed.contains($0.key) }.merging([windowID: time]) { first, _ in first } }
+  }
+  func noteReturned(_ windowID: WindowID) { locked { leftAt[windowID] = nil } }
+  /// Windows gone from the screen long enough to see the desktop in their place, though their app
+  /// has not said so: a motion that drew them would bring them back.
+  func leftWindowIDs(
+    after grace: TimeInterval = ribbonProxyLeftGrace, now: TimeInterval = ProcessInfo.processInfo.systemUptime
+  ) -> Set<WindowID> {
+    locked { Set(leftAt.filter { now - $0.value >= grace }.keys) }
   }
   /// Captures load the WindowServer, which also composites the motion: none run while
   /// any display moves.
