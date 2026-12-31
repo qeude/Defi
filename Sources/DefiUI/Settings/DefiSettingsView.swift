@@ -225,6 +225,9 @@ private struct ResizableSettingsWindow: NSViewRepresentable {
       super.viewDidMoveToWindow()
       // The Settings scene's preference style centers toolbar items; the title belongs at the leading edge.
       window?.toolbarStyle = .unified
+      // Pages fade out under the title; the title bar's own background would cut them at its edge.
+      window?.titlebarAppearsTransparent = true
+      window?.titlebarSeparatorStyle = .none
       keepResizable()
       // The scene reapplies its fixed-size style mask whenever its toolbar updates.
       styleObservation = window?.observe(\.styleMask) { [weak self] _, _ in
@@ -325,6 +328,7 @@ private struct SettingsPageView: View {
         .environment(navigator)
         .environment(visibility))
     }
+    .ignoresSafeArea(.container, edges: .top)
     // The title sits in the toolbar beside the traffic lights: content under the toolbar gets no clicks.
     .toolbar { pageTitle(page) }
     .onChange(of: request) { old, new in

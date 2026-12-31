@@ -48,6 +48,8 @@ private struct SettingsSubpageModifier<Item: Identifiable, Destination: View>: V
   @Environment(SettingsSubpageNavigator.self) private var navigator
   @State private var slide = SubpageSlide()
   @State private var closing = false
+  /// The window title's height, which a subpage scrolls under. Its own hosting view reports no safe area there.
+  @State private var titleHeight: CGFloat = 0
 
   func body(content: Content) -> some View {
     let open = item != nil
@@ -67,11 +69,14 @@ private struct SettingsSubpageModifier<Item: Identifiable, Destination: View>: V
       if let item {
         SubpageHost(slide: slide, content: destination(item)
           .environment(\.closeSettingsSubpage, CloseSettingsSubpageAction(id: AnyHashable(item.id), action: close))
-          .onExitCommand(perform: close))
+          .onExitCommand(perform: close)
+          .safeAreaPadding(.top, titleHeight))
           .id(item.id)
+          .ignoresSafeArea(.container, edges: .top)
       }
     }
-    .clipped()
+    .clipShape(SettingsPageClip())
+    .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { titleHeight = $0 }
     .animation(settingsSubpageAnimation, value: item?.id)
     .onChange(of: item?.id, initial: true) { old, new in
       closing = false
@@ -87,6 +92,13 @@ private struct SettingsSubpageModifier<Item: Identifiable, Destination: View>: V
       navigator.close = nil
       navigator.discard = nil
     }
+  }
+}
+
+/// Clips a sliding subpage at the page's sides, not where the page scrolls under the window title.
+private struct SettingsPageClip: Shape {
+  func path(in rect: CGRect) -> Path {
+    Path(CGRect(x: rect.minX, y: rect.minY - 200, width: rect.width, height: rect.height + 200))
   }
 }
 

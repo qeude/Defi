@@ -160,25 +160,35 @@ private struct SettingsPinnedBarModifier<Bar: View>: ViewModifier {
   }
 }
 
-/// Blurs and fades the rows of a scrolling page as they reach its top, or the bar pinned there.
+/// Blurs and fades the rows of a scrolling page as they go under the window title, or the bar pinned there.
 private struct SettingsTopFade: ViewModifier {
   let barHeight: CGFloat
+  /// The window title's height, which the page scrolls under.
+  @State private var titleHeight: CGFloat = 0
 
   func body(content: Content) -> some View {
-    let start = max(barHeight - 14, 0)
-    content
+    // Ends above the first card of a page that is not scrolled, and starts under the title's text.
+    let end = barHeight + 10
+    let start = barHeight > 0 ? barHeight - 34 : -min(titleHeight, 24)
+    return content
       .contentMargins(.top, barHeight, for: .scrollContent)
       .environment(\.settingsTopFadeHeight, barHeight)
       .modifier(HiddenTopScrollEdge())
       .mask {
         VStack(spacing: 0) {
-          Color.clear.frame(height: start)
-          // Ends above the first card of a page that is not scrolled.
-          LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: barHeight + 10 - start)
+          Color.clear.frame(height: titleHeight + start)
+          LinearGradient(stops: Self.easedStops, startPoint: .top, endPoint: .bottom).frame(height: end - start)
           Color.black
         }
+        .padding(.top, -titleHeight)
       }
       .coordinateSpace(.named("settingsTopFade"))
+      .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { titleHeight = $0 }
+  }
+
+  /// A linear fade shows where it starts and ends.
+  private static let easedStops = stride(from: 0.0, through: 1, by: 0.125).map { position in
+    Gradient.Stop(color: .black.opacity(position * position * (3 - 2 * position)), location: position)
   }
 }
 
@@ -202,8 +212,8 @@ private struct SettingsRowModifier: ViewModifier {
       .padding(.vertical, 8)
     if let barHeight {
       row.visualEffect { row, geometry in
-        let depth = barHeight + 16 - geometry.frame(in: .named("settingsTopFade")).midY
-        return row.blur(radius: min(max(depth / 3, 0), 8))
+        let depth = barHeight + 24 - geometry.frame(in: .named("settingsTopFade")).midY
+        return row.blur(radius: min(max(depth / 5, 0), 10))
       }
     } else {
       row
