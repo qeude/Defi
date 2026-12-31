@@ -33,23 +33,24 @@ func tabTakesPlace(
 @MainActor
 extension MacOSPlatform {
 
-  private func hideBorderOfWindowThatLeft(_ windowID: WindowID, rechecks: Bool = true) {
-    borderManager.windowLeftScreen(windowID) { [self] windowID in
-      guard SkyLight.isOrderedOut(windowID) else { return false }
-      guard let processID = processIDs[windowID],
-        let frame = borderManager.drawnFrame(of: windowID) ?? latestObservedFrames[windowID] else { return true }
+  private func noteWindowThatLeft(_ windowID: WindowID, at time: TimeInterval, rechecks: Bool = true) {
+    let drawn = borderManager.drawnFrame(of: windowID)
+    guard drawn != nil || processIDs[windowID] != nil, SkyLight.isOrderedOut(windowID) else { return }
+    if let processID = processIDs[windowID], let frame = drawn ?? latestObservedFrames[windowID] {
       func tabTakes(_ windows: [RibbonProxyOnScreenWindow]) -> Bool {
         tabTakesPlace(of: windowID, processID: processID, frame: frame, in: windows)
       }
-      if tabTakes(ribbonProxyOnScreenWindows()) { return false }
+      if tabTakes(ribbonProxyOnScreenWindows()) { return }
       // The event can come before the next tab shows: it has two frames to.
-      guard rechecks, tabTakes((cgWindowInfoList(options: .optionAll) ?? []).compactMap(ribbonProxyOnScreenWindow))
-      else { return true }
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.032) { [weak self] in
-        self?.hideBorderOfWindowThatLeft(windowID, rechecks: false)
+      if rechecks, tabTakes((cgWindowInfoList(options: .optionAll) ?? []).compactMap(ribbonProxyOnScreenWindow)) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.032) { [weak self] in
+          self?.noteWindowThatLeft(windowID, at: time, rechecks: false)
+        }
+        return
       }
-      return false
     }
+    RibbonProxyStore.shared.noteLeft(windowID, at: time, managed: Set(processIDs.keys))
+    borderManager.windowLeftScreen(windowID)
   }
 
   /// `created` is a window its app just announced: the screen holds still until the ribbon opens it.
@@ -224,8 +225,11 @@ extension MacOSPlatform {
       guard let self else { return }
       let windowID = WindowID(rawValue: UInt64(number))
       if !shown {
-        hideBorderOfWindowThatLeft(windowID)
-      } else if borderManager.windowReturned(windowID) {
+        noteWindowThatLeft(windowID, at: ProcessInfo.processInfo.systemUptime)
+        return
+      }
+      RibbonProxyStore.shared.noteReturned(windowID)
+      if borderManager.windowReturned(windowID) {
         presentRefreshWindowBorders()
         presentScheduleWindowBorderStackingRefresh()
       }
@@ -652,6 +656,9 @@ extension MacOSPlatform {
     borderSelectedWindowID = selectedWindowID.flatMap {
       presentedNativeFullscreenWindowIDs.contains($0) ? nil : $0
     }
+    // Without borders too: a motion leaves out a window that already left the screen, until it returns.
+    let followed = RibbonProxyStore.shared.leftWindowIDs(after: 0).union(frames.map(\.windowID))
+    SkyLight.requestEvents(for: Set(followed.compactMap { CGWindowID(exactly: $0.rawValue) }), subscriber: .motion)
     borderHiddenWindowIDs = lastHiddenWindowIDs
     borderConfig = config
     borderStyle = WindowBorderStyle(config: config,
