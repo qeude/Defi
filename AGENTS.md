@@ -308,8 +308,6 @@ Choose verification by the changed behavior:
   cause an issue gives is a lead, not a reproduction. A purely visual bug is
   proven by before and after recordings of the installed build instead.
 - "Verify passes" or "seen in the code" does not show that a reported bug is fixed.
-- A reported glitch may already be filmed: check
-  `~/Library/Logs/Defi/FlightRecorder` first (see `CONTRIBUTING.md`).
 - Extend before you add: when an existing test or table covers the behavior,
   add a case there. Test at the lowest layer that fails, once.
 - Drive time with a virtual clock, such as `VirtualObservationClock`, and await
