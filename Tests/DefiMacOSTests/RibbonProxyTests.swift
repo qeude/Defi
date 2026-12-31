@@ -108,41 +108,44 @@ struct RibbonProxyTests {
   @Test(arguments: OverlayStart.allCases) @NavigationActor
   func noOverlayDrawsAWindowThatLeftTheScreen(_ start: OverlayStart) throws {
     let stage = try OverlayStage(display: 7670 + UInt32(OverlayStart.allCases.firstIndex(of: start)!))
-    defer { stage.close() }
-    RibbonProxyStore.shared.noteLeft(stage.leaving.id, at: ProcessInfo.processInfo.systemUptime - 1, managed: [stage.leaving.id])
+    defer { stage.presenter.cancel() }
+    stage.store.noteLeft(stage.leaving.id, at: ProcessInfo.processInfo.systemUptime - 1, managed: [stage.leaving.id])
     #expect(stage.begin(holds: start == .hold, held: start == .gesture))
     #expect(stage.drawn == [stage.staying.to.x])
   }
 
   @Test @NavigationActor func aGestureOrAHoldLeavesOutAWindowThatJustLeft() throws {
     let stage = try OverlayStage(display: 7680)
-    defer { stage.close() }
-    RibbonProxyStore.shared.noteLeft(stage.leaving.id, at: ProcessInfo.processInfo.systemUptime, managed: [stage.leaving.id])
+    defer { stage.presenter.cancel() }
+    stage.store.noteLeft(stage.leaving.id, at: ProcessInfo.processInfo.systemUptime, managed: [stage.leaving.id])
     #expect(stage.begin(held: true))
     #expect(stage.drawn == [stage.staying.to.x])
     stage.presenter.cancel()
-    // An app that quits at once: its window still leaves with the motion.
+    // An app that quits at once: its window still leaves with the motion. Ahead of the clock, so a slow
+    // machine cannot use up the grace.
+    stage.store.noteReturned(stage.leaving.id)
+    stage.store.noteLeft(stage.leaving.id, at: ProcessInfo.processInfo.systemUptime + 60, managed: [stage.leaving.id])
     #expect(stage.begin())
     #expect(stage.drawn.count == 2)
   }
 
   @Test @NavigationActor func aWindowThatLeavesDuringAMotionFadesOutOfTheNextOne() throws {
     let stage = try OverlayStage(display: 7681)
-    defer { stage.close() }
+    defer { stage.presenter.cancel() }
     #expect(stage.begin())
     let layer = try #require(stage.cards.first { $0.frame.minX == stage.leaving.to.x - stage.area.x })
-    RibbonProxyStore.shared.noteLeft(stage.leaving.id, at: ProcessInfo.processInfo.systemUptime - 1, managed: [stage.leaving.id])
+    stage.store.noteLeft(stage.leaving.id, at: ProcessInfo.processInfo.systemUptime - 1, managed: [stage.leaving.id])
     #expect(stage.begin())
     #expect(layer.opacity == 0)
     // It shows again: a card of its own, not the one fading out.
-    RibbonProxyStore.shared.noteReturned(stage.leaving.id)
+    stage.store.noteReturned(stage.leaving.id)
     #expect(stage.begin())
     #expect(stage.cards.filter { $0.opacity == 1 }.count == 2)
   }
 
   /// A presenter over plain layers, on a display of its own far from the real ones.
   @NavigationActor private struct OverlayStage {
-    let presenter: RibbonProxyPresenter, root = CALayer(), area: Rect
+    let store = RibbonProxyStore(), presenter: RibbonProxyPresenter, root = CALayer(), area: Rect
     let staying: RibbonProxyWindow, leaving: RibbonProxyWindow
 
     init(display: CGDirectDisplayID) throws {
@@ -153,16 +156,14 @@ struct RibbonProxyTests {
       }
       self.area = area
       staying = window(1, 10); leaving = window(2, 200)
-      let store = RibbonProxyStore.shared
       let screen = RibbonProxyScreen(displayID: display, frame: area, visibleFrame: area, scale: 1, refreshRate: 60)
-      store.update(screens: store.allScreens + [screen], authorized: true)
+      store.update(screens: [screen], authorized: true)
       let context = try #require(CGContext(data: nil, width: 400, height: 200, bitsPerComponent: 8, bytesPerRow: 0,
         space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
       WindowCaptureStore.shared.setBackground(try #require(context.makeImage()), for: display)
       // Not empty, or the presenter reads the real screen.
       store.onScreen = [RibbonProxyOnScreenWindow(id: staying.id, processID: 0, layer: 0, frame: staying.to)]
-      presenter = RibbonProxyPresenter(display: display)
-      RibbonProxyPresenter.enabled = true
+      presenter = RibbonProxyPresenter(display: display, store: store)
       root.frame = CGRect(x: 0, y: 0, width: 400, height: 200)
       presenter.adopt(RibbonProxyLayers(root: root, backdrop: CALayer(), backing: CALayer(), warmth: CALayer(),
         area: screen.overlayArea))
@@ -175,11 +176,6 @@ struct RibbonProxyTests {
     }
     var cards: [CALayer] { (root.sublayers ?? []).filter { $0.sublayers?.contains { $0.name == "content" } == true } }
     var drawn: [Double] { cards.map { Double($0.frame.minX) + area.x }.sorted() }
-    func close() {
-      presenter.cancel()
-      RibbonProxyPresenter.enabled = false
-      RibbonProxyStore.shared.noteReturned(leaving.id)
-    }
   }
 
   @Test func theEndOfTheLastMotionIsReportedOnce() {

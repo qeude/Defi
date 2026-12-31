@@ -223,7 +223,10 @@ final class RibbonProxyPresenter {
   static var nativeBordersShown: (@Sendable (WindowID?, Set<WindowID>, Int) async -> Bool)?
 
   let display: CGDirectDisplayID
-  init(display: CGDirectDisplayID) { self.display = display }
+  init(display: CGDirectDisplayID, store: RibbonProxyStore = .shared) { self.display = display; self.store = store }
+  private let store: RibbonProxyStore
+  /// A test gives a store of its own: enabling every presenter would put real panels on screen.
+  private var isEnabled: Bool { Self.enabled || store !== RibbonProxyStore.shared }
   private var borderStyle: WindowBorderStyle? { Self.borderStyle }
   private var cornerRadii: [WindowID: Double] {
     get { Self.cornerRadii }
@@ -453,13 +456,13 @@ final class RibbonProxyPresenter {
       cancel()
       return false
     }
-    let store = RibbonProxyStore.shared, pictures = WindowCaptureStore.shared
+    let pictures = WindowCaptureStore.shared
     // Every overlay starts here, so none brings back a window that already left the screen. Only a layout
     // leaves a grace: a hold or a gesture would keep the picture over the desktop until it ends.
     let left = store.leftWindowIDs(after: held || holds ? 0 : ribbonProxyLeftGrace)
     let requestedIDs = Set(windows.map(\.id))
     let windows = windows.filter { $0.card != nil || !left.contains($0.id) }
-    guard Self.enabled, duration > 0, !store.reduceMotion
+    guard isEnabled, duration > 0, !store.reduceMotion
     else { return fallback("disabled") }
     if let carriedWindowID, left.contains(carriedWindowID) { return fallback("carried-left") }
     guard store.isAuthorized else {
@@ -886,7 +889,7 @@ final class RibbonProxyPresenter {
     holdRelease?.cancel(); holdRelease = nil
     holdStart = CACurrentMediaTime()
     // A hold is still: the snapshot that opens the window and fresh pictures must not wait for it.
-    RibbonProxyStore.shared.setMoving(!holds, display)
+    store.setMoving(!holds, display)
     if !holds { MotionSignpost.begin("ribbon", UInt64(display)) }
     // This display's borders only: another display's stay as they are.
     let borders = borderWindowIDs.map { $0.union(shownIDs) } ?? managed
@@ -1203,7 +1206,7 @@ final class RibbonProxyPresenter {
   }
 
   private func stopMoving() {
-    RibbonProxyStore.shared.setMoving(false, display)
+    store.setMoving(false, display)
   }
 
   /// Freezes the screen as it is when an app creates a window: macOS's own placement
@@ -2039,7 +2042,7 @@ final class RibbonProxyPresenter {
   }
 
   func adopt(_ prepared: RibbonProxyLayers) {
-    guard Self.enabled, !presenting, layers?.area != prepared.area || layers?.root !== prepared.root else { return }
+    guard isEnabled, !presenting, layers?.area != prepared.area || layers?.root !== prepared.root else { return }
     layers = prepared
     windowLayers.values.forEach { $0.removeFromSuperlayer() }
     windowLayers = [:]
