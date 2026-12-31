@@ -801,7 +801,7 @@ final package class WindowCaptureCache {
     let neighbours = windows.filter { $0.distance > 0 && $0.distance < $0.frame.width }.map(\.id)
     store.markShown(neighbours, at: CACurrentMediaTime() - 1)
     store.markShown(windows.filter { $0.distance == 0 }.map(\.id))
-    store.restore(neighbours)
+    sharpenNeighbours(neighbours)
     queue.note(windows)
     for window in windows where window.distance == 0 {
       if let screen = RibbonProxyStore.shared.screen(containing: window.frame) {
@@ -812,6 +812,19 @@ final package class WindowCaptureCache {
     // Right after a landing: rapid navigation would otherwise start the next motion
     // first, and pictures aged until every arrival showed an old one under a veil.
     scheduleRefresh(after: afterLanding ? 0.05 : 0.5, afterLanding: afterLanding)
+  }
+
+  private var sharpening: Task<Void, Never>?
+
+  /// Once navigation rests: the cap rarely holds the neighbours of two workspaces on top of their windows, so each
+  /// switch dropped those of the one it left to decompress those of the other. A motion sharpens what it brings in.
+  private func sharpenNeighbours(_ ids: [WindowID]) {
+    sharpening?.cancel()
+    guard !ids.isEmpty else { return }
+    sharpening = Task {
+      do { try await Task.sleep(for: .seconds(1)) } catch { return }
+      WindowCaptureStore.shared.restore(ids)
+    }
   }
 
   /// While someone uses the Mac, visible windows are recaptured on a gentle cadence so

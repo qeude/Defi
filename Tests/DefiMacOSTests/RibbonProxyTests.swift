@@ -1321,6 +1321,22 @@ struct RibbonProxyTests {
     #expect(ribbonProxyOnScreenWindow(from: visible)?.id == WindowID(rawValue: 87))
   }
 
+  @Test func aPrivateWindowReadThatDisagreesWithThePublicListIsNotUsed() {
+    func window(_ id: CGWindowID, processID: pid_t = 42, layer: Int = 0, x: Double = 0) -> ScreenWindow {
+      ScreenWindow(id: id, processID: processID, layer: layer, alpha: 1, bounds: CGRect(x: x, y: 0, width: 800, height: 600))
+    }
+    let described = (1...6).map { window($0) } + [window(7, processID: 665, layer: 24)]
+    // WindowServer's own windows come without a process.
+    let read = (1...6).map { window($0) } + [window(7, processID: 0, layer: 24)]
+    #expect(screenWindowsAgree(read, described))
+    #expect(screenWindowsAgree([window(1, x: 40)] + read.dropFirst(), described), "one window moved between both reads")
+    #expect(!screenWindowsAgree(read.map { window($0.id, processID: 1) }, described))
+    #expect(!screenWindowsAgree(read.map { window($0.id, layer: 3) }, described))
+    #expect(!screenWindowsAgree(read.map { window($0.id, x: 999) }, described))
+    #expect(!screenWindowsAgree([window(1)], described))
+    #expect(!screenWindowsAgree([], described))
+  }
+
   @Test func aSheetRidesTheManagedWindowItHangsFrom() {
     // macOS 27: the alert's window 65 is a child of a hidden host 64, the sheet of window 62.
     let parents: [UInt32: UInt32] = [65: 64, 64: 62, 70: 9]

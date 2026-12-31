@@ -138,20 +138,19 @@ final class ParkingCoverManager {
     let own = surfaceWindowIDs, ownProcessID = getpid()
     var stack: [ParkingStackWindow] = [], order: [CGWindowID] = [], rings: [CGRect] = []
     var missionControl = false, ownFrames: [CGWindowID: CGRect] = [:]
-    for info in cgWindowInfoList() ?? [] {
+    for window in screenWindows() {
+      let number = window.id, frame = window.frame
       // Its Spaces bar: see `missionControlIsShown`.
-      if let layer = info.cgWindowLayer, layer > 0, info.cgWindowIsOnscreen,
-        info.cgWindowValue(kCGWindowOwnerName) as? String == "WindowManager", let bar = info.cgWindowRect {
-        missionControl = missionControl || wallpapers.values.contains {
-          abs(bar.width - $0.display.width) <= 2 && bar.height < $0.display.height / 2
-        }
+      if window.layer > 0, !missionControl, wallpapers.values.contains(where: {
+        abs(frame.width - $0.display.width) <= 2 && frame.height < $0.display.height / 2
+      }) {
+        missionControl = isWindowManager(window.processID)
       }
-      guard info.cgWindowLayer == NSWindow.Level.normal.rawValue, let number = info.cgWindowID,
-        let frame = info.cgWindowRect, info.cgWindowAlpha > 0.01 else { continue }
+      guard window.layer == NSWindow.Level.normal.rawValue, window.alpha > 0.01 else { continue }
       if own.contains(number) { order.append(number); ownFrames[number] = CGRect(frame); continue }
       let id = WindowID(rawValue: UInt64(number))
       // Defi's rings and rails hug a window that counts by itself.
-      guard managed.contains(id) || info.cgWindowOwnerPID != ownProcessID else {
+      guard managed.contains(id) || window.processID != ownProcessID else {
         if frame.width > 4 { rings.append(CGRect(frame)) }
         continue
       }
@@ -856,23 +855,26 @@ func parkingBlackIsWallpaper(space: UInt64, seenFor seconds: TimeInterval) -> Bo
 
 /// Every window on screen, desktop included. WindowServer describes them all at each call: one for all the areas
 /// of a read.
-private func onScreenWindowInfos() -> [NSDictionary] { cgWindowInfoList(options: .optionOnScreenOnly) ?? [] }
+private func onScreenWindowInfos() -> [ScreenWindow] { screenWindows(includingDesktop: true) }
+
+private func isWindowManager(_ processID: pid_t) -> Bool {
+  var name = [CChar](repeating: 0, count: 64)
+  return proc_name(processID, &name, UInt32(name.count)) > 0 && strcmp(name, "WindowManager") == 0
+}
 
 /// The desktop in an area, with some windows over it, front to back.
-private func desktopRead(_ area: CGRect, under windows: [CGWindowID] = [], among infos: [NSDictionary]) -> WindowAreaRead {
-  let ids = infos.filter {
-    ($0.cgWindowLayer ?? 0) < 0 && $0.cgWindowBounds?.intersects(area) == true
-  }.compactMap(\.cgWindowID)
+private func desktopRead(_ area: CGRect, under windows: [CGWindowID] = [], among infos: [ScreenWindow]) -> WindowAreaRead {
+  let ids = infos.filter { $0.layer < 0 && $0.bounds.intersects(area) }.map(\.id)
   return WindowAreaRead(windows: ids.isEmpty ? [] : windows + ids, area: area)
 }
 
 /// What the screen shows in an area under a guard, dims and rings included, without some windows.
 private func screenRead(_ area: CGRect, under guardID: CGWindowID?, without: Set<CGWindowID>,
-  among infos: [NSDictionary]) -> WindowAreaRead {
+  among infos: [ScreenWindow]) -> WindowAreaRead {
   let near = area.insetBy(dx: -64, dy: -64)
-  let below = guardID.flatMap { id in infos.firstIndex { $0.cgWindowID == id } }.map { infos[($0 + 1)...] } ?? infos[...]
-  let ids = below.filter { ($0.cgWindowLayer ?? 0) <= elevatedWindowDimLevel && $0.cgWindowBounds?.intersects(near) == true }
-    .compactMap(\.cgWindowID).filter { !without.contains($0) }
+  let below = guardID.flatMap { id in infos.firstIndex { $0.id == id } }.map { infos[($0 + 1)...] } ?? infos[...]
+  let ids = below.filter { $0.layer <= elevatedWindowDimLevel && $0.bounds.intersects(near) }.map(\.id)
+    .filter { !without.contains($0) }
   return WindowAreaRead(windows: ids, area: area)
 }
 

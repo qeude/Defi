@@ -2446,12 +2446,7 @@ let ribbonProxyClearEventShape: (@Sendable (Int) -> Void)? = {
 /// one capture of its desktop-level windows.
 func ribbonProxyDesktopImage(_ area: CGRect,
   _ capture: @Sendable ([CGWindowID]) -> [CGImage]?) -> CGImage? {
-  let ids = (cgWindowInfoList(options: .optionOnScreenOnly) ?? []).compactMap { info -> CGWindowID? in
-    guard let id = info.cgWindowID, let layer = info.cgWindowLayer, layer < 0,
-      let rect = info.cgWindowBounds, area.contains(rect)
-    else { return nil }
-    return id
-  }
+  let ids = screenWindows(includingDesktop: true).filter { $0.layer < 0 && area.contains($0.bounds) }.map(\.id)
   // The composite spans the windows given: anything but the whole screen falls back.
   guard !ids.isEmpty, let images = capture(ids), images.count == 1, let image = images.first
   else { return nil }
@@ -2486,15 +2481,16 @@ func ribbonProxyImageIsBlack(_ image: CGImage) -> Bool {
 typealias RibbonProxyOnScreenWindow = (id: WindowID, processID: Int32, layer: Int, frame: Rect)
 
 func ribbonProxyOnScreenWindow(from info: NSDictionary) -> RibbonProxyOnScreenWindow? {
-  guard let id = info.cgWindowNumber, let owner = info.cgWindowOwnerPID,
-    let layer = info.cgWindowLayer, let frame = info.cgWindowRect,
-    info.cgWindowAlpha > 0.01, frame.width > 1, frame.height > 1
-  else { return nil }
-  return (id, owner, layer, frame)
+  ScreenWindow(info).flatMap(ribbonProxyOnScreenWindow)
+}
+
+func ribbonProxyOnScreenWindow(_ window: ScreenWindow) -> RibbonProxyOnScreenWindow? {
+  guard window.alpha > 0.01, window.bounds.width > 1, window.bounds.height > 1 else { return nil }
+  return (window.windowID, window.processID, window.layer, window.frame)
 }
 
 func ribbonProxyOnScreenWindows() -> [RibbonProxyOnScreenWindow] {
-  (cgWindowInfoList() ?? []).compactMap(ribbonProxyOnScreenWindow)
+  screenWindows().compactMap(ribbonProxyOnScreenWindow)
 }
 
 extension AnimationConfig {
