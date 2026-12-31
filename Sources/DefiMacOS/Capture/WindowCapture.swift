@@ -1,7 +1,6 @@
 import Accelerate
 import AppKit
 import Compression
-import CoreImage
 import CoreMedia
 import CoreVideo
 import DefiModel
@@ -195,16 +194,22 @@ package struct WindowPixels: @unchecked Sendable {
   }
 }
 
-/// No colour management: pixels are copied as captured.
-let windowPixelsContext = CIContext(options: [.workingColorSpace: NSNull(), .outputColorSpace: NSNull(),
-  .cacheIntermediates: false])
-
-/// The capture's pixels in a BGRA surface of our own. Core Image reads the capture on the GPU:
-/// copies through Core Graphics allocated the whole picture, and the allocator kept each one.
+/// The capture's pixels in a BGRA surface of our own. Not through Core Image: it keeps a full-size surface for each
+/// picture it reads, and gives none back, not even from `clearCaches()` (macOS 27.3).
 private func windowPixelsSurface(_ image: CGImage) -> CVPixelBuffer? {
   guard let buffer = windowPixelsBuffer(width: image.width, height: image.height) else { return nil }
-  windowPixelsContext.render(CIImage(cgImage: image), to: buffer,
-    bounds: CGRect(x: 0, y: 0, width: image.width, height: image.height), colorSpace: nil)
+  CVPixelBufferLockBaseAddress(buffer, [])
+  defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
+  // The picture's own space: pixels are copied as captured. A bitmap takes no other kind than RGB.
+  let own = image.colorSpace.flatMap { $0.model == .rgb && $0.supportsOutput ? $0 : nil }
+  guard let context = CGContext(data: CVPixelBufferGetBaseAddress(buffer),
+    width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(buffer),
+    space: own ?? CGColorSpaceCreateDeviceRGB(),
+    bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+  else { return nil }
+  context.interpolationQuality = .none
+  context.setBlendMode(.copy)
+  context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
   return buffer
 }
 
