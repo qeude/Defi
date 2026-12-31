@@ -29,7 +29,7 @@ struct ColumnsSettingsView: View {
         .settingsSearchTarget(.newColumns)
         if !model.monitorLayoutNames.isEmpty {
           Button { DefiSettingsRuntimeStatus.shared.requestedSettings = .option(.displayLayouts) } label: {
-            SettingsLabel("Other widths on one display", verbatim: model.monitorLayoutNames.joined(separator: ", "))
+            SettingsSummaryLabel("Other widths on one display", verbatim: model.monitorLayoutNames.joined(separator: ", "))
           }
           .buttonStyle(.settingsNavigation)
         }

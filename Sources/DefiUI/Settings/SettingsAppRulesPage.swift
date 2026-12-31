@@ -47,11 +47,13 @@ struct AppRulesSettingsView: View {
             .foregroundStyle(.secondary)
             .help("Remove the rules of apps that are no longer installed")
           }
-          TextField("Search rules", text: $search, prompt: Text("Search rules"))
-            .labelsHidden()
-            .textFieldStyle(.roundedBorder)
-            .font(.body)
-            .frame(width: 220)
+          if !model.config.rules.isEmpty {
+            TextField("Search rules", text: $search, prompt: Text("Search rules"))
+              .labelsHidden()
+              .textFieldStyle(.roundedBorder)
+              .font(.body)
+              .frame(width: 220)
+          }
         }
       }
       .settingsSearchTarget(.appRules)

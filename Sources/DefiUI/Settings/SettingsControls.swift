@@ -240,27 +240,57 @@ struct SettingsInfoLabel: View {
 
 /// A row's name with its current state, or what it leads to, under it.
 struct SettingsLabel: View {
-  let title: LocalizedStringResource
+  let title: Text
   let caption: Text
 
   init(_ title: LocalizedStringResource, _ caption: LocalizedStringResource) {
-    self.title = title
-    self.caption = Text(caption)
+    self.init(title: Text(title), caption: Text(caption))
   }
 
-  init(_ title: LocalizedStringResource, verbatim caption: String) {
+  init(title: Text, caption: Text) {
     self.title = title
-    self.caption = Text(verbatim: caption)
+    self.caption = caption
   }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 2) {
-      Text(title)
+      title
       caption
         .font(.caption)
         .foregroundStyle(.secondary)
         .multilineTextAlignment(.leading)
         .fixedSize(horizontal: false, vertical: true)
+    }
+  }
+}
+
+/// A row's name with its current state across from it, so the row is as tall as the others; under it when both do not fit.
+struct SettingsSummaryLabel: View {
+  let title: Text
+  let summary: Text
+
+  init(_ title: LocalizedStringResource, _ summary: LocalizedStringResource) {
+    self.init(title: Text(title), summary: Text(summary))
+  }
+
+  init(_ title: LocalizedStringResource, verbatim summary: String) {
+    self.init(title: Text(title), summary: Text(verbatim: summary))
+  }
+
+  init(title: Text, summary: Text) {
+    self.title = title
+    self.summary = summary
+  }
+
+  var body: some View {
+    ViewThatFits(in: .horizontal) {
+      HStack(spacing: 12) {
+        title
+        Spacer(minLength: 8)
+        summary.foregroundStyle(.secondary)
+      }
+      .lineLimit(1)
+      SettingsLabel(title: title, caption: summary)
     }
   }
 }

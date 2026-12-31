@@ -55,10 +55,7 @@ struct DisplayLayoutsSection: View {
     Section {
       ForEach(Array(model.monitorLayoutNames.enumerated()), id: \.offset) { _, name in
         Button { editing = DisplayLayoutSheet(id: name) } label: {
-          VStack(alignment: .leading, spacing: 2) {
-            Text(name)
-            Text(summary(name)).font(.caption).foregroundStyle(.secondary)
-          }
+          SettingsSummaryLabel(title: Text(verbatim: name), summary: Text(verbatim: summary(name)))
         }
         .buttonStyle(.settingsNavigation)
         .accessibilityHint("Customize widths and outer gaps on this display")

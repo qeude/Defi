@@ -22,6 +22,7 @@ struct SettingsCardFormStyle: FormStyle {
       .padding(.vertical, 14)
       .frame(maxWidth: .infinity, alignment: .leading)
     }
+    .modifier(SettingsTopFade(barHeight: 0))
     .labeledContentStyle(SettingsRowLabeledContentStyle())
     .toggleStyle(SettingsRowToggleStyle())
   }
@@ -73,14 +74,22 @@ private struct SettingsCard: View {
     }
   }
 
+  /// The rows right under a picture, whose edge already separates them.
+  private var rowsUnderPictures: Set<Subview.ID> {
+    guard hasEdgeToEdgeRow else { return [] }
+    return Set(zip(section.content, section.content.dropFirst())
+      .filter { $0.0.containerValues.isSettingsEdgeToEdge }.map(\.1.id))
+  }
+
   @ViewBuilder private var cardRows: some View {
+    let underPictures = rowsUnderPictures
     if !section.header.isEmpty {
       section.header
         .font(.body.weight(.medium))
         .foregroundStyle(.primary)
         .textCase(nil)
         .settingsRow()
-      if !section.content.isEmpty { Divider().padding(.leading, 12) }
+      if let first = section.content.first, !first.containerValues.isSettingsEdgeToEdge { SettingsRowDivider() }
     }
     ForEach(subviews: section.content) { row in
       if row.containerValues.isSettingsEdgeToEdge {
@@ -92,13 +101,15 @@ private struct SettingsCard: View {
           .padding(.top, -4)
           .padding(.bottom, 8)
       } else {
-        if row.id != section.content.first?.id {
-          Divider().padding(.leading, 12)
-        }
+        if row.id != section.content.first?.id && !underPictures.contains(row.id) { SettingsRowDivider() }
         row.settingsRow()
       }
     }
   }
+}
+
+struct SettingsRowDivider: View {
+  var body: some View { Divider().padding(.horizontal, 12) }
 }
 
 extension ContainerValues {
@@ -123,8 +134,8 @@ extension View {
 }
 
 extension EnvironmentValues {
-  /// The height of the bar pinned over the page, under which rows blur.
-  @Entry var settingsPinnedBarHeight: CGFloat?
+  /// The height of the bar pinned over the page, 0 without one: rows blur there. Nil outside a page.
+  @Entry var settingsTopFadeHeight: CGFloat?
 }
 
 extension View {
@@ -143,20 +154,31 @@ private struct SettingsPinnedBarModifier<Bar: View>: ViewModifier {
 
   func body(content: Content) -> some View {
     ZStack(alignment: .top) {
-      content
-        .contentMargins(.top, height, for: .scrollContent)
-        .environment(\.settingsPinnedBarHeight, height)
-        .modifier(HiddenTopScrollEdge())
-        .mask {
-          VStack(spacing: 0) {
-            Color.clear.frame(height: height - 14)
-            LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 24)
-            Color.black
-          }
-        }
+      content.modifier(SettingsTopFade(barHeight: height))
       bar.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
     }
-    .coordinateSpace(.named("settingsPinnedBar"))
+  }
+}
+
+/// Blurs and fades the rows of a scrolling page as they reach its top, or the bar pinned there.
+private struct SettingsTopFade: ViewModifier {
+  let barHeight: CGFloat
+
+  func body(content: Content) -> some View {
+    let start = max(barHeight - 14, 0)
+    content
+      .contentMargins(.top, barHeight, for: .scrollContent)
+      .environment(\.settingsTopFadeHeight, barHeight)
+      .modifier(HiddenTopScrollEdge())
+      .mask {
+        VStack(spacing: 0) {
+          Color.clear.frame(height: start)
+          // Ends above the first card of a page that is not scrolled.
+          LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: barHeight + 10 - start)
+          Color.black
+        }
+      }
+      .coordinateSpace(.named("settingsTopFade"))
   }
 }
 
@@ -171,7 +193,7 @@ private struct HiddenTopScrollEdge: ViewModifier {
 }
 
 private struct SettingsRowModifier: ViewModifier {
-  @Environment(\.settingsPinnedBarHeight) private var barHeight
+  @Environment(\.settingsTopFadeHeight) private var barHeight
 
   func body(content: Content) -> some View {
     let row = content
@@ -180,7 +202,7 @@ private struct SettingsRowModifier: ViewModifier {
       .padding(.vertical, 8)
     if let barHeight {
       row.visualEffect { row, geometry in
-        let depth = barHeight + 16 - geometry.frame(in: .named("settingsPinnedBar")).midY
+        let depth = barHeight + 16 - geometry.frame(in: .named("settingsTopFade")).midY
         return row.blur(radius: min(max(depth / 3, 0), 8))
       }
     } else {

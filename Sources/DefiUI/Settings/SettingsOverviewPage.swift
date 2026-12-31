@@ -42,7 +42,7 @@ struct OverviewSettingsView: View {
         settingsToggle(model, title: SettingsOption.overviewPinchZoom.title, table: "overview", key: "pinch_zoom", value: overview.pinchZoom)
           .settingsSearchTarget(.overviewPinchZoom)
         Button { subpage = .fineTune } label: {
-          SettingsLabel("Zoom and corners", "Zoom \(percent(overview.zoom)), corners \(overview.windowCornerRadius.formatted()) px")
+          SettingsSummaryLabel("Zoom and corners", "Zoom \(percent(overview.zoom)), corners \(overview.windowCornerRadius.formatted()) px")
         }
         .buttonStyle(.settingsNavigation)
       }

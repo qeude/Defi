@@ -12,7 +12,7 @@ struct GeneralSettingsView: View {
   var body: some View {
     Form {
       if !model.conflictingWindowManagers.isEmpty {
-        Section("Conflicting Window Manager", symbol: "exclamationmark.triangle.fill", color: .orange) {
+        Section("Conflicting window manager", symbol: "exclamationmark.triangle.fill", color: .orange) {
           ForEach(model.conflictingWindowManagers) { manager in
             HStack(spacing: 12) {
               SettingsLabel("\(manager.name) is running",

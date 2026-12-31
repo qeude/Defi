@@ -40,11 +40,8 @@ struct AppearanceSettingsView: View {
           .pickerStyle(.segmented)
           .settingsSearchTarget(.borderPlacement)
           Button { subpage = .borders } label: {
-            SettingsLabel("More border options", verbatim: [
-              model.separatesFloatingBorderColor ? String(localized: "Own color for floating windows")
-                : String(localized: "Same color for floating windows"),
-              borders.captureEnabled ? String(localized: "shown in screenshots") : String(localized: "left out of screenshots"),
-            ].joined(separator: ", "))
+            SettingsSummaryLabel("More border options",
+              borders.captureEnabled ? "Shown in screenshots" : "Left out of screenshots")
           }
           .buttonStyle(.settingsNavigation)
         }
@@ -66,7 +63,7 @@ struct AppearanceSettingsView: View {
           .settingsSearchTarget(.animations)
         if animation.enabled {
           Button { subpage = .spring } label: {
-            SettingsLabel("Fine-tune the spring", "Stiffness \(animation.stiffness.formatted()), damping \(animation.dampingRatio.formatted())")
+            SettingsSummaryLabel("Fine-tune the spring", "Stiffness \(animation.stiffness.formatted()), damping \(animation.dampingRatio.formatted())")
           }
           .buttonStyle(.settingsNavigation)
         }

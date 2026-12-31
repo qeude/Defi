@@ -160,11 +160,11 @@ struct ShortcutList: View {
             info: "Click a shortcut to change it. Right-click it to choose the left or right key, to reset it, or to remove it. A lock marks a shortcut that pauses in password fields.")
             .fontWeight(.medium)
             .settingsRow()
-          Divider().padding(.leading, 12)
+          SettingsRowDivider()
         }
         ForEach(visible, id: \.self) { command in
           VStack(spacing: 0) {
-            if command != visible.first { Divider().padding(.leading, 12) }
+            if command != visible.first { SettingsRowDivider() }
             SettingsShortcutActionRow(command: command, slots: slots[command], live: filter == .command(command), model: model)
               .equatable()
               .settingsRow()
@@ -221,23 +221,23 @@ struct ShortcutModifierCard: View {
     VStack(alignment: .leading, spacing: 0) {
       if let keyboardMessage = DefiSettingsRuntimeStatus.shared.keyboardMessage {
         Text(keyboardMessage).foregroundStyle(.secondary).settingsRow()
-        Divider().padding(.leading, 12)
+        SettingsRowDivider()
       }
       SettingsSectionTitle("Modifier key", symbol: "command", color: .gray)
         .fontWeight(.medium)
         .settingsRow()
-      Divider().padding(.leading, 12)
+      SettingsRowDivider()
       ModKeyRow(model: model)
         .settingsRow()
         .settingsSearchTarget(.modKey)
-      Divider().padding(.leading, 12)
+      SettingsRowDivider()
       settingsToggle(model, title: SettingsOption.cheatsheet.title, table: "",
         key: "show_cheatsheet_on_modifier_hold", value: model.keyboard.shown.showsCheatsheetOnModifierHold)
         .settingsRow()
         .settingsSearchTarget(.cheatsheet)
-      Divider().padding(.leading, 12)
+      SettingsRowDivider()
       Button(action: openOptions) {
-        SettingsLabel("Modifier options",
+        SettingsSummaryLabel("Modifier options",
           verbatim: (sides + (displayMod ? [String(localized: "shown as ✧")] : [])).joined(separator: " · "))
       }
       .buttonStyle(.settingsNavigation)

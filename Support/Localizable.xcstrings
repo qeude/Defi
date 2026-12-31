@@ -1,9 +1,7 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "" : {
-
-    },
+    "" : {},
     ", then " : {
       "localizations" : {
         "zh-Hans" : {
@@ -1416,7 +1414,7 @@
         }
       }
     },
-    "Conflicting Window Manager" : {
+    "Conflicting window manager" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -3419,7 +3417,7 @@
         }
       }
     },
-    "left out of screenshots" : {
+    "Left out of screenshots" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -3899,7 +3897,7 @@
         }
       }
     },
-    "Mouse Buttons" : {
+    "Mouse buttons" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -5059,16 +5057,6 @@
         }
       }
     },
-    "Own color for floating windows" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "浮动窗口使用单独的颜色"
-          }
-        }
-      }
-    },
     "Pauses in password fields: macOS blocks shortcuts that could type text. Add Control or Command to keep it working." : {
       "localizations" : {
         "zh-Hans" : {
@@ -5895,16 +5883,6 @@
         }
       }
     },
-    "Same color for floating windows" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "浮动窗口使用相同颜色"
-          }
-        }
-      }
-    },
     "Same fingers as the strip: left or right moves the columns, up or down opens and closes the Overview. To swipe between workspaces, choose different numbers of fingers." : {
       "localizations" : {
         "zh-Hans" : {
@@ -6295,7 +6273,7 @@
         }
       }
     },
-    "shown in screenshots" : {
+    "Shown in screenshots" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {

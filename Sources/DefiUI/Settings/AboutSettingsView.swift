@@ -146,7 +146,6 @@ private struct AboutSettingsHeader: View {
         AboutUpdateControl(updater: AppUpdater.shared)
       }
       Text("A native macOS window manager with scrolling columns.")
-        .foregroundStyle(.secondary)
         .multilineTextAlignment(.center)
         .padding(.top, 8)
     }

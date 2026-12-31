@@ -33,7 +33,7 @@ struct PointerSettingsView: View {
   var body: some View {
     let input = model.config.input
     Form {
-      Section {
+      Section("Swipes and wheel", symbol: "hand.draw", color: .teal) {
         SettingsPointerDemoView(input: input)
         ScrollGestureSettings(model: model, request: request)
         Toggle(isOn: boolBinding(model, table: "input", key: "haptics", value: input.haptics)) {
@@ -42,19 +42,17 @@ struct PointerSettingsView: View {
         }
         .settingsSearchTarget(.haptics)
         Button { subpage = .fineTune } label: {
-          SettingsLabel("Swipe and wheel options", input.scrollGestureSnap
+          SettingsSummaryLabel("Swipe and wheel options", input.scrollGestureSnap
             ? "Speed \(percent(input.scrollGestureSpeed)), stops on a column"
             : "Speed \(percent(input.scrollGestureSpeed)), stops where you let go")
         }
         .buttonStyle(.settingsNavigation)
         .disabled(!input.scrollGestures)
-      } header: {
-        SettingsSectionTitle("Swipes and wheel", symbol: "hand.draw", color: .teal)
-      } footer: {
         Button("The swipe that opens the Overview is on the Overview page.") {
           DefiSettingsRuntimeStatus.shared.requestedSettings = .option(.overviewGesture)
         }
         .buttonStyle(.link)
+        .settingsNote()
       }
       Section("Mouse", symbol: "cursorarrow", color: .blue) {
         Toggle(isOn: boolBinding(model, table: "input", key: "focus_follows_mouse", value: input.focusFollowsMouse)) {
@@ -89,7 +87,7 @@ struct PointerSettingsView: View {
         .settingsSearchTarget(.modDragMovesWindows)
         WindowTilingConflict()
       }
-      Section("Mouse Buttons", symbol: "computermouse", color: .indigo) {
+      Section("Mouse buttons", symbol: "computermouse", color: .indigo) {
         ForEach(model.config.mouseBindings.keys.sorted(), id: \.self) { accelerator in
           HStack {
             Button { subpage = .binding(accelerator) } label: {
