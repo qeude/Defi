@@ -887,9 +887,15 @@ final package class WindowCaptureCache {
     let shown = Set(RibbonProxyStore.shared.onScreen.filter { ribbonProxyVisibleOnScreen($0.frame) }.map(\.id))
     // The Dock, the menu bar or a window Defi leaves alone.
     if let pointed, !shown.contains(pointed) || !queue.windows.contains(where: { $0.id == pointed }) { return }
+    // WindowServer lists windows front to back.
+    let front = RibbonProxyStore.shared.onScreen.first { window in
+      queue.windows.contains { $0.id == window.id && $0.processID == frontmost }
+    }?.id
     let due = queue.windows.filter { window in
-      shown.contains(window.id) && !windowCaptureIsUnderWay(window.id) && store.picture(window.id).map {
-        windowPictureIsDue(age: now - $0.capturedAt, isFrontmost: window.processID == frontmost, maximumAge: maximumAge)
+      // A command's motion follows at once, and each capture then can delay its first frame: only the window typed in is urgent.
+      let isFrontmost = command == nil ? window.processID == frontmost : window.id == front
+      return shown.contains(window.id) && !windowCaptureIsUnderWay(window.id) && store.picture(window.id).map {
+        windowPictureIsDue(age: now - $0.capturedAt, isFrontmost: isFrontmost, maximumAge: maximumAge)
       } == true
     }
     guard !due.isEmpty else { return }
@@ -897,8 +903,7 @@ final package class WindowCaptureCache {
     // WindowServer can take tens of milliseconds to list its windows: a command waits, so it takes the last list.
     let listed = command == nil ? ribbonProxyOnScreenWindows() : RibbonProxyStore.shared.onScreen
     let frames = Dictionary(listed.filter { ribbonProxyVisibleOnScreen($0.frame) }.map { ($0.id, $0.frame) }) { first, _ in first }
-    // WindowServer lists windows front to back and captures them one at a time: the one typed in goes first.
-    let front = listed.first { window in queue.windows.contains { $0.id == window.id && $0.processID == frontmost } }?.id
+    // WindowServer captures windows one at a time: the one typed in goes first.
     let ordered = due.filter { $0.id == front } + due.filter { $0.id != front }
     let captures = ordered.compactMap { window -> (number: CGWindowID, request: RibbonProxyRefresh, awaited: DispatchGroup?)? in
       guard let frame = frames[window.id], let number = CGWindowID(exactly: window.id.rawValue) else { return nil }
