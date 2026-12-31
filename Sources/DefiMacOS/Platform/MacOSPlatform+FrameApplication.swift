@@ -870,8 +870,8 @@ extension MacOSPlatform {
           processID: processID, frame: observed[assignment.windowID] ?? window.frame,
           distance: distance)
       }
-      DispatchQueue.main.async {
-        WindowCaptureCache.shared.noteWindows(noted, afterLanding: false)
+      DispatchQueue.main.async { [display = presenter.display] in
+        WindowCaptureCache.shared.noteWindows(noted, on: display, afterLanding: false)
       }
       return false
     }

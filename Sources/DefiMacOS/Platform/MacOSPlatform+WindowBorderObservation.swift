@@ -539,6 +539,11 @@ extension MacOSPlatform {
     guard let request, drawnBorderStyle.drawsAnything else { return }
     borderStackingRefreshTask = Task { @MainActor [weak self] in
       guard let self else { return }
+      // At once after a quiet moment; events come in bursts, and each pass lists every window.
+      let wait = borderStackingReadAt + 0.016 - ProcessInfo.processInfo.systemUptime
+      if wait > 0 {
+        do { try await Task.sleep(for: .seconds(wait)) } catch { return }
+      }
       // The window-list read below waits on a WindowServer transaction; during an overlay
       // motion that wait stalls the compositor, and the hidden border can wait for landing.
       while frameCoordinator.isBusy(for: request.windowID) || RibbonProxyStore.shared.isMoving {
@@ -549,11 +554,6 @@ extension MacOSPlatform {
           try? await Task.sleep(for: .milliseconds(4))
         }
         guard !Task.isCancelled else { return }
-      }
-      // At once after a quiet moment; events come in bursts, and each pass lists every window.
-      let wait = borderStackingReadAt + 0.016 - ProcessInfo.processInfo.systemUptime
-      if wait > 0 {
-        do { try await Task.sleep(for: .seconds(wait)) } catch { return }
       }
       borderStackingReadAt = ProcessInfo.processInfo.systemUptime
       let monitorFrames = lastMonitorFrames

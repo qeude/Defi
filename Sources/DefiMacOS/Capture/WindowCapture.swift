@@ -792,7 +792,7 @@ final package class WindowCaptureCache {
 
   /// Keeps pictures warm for the next navigation. Missing or resized pictures are
   /// captured promptly; others refresh rarely.
-  package func noteWindows(_ windows: [RibbonProxyRefresh], afterLanding: Bool) {
+  package func noteWindows(_ windows: [RibbonProxyRefresh], on display: CGDirectDisplayID, afterLanding: Bool) {
     RibbonProxyRenderer.shared.refreshEnvironment()
     guard RibbonProxyRenderer.shared.enabled, RibbonProxyStore.shared.isAuthorized else { return }
     let store = WindowCaptureStore.shared
@@ -801,7 +801,7 @@ final package class WindowCaptureCache {
     let neighbours = windows.filter { $0.distance > 0 && $0.distance < $0.frame.width }.map(\.id)
     store.markShown(neighbours, at: CACurrentMediaTime() - 1)
     store.markShown(windows.filter { $0.distance == 0 }.map(\.id))
-    sharpenNeighbours(neighbours)
+    sharpenNeighbours(neighbours, on: display)
     queue.note(windows)
     for window in windows where window.distance == 0 {
       if let screen = RibbonProxyStore.shared.screen(containing: window.frame) {
@@ -814,16 +814,17 @@ final package class WindowCaptureCache {
     scheduleRefresh(after: afterLanding ? 0.05 : 0.5, afterLanding: afterLanding)
   }
 
-  private var sharpening: Task<Void, Never>?
+  private var restingNeighbours: [CGDirectDisplayID: [WindowID]] = [:], sharpening: Task<Void, Never>?
 
   /// Once navigation rests: the cap rarely holds the neighbours of two workspaces on top of their windows, so each
   /// switch dropped those of the one it left to decompress those of the other. A motion sharpens what it brings in.
-  private func sharpenNeighbours(_ ids: [WindowID]) {
+  private func sharpenNeighbours(_ ids: [WindowID], on display: CGDirectDisplayID) {
+    restingNeighbours[display] = ids
     sharpening?.cancel()
-    guard !ids.isEmpty else { return }
     sharpening = Task {
       do { try await Task.sleep(for: .seconds(1)) } catch { return }
-      WindowCaptureStore.shared.restore(ids)
+      WindowCaptureStore.shared.restore(restingNeighbours.values.flatMap { $0 })
+      restingNeighbours = [:]
     }
   }
 

@@ -1427,9 +1427,9 @@ final class RibbonProxyPresenter {
     } else {
       cancel()
     }
-    let windows = landedRefresh, stills = stills
+    let windows = landedRefresh, stills = stills, display = display
     DispatchQueue.main.async {
-      WindowCaptureCache.shared.noteWindows(windows, afterLanding: true)
+      WindowCaptureCache.shared.noteWindows(windows, on: display, afterLanding: true)
       WindowCaptureCache.shared.noteStills(stills)
     }
   }

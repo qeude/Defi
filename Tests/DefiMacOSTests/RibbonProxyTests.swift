@@ -1333,6 +1333,7 @@ struct RibbonProxyTests {
     #expect(!screenWindowsAgree(read.map { window($0.id, processID: 1) }, described))
     #expect(!screenWindowsAgree(read.map { window($0.id, layer: 3) }, described))
     #expect(!screenWindowsAgree(read.map { window($0.id, x: 999) }, described))
+    #expect(!screenWindowsAgree(read.reversed(), described), "the order says what covers what")
     #expect(!screenWindowsAgree([window(1)], described))
     #expect(!screenWindowsAgree([], described))
   }

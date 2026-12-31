@@ -26,6 +26,38 @@ func overviewBlurredPreview(
   rows: ClosedRange<CGFloat> = 0...1,
   context: CIContext = overviewPreviewRenderingContext
 ) -> CGImage? {
+  guard let blurred = overviewBlurredRows(image, rows: rows, context: context),
+    let space = CGColorSpace(name: CGColorSpace.sRGB),
+    let drawing = CGContext(data: nil, width: blurred.width, height: blurred.height, bitsPerComponent: 8,
+      bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+  else { return nil }
+  let bounds = CGRect(x: 0, y: 0, width: blurred.width, height: blurred.height)
+  func gradient(_ stops: [(alpha: CGFloat, at: CGFloat)]) -> CGGradient? {
+    CGGradient(colorsSpace: space, colors: stops.map { CGColor(srgbRed: 0, green: 0, blue: 0, alpha: $0.alpha) } as CFArray,
+      locations: stops.map(\.at))
+  }
+  // From the band's top edge (location 0) to its end.
+  let topEdge = CGPoint(x: 0, y: bounds.maxY), bottomEdge = CGPoint(x: 0, y: 0)
+  drawing.draw(blurred, in: bounds)
+  // Opaque at the top edge, clear at the band's end: the blur fades into the picture.
+  drawing.setBlendMode(.destinationIn)
+  if let fade = gradient([(1, 0), (1, 0.35), (0.5, 0.7), (0, 1)]) {
+    drawing.drawLinearGradient(fade, start: topEdge, end: bottomEdge, options: [])
+  }
+  // The title's scrim, darkest at the top.
+  drawing.setBlendMode(.normal)
+  let scrim = [0, 0.25, 0.5, 0.75, 0.9, 0.97, 1].map { (overviewTitleScrimAlpha(progress: $0, opacity: 1), $0) }
+  if let scrim = gradient(scrim) {
+    drawing.drawLinearGradient(scrim, start: topEdge, end: bottomEdge, options: [])
+  }
+  return drawing.makeImage()
+}
+
+func overviewBlurredRows(
+  _ image: CGImage,
+  rows: ClosedRange<CGFloat>,
+  context: CIContext = overviewPreviewRenderingContext
+) -> CGImage? {
   let scale = min(256 / CGFloat(max(image.width, image.height, 1)), 1)
   let extent = CGRect(x: 0, y: 0, width: CGFloat(image.width) * scale, height: CGFloat(image.height) * scale).integral
   guard extent.width > 1, extent.height > 1 else { return nil }
@@ -47,31 +79,7 @@ func overviewBlurredPreview(
   guard let small = shrinking.makeImage().map(CIImage.init(cgImage:)) else { return nil }
   let blurred = small.transformed(by: CGAffineTransform(translationX: 0, y: read.minY)).clampedToExtent()
     .applyingGaussianBlur(sigma: sigma).cropped(to: top)
-  guard let blurredTop = context.createCGImage(blurred, from: top),
-    let space = CGColorSpace(name: CGColorSpace.sRGB),
-    let drawing = CGContext(data: nil, width: Int(top.width), height: Int(top.height), bitsPerComponent: 8,
-      bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-  else { return nil }
-  let bounds = CGRect(x: 0, y: 0, width: top.width, height: top.height)
-  func gradient(_ stops: [(alpha: CGFloat, at: CGFloat)]) -> CGGradient? {
-    CGGradient(colorsSpace: space, colors: stops.map { CGColor(srgbRed: 0, green: 0, blue: 0, alpha: $0.alpha) } as CFArray,
-      locations: stops.map(\.at))
-  }
-  // From the band's top edge (location 0) to its end.
-  let topEdge = CGPoint(x: 0, y: bounds.maxY), bottomEdge = CGPoint(x: 0, y: 0)
-  drawing.draw(blurredTop, in: bounds)
-  // Opaque at the top edge, clear at the band's end: the blur fades into the picture.
-  drawing.setBlendMode(.destinationIn)
-  if let fade = gradient([(1, 0), (1, 0.35), (0.5, 0.7), (0, 1)]) {
-    drawing.drawLinearGradient(fade, start: topEdge, end: bottomEdge, options: [])
-  }
-  // The title's scrim, darkest at the top.
-  drawing.setBlendMode(.normal)
-  let scrim = [0, 0.25, 0.5, 0.75, 0.9, 0.97, 1].map { (overviewTitleScrimAlpha(progress: $0, opacity: 1), $0) }
-  if let scrim = gradient(scrim) {
-    drawing.drawLinearGradient(scrim, start: topEdge, end: bottomEdge, options: [])
-  }
-  return drawing.makeImage()
+  return context.createCGImage(blurred, from: top)
 }
 
 let overviewPreviewFadeDuration: TimeInterval = 0.45

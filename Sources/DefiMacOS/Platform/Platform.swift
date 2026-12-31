@@ -93,7 +93,8 @@ func screenWindowsAgree(_ windows: [ScreenWindow], _ described: [ScreenWindow]) 
   let read = Dictionary(windows.map { ($0.id, $0) }) { first, _ in first }
   // One window may close, open or move between both reads.
   let pairs = described.compactMap { window in read[window.id].map { ($0, window) } }.filter { $0.0.processID != 0 }
-  return !pairs.isEmpty && pairs.count + 3 >= described.filter { $0.layer == 0 }.count
+  let order = windows.map(\.id).filter(Set(pairs.map(\.0.id)).contains)
+  return !pairs.isEmpty && order == pairs.map(\.0.id) && pairs.count + 3 >= described.filter { $0.layer == 0 }.count
     && pairs.allSatisfy { $0.processID == $1.processID && $0.layer == $1.layer }
     && pairs.count { $0.bounds == $1.bounds && abs($0.alpha - $1.alpha) < 0.01 } * 2 > pairs.count
 }
