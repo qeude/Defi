@@ -784,9 +784,13 @@ extension NSWindow {
     clear()
     CATransaction.commit()
     CATransaction.flush()
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
-      MainActor.assumeIsolated { if let self, self.alphaValue == 0 { self.orderOut(nil) } }
-    }
+    // Closed again after a quick reopening, it waits its full time again.
+    NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(orderOutIfInvisible), object: nil)
+    perform(#selector(orderOutIfInvisible), with: nil, afterDelay: 0.05, inModes: [.common])
+  }
+
+  @objc private func orderOutIfInvisible() {
+    if alphaValue == 0 { orderOut(nil) }
   }
 }
 

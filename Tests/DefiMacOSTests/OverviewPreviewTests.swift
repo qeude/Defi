@@ -764,6 +764,10 @@ struct OverviewPreviewTests {
     #expect(compressed < full.byteCost)
     let restored = try #require(reduced.restored())
     #expect(!restored.isReduced && restored.buffer != nil)
+    // Where the system has the compressed format, the restored picture is held in it.
+    if windowPixelsBuffer(width: 1_300, height: 700, format: kCVPixelFormatType_Lossy_32BGRA) != nil {
+      #expect(restored.buffer.map(CVPixelBufferGetPixelFormatType) == kCVPixelFormatType_Lossy_32BGRA)
+    }
     #expect(restored.size == full.size && restored.pixelScale == 2 && restored.capturedAt == 3)
     #expect(restored.appID == "app" && restored.processID == 42)
     #expect(restored.image?.colorSpace?.name == CGColorSpace.displayP3)

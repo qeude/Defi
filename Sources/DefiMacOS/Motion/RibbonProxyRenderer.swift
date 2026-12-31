@@ -682,8 +682,8 @@ final class RibbonProxyPresenter {
       if let old = openings[window.id] { return (window, old) }
       guard let placed = window.placed else { return nil }
       let drawn = ribbonProxyPictureMatches(captured: placed, native: window.to)
-        && pictures.picture(window.id).map { picture in
-          picture.reading { ribbonProxyDrawnLight($0, scale: picture.pixelScale) } == true } != true
+        && !(ribbonProxyDarkMode && pictures.picture(window.id).map { picture in
+          picture.reading { ribbonProxyLightAndEmpty($0, scale: picture.pixelScale) } == true } == true)
       return drawn ? nil : (window, placed)
     }
     let awaiting = unopened.union(openings.keys)
@@ -2285,10 +2285,11 @@ func ribbonProxyFlatColor(_ image: CGImage, in rect: CGRect) -> UInt8? {
   return darkest
 }
 
+private var ribbonProxyDarkMode: Bool { UserDefaults.standard.string(forKey: "AppleInterfaceStyle") == "Dark" }
+
 /// Launched in dark mode, an app can draw its window light and empty before its dark content.
 func ribbonProxyDrawnLight(_ image: CGImage, scale: Double) -> Bool {
-  guard UserDefaults.standard.string(forKey: "AppleInterfaceStyle") == "Dark" else { return false }
-  return ribbonProxyLightAndEmpty(image, scale: scale)
+  ribbonProxyDarkMode && ribbonProxyLightAndEmpty(image, scale: scale)
 }
 
 /// Judged below its toolbar.
