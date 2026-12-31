@@ -208,9 +208,12 @@ final class OverviewPanel {
   }
 
   func hide() {
-    orderOut()
-    cancelSurfaceTransition(reason: "hide")
-    discardImages()
+    resignFilterInput()
+    window.ignoresMouseEvents = true
+    window.orderOut {
+      cancelSurfaceTransition(reason: "hide")
+      discardImages()
+    }
   }
 
   /// Shows the zoom's first pose, which matches the desktop; `startSurfaceSceneWhenPresented` moves it.
@@ -752,9 +755,7 @@ final class OverviewPanel {
   }
 
   func close() {
-    cancelSurfaceTransition()
-    orderOut()
-    discardImages()
+    hide()
     window.close()
   }
 
@@ -769,11 +770,23 @@ final class OverviewPanel {
     keyPanel.allowsKey = false
     if keyPanel.isKeyWindow { keyPanel.resignKey() }
   }
+}
 
-  private func orderOut() {
-    resignFilterInput()
-    view.discardPreviewImages()
-    window.orderOut(nil)
+extension NSWindow {
+  /// Hides the window and frees the pictures `clear` takes off its layers. WindowServer keeps a window's last contents
+  /// until it has drawn the window without them, so the window is made invisible at once and goes out a few frames
+  /// later. Showing it again sets `alphaValue` back to 1.
+  func orderOut(clearing clear: () -> Void) {
+    CATransaction.begin()
+    // An implicit fade would hold the old picture, and never ends in a window that is out.
+    CATransaction.setDisableActions(true)
+    alphaValue = 0
+    clear()
+    CATransaction.commit()
+    CATransaction.flush()
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+      MainActor.assumeIsolated { if let self, self.alphaValue == 0 { self.orderOut(nil) } }
+    }
   }
 }
 

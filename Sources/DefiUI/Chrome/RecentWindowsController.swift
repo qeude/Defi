@@ -33,7 +33,7 @@ public final class RecentWindowsController {
 
   public init() {}
 
-  public var isVisible: Bool { panel?.isVisible ?? false }
+  public var isVisible: Bool { shown != nil && panel?.isVisible == true }
 
   public func show(
     _ entries: [RecentWindowsEntry], selection: Int, on monitorID: MonitorID?, previews: Bool
@@ -48,9 +48,11 @@ public final class RecentWindowsController {
   }
 
   public func close() {
-    panel?.orderOut(nil)
     // Drops the cards' pictures with the switcher.
-    hosting?.rootView = RecentWindowsView(cards: [], selection: selection)
+    panel?.orderOut {
+      hosting?.rootView = RecentWindowsView(cards: [], selection: selection)
+      hosting?.layoutSubtreeIfNeeded()
+    }
     shown = nil
   }
 
@@ -70,6 +72,7 @@ public final class RecentWindowsController {
     let panel = panel ?? makePanel()
     hosting?.rootView = RecentWindowsView(cards: cards, selection: selection, generation: generation)
     panel.setFrame(frame, display: false)
+    panel.alphaValue = 1
     orderFront(panel)
   }
 

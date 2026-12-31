@@ -104,6 +104,10 @@ window can have that same frame, so Defi also asks for a fullscreen Space or the
 
 ## Private APIs
 
+`CGImageGetProperty` gives the surface behind a WindowServer capture, so the hardware
+compresses it without the processor copying 32 MB per window. Without the symbols, captures
+stay as WindowServer gave them.
+
 Other private APIs ship when they are optional read-only metadata, read-only
 captures, reading the global hotkey operating mode or the fingers in a trackpad
 gesture event, or calls on Defi-owned

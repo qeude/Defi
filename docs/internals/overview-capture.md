@@ -42,6 +42,17 @@ capture sessions, no disk cache, and no frame history. Persistent per-window
 streams kept the capture badge on captured windows and disrupted ribbon motion,
 so every capture is one-shot.
 
+Full-resolution pictures and the wallpaper are held in a surface the graphics
+hardware compresses by a quarter, and the cap still counts their plain size: counting
+what they weigh held more pictures and saved nothing. A processor that reads such a
+surface unpacks all of it and keeps the copy, so pixels are read through
+`WindowPicture.reading`. These surfaces belong to Defi, where a capture belongs to
+WindowServer: Activity Monitor shows more for Defi and less for WindowServer.
+
+WindowServer keeps the last contents of a window ordered out before it was drawn
+without them. The Overview and the recent windows switcher therefore go invisible,
+drop their pictures, and are ordered out a few frames later (macOS 27.3).
+
 When another app shares a whole display, it shares the Overview and ribbon
 overlay too, so other workspaces' windows can appear in the share.
 `NSWindow.sharingType = .none` cannot guarantee exclusion, because the capturing

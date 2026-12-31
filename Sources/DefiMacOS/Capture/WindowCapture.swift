@@ -58,12 +58,37 @@ package struct WindowPicture: @unchecked Sendable {
     let image = CFGetTypeID(contents) == CGImage.typeID ? (contents as! CGImage) : nil
     edgeColor = WindowPictureEdge(image)
     interiorOpacity = WindowPictureOpacity(image)
-    byteCost = buffer.map { CVPixelBufferGetBytesPerRow($0) * CVPixelBufferGetHeight($0) }
-      ?? image.map { $0.bytesPerRow * $0.height }
+    // Of the plain pixels, compressed or not: the cap counts pictures, not what each happens to weigh.
+    byteCost = image.map { $0.bytesPerRow * $0.height }
+      ?? buffer.map { CVPixelBufferGetBytesPerRow($0) * CVPixelBufferGetHeight($0) }
       ?? Int(size.width * size.height * pixelScale * pixelScale * 4)
   }
 
   package var image: CGImage? { CFGetTypeID(contents) == CGImage.typeID ? (contents as! CGImage) : nil }
+
+  /// The same pixels in a compressed surface, or this picture where that is not possible. What is read from the pixels
+  /// is read now: the processor would unpack the whole surface, and keep it so, for the few it looks at.
+  func compressed() -> WindowPicture {
+    guard !isReduced, buffer == nil, let image, let (buffer, compressed) = windowCaptureCompressed(image) else { return self }
+    var picture = WindowPicture(contents: compressed, buffer: buffer, size: size, capturedAt: capturedAt, pixelScale: pixelScale)
+    _ = (edge, hasOpaqueInterior)
+    picture.edgeColor = edgeColor; picture.interiorOpacity = interiorOpacity
+    picture.appID = appID; picture.processID = processID
+    picture.captureMode = captureMode; picture.backdropRequired = backdropRequired
+    return picture
+  }
+
+  /// What `read` makes of the pixels. A compressed picture is unpacked for the call, then freed.
+  package func reading<T>(_ read: (CGImage) -> T?) -> T? {
+    autoreleasepool {
+      (buffer.flatMap(windowPixelsDecompressed).flatMap(ribbonProxyTaggedImage) ?? image).flatMap(read)
+    }
+  }
+
+  /// The picture at `longSide` pixels at least when shrinking it costs the processor nothing, else whole.
+  package func shrunk(longSide: Int) -> CGImage? {
+    buffer.flatMap { buffer in autoreleasepool { windowPixelsShrunk(buffer, longSide: longSide) } } ?? image
+  }
 
   /// The bytes left after reduction, or nil when reducing would not save anything.
   package var reducedByteCost: Int? {
@@ -83,10 +108,10 @@ package struct WindowPicture: @unchecked Sendable {
       return picture
     }
     guard let image, let pixels = windowPictureReducedPixels(image),
-      let source = buffer ?? windowPixelsSurface(image) else { return nil }
+      let source = buffer.flatMap(windowPixelsDecompressed) ?? buffer ?? windowPixelsSurface(image) else { return nil }
     CVPixelBufferLockBaseAddress(source, .readOnly)
     defer { CVPixelBufferUnlockBaseAddress(source, .readOnly) }
-    guard let small = windowPictureResized(source, width: pixels.width, height: pixels.height,
+    guard let small = windowPictureResized(buffer ?? source, width: pixels.width, height: pixels.height,
       colorSpace: image.colorSpace) else { return nil }
     var picture = WindowPicture(contents: small, size: size, capturedAt: capturedAt,
       pixelScale: CGFloat(pixels.width) / max(size.width, 1))
@@ -101,7 +126,8 @@ package struct WindowPicture: @unchecked Sendable {
 
   /// The full-resolution picture a reduced one stands in for, decompressed.
   package func restored() -> WindowPicture? {
-    guard isReduced, let full, let buffer = full.buffer(), let image = ribbonProxyTaggedImage(buffer)
+    guard isReduced, let full, let plain = full.buffer(),
+      let (buffer, image) = windowPixelsCompressed(plain) ?? ribbonProxyTaggedImage(plain).map({ (plain, $0) })
     else { return nil }
     var picture = WindowPicture(contents: image, buffer: buffer, size: size, capturedAt: capturedAt,
       pixelScale: CGFloat(full.width) / max(size.width, 1))
@@ -213,9 +239,9 @@ private func windowPixelsSurface(_ image: CGImage) -> CVPixelBuffer? {
   return buffer
 }
 
-private func windowPixelsBuffer(width: Int, height: Int) -> CVPixelBuffer? {
+func windowPixelsBuffer(width: Int, height: Int, format: OSType = kCVPixelFormatType_32BGRA) -> CVPixelBuffer? {
   var buffer: CVPixelBuffer?
-  CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_32BGRA,
+  CVPixelBufferCreate(nil, width, height, format,
     [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &buffer)
   return buffer
 }
@@ -516,6 +542,7 @@ final package class WindowCaptureStore: @unchecked Sendable {
   /// Serial: each reduction allocates a full-size surface; restorations of a batch run in parallel.
   private let pixelQueue = DispatchQueue(label: "com.qeude.defi.capture-pixels", qos: .userInitiated)
   private var backgrounds: [CGDirectDisplayID: CGImage] = [:]
+  private var blackBackgrounds: Set<CGDirectDisplayID> = []
   private var icons: [Int32: CGImage] = [:]
   private var limit: Int
   private var fullLimit: Int
@@ -567,7 +594,7 @@ final package class WindowCaptureStore: @unchecked Sendable {
 
   /// A capture pass stores its pictures with `enforcingBudget: false` and calls `enforceBudgetOnce()` at its end.
   package func setPicture(_ picture: WindowPicture, for window: RibbonProxyRefresh, enforcingBudget: Bool = true) {
-    var picture = picture
+    var picture = picture.compressed()
     picture.appID = window.appID; picture.processID = window.processID
     locked { pictures[window.id] = picture }
     if enforcingBudget { enforceBudget() }
@@ -642,7 +669,15 @@ final package class WindowCaptureStore: @unchecked Sendable {
     }
   }
   package func background(_ id: CGDirectDisplayID) -> CGImage? { locked { backgrounds[id] } }
-  package func setBackground(_ image: CGImage, for id: CGDirectDisplayID) { locked { backgrounds[id] = image } }
+  package func setBackground(_ image: CGImage, for id: CGDirectDisplayID) {
+    let black = ribbonProxyImageIsBlack(image), kept = windowCaptureCompressed(image)?.image ?? image
+    locked {
+      backgrounds[id] = kept
+      if black { blackBackgrounds.insert(id) } else { blackBackgrounds.remove(id) }
+    }
+  }
+  /// Whether a background is held and shows something.
+  func hasLitBackground(_ id: CGDirectDisplayID) -> Bool { locked { backgrounds[id] != nil && !blackBackgrounds.contains(id) } }
   package func retainBackgrounds(_ ids: Set<CGDirectDisplayID>) { locked { backgrounds = backgrounds.filter { ids.contains($0.key) } } }
   package func icon(_ processID: Int32) -> CGImage? { locked { icons[processID] } }
   package func setIcon(_ icon: CGImage, for processID: Int32) { locked { icons[processID] = icon } }
@@ -1031,7 +1066,7 @@ final package class WindowCaptureCache {
         }).value, image.width == Int(shown.frame.width * shown.scale) else { continue }
         // A black wallpaper stays black; a black capture of a lit one came from a full-screen Space.
         let unlit = ribbonProxyImageIsBlack(image)
-          && store.background(shown.displayID).map(ribbonProxyImageIsBlack) == false
+          && store.hasLitBackground(shown.displayID)
         if !unlit { store.setBackground(image, for: shown.displayID) }
         backgroundCapturedAt[shown.displayID] = CACurrentMediaTime()
         displays.removeAll { $0.displayID == shown.displayID }

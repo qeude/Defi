@@ -768,6 +768,9 @@ struct OverviewPreviewTests {
     #expect(restored.appID == "app" && restored.processID == 42)
     #expect(restored.image?.colorSpace?.name == CGColorSpace.displayP3)
     #expect(bytes(restored.image) == bytes(full.image))
+    #expect(bytes(restored.reading { $0 }) == bytes(full.image))
+    // The cap counts plain pixels, or the memory a compressed surface saves would hold more pictures instead.
+    #expect(abs(restored.byteCost - full.byteCost) < full.byteCost / 50)
     // Reducing it again reuses the compressed pixels instead of compressing anew.
     #expect(restored.reduced()?.full?.data == reduced.full?.data)
     // And its own stand-in: no new scale for a picture not recaptured since.

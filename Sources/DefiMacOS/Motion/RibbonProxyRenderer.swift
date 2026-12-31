@@ -683,7 +683,7 @@ final class RibbonProxyPresenter {
       guard let placed = window.placed else { return nil }
       let drawn = ribbonProxyPictureMatches(captured: placed, native: window.to)
         && pictures.picture(window.id).map { picture in
-          picture.image.map { ribbonProxyDrawnLight($0, scale: picture.pixelScale) } == true } != true
+          picture.reading { ribbonProxyDrawnLight($0, scale: picture.pixelScale) } == true } != true
       return drawn ? nil : (window, placed)
     }
     let awaiting = unopened.union(openings.keys)
@@ -1462,13 +1462,8 @@ final class RibbonProxyPresenter {
       // Wait until the app actually redrew at a different size (or matches its target slot).
       let matchesSlot = abs(picture.size.width - slot.width) < 3 && abs(picture.size.height - slot.height) < 3
       let old = ribbonProxyDrawnSize(content) ?? .zero
-      let ready: Bool
-      if CFGetTypeID(picture.contents) == CGImage.typeID {
-        ready = ribbonProxyResizeCommitReady(picture.contents as! CGImage,
-          from: old, to: slot, scale: picture.pixelScale)
-      } else {
-        ready = matchesSlot || abs(picture.size.width - old.width) >= 2 || abs(picture.size.height - old.height) >= 2
-      }
+      let ready = picture.reading { ribbonProxyResizeCommitReady($0, from: old, to: slot, scale: picture.pixelScale) }
+        ?? (matchesSlot || abs(picture.size.width - old.width) >= 2 || abs(picture.size.height - old.height) >= 2)
       guard ready else { continue }
       show(picture, in: content, dissolve: 0.13)
       if matchesSlot { resizingIDs.remove(id) }

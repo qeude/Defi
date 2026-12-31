@@ -1700,9 +1700,9 @@ public final class OverviewController: NSObject {
       var shown = 0
       while true {
         await RibbonProxyStore.shared.untilStill()
-        guard let self, !Task.isCancelled, let (id, picture, image, rows) = self.nextBlur() else { break }
+        guard let self, !Task.isCancelled, let (id, picture, rows) = self.nextBlur() else { break }
         let blurred = await Task.detached(priority: .userInitiated) {
-          overviewBlurredPreview(image, rows: rows)
+          picture.shrunk(longSide: 256).flatMap { overviewBlurredPreview($0, rows: rows) }
         }.value
         guard !Task.isCancelled else { break }
         self.blurredPreviews[id] = (ObjectIdentifier(picture.contents), blurred)
@@ -1716,18 +1716,18 @@ public final class OverviewController: NSObject {
     }
   }
 
-  private func nextBlur() -> (WindowID, WindowPicture, CGImage, ClosedRange<CGFloat>)? {
+  private func nextBlur() -> (WindowID, WindowPicture, ClosedRange<CGFloat>)? {
     let pending = previews.filter { id, picture in
       picture.image != nil && blurredPreviews[id]?.source != ObjectIdentifier(picture.contents)
     }
-    guard let (id, picture) = pending.first(where: { previewMonitorIDs[$0.key] != nil }) ?? pending.first,
-      let image = picture.image else { return nil }
+    guard let (id, picture) = pending.first(where: { previewMonitorIDs[$0.key] != nil }) ?? pending.first
+    else { return nil }
     let card = previewMonitorIDs[id].flatMap { projections[$0] }?.workspaces.lazy
       .flatMap(\.windows).first { $0.windowID == id }
     let rows = card.map {
       overviewBlurRows(pictureSize: picture.size, cardSize: CGSize(width: $0.frame.width, height: $0.frame.height))
     } ?? 0...0.25
-    return (id, picture, image, rows)
+    return (id, picture, rows)
   }
 
   private func startPreviewFadeAnimation(on monitorID: MonitorID) {

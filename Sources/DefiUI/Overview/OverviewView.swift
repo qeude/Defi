@@ -201,6 +201,7 @@ final class OverviewView: NSView {
   func setDesktopImage(_ image: NSImage?, fadeDuration: TimeInterval = 0) {
     desktopFadeDuration = desktopImage != nil && image != nil ? fadeDuration : 0
     desktopImage = image
+    if image == nil { for layers in workspaceLayers.values { layers.desktop.contents = nil } }
     needsDisplay = true
   }
 
