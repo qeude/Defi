@@ -106,7 +106,7 @@ to find the right value.
 
 Give a display its own widths and outer gaps, such as narrower columns on an
 ultrawide. Use the display's name in System Settings, also listed in Settings ›
-Columns.
+Spacing & Displays.
 
 ```toml
 [layout.monitors."DELL U3818DW"]

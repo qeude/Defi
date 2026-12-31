@@ -47,7 +47,6 @@ struct PointerSettingsView: View {
             : "Speed \(percent(input.scrollGestureSpeed)), stops where you let go")
         }
         .buttonStyle(.settingsNavigation)
-        .disabled(!input.scrollGestures)
         Button("The swipe that opens the Overview is on the Overview page.") {
           DefiSettingsRuntimeStatus.shared.requestedSettings = .option(.overviewGesture)
         }
@@ -153,7 +152,6 @@ private struct SwipeOptions: View {
             : "The strip stops where you let go. The column in the middle gets focus.")
         }
       }
-      .disabled(!input.scrollGestures)
       Section("Mouse wheel", symbol: "arrow.up.and.down", color: .orange) {
         Toggle(isOn: boolBinding(model, table: "input", key: "scroll_gesture_wheel_smooth", value: input.scrollGestureWheelSmooth)) {
           SettingsInfoLabel(SettingsOption.scrollGestureWheelSmooth.title,
