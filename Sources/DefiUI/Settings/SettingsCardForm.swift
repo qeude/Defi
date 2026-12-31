@@ -170,7 +170,10 @@ private struct SettingsTopBlur: ViewModifier {
   func body(content: Content) -> some View {
     let height = titleHeight + barHeight + 20
     // Half gone behind the title, which stays readable over a dark drawing; all gone where nothing can blur.
-    let fade = ProgressiveBlurView.isAvailable ? 0.5 : 1
+    let blurs = ProgressiveBlurView.isAvailable
+    let fade = blurs ? 0.5 : 1
+    // Without the blur, a sharp row would show through the controls of a pinned bar.
+    let faded = blurs || barHeight == 0 ? 0.35 : 1 - 28 / height
     content
       .contentMargins(.top, barHeight, for: .scrollContent)
       .modifier(HiddenTopScrollEdge())
@@ -187,7 +190,7 @@ private struct SettingsTopBlur: ViewModifier {
       }
       .mask {
         VStack(spacing: 0) {
-          LinearGradient(stops: Self.stops { 1 - fade * strength * $0 }, startPoint: .top, endPoint: .bottom)
+          LinearGradient(stops: Self.stops(faded: faded) { 1 - fade * strength * $0 }, startPoint: .top, endPoint: .bottom)
             .frame(height: height)
           Color.black
         }
@@ -196,10 +199,10 @@ private struct SettingsTopBlur: ViewModifier {
       .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { titleHeight = $0 }
   }
 
-  /// A straight ramp shows where it starts and ends.
-  private static func stops(_ opacity: (Double) -> Double) -> [Gradient.Stop] {
+  /// Fades fully over the top `faded` share. A straight ramp shows where it starts and ends.
+  private static func stops(faded: Double, _ opacity: (Double) -> Double) -> [Gradient.Stop] {
     stride(from: 0.0, through: 1, by: 0.05).map { position in
-      let ramp = min((1 - position) / 0.65, 1)
+      let ramp = min((1 - position) / (1 - faded), 1)
       return Gradient.Stop(color: .black.opacity(opacity(ramp * ramp * (3 - 2 * ramp))), location: position)
     }
   }
