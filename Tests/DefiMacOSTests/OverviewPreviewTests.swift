@@ -857,7 +857,7 @@ struct OverviewPreviewTests {
   }
 
   /// Memory the system may take back, but until then as real as any: no footprint counts it.
-  private func volatileBytes() -> Int {
+  private func volatileBytes() throws -> Int {
     var info = task_vm_info_data_t()
     var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
     let result = withUnsafeMutablePointer(to: &info) {
@@ -865,13 +865,14 @@ struct OverviewPreviewTests {
         task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO_PURGEABLE), $0, &count)
       }
     }
-    return result == KERN_SUCCESS ? Int(info.purgeable_volatile_resident) : 0
+    try #require(result == KERN_SUCCESS)
+    return Int(info.purgeable_volatile_resident)
   }
 
   @Test
   func `Reducing and blurring pictures leaves no copy of them behind`() throws {
     let picture = try windowServerPicture(width: 3_000, height: 2_000)
-    let before = volatileBytes()
+    let before = try volatileBytes()
     for _ in 0..<4 {
       try autoreleasepool {
         let image = try #require(windowServerPicture(width: 3_000, height: 2_000).image)
@@ -880,7 +881,7 @@ struct OverviewPreviewTests {
         _ = try #require(overviewBlurredPreview(image))
       }
     }
-    #expect(volatileBytes() - before < picture.byteCost)
+    #expect(try volatileBytes() - before < picture.byteCost)
   }
 
   @Test
