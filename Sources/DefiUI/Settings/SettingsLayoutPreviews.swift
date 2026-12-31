@@ -13,16 +13,20 @@ struct SettingsColumnsPreview: View {
 
   var body: some View {
     let rules = "\(layout.centerFocusedColumn.rawValue)-\(layout.alwaysCenterSingleColumn)"
-    ZStack {
-      // A changed rule crossfades to the new motion; a changed width eases.
-      ColumnsCanvas(layout: layout, width: layout.defaultColumnWidth, paused: reduceMotion || activeState == .inactive || visibility?.visible == false,
-        frozen: reduceMotion)
-        .id(rules)
-        .transition(.opacity)
+    let paused = reduceMotion || activeState == .inactive || visibility?.visible == false
+    // Around the stage, so the copy it blurs under the title pauses on the same frame.
+    TimelineView(.animation(minimumInterval: nil, paused: paused)) { timeline in
+      ZStack {
+        // A changed rule crossfades to the new motion; a changed width eases.
+        ColumnsCanvas(layout: layout, width: layout.defaultColumnWidth, date: reduceMotion ? nil : timeline.date)
+          .id(rules)
+          .transition(.opacity)
+      }
+      .animation(.easeInOut(duration: 0.3), value: rules)
+      .animation(.smooth(duration: 0.35), value: layout.defaultColumnWidth)
+      .settingsStage(height: 200)
     }
-    .animation(.easeInOut(duration: 0.3), value: rules)
-    .animation(.smooth(duration: 0.35), value: layout.defaultColumnWidth)
-    .settingsStage(height: 200)
+    .settingsEdgeToEdge()
     .accessibilityElement()
     .accessibilityLabel("Preview of new columns and how the strip follows focus")
   }
@@ -32,8 +36,8 @@ struct SettingsColumnsPreview: View {
 private struct ColumnsCanvas: View, Animatable {
   let layout: LayoutConfig
   var width: Double
-  let paused: Bool
-  let frozen: Bool
+  /// Nil holds the strip still.
+  let date: Date?
 
   nonisolated var animatableData: Double {
     get { width }
@@ -47,11 +51,9 @@ private struct ColumnsCanvas: View, Animatable {
   ]
 
   var body: some View {
-    TimelineView(.animation(minimumInterval: nil, paused: paused)) { timeline in
-      let time = frozen ? Self.period * 0.55 : timeline.date.timeIntervalSinceReferenceDate
-      Canvas { context, size in
-        draw(in: &context, size: size, phase: time.truncatingRemainder(dividingBy: Self.period) / Self.period)
-      }
+    let time = date?.timeIntervalSinceReferenceDate ?? Self.period * 0.55
+    Canvas { context, size in
+      draw(in: &context, size: size, phase: time.truncatingRemainder(dividingBy: Self.period) / Self.period)
     }
   }
 
@@ -168,7 +170,7 @@ struct SettingsPresetsPreview: View {
         .buttonStyle(.plain)
         .opacity(held == nil || singled ? 1 : 0.5)
         .onHover { hovered = $0 ? index : (hovered == index ? nil : hovered) }
-        .popover(isPresented: Binding(get: { editing == index }, set: { if !$0 { editing = nil } }), arrowEdge: .bottom) {
+        .settingsRowPopover(isPresented: Binding(get: { editing == index }, set: { if !$0 { editing = nil } })) {
           PresetEditor(kind: kind, values: values, index: index, save: save, close: { editing = nil })
             .environment(\.colorScheme, colorScheme)
         }

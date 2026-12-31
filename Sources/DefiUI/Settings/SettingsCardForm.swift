@@ -100,6 +100,7 @@ private struct SettingsCard: View {
           .padding(.horizontal, 12)
           .padding(.top, -4)
           .padding(.bottom, 8)
+          .settingsTopBlur()
       } else {
         if row.id != section.content.first?.id && !underPictures.contains(row.id) { SettingsRowDivider() }
         row.settingsRow()
@@ -134,18 +135,35 @@ extension View {
 }
 
 extension EnvironmentValues {
-  /// The height of the bar pinned over the page, 0 without one: rows blur there. Nil outside a page.
-  @Entry var settingsTopFadeHeight: CGFloat?
+  /// Where rows blur under the title. Nil outside a page.
+  @Entry var settingsTopFadeZone: SettingsTopFadeZone?
+  @Entry var isSettingsPageScrolled = false
+  /// Set in the copy a tall row draws blurred under the title.
+  @Entry var isSettingsBlurredCopy = false
 }
 
 extension View {
-  /// Pins `bar` over a scrolling page, whose rows blur and fade away under it. The system's soft scroll
-  /// edge still ends in a line in this window, and a masked material tints its glass.
+  /// Pins `bar` over a scrolling page, whose rows blur and fade away under it.
   func settingsPinnedBar(@ViewBuilder _ bar: () -> some View) -> some View {
     modifier(SettingsPinnedBarModifier(bar: bar()))
   }
 
-  func settingsRow() -> some View { modifier(SettingsRowModifier()) }
+  func settingsRow() -> some View {
+    frame(maxWidth: .infinity, minHeight: 26, alignment: .leading)
+      .padding(.horizontal, 12)
+      .padding(.vertical, 8)
+      .settingsTopBlur()
+  }
+
+  /// Blurs a line as it goes under the title. A tall row blurs through `settingsTallRowTopBlur` instead.
+  func settingsTopBlur() -> some View { modifier(SettingsTopBlurModifier()) }
+
+  func settingsTallRowTopBlur() -> some View { modifier(SettingsTallRowModifier()) }
+
+  /// A popover from inside a tall row, which its blurred copy does not open a second time.
+  func settingsRowPopover(isPresented: Binding<Bool>, @ViewBuilder content: @escaping () -> some View) -> some View {
+    modifier(SettingsRowPopoverModifier(isPresented: isPresented, popover: content))
+  }
 }
 
 private struct SettingsPinnedBarModifier<Bar: View>: ViewModifier {
@@ -160,35 +178,104 @@ private struct SettingsPinnedBarModifier<Bar: View>: ViewModifier {
   }
 }
 
-/// Blurs and fades the rows of a scrolling page as they go under the window title, or the bar pinned there.
+/// Blurs a scrolling page progressively under the window title, or the bar pinned there, as iOS does. The
+/// system's own effect ends in a line in this window, so each row blurs itself and the page fades here.
 private struct SettingsTopFade: ViewModifier {
   let barHeight: CGFloat
   /// The window title's height, which the page scrolls under.
   @State private var titleHeight: CGFloat = 0
+  /// 0 while the page rests at its top, where nothing goes under the title, and 1 once scrolled.
+  @State private var strength: Double = 0
 
   func body(content: Content) -> some View {
-    // Ends above the first card of a page that is not scrolled, and starts under the title's text.
-    let end = barHeight + 10
-    let start = barHeight > 0 ? barHeight - 34 : -min(titleHeight, 24)
-    return content
+    let zone = SettingsTopFadeZone(titleHeight: titleHeight, barHeight: barHeight)
+    content
       .contentMargins(.top, barHeight, for: .scrollContent)
-      .environment(\.settingsTopFadeHeight, barHeight)
       .modifier(HiddenTopScrollEdge())
+      .environment(\.settingsTopFadeZone, zone)
+      .environment(\.isSettingsPageScrolled, strength > 0)
+      .onScrollGeometryChange(for: Double.self) {
+        min(max(($0.contentOffset.y + $0.contentInsets.top) / 24, 0), 1)
+      } action: { _, new in strength = new }
       .mask {
         VStack(spacing: 0) {
-          Color.clear.frame(height: titleHeight + start)
-          LinearGradient(stops: Self.easedStops, startPoint: .top, endPoint: .bottom).frame(height: end - start)
+          zone.gradient { 1 - 0.6 * strength * $0 }
           Color.black
         }
         .padding(.top, -titleHeight)
       }
-      .coordinateSpace(.named("settingsTopFade"))
+      .coordinateSpace(.named(SettingsTopFadeZone.space))
       .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { titleHeight = $0 }
   }
+}
 
-  /// A linear fade shows where it starts and ends.
-  private static let easedStops = stride(from: 0.0, through: 1, by: 0.125).map { position in
-    Gradient.Stop(color: .black.opacity(position * position * (3 - 2 * position)), location: position)
+/// Where a page blurs: from the window's top to a little under the title, or under the bar pinned there.
+struct SettingsTopFadeZone: Equatable {
+  /// The page's coordinates, which start under the title.
+  static let space = "settingsTopFade"
+  let titleHeight: CGFloat
+  let barHeight: CGFloat
+
+  var bottom: CGFloat { barHeight + 30 }
+
+  /// `opacity` of 1 behind the title, eased to 0 at the bottom: a straight ramp shows where it starts and ends.
+  func gradient(_ opacity: (Double) -> Double) -> some View {
+    LinearGradient(stops: stride(from: 0.0, through: 1, by: 0.05).map { position in
+      let ramp = min((1 - position) / 0.65, 1)
+      return Gradient.Stop(color: .black.opacity(opacity(ramp * ramp * (3 - 2 * ramp))), location: position)
+    }, startPoint: .top, endPoint: .bottom)
+    .frame(height: titleHeight + bottom)
+  }
+}
+
+/// Blurs a tall row progressively under the title, where one blur for the whole row would come too late:
+/// a blurred copy shows through a gradient. The copy takes no clicks and must open no popover of its own.
+private struct SettingsTallRowModifier: ViewModifier {
+  @Environment(\.settingsTopFadeZone) private var zone
+  @Environment(\.isSettingsPageScrolled) private var isScrolled
+  @State private var isUnderTitle = false
+
+  func body(content: Content) -> some View {
+    let blurs = isUnderTitle && isScrolled
+    content
+      .mask {
+        // The sharp row leaves once its copy covers it, so its edges blur too.
+        if blurs, let zone {
+          pinned(zone) {
+            VStack(spacing: 0) {
+              zone.gradient { min((1 - $0) / 0.3, 1) }
+              Color.black.frame(height: 2000)
+            }
+          }
+        } else {
+          Color.black
+        }
+      }
+      .overlay {
+        if blurs, let zone {
+          content
+            .environment(\.isSettingsBlurredCopy, true)
+            .blur(radius: 9)
+            .mask { pinned(zone) { zone.gradient { $0 } } }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+      }
+      .onGeometryChange(for: Bool.self) { [bottom = zone?.bottom ?? -.infinity] in
+        let frame = $0.frame(in: .named(SettingsTopFadeZone.space))
+        return frame.minY < bottom && frame.maxY > -80
+      } action: { isUnderTitle = $0 }
+  }
+
+  /// Holds `content` at the window's top while the row scrolls, and lets it reach past the row's edges.
+  private func pinned(_ zone: SettingsTopFadeZone, @ViewBuilder content: () -> some View) -> some View {
+    Color.clear.overlay(alignment: .top) {
+      content()
+        .padding(.horizontal, -30)
+        .visualEffect { view, geometry in
+          view.offset(y: -zone.titleHeight - geometry.frame(in: .named(SettingsTopFadeZone.space)).minY)
+        }
+    }
   }
 }
 
@@ -202,21 +289,28 @@ private struct HiddenTopScrollEdge: ViewModifier {
   }
 }
 
-private struct SettingsRowModifier: ViewModifier {
-  @Environment(\.settingsTopFadeHeight) private var barHeight
+private struct SettingsRowPopoverModifier<Popover: View>: ViewModifier {
+  @Environment(\.isSettingsBlurredCopy) private var isCopy
+  @Binding var isPresented: Bool
+  @ViewBuilder let popover: () -> Popover
 
   func body(content: Content) -> some View {
-    let row = content
-      .frame(maxWidth: .infinity, minHeight: 26, alignment: .leading)
-      .padding(.horizontal, 12)
-      .padding(.vertical, 8)
-    if let barHeight {
-      row.visualEffect { row, geometry in
-        let depth = barHeight + 24 - geometry.frame(in: .named("settingsTopFade")).midY
-        return row.blur(radius: min(max(depth / 5, 0), 10))
-      }
+    if isCopy {
+      content
     } else {
-      row
+      content.popover(isPresented: $isPresented, arrowEdge: .bottom, content: popover)
+    }
+  }
+}
+
+private struct SettingsTopBlurModifier: ViewModifier {
+  @Environment(\.settingsTopFadeZone) private var zone
+
+  func body(content: Content) -> some View {
+    content.visualEffect { [zone] view, geometry in
+      let frame = geometry.frame(in: .named(SettingsTopFadeZone.space))
+      let depth = zone.map { $0.bottom - 6 - frame.midY } ?? 0
+      return view.blur(radius: frame.height > 80 ? 0 : min(max(depth / 8, 0), 6))
     }
   }
 }

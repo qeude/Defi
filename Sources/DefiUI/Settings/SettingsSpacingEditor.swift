@@ -32,22 +32,28 @@ struct SpacingEditor: View {
     let geometry = SpacingGeometry(config: model.config, size: Self.screenSize)
     let callouts = geometry.anchors.map { Callout(anchor: $0, screen: Self.screenSize) }
     let vector = SpacingDrawing.vector(model.config)
+    let size = CGSize(
+      width: Self.screenSize.width + 2 * Self.margin.width, height: Self.screenSize.height + 2 * Self.margin.height)
     ZStack(alignment: .topLeading) {
-      SpacingDrawing(config: model.config, vector: vector, active: activeZones)
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
       ForEach(callouts, id: \.zone) { callout in
         calloutControls(callout)
       }
     }
-    .frame(
-      width: Self.screenSize.width + 2 * Self.margin.width,
-      height: Self.screenSize.height + 2 * Self.margin.height
-    )
-    .animation(.smooth(duration: 0.3), value: vector)
+    .frame(width: size.width, height: size.height)
     .padding(.vertical, 14)
     .frame(maxWidth: .infinity)
-    .background(SettingsStageBackground())
+    .background {
+      // Apart from the fields: a second set of them would share their focus.
+      SpacingDrawing(config: model.config, vector: vector, active: activeZones)
+        .frame(width: size.width, height: size.height)
+        .padding(.vertical, 14)
+        .frame(maxWidth: .infinity)
+        .background(SettingsStageBackground())
+        .settingsTallRowTopBlur()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+    .animation(.smooth(duration: 0.3), value: vector)
     .environment(\.colorScheme, .dark)
   }
 
@@ -57,14 +63,16 @@ struct SpacingEditor: View {
     let field = CGPoint(x: origin.x + callout.field.x, y: origin.y + callout.field.y)
     switch callout.zone {
     case .reserved(let top):
-      self.field(callout.zone).position(field)
+      self.field(callout.zone).settingsTopBlur().position(field)
       Text(top ? "Kept free for a top bar" : "Kept free for a bottom bar").font(.caption).foregroundStyle(.secondary)
         .frame(width: 130, alignment: .leading)
+        .settingsTopBlur()
         .position(x: field.x + Self.fieldWidth / 2 + 8 + 65, y: field.y)
     case .between:
-      self.field(.between).position(field)
+      self.field(.between).settingsTopBlur().position(field)
       Text("Between").font(.caption).foregroundStyle(.secondary)
         .frame(width: 90, alignment: .leading)
+        .settingsTopBlur()
         .position(x: field.x + Self.fieldWidth / 2 + 8 + 45, y: field.y)
     case .edge(let edge) where edge == .left || edge == .right:
       VStack(spacing: 4) {
@@ -73,14 +81,16 @@ struct SpacingEditor: View {
         linkButton(linkChoice(\.linksHorizontalEdges), edges: [.left, .right], help: "Link left and right edges")
       }
       .fixedSize()
+      .settingsTopBlur()
       .position(field)
     case .edge(let edge):
-      self.field(.edge(edge)).position(field)
+      self.field(.edge(edge)).settingsTopBlur().position(field)
       HStack(spacing: 6) {
         Text(edge.name).font(.caption).foregroundStyle(.secondary)
         linkButton(linkChoice(\.linksVerticalEdges), edges: [.top, .bottom], help: "Link top and bottom edges")
       }
       .frame(width: 90, alignment: .leading)
+      .settingsTopBlur()
       .position(x: field.x + Self.fieldWidth / 2 + 16 + 45, y: field.y)
     }
   }

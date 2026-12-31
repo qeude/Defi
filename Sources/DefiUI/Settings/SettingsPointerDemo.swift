@@ -14,13 +14,15 @@ struct SettingsPointerDemoView: View {
   private static let period = 4.0
 
   var body: some View {
+    // Around the stage, so the copy it blurs under the title pauses on the same frame.
     TimelineView(.animation(minimumInterval: nil, paused: reduceMotion || activeState == .inactive || visibility?.visible == false)) { timeline in
       let time = reduceMotion ? Self.period * 0.45 : timeline.date.timeIntervalSinceReferenceDate
       Canvas { context, size in
         draw(in: &context, size: size, phase: time.truncatingRemainder(dividingBy: Self.period) / Self.period)
       }
+      .settingsStage(height: 210)
     }
-    .settingsStage(height: 210)
+    .settingsEdgeToEdge()
     .accessibilityElement()
     .accessibilityLabel(String(localized: "Demo: \(input.scrollGestureFingers) fingers swipe the strip"))
   }

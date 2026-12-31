@@ -132,9 +132,11 @@ private struct AboutSettingsHeader: View {
         .resizable()
         .scaledToFit()
         .frame(width: 96, height: 96)
+        .settingsTallRowTopBlur()
         .accessibilityHidden(true)
       Text(verbatim: "Defi")
         .font(.largeTitle.bold())
+        .settingsTopBlur()
       Text(version)
         .font(.callout)
         .foregroundStyle(.secondary)
@@ -142,12 +144,14 @@ private struct AboutSettingsHeader: View {
         .padding(.vertical, 4)
         .background(.quaternary, in: Capsule())
         .textSelection(.enabled)
+        .settingsTopBlur()
       if AppUpdater.shared.isEligible {
-        AboutUpdateControl(updater: AppUpdater.shared)
+        AboutUpdateControl(updater: AppUpdater.shared).settingsTopBlur()
       }
       Text("A native macOS window manager with scrolling columns.")
         .multilineTextAlignment(.center)
         .padding(.top, 8)
+        .settingsTopBlur()
     }
     .frame(maxWidth: .infinity)
     .padding(.vertical, 24)
