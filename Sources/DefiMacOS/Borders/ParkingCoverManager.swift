@@ -118,6 +118,7 @@ final class ParkingCoverManager {
     DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [self] in
       updateQueued = false
       apply()
+      checkWallpaper()
     }
   }
   private var appliedAt: TimeInterval = 0
@@ -126,6 +127,7 @@ final class ParkingCoverManager {
   func settle() async {
     guard enabled, !RibbonProxyStore.shared.isMoving else { return }
     apply()
+    checkWallpaper()
     // The cover hides the shadow of a visible window left under a parked one.
     // macOS can hold a read for minutes, and the overlay is over the windows until this returns.
     if leavesBuried { _ = await ribbonProxyWait(atMost: 0.1) { await self.drawGuards(priority: .userInitiated) } }
@@ -749,10 +751,10 @@ final class ParkingCoverManager {
 
   private var watchesWallpaper = false, wallpaperCheckedAt: TimeInterval = 0
 
-  /// A motion landed or may follow: one read, no more often than a watch at rest.
+  /// The layout changed, or a motion may follow: one read, no more often than a watch at rest.
   func checkWallpaper() {
     let now = ProcessInfo.processInfo.systemUptime
-    guard enabled, reads, !watchesWallpaper, now - wallpaperCheckedAt > 2 else { return }
+    guard enabled, reads, !watchesWallpaper, !RibbonProxyStore.shared.isMoving, now - wallpaperCheckedAt > 2 else { return }
     wallpaperCheckedAt = now
     Task { if await wallpaperChanged(), !watchesWallpaper { watchWallpaper(unannounced: true) } }
   }

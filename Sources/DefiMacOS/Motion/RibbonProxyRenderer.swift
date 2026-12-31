@@ -262,8 +262,8 @@ final class RibbonProxyPresenter {
   static func expectMotion(modifierHeld held: Bool) {
     let pressed = held && !modifierHeld
     modifierHeld = held
-    guard held, enabled else { return }
     if pressed { WindowCaptureCache.motionMayFollow(maximumAge: 0.5) }
+    guard held, enabled else { return }
     for presenter in presenters.values { presenter.warm() }
   }
 
@@ -496,7 +496,7 @@ final class RibbonProxyPresenter {
     if !presenting, !holds {
       // A click moves the focus first: the window it leaves was the one worked in.
       let focused = Set([Self.dimFocus.current, CACurrentMediaTime() - Self.dimFocusChangedAt < 0.5 ? Self.dimFocus.previous : nil].compactMap { $0 })
-      awaitDuePictures(windows.filter { $0.appID != "" && $0.card == nil && windowProxyVisibleOverlap($0.from, area) > 1.01 }
+      captureDuePictures(windows.filter { $0.appID != "" && $0.card == nil && windowProxyVisibleOverlap($0.from, area) > 1.01 }
         .sorted { focused.contains($0.id) && !focused.contains($1.id) }, focused: focused)
     }
     // A released gesture also brings back windows it drew on screen but that rest off it.
@@ -1500,7 +1500,9 @@ final class RibbonProxyPresenter {
       for sublayer in layer.sublayers ?? [] {
         switch sublayer.name {
         case "content":
-          show(picture, in: sublayer, dissolve: 0.22)
+          // In the first frames a cut passes for the departure, where a dissolve would keep the old text in view.
+          let departs = !veiled.contains(id) && CACurrentMediaTime() - veiledSince < 0.1
+          show(picture, in: sublayer, dissolve: departs ? nil : 0.22)
         case "icon": sublayer.opacity = 0
         default: break
         }
