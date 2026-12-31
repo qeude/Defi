@@ -59,7 +59,12 @@ private struct SettingsSubpageModifier<Item: Identifiable, Destination: View>: V
     let close = {
       guard !closingBinding.wrappedValue else { return }
       withAnimation(settingsSubpageAnimation) { closingBinding.wrappedValue = true }
-      slide.slideOut { binding.wrappedValue = nil }
+      let closed = item?.id
+      slide.slideOut {
+        // Another page or subpage may have opened during the slide.
+        guard closingBinding.wrappedValue, binding.wrappedValue?.id == closed else { return }
+        binding.wrappedValue = nil
+      }
     }
     ZStack {
       content

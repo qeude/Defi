@@ -312,13 +312,20 @@ struct SettingsShortcutActionRow: View, Equatable {
     HStack(spacing: 8) {
       Text(SettingsSearchCatalog.commandTitle(command))
         .frame(maxWidth: .infinity, alignment: .leading)
-      // Keyed by position, not by keys: a new shortcut morphs the same pill instead of replacing it.
-      ForEach(Array(slots.enumerated()), id: \.offset) { _, slot in
-        if let row = slot.row, !row.isEnabled {
-          Text("Disabled").foregroundStyle(.secondary)
-          Button("Reset to Default") { model.restoreShortcut(row) }
-        } else {
-          recorder(slot)
+      // More than two would push the title out of the row.
+      let layout = slots.count > 2
+        ? AnyLayout(VStackLayout(alignment: .trailing, spacing: 6)) : AnyLayout(HStackLayout(spacing: 8))
+      layout {
+        // Keyed by position, not by keys: a new shortcut morphs the same pill instead of replacing it.
+        ForEach(Array(slots.enumerated()), id: \.offset) { _, slot in
+          if let row = slot.row, !row.isEnabled {
+            HStack(spacing: 8) {
+              Text("Disabled").foregroundStyle(.secondary)
+              Button("Reset to Default") { model.restoreShortcut(row) }
+            }
+          } else {
+            recorder(slot)
+          }
         }
       }
       // Built under the pointer only: a control in every row made the list slow to scroll.

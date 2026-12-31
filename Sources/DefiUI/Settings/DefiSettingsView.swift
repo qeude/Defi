@@ -131,10 +131,10 @@ private struct DefiSettingsPane: View {
     .task(id: sidebarQuery) {
       if !sidebarQuery.isEmpty { try? await Task.sleep(for: .milliseconds(30)) }
       guard !Task.isCancelled else { return }
+      let searched = !query.isEmpty
       appliedQuery = sidebarQuery
-    }
-    .onChange(of: query) { _, query in
-      if query.isEmpty {
+      // A link that clears the search has already cleared the query and set its own destination.
+      if searched && sidebarQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
         selection = SettingsRevealRequest(destination: .page(selection.destination.page))
       }
     }

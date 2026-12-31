@@ -76,7 +76,7 @@ struct AppearanceSettingsView: View {
     .modifier(SettingsRevealModifier(request: request, prepare: prepareReveal))
     .settingsSubpage(item: $subpage, title: { $0 == .borders ? Text("More border options") : Text("Fine-tune the spring") }) {
       switch $0 {
-      case .borders: BorderOptions(model: model)
+      case .borders: BorderOptions(model: model, showsFloatingColor: request.reveals(.floatingBorderColor))
       case .spring: SpringOptions(model: model)
       }
     }
@@ -92,6 +92,8 @@ struct AppearanceSettingsView: View {
 @MainActor
 private struct BorderOptions: View {
   let model: DefiSettingsModel
+  /// A search for this color shows it even while its switch hides it.
+  let showsFloatingColor: Bool
 
   var body: some View {
     let floating = model.separatesFloatingBorderColor
@@ -108,7 +110,7 @@ private struct BorderOptions: View {
             }
           }
         ))
-        if floating {
+        if floating || showsFloatingColor {
           ColorPicker("Color", selection: model.borderColorBinding("floating_color"), supportsOpacity: true)
         }
       }

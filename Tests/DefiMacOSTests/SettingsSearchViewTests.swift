@@ -214,5 +214,16 @@ struct SettingsSearchViewTests {
     }
     type("")
     #expect(await converge { !shows("800") }, "Leaving the search goes back to the page")
+
+    func wells() -> Int { descendants(window).count { $0 is NSColorWell && !$0.isHiddenOrHasHiddenAncestor } }
+    // The page under the subpage keeps the color of the focused window.
+    type("borders.floating_color")
+    #expect(await converge { results() == 1 })
+    #expect(window.makeFirstResponder(search))
+    window.sendEvent(try arrowDown(window))
+    #expect(await converge { wells() == 2 }, "The searched color must show while its switch is off")
+
+    DefiSettingsRuntimeStatus.shared.requestedSettings = .shortcut("toggle-overview")
+    #expect(await converge { shows("toggle-overview") }, "A link must keep its target when it clears the search")
   }
 }
