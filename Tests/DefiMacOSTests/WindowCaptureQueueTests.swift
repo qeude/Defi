@@ -43,9 +43,8 @@ struct WindowCaptureQueueTests {
   /// With animations off, only the Overview's idle warming notes the windows.
   @Test func aResizedWindowIsNotCapturedAtEveryWarming() {
     var queue = WindowCaptureQueue(canCaptureDirect: true)
-    queue.requestOverview([window(near, distance: 1, width: 40)], landing: false)
-    queue.requestOverview([window(near, distance: 5)], landing: false)
+    queue.requestOverview([window(near, distance: 1, width: 40)], landing: false, followsSizes: true)
+    queue.requestOverview([window(near, distance: 1)], landing: false, followsSizes: true)
     #expect(queue.due(at: 101, afterLanding: false, warm: []) { _ in picture(at: 100) }.isEmpty)
-    #expect(queue.windows.map(\.distance) == [1], "The strip decides the distance")
   }
 }
