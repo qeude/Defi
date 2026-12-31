@@ -168,7 +168,7 @@ private struct SettingsTopBlur: ViewModifier {
   @State private var strength: Double = 0
 
   func body(content: Content) -> some View {
-    let height = titleHeight + barHeight + 44
+    let height = titleHeight + barHeight + 20
     // Half gone behind the title, which stays readable over a dark drawing; all gone where nothing can blur.
     let fade = ProgressiveBlurView.isAvailable ? 0.5 : 1
     content
@@ -207,7 +207,7 @@ private struct SettingsTopBlur: ViewModifier {
 
 private struct ProgressiveBlur: NSViewRepresentable {
   func makeNSView(context: Context) -> ProgressiveBlurView {
-    ProgressiveBlurView(radius: 16) { pow(min($0 / 0.75, 1), 1.3) }
+    ProgressiveBlurView(radius: 10) { pow(min($0 / 0.75, 1), 1.3) }
   }
 
   func updateNSView(_ view: ProgressiveBlurView, context: Context) {}
