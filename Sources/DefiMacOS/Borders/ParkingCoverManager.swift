@@ -69,7 +69,6 @@ final class ParkingCoverManager {
       if reordered || unmanaged || currentHidden().contains(WindowID(rawValue: UInt64(windowID))) || ProcessInfo.processInfo.systemUptime < landedAt + 0.15 {
         update()
       } else {
-        changedSinceApplied = true
         rearmGuards()
       }
     }
@@ -120,10 +119,7 @@ final class ParkingCoverManager {
       apply()
     }
   }
-  private var appliedAt: TimeInterval = 0, changedSinceApplied = false
-
-  /// A window left the screen: the next layout looks at them all.
-  func windowLeft() { changedSinceApplied = true }
+  private var appliedAt: TimeInterval = 0
 
   /// The motion overlay is about to lift: the covers go in place under it first.
   func settle() async {
@@ -138,7 +134,6 @@ final class ParkingCoverManager {
   private func apply() {
     guard enabled, !RibbonProxyStore.shared.isMoving else { return update() }
     appliedAt = ProcessInfo.processInfo.systemUptime
-    changedSinceApplied = false
     let hidden = currentHidden(), managed = Set(processIDs().keys)
     let own = surfaceWindowIDs, ownProcessID = getpid()
     var stack: [ParkingStackWindow] = [], order: [CGWindowID] = [], rings: [CGRect] = []
@@ -336,17 +331,10 @@ final class ParkingCoverManager {
   private var guardedHidden: Set<WindowID> = [], landsUntil: TimeInterval = 0, landedAt: TimeInterval = 0, coming: [CGRect] = []
 
   private var announced: (hidden: Set<WindowID>, until: TimeInterval)?
-  private var laidOut: (hidden: Set<WindowID>, targets: [WindowID: Rect]) = ([], [:])
 
   /// The platform is about to move these windows away, and records it once their frames are on their way.
   func willHide(_ hidden: Set<WindowID>) {
     guard enabled else { return }
-    let targets = targetFrames(), now = ProcessInfo.processInfo.systemUptime
-    // The layout that follows a focus change moves nothing, and the pass of its reorder event just went by.
-    if SkyLight.reportsStacking, now < appliedAt + 0.05, !changedSinceApplied, lostSince == nil,
-      hidden == laidOut.hidden, targets == laidOut.targets, currentHidden() == hidden, landsUntil == 0, now >= landedAt + 0.15,
-      !RibbonProxyStore.shared.isMoving, let guardedPicture, guardedPicture.focused == focused?.window { return }
-    laidOut = (hidden, targets)
     announced = (hidden, ProcessInfo.processInfo.systemUptime + 0.25)
     let changes = currentHidden() != guardedHidden
     noteHiddenWindows()

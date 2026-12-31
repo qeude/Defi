@@ -139,7 +139,6 @@ enum SkyLight {
   /// Each caller's windows: a request replaces the one before it for the whole process.
   @MainActor private static var requestedWindowIDs: [EventSubscriber: Set<CGWindowID>] = [:]
   enum EventSubscriber { case parkingCover, borders, motion }
-  static var reportsStacking: Bool { requestNotifications != nil && registerNotify != nil }
   @MainActor private static var stackingHandler: (@MainActor (CGWindowID, _ reordered: Bool) -> Void)?
 
   /// WindowServer tells within milliseconds that a window moved or changed place in the stack, by whatever

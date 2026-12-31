@@ -32,6 +32,18 @@ struct DaemonDesktopSynchronizationTests {
     #expect(focusEchoWait(sinceCommandFocus: -1, newerHumanIntent: false) == nil)
   }
 
+  @Test("Only an app Defi did not ask for counts as a newer choice")
+  func ownActivationIsNoNewerIntent() {
+    let tracker = UserInputTracker(), command = CommandFocus(at: 10, processID: 7)
+    func newer(_ processID: pid_t, at time: TimeInterval) -> Bool {
+      hasNewerFocusIntent(than: command, input: tracker.snapshot, activation: .init(processID: processID, timestamp: time))
+    }
+    #expect(!newer(7, at: 10.01), "the app of the window Defi asked for")
+    #expect(newer(8, at: 10.01), "another app came forward")
+    #expect(!newer(8, at: 9), "it came forward before the command")
+    #expect(!hasNewerFocusIntent(than: command, input: tracker.snapshot, activation: nil))
+  }
+
   @Test(arguments: [
     (CenterFocusedColumn.always, UInt64(2), 0.25),
     (CenterFocusedColumn.always, UInt64(3), 0.75),

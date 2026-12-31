@@ -105,7 +105,7 @@ extension Daemon {
       }
     )
     submittedCommandFocusSlot.record(requestID, timestamp: focusInputTimestamp)
-    commandFocusSubmittedAt = focusInputTimestamp
+    latestCommandFocus = CommandFocus(at: focusInputTimestamp, processID: state.windows[windowID]?.processID)
   }
 
   func commitWorkspaceCommandFocus(

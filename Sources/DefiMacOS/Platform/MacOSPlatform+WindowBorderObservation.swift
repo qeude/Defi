@@ -225,7 +225,6 @@ extension MacOSPlatform {
       guard let self else { return }
       let windowID = WindowID(rawValue: UInt64(number))
       if !shown {
-        ParkingCoverManager.shared.windowLeft()
         noteWindowThatLeft(windowID, at: ProcessInfo.processInfo.systemUptime)
         return
       }

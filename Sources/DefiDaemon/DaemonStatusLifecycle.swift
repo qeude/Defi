@@ -550,12 +550,23 @@ func desktopSyncWait(
   return max(desktopSyncCommandQuietPeriod - max(sinceLatestCommand, 0), 0.001)
 }
 
+/// The last command that asked for a focus: its input time, and the app of its window.
+struct CommandFocus {
+  let at: TimeInterval, processID: pid_t?
+}
+
 /// How long the native focus events that follow a focus Defi asked for wait for each other, or nil when there is
 /// nothing to wait for: an app answers a read some 35 ms late while it takes the focus, and the events of
 /// meanwhile then cost a second one. Under the 50 ms of `nativeFocusRefreshDelays`, which asks for a read too.
 func focusEchoWait(sinceCommandFocus: TimeInterval, newerHumanIntent: Bool) -> TimeInterval? {
   let wait = 0.045 - sinceCommandFocus
   return newerHumanIntent || sinceCommandFocus < 0 || wait <= 0 ? nil : max(wait, 0.001)
+}
+
+/// A click or another choice since a focus Defi asked for. The activation of the app it asked for is Defi's own doing.
+func hasNewerFocusIntent(than command: CommandFocus, input: UserInputTracker.Snapshot, activation: UserInputTracker.ApplicationActivation?) -> Bool {
+  (input.latestFocusIntent?.timestamp ?? 0) > command.at
+    || activation.map { $0.timestamp > command.at && $0.processID != command.processID } == true
 }
 
 func desktopTimerFrequency(requested: Double, sessionActive: Bool) -> Double {
