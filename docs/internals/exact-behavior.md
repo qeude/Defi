@@ -625,6 +625,11 @@ More Gestures.
   it. When several columns are fully in view there, the one furthest in the
   swipe's direction takes focus, even if the strip springs back. A flick reaches
   the next column at most.
+- With `layout.scroll_past_last_column = true` and no pinned columns, the strip
+  has one more stop after its last column, with or without snapping. All tiled
+  windows are parked there and none is selected. Floating windows stay put.
+  `focus-column right` from the last column reaches the same stop. A reverse
+  swipe or `focus-column left` brings the strip back on the same workspace.
 - Vertically, the workspaces follow your fingers, one above or below at most. The
   switch completes or springs back, depending on where the flick would stop.
 - A shortcut during a swipe takes over from where the strip is drawn; the rest of

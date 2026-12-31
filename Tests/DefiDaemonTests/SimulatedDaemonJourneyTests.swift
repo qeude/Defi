@@ -87,6 +87,69 @@ struct SimulatedDaemonJourneyTests {
     try await body(desktop)
   }
 
+  @Test(arguments: [false, true]) @NavigationActor
+  func desktopStop(snaps: Bool) async throws {
+    let config = """
+      [layout]
+      scroll_past_last_column = true
+      outer_left_gap = 48
+      [input]
+      scroll_gestures = true
+      scroll_gesture_snap = \(snaps)
+      """
+    try await withDesktop(config: config) { desktop in
+      let first = desktop.openWindow()
+      let last = desktop.openWindow()
+      let space = desktop.activeWorkspaceID()
+      try desktop.run("focus-column right")
+      #expect(desktop.selectedWindowID() == nil)
+      #expect(desktop.isParked(first) && desktop.isParked(last))
+      #expect(desktop.activeWorkspaceID() == space)
+      #expect(!desktop.send("close-window").ok)
+      try desktop.run("focus-column left")
+      #expect(desktop.selectedWindowID() == last && !desktop.isParked(last))
+
+      let taps = desktop.swipe(steps: 40, deltaPerStep: -40)
+      #expect(taps.last == 2)
+      #expect(desktop.selectedWindowID() == nil && desktop.isParked(last))
+      try desktop.restart()
+      #expect(desktop.selectedWindowID() == nil && desktop.isParked(last))
+      try desktop.run("focus-window-id \(last.rawValue)")
+      #expect(desktop.selectedWindowID() == last && !desktop.isParked(last))
+
+      try desktop.run("focus-column right")
+      try desktop.updateConfig("")
+      await desktop.reloadConfig()
+      #expect(desktop.selectedWindowID() == last && !desktop.isParked(last))
+      try desktop.run("focus-column right")
+      #expect(desktop.selectedWindowID() == last && !desktop.isParked(last))
+    }
+  }
+
+  @Test @NavigationActor
+  func desktopStopStaysOnItsDisplayAndYieldsToNewWindows() async throws {
+    let displays = [monitor(1, name: "left"), monitor(2, x: 1_440, name: "right")]
+    try await withDesktop(config: "[layout]\nscroll_past_last_column = true\n", monitors: displays) { desktop in
+      let left = desktop.openWindow(on: displays[0].id)
+      let right = desktop.openWindow(on: displays[1].id)
+      desktop.daemon.activeMonitorID = displays[1].id
+      try desktop.run("focus-column right")
+      try desktop.run("focus-column right")
+      #expect(!desktop.isParked(left) && desktop.isParked(right))
+      try desktop.run("focus-column-or-monitor left")
+      #expect(desktop.selectedWindowID() == right && !desktop.isParked(right))
+
+      try desktop.run("focus-column right")
+      let newWindow = desktop.openWindow(on: displays[1].id)
+      #expect(desktop.selectedWindowID() == newWindow && !desktop.isParked(newWindow))
+      try desktop.run("focus-column first")
+      try desktop.run("pin-column left")
+      try desktop.run("focus-column last")
+      try desktop.run("focus-column right")
+      #expect(desktop.selectedWindowID() == newWindow && !desktop.isParked(right))
+    }
+  }
+
   @Test @NavigationActor
   func mouseButtonsNavigateTheActiveMonitorThroughTheHotKeyCommandPath() async throws {
     let displays = [monitor(1, name: "left"), monitor(2, x: 1_440, name: "right")]

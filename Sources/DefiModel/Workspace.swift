@@ -70,16 +70,19 @@ public struct ScrollFocus: Equatable, Codable, Sendable {
   /// Where `center-column` or `center-visible-columns` left the strip. The strip rests there while the
   /// selected column is fully in view; a selected column outside it drops the offset.
   public var heldOffset: Double?
+  /// At the desktop stop, windowID anchors the way back without selecting a parked window.
+  public var pastEnd: Bool?
 
   public init(
     windowID: WindowID, centered: Bool, pinned: Bool? = nil, free: Bool? = nil,
-    heldOffset: Double? = nil
+    heldOffset: Double? = nil, pastEnd: Bool? = nil
   ) {
     self.windowID = windowID
     self.centered = centered
     self.pinned = pinned
     self.free = free
     self.heldOffset = heldOffset
+    self.pastEnd = pastEnd
   }
 }
 
@@ -143,7 +146,15 @@ extension Workspace {
       ? floatingWindows[focusedFloatingWindow] : nil
   }
 
+  public var isPastLastColumn: Bool {
+    guard let focus = scrollFocus, focus.pastEnd == true, focusedLayer == .tiled,
+      focusedColumn == columns.count - 1, let last = columns.last,
+      last.windows.indices.contains(last.focusedWindow) else { return false }
+    return last.windows[last.focusedWindow] == focus.windowID
+  }
+
   public var focusedTiledWindowID: WindowID? {
+    guard !isPastLastColumn else { return nil }
     guard columns.indices.contains(focusedColumn) else { return nil }
     let column = columns[focusedColumn]
     return column.windows.indices.contains(column.focusedWindow)

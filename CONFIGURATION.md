@@ -84,6 +84,7 @@ file applies. `defi config check` and Settings › General name it.
 | `preset_window_heights` | `[0.33, 0.50, 0.66]` | non-empty list, `0.05` to `0.95` | Heights that `switch-preset-window-height` goes through, as shares of the column. |
 | `center_focused_column` | `"never"` | `"never"`, `"always"`, `"on-overflow"` | Where the focused column lands. See [Focused column centering](#focused-column-centering). |
 | `always_center_single_column` | `false` | boolean | Centers a workspace's only column, in every mode. |
+| `scroll_past_last_column` | `false` | boolean | Swipe past the last column or run `focus-column right` there to reveal the desktop. Swipe back or use `focus-column left` to return. |
 | `default_column_display` | `"normal"` | `"normal"`, `"tabbed"` | How new columns show their windows: stacked, or as tabs. See [Tabbed columns](#tabbed-columns). |
 | `gaps` | `8` | `0` to `256` | Space between windows and around the display's edges, in points, the unit macOS measures windows in. |
 | `outer_top_gap`, `outer_right_gap`, `outer_bottom_gap`, `outer_left_gap` | `gaps` | `0` to `256` | Override the gap on one display edge. |
@@ -931,6 +932,10 @@ System Settings › Trackpad › More Gestures.
 - A swipe works on the display under the pointer.
 - Sideways, the strip stops on the nearest column. A quick flick goes one column
   at most.
+- With `layout.scroll_past_last_column = true`, one more swipe or `mod-right`
+  at the end moves all tiled windows off the display. Swipe back or press
+  `mod-left` to return. Floating windows stay visible. A pinned column
+  disables this extra stop.
 - Up or down, a swipe goes one workspace at most.
 - The mouse wheel goes one column or workspace per notch. For columns,
   `scroll_gesture_wheel_notches` asks for more notches.
@@ -1626,6 +1631,7 @@ preset_column_widths = [0.33, 0.50, 0.66, 0.80]
 preset_window_heights = [0.33, 0.50, 0.66]
 center_focused_column = "never"
 always_center_single_column = false
+scroll_past_last_column = false
 default_column_display = "normal"
 gaps = 8
 outer_top_gap = 8              # follows gaps when unset, like the next three

@@ -10,6 +10,42 @@ import Testing
 @testable import DefiUI
 
 struct ScrollPanTests {
+  @Test(arguments: [false, true]) @NavigationActor
+  func swipePastLastColumn(snaps: Bool) async throws {
+    let config = """
+      [layout]
+      default_column_width = 0.75
+      gaps = 0
+      scroll_past_last_column = true
+      [input]
+      scroll_gesture_snap = \(snaps)
+      [animation]
+      enabled = false
+      """
+    try await withTestDaemon(prefix: "defi-past-end", config: config) { daemon in
+      let id = MonitorID(rawValue: 1)
+      let frame = Rect(x: 0, y: 0, width: 1_000, height: 700)
+      daemon.latestMonitors = [MonitorSnapshot(id: id, frame: frame)]
+      daemon.activeMonitorID = id
+      daemon.state.attachMonitor(id)
+      let window = WindowID(rawValue: 1)
+      try discoverWindow(
+        Window(id: window, appID: "test", title: "Test", frame: frame, monitorID: id),
+        decision: RuleDecision(followFocus: true), isNativelyFocused: true, state: &daemon.state)
+      synchronizeScrollOffsets(state: &daemon.state, viewports: [id: frame])
+      let point = CGPoint(x: 500, y: 350)
+      daemon.handleScrollGesture(.panBegan(id: 1, vertical: false, location: point, timestamp: 0))
+      daemon.handleScrollGesture(.panEnded(id: 1, travel: -1_500, velocity: 0, timestamp: 0.3))
+      #expect(daemon.state.monitors[0].workspaces[0].targetScrollOffset == 0.75)
+      #expect(daemon.state.selectedWindowID(on: id) == nil)
+      #expect(daemon.focus.pendingAnimatedFocus == nil)
+      daemon.handleScrollGesture(.panBegan(id: 2, vertical: false, location: point, timestamp: 1))
+      daemon.handleScrollGesture(.panEnded(id: 2, travel: 1_500, velocity: 0, timestamp: 1.3))
+      #expect(daemon.state.monitors[0].workspaces[0].targetScrollOffset == 0)
+      #expect(daemon.state.selectedWindowID(on: id) == window)
+    }
+  }
+
   // A laptop below-left of a taller external display, as in a staircase arrangement.
   private let displays: [(MonitorID, Rect)] = [
     (MonitorID(rawValue: 1), Rect(x: 0, y: 0, width: 2560, height: 1440)),

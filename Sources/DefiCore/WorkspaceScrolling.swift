@@ -54,6 +54,7 @@ private struct StripMeasures {
   /// Where each column starts, then where the last one ends.
   let lefts: [Double]
   let pinned: Set<Int>
+  let desktopOffset: Double?
 
   init(_ columns: [Column], viewport: Rect, windows: [Window], settings: LayoutSettings) {
     widths = columnWidthsInViewports(
@@ -64,6 +65,12 @@ private struct StripMeasures {
     for width in widths { lefts.append(lefts[lefts.count - 1] + width) }
     self.lefts = lefts
     pinned = Set(pinnedColumnIndices(columns).values)
+    if settings.scrollPastLastColumn, pinned.isEmpty, !columns.isEmpty {
+      let strip = stripViewport(viewport, settings: settings)
+      desktopOffset = lefts[columns.count] + max(strip.x - viewport.x, 0) / strip.width
+    } else {
+      desktopOffset = nil
+    }
   }
 }
 
@@ -76,6 +83,9 @@ private func focusedColumnScrollTarget(
     ? workspace.columns[workspace.focusedColumn] : nil
   let selectedWindowID = selectedColumn.flatMap {
     $0.windows.indices.contains($0.focusedWindow) ? $0.windows[$0.focusedWindow] : nil
+  }
+  if workspace.isPastLastColumn, let offset = strip.desktopOffset {
+    return (offset, workspace.scrollFocus)
   }
   let recordedFocus = workspace.scrollFocus
   let widths = strip.widths
@@ -322,6 +332,7 @@ public struct ScrollGestureSnapRests: Sendable {
     var rests: [(column: Int, offset: Double, focus: ScrollFocus?)] = []
     for direction in [-1, 1] {
       var stepped = workspace
+      if stepped.isPastLastColumn { stepped.scrollFocus = nil }
       stepped.focusedLayer = .tiled
       stepped.scrollOffset = rest
       var column = workspace.focusedColumn
@@ -341,8 +352,13 @@ public struct ScrollGestureSnapRests: Sendable {
     }
     guard !rests.isEmpty else { return nil }
     rests.sort { $0.column < $1.column }
+    if let offset = strip.desktopOffset, let anchor = rests.last?.focus?.windowID {
+      rests.append((workspace.columns.count - 1, offset, ScrollFocus(windowID: anchor, centered: false, pastEnd: true)))
+    }
     self.rests = rests
-    byOffset = rests.map { ($0.offset, $0.column) }.sorted { ($0.offset, $0.column) < ($1.offset, $1.column) }
+    byOffset = rests.map {
+      ($0.offset, $0.focus?.pastEnd == true ? workspace.columns.count : $0.column)
+    }.sorted { ($0.offset, $0.column) < ($1.offset, $1.column) }
     focusedColumn = workspace.focusedColumn
     self.rest = rest
   }
@@ -374,8 +390,7 @@ public struct ScrollGestureSnapRests: Sendable {
     return (chosen.column, chosen.offset, chosen.focus)
   }
 
-  /// The column a release at `current` without momentum lands on, as `snap` chooses it:
-  /// without allocating, so a gesture can ask at every frame.
+  /// The haptic stop at `current`, without allocating per frame. The desktop is stop `columns.count`.
   public func landing(current: Double) -> Int {
     // The first resting place at or past `current`, and the one before it.
     var low = 0, high = byOffset.count
@@ -423,37 +438,42 @@ public func scrollGestureFreeRest(
 /// is fully in view and where its middle lies.
 public struct ScrollGestureFreeRests: Sendable {
   private let workspace: Workspace
-  private let widths: [Double]
   /// Each column's middle, in strip widths from the strip's start.
   private let middles: [Double]
   private let extents: [ClosedRange<Double>]
   private let pinned: Set<Int>
   private let range: ClosedRange<Double>
+  private let desktopOffset: Double?
 
   public init?(workspace: Workspace, viewport: Rect, windows: [Window] = [], settings: LayoutSettings) {
     // Where each column is fully in view, whatever the centring policy.
     var revealing = settings
     revealing.centerFocusedColumn = .never
     revealing.alwaysCenterSingleColumn = false
-    let extents = scrollGestureExtents(workspace: workspace, viewport: viewport, windows: windows,
-      settings: revealing)
+    let strip = StripMeasures(workspace.columns, viewport: viewport, windows: windows, settings: revealing)
+    let extents = scrollGestureExtents(workspace: workspace, strip: strip, settings: revealing)
+    desktopOffset = strip.desktopOffset
     guard let lowest = extents.map(\.lowerBound).min(), let highest = extents.map(\.upperBound).max()
     else { return nil }
     self.workspace = workspace
     self.extents = extents
     range = lowest...highest
-    widths = columnWidthsInViewports(workspace.columns, viewport: viewport,
-      windowsByID: Dictionary(uniqueKeysWithValues: windows.map { ($0.id, $0) }), settings: settings)
     var left = 0.0
-    middles = widths.map { width in
+    middles = strip.widths.map { width in
       defer { left += width }
       return left + width / 2
     }
-    pinned = Set(pinnedColumnIndices(workspace.columns).values)
+    pinned = strip.pinned
   }
 
-  /// The column a release at `projected` rests on, moving forward from `current`; without
-  /// allocating, so a gesture can ask at every frame.
+  /// The haptic stop after the last column is distinct from the column that anchors it.
+  public func landing(current: Double, projected: Double) -> Int? {
+    if let desktopOffset, projected > (range.upperBound + desktopOffset) / 2 {
+      return workspace.columns.count
+    }
+    return column(current: current, projected: projected)
+  }
+
   public func column(current: Double, projected: Double) -> Int? {
     let wanted = min(max(projected, range.lowerBound), range.upperBound)
     let forward = projected >= current
@@ -470,7 +490,13 @@ public struct ScrollGestureFreeRests: Sendable {
   }
 
   public func rest(current: Double, projected: Double) -> (column: Int, offset: Double, focus: ScrollFocus?)? {
-    guard let column = column(current: current, projected: projected) else { return nil }
+    guard let column = landing(current: current, projected: projected) else { return nil }
+    if column == workspace.columns.count {
+      guard let desktopOffset, let last = workspace.columns.last,
+        last.windows.indices.contains(last.focusedWindow) else { return nil }
+      let focus = ScrollFocus(windowID: last.windows[last.focusedWindow], centered: false, pastEnd: true)
+      return (column - 1, desktopOffset, focus)
+    }
     let wanted = min(max(projected, range.lowerBound), range.upperBound)
     let extent = extents[column]
     let rows = workspace.columns[column]
@@ -478,6 +504,16 @@ public struct ScrollGestureFreeRests: Sendable {
     let offset = min(max(wanted, extent.lowerBound), extent.upperBound)
     return (column, offset, windowID.map { ScrollFocus(windowID: $0, centered: false, free: true) })
   }
+}
+
+/// Dragging needs a real column under the pointer. Only a swipe can rest beyond the strip.
+public func scrollGestureBounds(
+  workspace: Workspace, viewport: Rect, windows: [Window], settings: LayoutSettings
+) -> ClosedRange<Double>? {
+  let strip = StripMeasures(workspace.columns, viewport: viewport, windows: windows, settings: settings)
+  let extents = scrollGestureExtents(workspace: workspace, strip: strip, settings: settings)
+  guard let low = extents.map(\.lowerBound).min(), let high = extents.map(\.upperBound).max() else { return nil }
+  return low...(strip.desktopOffset ?? high)
 }
 
 /// Each column's resting offsets: the focus policy pushed from the right, then from the
@@ -489,6 +525,12 @@ public func scrollGestureExtents(
   settings: LayoutSettings
 ) -> [ClosedRange<Double>] {
   let strip = StripMeasures(workspace.columns, viewport: viewport, windows: windows, settings: settings)
+  return scrollGestureExtents(workspace: workspace, strip: strip, settings: settings)
+}
+
+private func scrollGestureExtents(
+  workspace: Workspace, strip: StripMeasures, settings: LayoutSettings
+) -> [ClosedRange<Double>] {
   return workspace.columns.indices.map { column in
     var candidate = workspace
     candidate.focusedColumn = column

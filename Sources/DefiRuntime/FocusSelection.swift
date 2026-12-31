@@ -42,6 +42,9 @@ public func focusWindow(
           let activatedWorkspace =
             state.monitors[monitorIndex].activeWorkspace
             != state.monitors[monitorIndex].workspaces[workspaceIndex].id
+          if state.monitors[monitorIndex].workspaces[workspaceIndex].isPastLastColumn {
+            state.monitors[monitorIndex].workspaces[workspaceIndex].scrollFocus = nil
+          }
           state.monitors[monitorIndex].workspaces[workspaceIndex].focusedColumn = columnIndex
           state.monitors[monitorIndex].workspaces[workspaceIndex].focusedLayer = .tiled
           state.monitors[monitorIndex].activeWorkspace =

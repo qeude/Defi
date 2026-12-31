@@ -301,6 +301,7 @@ public struct LayoutConfig: Codable, Equatable, Sendable {
   public var presetWindowHeights: [Double]
   public var centerFocusedColumn: CenterFocusedColumn
   public var alwaysCenterSingleColumn: Bool
+  public var scrollPastLastColumn: Bool
   public var defaultColumnDisplay: ColumnDisplay
   public var gaps: Double
   public var outerTopGap: Double?
@@ -322,6 +323,7 @@ public struct LayoutConfig: Codable, Equatable, Sendable {
     presetWindowHeights: [Double] = LayoutSettings().presetWindowHeights,
     centerFocusedColumn: CenterFocusedColumn = LayoutSettings().centerFocusedColumn,
     alwaysCenterSingleColumn: Bool = LayoutSettings().alwaysCenterSingleColumn,
+    scrollPastLastColumn: Bool = LayoutSettings().scrollPastLastColumn,
     defaultColumnDisplay: ColumnDisplay = LayoutSettings().defaultColumnDisplay,
     gaps: Double = 8,
     outerTopGap: Double? = nil,
@@ -339,6 +341,7 @@ public struct LayoutConfig: Codable, Equatable, Sendable {
     self.presetWindowHeights = presetWindowHeights
     self.centerFocusedColumn = centerFocusedColumn
     self.alwaysCenterSingleColumn = alwaysCenterSingleColumn
+    self.scrollPastLastColumn = scrollPastLastColumn
     self.defaultColumnDisplay = defaultColumnDisplay
     self.gaps = gaps
     self.outerTopGap = outerTopGap
@@ -358,6 +361,7 @@ public struct LayoutConfig: Codable, Equatable, Sendable {
     case presetWindowHeights = "preset_window_heights"
     case centerFocusedColumn = "center_focused_column"
     case alwaysCenterSingleColumn = "always_center_single_column"
+    case scrollPastLastColumn = "scroll_past_last_column"
     case defaultColumnDisplay = "default_column_display"
     case gaps
     case outerTopGap = "outer_top_gap"
@@ -379,6 +383,7 @@ public struct LayoutConfig: Codable, Equatable, Sendable {
     presetWindowHeights = try values.decode(.presetWindowHeights, default: d.presetWindowHeights)
     centerFocusedColumn = try values.decode(.centerFocusedColumn, default: d.centerFocusedColumn)
     alwaysCenterSingleColumn = try values.decode(.alwaysCenterSingleColumn, default: d.alwaysCenterSingleColumn)
+    scrollPastLastColumn = try values.decode(.scrollPastLastColumn, default: d.scrollPastLastColumn)
     if values.contains(.defaultColumnDisplay) {
       guard let display = try? values.decode(ColumnDisplay.self, forKey: .defaultColumnDisplay) else {
         throw ConfigError.invalidValue("layout.default_column_display")

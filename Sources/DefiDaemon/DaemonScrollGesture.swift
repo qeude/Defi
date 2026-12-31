@@ -315,12 +315,10 @@ extension Daemon {
     } else {
       guard !workspace.columns.isEmpty else { return }
       // The native fullscreen placeholders end the strip, as for key presses.
-      let extents = scrollGestureExtents(workspace: workspace, viewport: viewport,
-        windows: tiled.compactMap { state.windows[$0] }, settings: settings)
-      guard let lowest = extents.map(\.lowerBound).min(), let highest = extents.map(\.upperBound).max()
-      else { return }
+      guard let bounds = scrollGestureBounds(workspace: workspace, viewport: viewport,
+        windows: tiled.compactMap { state.windows[$0] }, settings: settings) else { return }
       let rest = workspace.targetScrollOffset
-      resting = min((rest - highest) * stripWidth, 0)...max((rest - lowest) * stripWidth, 0)
+      resting = min((rest - bounds.upperBound) * stripWidth, 0)...max((rest - bounds.lowerBound) * stripWidth, 0)
       scale = viewport.width / scrollPanWidthTravel * config.input.scrollGestureSpeed
       dimension = viewport.width
       stiffness = 0.55
@@ -363,7 +361,7 @@ extension Daemon {
           if vertical || pan.fullscreenStep { return pan.step(travel: travel) }
           let current = pan.rest - pan.shift(travel: travel) / pan.stripWidth
           let projected = pan.rest - (pan.start + travel * pan.scale) / pan.stripWidth
-          return snapped?.landing(current: current) ?? free?.column(current: current, projected: projected)
+          return snapped?.landing(current: current) ?? free?.landing(current: current, projected: projected)
         },
         onTravel: onTravel
       )

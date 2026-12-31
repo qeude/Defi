@@ -68,7 +68,22 @@ public func focusColumn(
   guard !workspace.columns.isEmpty else {
     throw LayoutError.emptyWorkspace
   }
+  if workspace.isPastLastColumn {
+    if direction == .right || direction == .next { return }
+    workspace.scrollFocus = nil
+    if direction == .left || direction == .previous {
+      repairWorkspaceScroll(&workspace, settings: settings)
+      return
+    }
+  }
   let pins = pinnedColumnIndices(workspace.columns)
+  if settings.scrollPastLastColumn, direction == .right || direction == .next, pins.isEmpty,
+    workspace.focusedColumn == workspace.columns.count - 1, let anchor = workspace.focusedTiledWindowID
+  {
+    workspace.scrollFocus = ScrollFocus(windowID: anchor, centered: false, pastEnd: true)
+    repairWorkspaceScroll(&workspace, settings: settings)
+    return
+  }
   // Leaving a pinned column enters the strip where it shows, not at its far end.
   let current = workspace
   let visible = { visibleStripColumns(

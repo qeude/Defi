@@ -5624,6 +5624,16 @@
         }
       }
     },
+    "Scroll past the last column" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "允许滚动到最后一列之外"
+          }
+        }
+      }
+    },
     "Scroll the Overview freely" : {
       "localizations" : {
         "zh-Hans" : {

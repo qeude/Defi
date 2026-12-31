@@ -133,6 +133,7 @@ private func columnOrMonitorCommand(
     let workspace = monitor.workspaces.first(where: { $0.id == monitor.activeWorkspace })
   else { return inStrip }
   guard workspace.columns.indices.contains(workspace.focusedColumn) else { return acrossMonitors }
+  if workspace.isPastLastColumn, direction == .left { return inStrip }
   let atStripEdge =
     direction == .left
     ? workspace.focusedColumn == 0
@@ -163,7 +164,7 @@ public func reduce(
 
   if let selectedWindowID = state.selectedWindowID(on: state.monitors[monitorIndex].id),
     state.nativeFullscreenWindowIDs.contains(selectedWindowID),
-    commandMutatesNativeFullscreenSelection(command)
+    commandMutatesSelection(command)
   {
     return
   }
@@ -179,9 +180,21 @@ public func reduce(
     return index
   }
 
+  let monitorID = state.monitors[monitorIndex].id
+  // The last column still anchors the way back. A command must not edit its hidden windows.
+  if let index = try? workspaceIndex(state.monitors[monitorIndex]),
+    state.monitors[monitorIndex].workspaces[index].isPastLastColumn
+  {
+    switch command {
+    case .moveWorkspaceToMonitor, .reorderWorkspace: break
+    case .focusWindow: return
+    default:
+      if commandMutatesSelection(command) { return }
+    }
+  }
+
   // macOS orders the focused window of another app above a shown scratchpad, so a focused one
   // keeps the focus as it rides a workspace switch.
-  let monitorID = state.monitors[monitorIndex].id
   let defaultViewport = viewports[monitorID] ?? Rect(x: 0, y: 0, width: 1_000, height: 1)
   let focusedScratchpadWindowID = state.selectedWindowID(on: monitorID)
     .flatMap { state.scratchpadWindowIDs.contains($0) ? $0 : nil }
@@ -835,7 +848,7 @@ private func joinTargetsNativeFullscreenColumn(
   }
 }
 
-private func commandMutatesNativeFullscreenSelection(_ command: Command) -> Bool {
+private func commandMutatesSelection(_ command: Command) -> Bool {
   switch command {
   case .moveColumn, .moveWindow, .moveColumnToMonitor, .moveColumnOrToMonitor, .moveWindowToMonitor,
     .moveWindowToWorkspace, .sendWindowToWorkspace, .cycleWidth,

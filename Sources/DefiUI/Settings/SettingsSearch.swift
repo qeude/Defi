@@ -53,6 +53,7 @@ enum SettingsOption: String, CaseIterable, Sendable {
   case defaultColumnWidth
   case focusedColumn
   case centerLoneColumn
+  case scrollPastLastColumn
   case newColumns
   case widthPresets
   case heightPresets
@@ -133,6 +134,7 @@ enum SettingsOption: String, CaseIterable, Sendable {
     case .defaultColumnWidth: (.layout, "layout.default_column_width")
     case .focusedColumn: (.layout, "layout.center_focused_column reveal as needed always center on overflow")
     case .centerLoneColumn: (.layout, "layout.always_center_single_column single only one column middle")
+    case .scrollPastLastColumn: (.layout, "layout.scroll_past_last_column show desktop swipe right end")
     case .newColumns: (.layout, "layout.default_column_display tabbed tabs normal stacked column display")
     case .widthPresets: (.layout, "layout.preset_column_widths cycle width preset add remove")
     case .heightPresets: (
@@ -224,6 +226,7 @@ enum SettingsOption: String, CaseIterable, Sendable {
     case .defaultColumnWidth: "Default column width"
     case .focusedColumn: "Focused column"
     case .centerLoneColumn: "Center a lone column"
+    case .scrollPastLastColumn: "Scroll past the last column"
     case .newColumns: "New columns"
     case .widthPresets: "Width presets"
     case .heightPresets: "Height presets"

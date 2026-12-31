@@ -37,6 +37,11 @@ struct LayoutSettingsView: View {
           key: "always_center_single_column", value: model.config.layout.alwaysCenterSingleColumn
         )
           .settingsSearchTarget(.centerLoneColumn)
+        settingsToggle(
+          model, title: SettingsOption.scrollPastLastColumn.title, table: "layout",
+          key: "scroll_past_last_column", value: model.config.layout.scrollPastLastColumn
+        )
+          .settingsSearchTarget(.scrollPastLastColumn)
         Picker(
           SettingsOption.newColumns.title,
           selection: stringBinding(

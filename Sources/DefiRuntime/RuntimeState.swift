@@ -1259,6 +1259,7 @@ extension LayoutSettings {
       presetWindowHeights: config.layout.presetWindowHeights,
       centerFocusedColumn: config.layout.centerFocusedColumn,
       alwaysCenterSingleColumn: config.layout.alwaysCenterSingleColumn,
+      scrollPastLastColumn: config.layout.scrollPastLastColumn,
       innerHorizontalGap: gaps / 2 + border,
       innerVerticalGap: gaps / 2 + border,
       outerTopGap: (config.layout.outerTopGap ?? gaps) + border,
@@ -1272,6 +1273,7 @@ extension LayoutSettings {
   fileprivate func requiresImmediateReflow(comparedTo other: LayoutSettings) -> Bool {
     centerFocusedColumn != other.centerFocusedColumn
       || alwaysCenterSingleColumn != other.alwaysCenterSingleColumn
+      || scrollPastLastColumn != other.scrollPastLastColumn
       || innerHorizontalGap != other.innerHorizontalGap
       || innerVerticalGap != other.innerVerticalGap
       || outerTopGap != other.outerTopGap

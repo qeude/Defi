@@ -11,6 +11,7 @@ public struct LayoutSettings: Equatable, Sendable {
   public var presetWindowHeights: [Double]
   public var centerFocusedColumn: CenterFocusedColumn
   public var alwaysCenterSingleColumn: Bool
+  public var scrollPastLastColumn: Bool
   public var innerHorizontalGap: Double
   public var innerVerticalGap: Double
   public var outerTopGap: Double
@@ -26,6 +27,7 @@ public struct LayoutSettings: Equatable, Sendable {
     presetWindowHeights: [Double] = [0.33, 0.50, 0.66],
     centerFocusedColumn: CenterFocusedColumn = .never,
     alwaysCenterSingleColumn: Bool = false,
+    scrollPastLastColumn: Bool = false,
     innerHorizontalGap: Double = 4,
     innerVerticalGap: Double = 4,
     outerTopGap: Double = 8,
@@ -39,6 +41,7 @@ public struct LayoutSettings: Equatable, Sendable {
     self.presetWindowHeights = presetWindowHeights
     self.centerFocusedColumn = centerFocusedColumn
     self.alwaysCenterSingleColumn = alwaysCenterSingleColumn
+    self.scrollPastLastColumn = scrollPastLastColumn
     self.innerHorizontalGap = innerHorizontalGap
     self.innerVerticalGap = innerVerticalGap
     self.outerTopGap = outerTopGap
