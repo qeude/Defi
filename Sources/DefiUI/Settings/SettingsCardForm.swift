@@ -248,7 +248,8 @@ private struct SettingsTallRowModifier: ViewModifier {
             }
           }
         } else {
-          Color.black
+          // Past the row's edges, where a selection ring is drawn.
+          Color.black.padding(-30)
         }
       }
       .overlay {
