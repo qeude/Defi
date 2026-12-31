@@ -26,9 +26,9 @@ final class BorderOverlay {
   private var windowFrame: Rect?
   private var width = -1.0
   private var color: UInt32 = 0
-  private var radius = -1.0
-  /// The window's own corner radius, which the dim follows.
-  private var baseRadius = 0.0
+  private var corners = WindowCorners(-1)
+  /// The window's own corners, which the dim follows.
+  private var baseCorners = WindowCorners(0)
   private var captureEnabled = false
   private var placement: WindowBorderPlacement = .inside
   private var visible = false
@@ -135,7 +135,7 @@ final class BorderOverlay {
     frame: Rect,
     width: Double,
     color: UInt32?,
-    windowRadius: Double,
+    windowCorners: WindowCorners,
     captureEnabled: Bool,
     placement: WindowBorderPlacement
   ) {
@@ -147,7 +147,7 @@ final class BorderOverlay {
     _ = syncGeometry(
       frame: frame,
       width: width,
-      windowRadius: windowRadius,
+      windowCorners: windowCorners,
       captureEnabled: captureEnabled,
       placement: placement
     )
@@ -171,7 +171,7 @@ final class BorderOverlay {
     geometryNeedsRefresh = true
     guard let windowFrame else { return }
     _ = syncGeometry(
-      frame: windowFrame, width: max(width, 0), windowRadius: baseRadius,
+      frame: windowFrame, width: max(width, 0), windowCorners: baseCorners,
       captureEnabled: captureEnabled, placement: placement)
   }
 
@@ -209,29 +209,28 @@ final class BorderOverlay {
     guard let dimSurface, let windowFrame else { return }
     dimSurface.syncGeometry(
       WindowBorderSegmentGeometry(kind: .top, frame: windowFrame, pathOriginFromWindowBottom: .zero),
-      windowFrame: windowFrame, width: 0, radius: baseRadius, captureEnabled: captureEnabled,
+      windowFrame: windowFrame, width: 0, corners: baseCorners, captureEnabled: captureEnabled,
       drawingChanged: drawingChanged)
   }
 
   func syncGeometry(
     frame: Rect,
     width: Double,
-    windowRadius: Double,
+    windowCorners: WindowCorners,
     captureEnabled: Bool,
     placement: WindowBorderPlacement = .inside
   ) -> Bool {
-    let baseRadius = borderCornerRadius(windowRadius: windowRadius)
     // The outside ring renders against a frame expanded by the stroke width;
     // its corner radius grows by the same outset so the stroke keeps hugging
     // the real window curvature.
-    let radius = placement == .outside ? baseRadius + width : baseRadius
-    let dimRadiusChanged = self.baseRadius != baseRadius
+    let corners = placement == .outside ? windowCorners.outset(by: width) : windowCorners
+    let dimCornersChanged = baseCorners != windowCorners
     let drawingChanged =
       windowFrame?.width != frame.width
       || windowFrame?.height != frame.height || self.width != width
-      || self.radius != radius || self.placement != placement
+      || self.corners != corners || self.placement != placement
     guard
-      windowFrame != frame || self.width != width || self.radius != radius
+      windowFrame != frame || self.width != width || self.corners != corners
         || self.captureEnabled != captureEnabled || self.placement != placement
         || geometryNeedsRefresh
     else {
@@ -246,7 +245,7 @@ final class BorderOverlay {
     )
     let geometries =
       hasRing
-      ? windowBorderSegmentGeometries(windowFrame: ringFrame, width: width, radius: radius) : []
+      ? windowBorderSegmentGeometries(windowFrame: ringFrame, width: width, radius: corners.largest) : []
     let geometryByKind = Dictionary(
       uniqueKeysWithValues: geometries.map { ($0.kind, $0) }
     )
@@ -260,19 +259,19 @@ final class BorderOverlay {
         geometry,
         windowFrame: ringFrame,
         width: width,
-        radius: radius,
+        corners: corners,
         captureEnabled: captureEnabled,
         drawingChanged: drawingChanged
       )
     }
     windowFrame = frame
     self.width = width
-    self.radius = radius
-    self.baseRadius = baseRadius
+    self.corners = corners
+    baseCorners = windowCorners
     self.captureEnabled = captureEnabled
     self.placement = placement
     // The ring coming or going leaves the dim as it is, and each of its commits is a round trip.
-    syncDimGeometry(drawingChanged: dimRadiusChanged)
+    syncDimGeometry(drawingChanged: dimCornersChanged)
     geometryNeedsRefresh = false
     return true
   }
@@ -368,7 +367,7 @@ final class BorderOverlay {
   func expectedEdgeFrames(for windowFrame: Rect) -> [UInt32: Rect] {
     guard visible, width > 0 else { return [:] }
     return windowBorderSegmentGeometries(
-      windowFrame: windowFrame, width: width, radius: radius, placement: placement
+      windowFrame: windowFrame, width: width, radius: corners.largest, placement: placement
     ).reduce(into: [:]) { result, geometry in
       guard let segment = segments[geometry.kind], segment.frame != nil,
         let number = UInt32(exactly: segment.windowNumber)
@@ -426,6 +425,7 @@ private final class BorderSegment {
   /// The ring: a layer border the GPU draws with continuous corners, sized to the whole ring
   /// and clipped to this segment.
   private let ringLayer = CALayer()
+  private var ringCorners = WindowCorners(0)
   /// The dim's solid fill: a plain layer the compositor draws without a backing bitmap.
   private let fillLayer: CALayer?
   private var drawnLayer: CALayer { fillLayer ?? ringLayer }
@@ -528,7 +528,7 @@ private final class BorderSegment {
     _ geometry: WindowBorderSegmentGeometry,
     windowFrame: Rect,
     width: Double,
-    radius: Double,
+    corners: WindowCorners,
     captureEnabled: Bool,
     drawingChanged: Bool
   ) {
@@ -562,9 +562,10 @@ private final class BorderSegment {
         rootView.layer?.frame = localBounds
         fillLayer?.frame = localBounds
       }
-      if let fillLayer {
-        fillLayer.cornerRadius = radius
-        fillLayer.cornerCurve = .continuous
+      if fillLayer != nil {
+        // The clip rounds the fill: rounding the fill itself is slow with uneven corners.
+        rootView.layer?.cornerCurve = .continuous
+        rootView.layer?.setWindowCorners(corners)
         CATransaction.commit()
         return finishSync(geometry: geometry, captureEnabled: captureEnabled, scale: scale)
       }
@@ -572,7 +573,8 @@ private final class BorderSegment {
         x: -geometry.pathOriginFromWindowBottom.x, y: -geometry.pathOriginFromWindowBottom.y,
         width: windowFrame.width, height: windowFrame.height)
       ringLayer.borderWidth = width
-      ringLayer.cornerRadius = radius
+      ringLayer.setWindowCorners(corners)
+      ringCorners = corners
       }
     }
     finishSync(geometry: geometry, captureEnabled: captureEnabled, scale: scale)
@@ -602,7 +604,7 @@ private final class BorderSegment {
     withoutCAAnimation {
     flash.frame = ringLayer.frame
     flash.borderWidth = ringLayer.borderWidth
-    flash.cornerRadius = ringLayer.cornerRadius
+    flash.setWindowCorners(ringCorners)
     flash.borderColor = opaqueColor(value)
     // The fade spans this segment, not the whole ring it is cut from.
     flash.mask?.frame = bounds.offsetBy(dx: -ringLayer.frame.minX, dy: -ringLayer.frame.minY)
@@ -799,13 +801,18 @@ private final class BorderSegment {
 /// The screens as border frames need them, read once per main-queue turn: `NSScreen.screens`
 /// builds its list on every call, and each segment of each window asked twice per pass.
 @MainActor
-private enum BorderScreens {
-  private static var snapshot: (mainTop: CGFloat, screens: [(frame: CGRect, scale: CGFloat)])?
+enum BorderScreens {
+  typealias Snapshot = (mainTop: CGFloat, screens: [(frame: CGRect, scale: CGFloat)], round: [RoundScreen])
+  private static var snapshot: Snapshot?
 
-  static var current: (mainTop: CGFloat, screens: [(frame: CGRect, scale: CGFloat)]) {
+  static var current: Snapshot {
     if let snapshot { return snapshot }
     let screens = NSScreen.screens
-    let read = (mainTop: screens.first?.frame.maxY ?? 0, screens: screens.map { ($0.frame, $0.backingScaleFactor) })
+    let round = screens.compactMap { screen -> RoundScreen? in
+      let radius = screenCornerRadius(screen)
+      return radius > 0 ? RoundScreen(frame: cgRect(screen.frame), radius: radius) : nil
+    }
+    let read: Snapshot = (screens.first?.frame.maxY ?? 0, screens.map { ($0.frame, $0.backingScaleFactor) }, round)
     snapshot = read
     // Dropped once this pass ends, so a display change shows up at the next one.
     DispatchQueue.main.async { MainActor.assumeIsolated { snapshot = nil } }

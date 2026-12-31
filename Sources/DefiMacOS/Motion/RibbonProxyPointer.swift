@@ -81,7 +81,11 @@ func ribbonProxyCommit(_ line: Int) {
   if ms > 2 { ribbonProxyLogger.notice("slow-commit line=\(line) ms=\(Int(ms))") }
 }
 
-package let ribbonProxyRadiusKey = "defiWindowRadius"
+package let ribbonProxyCornersKey = "defiWindowCorners"
+
+func ribbonProxyCorners(_ layer: CALayer) -> WindowCorners {
+  layer.value(forKey: ribbonProxyCornersKey) as? WindowCorners ?? WindowCorners(defaultWindowCornerRadius)
+}
 let ribbonProxyTabCountKey = "defiTabCount"
 
 func ribbonProxySublayerFrames(_ layer: CALayer, size: CGSize,
@@ -90,7 +94,7 @@ func ribbonProxySublayerFrames(_ layer: CALayer, size: CGSize,
     switch sublayer.name {
     case "content", "fresh", "card": return (sublayer, CGRect(origin: .zero, size: size))
     case "dim":
-      sublayer.cornerRadius = layer.value(forKey: ribbonProxyRadiusKey) as? Double ?? defaultWindowCornerRadius
+      sublayer.setWindowCorners(ribbonProxyCorners(layer))
       return (sublayer, CGRect(origin: .zero, size: size))
     // The shadow falls 6 pt below the window, like the system's.
     case "shadow":
@@ -103,9 +107,8 @@ func ribbonProxySublayerFrames(_ layer: CALayer, size: CGSize,
     case "border":
       guard let borderStyle else { return nil }
       // The native ring exactly: outside, it starts at the window edge and keeps its curve.
-      let radius = layer.value(forKey: ribbonProxyRadiusKey) as? Double ?? defaultWindowCornerRadius
-      let outset = borderStyle.placement == .outside ? sublayer.borderWidth : 0
-      sublayer.cornerRadius = radius + outset
+      let outset = borderStyle.placement == .outside ? borderStyle.width : 0
+      sublayer.setWindowCorners(ribbonProxyCorners(layer).outset(by: outset))
       return (sublayer, CGRect(x: -outset, y: -outset, width: size.width + 2 * outset,
         height: size.height + 2 * outset))
     case "tabs":
@@ -126,7 +129,7 @@ func ribbonProxyLimitPulse(_ layer: CALayer, borderStyle: WindowBorderStyle?) {
     return ring
   }()
   ring.frame = layer.bounds
-  ring.cornerRadius = layer.value(forKey: ribbonProxyRadiusKey) as? Double ?? defaultWindowCornerRadius
+  ring.setWindowCorners(ribbonProxyCorners(layer))
   ring.borderColor = ribbonProxyAccentColor(borderStyle)
   let flash = CAKeyframeAnimation(keyPath: "opacity")
   flash.values = [0, 1, 0]

@@ -727,6 +727,7 @@ extension SnapshotEngine {
     self.windowManagementCapabilities = self.windowManagementCapabilities.filter {
       nextElements[$0.key] != nil
     }
+    withLockedStorage { $0.closeButtonPresence = $0.closeButtonPresence.filter { nextElements[$0.key] != nil } }
     if let currentCGWindows {
       let presentWindowIDs = Set(currentCGWindows.map { WindowID(rawValue: UInt64($0.id)) })
       forgetWindowClassificationTraces { nextElements[$0] != nil || presentWindowIDs.contains($0) }

@@ -897,7 +897,9 @@ never get borders or the dim.
 
 Defi uses native WindowServer bounds and corner radii when available, with
 Accessibility-frame and stable-radius fallbacks. With `capture_enabled = false`,
-border surfaces use `NSWindowSharingNone`.
+border surfaces use `NSWindowSharingNone`. Near the bottom corners of a round display,
+borders and the dim follow the larger corners macOS gives the window
+([why they are computed](macos-authority.md#private-apis)).
 
 ## Menu bar drawing
 

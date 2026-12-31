@@ -54,7 +54,7 @@ final class RibbonProxyRenderer {
         as? NSNumber)?.uint32Value else { return nil }
       return RibbonProxyScreen(displayID: id, frame: cgRect(screen.frame),
         visibleFrame: cgRect(screen.visibleFrame), scale: screen.backingScaleFactor,
-        refreshRate: Double(max(screen.maximumFramesPerSecond, 1)))
+        refreshRate: Double(max(screen.maximumFramesPerSecond, 1)), cornerRadius: screenCornerRadius(screen))
     }, authorized: authorized)
     guard enabled else { return }
     let screens = RibbonProxyStore.shared.allScreens
@@ -212,6 +212,8 @@ final class RibbonProxyPresenter {
   }
   /// Native corner radii, so each card and its ring match the real window's.
   static var cornerRadii: [WindowID: Double] = [:]
+  /// Windows whose bottom corners macOS fits to a round display.
+  static var screenFittedWindowIDs: Set<WindowID> = []
   /// Hides, on the main thread, the native borders of the windows a display's overlay
   /// draws (none: shown again); the overlay draws its own.
   /// Windows the motion left out of view stay hidden until the plan drops them.
@@ -226,6 +228,25 @@ final class RibbonProxyPresenter {
   private var cornerRadii: [WindowID: Double] {
     get { Self.cornerRadii }
     set { Self.cornerRadii = newValue }
+  }
+  private func corners(of id: WindowID, at frame: Rect) -> WindowCorners {
+    let radius = cornerRadii[id] ?? defaultWindowCornerRadius
+    guard Self.screenFittedWindowIDs.contains(id) else { return WindowCorners(radius) }
+    return windowCorners(radius: radius, frame: frame, screens: RibbonProxyStore.shared.allScreens.map {
+      RoundScreen(frame: $0.frame, radius: $0.cornerRadius)
+    })
+  }
+  private struct RingImageKey: Hashable { let corners: WindowCorners, width: Double, color: UInt32, scale: Double }
+  private static var ringImages: [RingImageKey: WindowRingImage] = [:]
+  private func ringImage(_ corners: WindowCorners, width: Double, color: UInt32, at frame: Rect) -> WindowRingImage? {
+    let scale = RibbonProxyStore.shared.allScreens.first { $0.frame.ribbonIntersects(frame) }?.scale ?? 2
+    let key = RingImageKey(corners: corners, width: width, color: color, scale: scale)
+    if let image = Self.ringImages[key] { return image }
+    // Both sides, focused or not, on a few displays; a drag along the edge makes more.
+    if Self.ringImages.count >= 16 { Self.ringImages.removeAll() }
+    let image = WindowRingImage(corners: corners, width: width, color: srgbCGColor(argb: color), scale: scale)
+    Self.ringImages[key] = image
+    return image
   }
   private var hiddenBorderIDs: Set<WindowID> = []
   private static var modifierHeld = false
@@ -470,7 +491,10 @@ final class RibbonProxyPresenter {
     knownManaged = managedWindowIDs.isEmpty ? knownManaged.union(managed)
       : knownManaged.intersection(onScreenIDs).union(managed)
     // Radii arrive for visible windows only and are kept for later entries; closed ones go.
-    if !managedWindowIDs.isEmpty { cornerRadii = cornerRadii.filter { managed.contains($0.key) } }
+    if !managedWindowIDs.isEmpty {
+      cornerRadii = cornerRadii.filter { managed.contains($0.key) }
+      Self.screenFittedWindowIDs.formIntersection(managed)
+    }
     // Whole frames: the capture returns the whole window and the root layer clips it.
     let candidates = onScreen.filter {
       !knownManaged.contains($0.id) && $0.processID != getpid() && $0.layer == 0
@@ -786,7 +810,7 @@ final class RibbonProxyPresenter {
       card.contentsGravity = .resize
       card.frame = frame
       if picture.needsCornerClip {
-        card.cornerRadius = cornerRadii[id] ?? defaultWindowCornerRadius
+        card.setWindowCorners(corners(of: id, at: window.frame))
         card.cornerCurve = .continuous
         card.masksToBounds = true
       }
@@ -1092,8 +1116,7 @@ final class RibbonProxyPresenter {
         let picture = WindowCaptureStore.shared.picture(move.id),
         picture.capturedAt > veiledSince,
         let fresh = layer.sublayers?.first(where: { $0.name == "fresh" }) {
-        let radius = layer.value(forKey: ribbonProxyRadiusKey) as? Double ?? defaultWindowCornerRadius
-        fresh.cornerRadius = radius
+        fresh.setWindowCorners(ribbonProxyCorners(layer))
         fresh.contentsGravity = .topLeft
         fresh.contents = picture.contents
         fresh.contentsScale = picture.pixelScale
@@ -1480,7 +1503,8 @@ final class RibbonProxyPresenter {
     content.backgroundColor = ribbonProxyEdgeFill(picture, covering: CGSize(
       width: max(shown.width, content.bounds.width), height: max(shown.height, content.bounds.height)))
     // A slot-sized picture arriving while the window still grows is cropped by it.
-    if picture.needsCornerClip || picture.size.width > min(shown.width, content.bounds.width) + 0.5
+    if picture.needsCornerClip || content.superlayer.map({ !ribbonProxyCorners($0).areEven }) == true
+      || picture.size.width > min(shown.width, content.bounds.width) + 0.5
       || picture.size.height > min(shown.height, content.bounds.height) + 0.5 {
       content.masksToBounds = true
     }
@@ -1758,7 +1782,7 @@ final class RibbonProxyPresenter {
       // so un-previewing a stack does not pop the full-height picture out before the frame grows.
       if let content = layer.sublayers?.first(where: { $0.name == "content" }),
         let picture = WindowCaptureStore.shared.picture(id) {
-        content.masksToBounds = ribbonProxyNeedsContentMask(picture, from: current.size, to: to.size)
+        content.masksToBounds = ribbonProxyNeedsContentMask(picture, corners: ribbonProxyCorners(layer), from: current.size, to: to.size)
         content.backgroundColor = ribbonProxyEdgeFill(picture, drawn: ribbonProxyDrawnSize(content), covering: CGSize(
           width: max(current.width, to.width), height: max(current.height, to.height)))
       }
@@ -1837,7 +1861,7 @@ final class RibbonProxyPresenter {
         slides[id] = (from, landing, now, launched.position, launched.size)
         if let content = layer.sublayers?.first(where: { $0.name == "content" }),
           let picture = WindowCaptureStore.shared.picture(id) {
-          content.masksToBounds = ribbonProxyNeedsContentMask(picture, from: from.size, to: landing.size)
+          content.masksToBounds = ribbonProxyNeedsContentMask(picture, corners: ribbonProxyCorners(layer), from: from.size, to: landing.size)
           content.backgroundColor = ribbonProxyEdgeFill(picture, drawn: ribbonProxyDrawnSize(content), covering: CGSize(
             width: max(from.width, landing.width), height: max(from.height, landing.height)))
         }
@@ -2030,9 +2054,8 @@ final class RibbonProxyPresenter {
     icon.shadowColor = CGColor(gray: 0, alpha: 1); icon.shadowOpacity = 0.4
     icon.shadowRadius = 10; icon.shadowOffset = CGSize(width: 0, height: -3)
     // The native inactive dim, drawn on the card while the overlay stands in for the window.
-    let dim = CALayer()
-    dim.name = "dim"; dim.backgroundColor = CGColor(gray: 0, alpha: 1); dim.opacity = 0
-    dim.cornerCurve = .continuous
+    let dim = makeWindowDimLayer()
+    dim.name = "dim"; dim.opacity = 0
     let border = CALayer()
     border.name = "border"; border.cornerCurve = .continuous
     // A tabbed column's indicator, in the room the column keeps left of the window.
@@ -2085,15 +2108,14 @@ final class RibbonProxyPresenter {
     // Any picture reads as the window: an icon popped over an old or reduced one at every
     // workspace switch, then faded. Only a window without a picture gets its icon.
     let badged = !window.unmanaged && window.appID != "" && picture == nil
-    let radius = cornerRadii[window.id] ?? defaultWindowCornerRadius
-    layer.setValue(radius, forKey: ribbonProxyRadiusKey)
-    sublayers["content"]?.cornerRadius = radius
+    let corners = corners(of: window.id, at: window.to)
+    layer.setValue(corners, forKey: ribbonProxyCornersKey)
+    sublayers["content"]?.setWindowCorners(corners)
     setContents(sublayers["content"], picture?.contents)
     sublayers["content"]?.contentsGravity = .topLeft
     sublayers["content"]?.masksToBounds = picture.map {
-      $0.needsCornerClip
-        || $0.size.width > window.to.width + 0.5 || $0.size.height > window.to.height + 0.5
-        || $0.size.width > window.from.width + 0.5 || $0.size.height > window.from.height + 0.5
+      ribbonProxyNeedsContentMask($0, corners: corners, from: CGSize(width: window.from.width, height: window.from.height),
+        to: CGSize(width: window.to.width, height: window.to.height))
     } ?? false
     sublayers["content"]?.contentsScale = picture?.pixelScale ?? 1
     sublayers["content"]?.backgroundColor = window.unmanaged ? nil : picture.map {
@@ -2126,7 +2148,14 @@ final class RibbonProxyPresenter {
       if !window.unmanaged, let borderStyle, let appearance = overviewWindowBorderAppearance(isSelected: selected,
         isFloating: Self.floatingWindowIDs.contains(window.id), style: borderStyle, scale: 1) {
         border.borderColor = srgbCGColor(argb: appearance.color)
-        border.borderWidth = appearance.width
+        // Width 0 with an image: the image is then the whole ring.
+        let image = corners.areEven ? nil : ringImage(
+          corners.outset(by: borderStyle.placement == .outside ? appearance.width : 0),
+          width: appearance.width, color: appearance.color, at: window.to)
+        border.borderWidth = image == nil ? appearance.width : 0
+        border.contents = image?.contents
+        border.contentsScale = image?.scale ?? 1
+        border.contentsCenter = image?.center ?? CGRect(x: 0, y: 0, width: 1, height: 1)
         border.isHidden = false
       } else {
         border.isHidden = true
@@ -2607,8 +2636,10 @@ func ribbonProxyNeedsContentMask(picture: CGSize, from: CGSize, to: CGSize) -> B
     || picture.width > from.width + 0.5 || picture.height > from.height + 0.5
 }
 
-func ribbonProxyNeedsContentMask(_ picture: WindowPicture, from: CGSize, to: CGSize) -> Bool {
-  picture.needsCornerClip || ribbonProxyNeedsContentMask(picture: picture.size, from: from, to: to)
+/// Uneven corners: the picture can still have those of the place the window leaves, past the dim's.
+func ribbonProxyNeedsContentMask(_ picture: WindowPicture, corners: WindowCorners, from: CGSize, to: CGSize) -> Bool {
+  picture.needsCornerClip || !corners.areEven
+    || ribbonProxyNeedsContentMask(picture: picture.size, from: from, to: to)
 }
 
 /// Glides a small landing adjustment over the exact fade duration so the card meets its native frame.

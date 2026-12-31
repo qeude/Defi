@@ -209,10 +209,6 @@ package func overviewWindowBorderGeometry(
   )
 }
 
-func borderCornerRadius(windowRadius: Double) -> Double {
-  max(windowRadius, 0)
-}
-
 /// A window's corner radius when macOS does not say: borders and the ribbon's cards agree on it.
 package let defaultWindowCornerRadius = 12.0
 
