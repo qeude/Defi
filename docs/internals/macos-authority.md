@@ -181,7 +181,8 @@ otherwise shows the picture it had the last time that window was focused. A reor
 proves no focus change: an app can raise its windows from the background. It also hides when a visible window moves.
 Several layout passes follow each motion, and each picture read costs the processor time: a pass that finds
 the windows, their order and the focus as they were reads no new picture, but for one check in the next 0.6 s, for an
-app slow to draw its shadow. An app raises its windows one by one and buries again
+app slow to draw its shadow. Once two reads of the same windows, order and focus agreed, coming back to them reads the guard
+no more: the check of the desktop picture finds what else changed, within two seconds. An app raises its windows one by one and buries again
 the one Defi just raised, so Defi asks up to four times. Raising another window of the app in front hands it the keyboard for 13 to 36 ms, so that one
 is raised before the focus moves instead, and otherwise stays under until the next focus: the
 guard then draws its rounded corner, and adds back the light the shadow takes. Reading the screen

@@ -69,6 +69,7 @@ final class ParkingCoverManager {
       if reordered || unmanaged || currentHidden().contains(WindowID(rawValue: UInt64(windowID))) || ProcessInfo.processInfo.systemUptime < landedAt + 0.15 {
         update()
       } else {
+        changedSinceApplied = true
         rearmGuards()
       }
     }
@@ -119,7 +120,10 @@ final class ParkingCoverManager {
       apply()
     }
   }
-  private var appliedAt: TimeInterval = 0
+  private var appliedAt: TimeInterval = 0, changedSinceApplied = false
+
+  /// A window left the screen: the next layout looks at them all.
+  func windowLeft() { changedSinceApplied = true }
 
   /// The motion overlay is about to lift: the covers go in place under it first.
   func settle() async {
@@ -134,6 +138,7 @@ final class ParkingCoverManager {
   private func apply() {
     guard enabled, !RibbonProxyStore.shared.isMoving else { return update() }
     appliedAt = ProcessInfo.processInfo.systemUptime
+    changedSinceApplied = false
     let hidden = currentHidden(), managed = Set(processIDs().keys)
     let own = surfaceWindowIDs, ownProcessID = getpid()
     var stack: [ParkingStackWindow] = [], order: [CGWindowID] = [], rings: [CGRect] = []
@@ -331,10 +336,17 @@ final class ParkingCoverManager {
   private var guardedHidden: Set<WindowID> = [], landsUntil: TimeInterval = 0, landedAt: TimeInterval = 0, coming: [CGRect] = []
 
   private var announced: (hidden: Set<WindowID>, until: TimeInterval)?
+  private var laidOut: (hidden: Set<WindowID>, targets: [WindowID: Rect]) = ([], [:])
 
   /// The platform is about to move these windows away, and records it once their frames are on their way.
   func willHide(_ hidden: Set<WindowID>) {
     guard enabled else { return }
+    let targets = targetFrames(), now = ProcessInfo.processInfo.systemUptime
+    // The layout that follows a focus change moves nothing, and the pass of its reorder event just went by.
+    if SkyLight.reportsStacking, now < appliedAt + 0.05, !changedSinceApplied, lostSince == nil,
+      hidden == laidOut.hidden, targets == laidOut.targets, currentHidden() == hidden, landsUntil == 0, now >= landedAt + 0.15,
+      !RibbonProxyStore.shared.isMoving, let guardedPicture, guardedPicture.focused == focused?.window { return }
+    laidOut = (hidden, targets)
     announced = (hidden, ProcessInfo.processInfo.systemUptime + 0.25)
     let changes = currentHidden() != guardedHidden
     noteHiddenWindows()
@@ -407,7 +419,12 @@ final class ParkingCoverManager {
   private struct FocusedArrangement: Hashable { let frames: [WindowID: Rect], focused: WindowID }
   /// The guards of each window that recently had the focus with the others where they are: its shadow changes with the
   /// focus, and reading the screen again takes a frame or two.
-  private var knownGuards: [(at: FocusedArrangement, pictures: [Key: (CGImage, CGRect)])] = []
+  private var knownGuards: [KnownGuard] = []
+  private struct KnownGuard {
+    let at: FocusedArrangement, order: [CGWindowID], pictures: [Key: (CGImage, CGRect)]
+    /// Two reads in a row agreed: an app slow to draw its shadow is not caught halfway.
+    let isSettled: Bool
+  }
   private var focused: (window: WindowID?, process: pid_t)? {
     didSet { if let focused, let window = focused.window { lastFocused[focused.process] = window } }
   }
@@ -416,10 +433,15 @@ final class ParkingCoverManager {
   /// without giving it the focus: no shadow changes then.
   private var asked: (window: WindowID, until: TimeInterval)?, raised: WindowID?
 
-  private func remember(_ pictures: [Key: (CGImage, CGRect)], for focused: WindowID, in frames: [WindowID: Rect]) {
-    let at = FocusedArrangement(frames: frames, focused: focused)
+  private func remember(_ pictures: [Key: (CGImage, CGRect)], for focused: WindowID, in arrangement: Arrangement) {
+    let at = FocusedArrangement(frames: arrangement.frames, focused: focused)
+    let settled = knownGuards.last { $0.at == at && $0.order == arrangement.windows }.map { known in
+      known.pictures.count == pictures.count && pictures.allSatisfy { key, picture in
+        known.pictures[key].map { $0.1 == picture.1 && parkingImagesMatch($0.0, picture.0) } == true
+      }
+    } == true
     knownGuards.removeAll { $0.at == at }
-    knownGuards.append((at, pictures))
+    knownGuards.append(KnownGuard(at: at, order: arrangement.windows, pictures: pictures, isSettled: settled))
     if knownGuards.count > 8 { knownGuards.removeFirst() }
   }
 
@@ -570,6 +592,13 @@ final class ParkingCoverManager {
     let areas = arrangement.shown.compactMap { key in strips[key]?.area.map { (key, $0) } }
     let shaded = arrangement.shaded, reach = arrangement.reach, guards = strips.compactMapValues(\.guardID)
     let known = knownLights
+    // What the desktop shows otherwise, `wallpaperChanged` finds.
+    let settled = !prepares || !shaded.isEmpty || !coming.isEmpty ? nil : focused.flatMap { focused in
+      knownGuards.last { guards in
+        guards.isSettled && guards.at == FocusedArrangement(frames: arrangement.frames, focused: focused) && guards.order == arrangement.windows
+          && guards.pictures.count == areas.count && areas.allSatisfy { guards.pictures[$0.0]?.1 == $0.1 }
+      }
+    }
     let own = Set(strips.values.flatMap(\.windowIDs)).union(hidden.compactMap { CGWindowID(exactly: $0.rawValue) })
     let (pictures, lifts, ready) = await Task.detached(priority: priority) {
       let infos = onScreenWindowInfos()
@@ -577,10 +606,12 @@ final class ParkingCoverManager {
       let lit = !parkingLiveFilters ? [] : areas.map(\.0).filter { key in
         shaded[key].map { !$0.openings.isEmpty } ?? (prepares && reach[key].map { !$0.openings.isEmpty && !$0.parked.isEmpty } == true)
       }
-      let images = windowCaptureAreas?(areas.map { desktopRead($0.1, under: windows, among: infos) }
+      let reads = settled == nil ? areas : []
+      let images = windowCaptureAreas?(reads.map { desktopRead($0.1, under: windows, among: infos) }
         + areas.filter { lit.contains($0.0) }.map { screenRead($0.1, under: guards[$0.0], without: own, among: infos) }) ?? []
-      let pictures = zip(areas, images).compactMap { area, image in image.map { (area.0, area.1, $0) } }
-      let screens = Dictionary(uniqueKeysWithValues: zip(areas.map(\.0).filter(lit.contains), images.dropFirst(areas.count)))
+      let pictures = settled.map { settled in areas.compactMap { key, area in settled.pictures[key].map { (key, area, $0.0) } } }
+        ?? zip(reads, images).compactMap { area, image in image.map { (area.0, area.1, $0) } }
+      let screens = Dictionary(uniqueKeysWithValues: zip(areas.map(\.0).filter(lit.contains), images.dropFirst(reads.count)))
         .compactMapValues { $0 }
       var lifts: [Key: (light: ParkingShadowLift, content: CGImage, picture: CGImage?)] = [:]
       var ready: [Key: (shade: Shade, light: ParkingShadowLift, picture: CGImage)] = [:]
@@ -603,9 +634,9 @@ final class ParkingCoverManager {
     }.value
     guard !Task.isCancelled, drops == guardDrops, !RibbonProxyStore.shared.isMoving else { return }
     // A window raised behind the others changes no shadow.
-    if priority == .utility, let focused, focused == self.focused?.window,
+    if priority == .utility, settled == nil, let focused, focused == self.focused?.window,
       self.focused?.process == NSWorkspace.shared.frontmostApplication?.processIdentifier {
-      remember(Dictionary(uniqueKeysWithValues: pictures.map { ($0.0, ($0.2, $0.1)) }), for: focused, in: arrangement.frames)
+      remember(Dictionary(uniqueKeysWithValues: pictures.map { ($0.0, ($0.2, $0.1)) }), for: focused, in: arrangement)
     }
     for (key, area, picture) in pictures {
       strips[key]?.showGuard(picture, over: area, except: arrangement.openings + coming)
@@ -771,7 +802,10 @@ final class ParkingCoverManager {
       }
       return (differs(guards.map(\.0), images.prefix(guards.count)), differs(samples.map(\.1), images.dropFirst(guards.count)))
     }.value
-    if stale, armed == guardArming { rearmGuards(swap: true) }
+    if stale, armed == guardArming {
+      knownGuards = []
+      rearmGuards(swap: true)
+    }
     // Even under a fresh guard, which fades out over the cover: something else may have redrawn it since the change.
     return changed
   }
