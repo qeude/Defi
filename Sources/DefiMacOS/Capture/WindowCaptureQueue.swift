@@ -18,9 +18,14 @@ struct WindowCaptureQueue {
 
   mutating func requestOverview(_ requested: [RibbonProxyRefresh], landing: Bool) {
     guard landing else {
-      // Idle warming adds only windows the ribbon has not noted: its distances (in view or
-      // not) decide every landing's refresh, and a blanket 1 left windows in view stale.
-      windows += requested.filter { window in !windows.contains { $0.id == window.id } }
+      // The ribbon's distances (in view or not) decide every landing's refresh: idle warming keeps
+      // them. It does follow sizes, which nothing else does with animations off: a picture that
+      // never matched its window was taken again at every navigation.
+      let known = Dictionary(windows.map { ($0.id, $0.distance) }) { first, _ in first }
+      note(requested.map { window in
+        RibbonProxyRefresh(id: window.id, appID: window.appID, processID: window.processID,
+          frame: window.frame, distance: known[window.id] ?? window.distance)
+      })
       return
     }
     note(requested)
