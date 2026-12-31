@@ -124,9 +124,11 @@ and each request replaces the last one of the whole process: every request goes 
 `SkyLight.requestEvents`, which adds up what the borders, the parking cover, and the motions
 ask for. Without the symbols, the ring leaves at the Accessibility notification.
 
-A motion leaves out a window gone for more than 80 ms: its app still lists it, so the strip
-would bring its picture back over the desktop. An app that quits at once stays under that,
-and its window still leaves with the motion. Defi keeps asking for the events of a window
+The overlay leaves out a window that left, whatever starts it: its app still lists it, so the
+strip would bring its picture back over the desktop. A layout still draws one gone for less
+than 80 ms, so the window of an app that quits at once leaves with the motion; a gesture or a
+hold does not, as it would keep the picture until it ends. One that leaves during a motion
+fades out at the next one. Defi keeps asking for the events of a window
 that left, or it would not learn that a hidden app shows again.
 
 On a display with round corners, macOS 27 enlarges the bottom corners of a window near them,
