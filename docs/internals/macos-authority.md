@@ -121,8 +121,13 @@ posts the same one for every window of a Space that stops showing, so the ring g
 when the window is ordered out or closed, and no other window of its app shows in its exact
 place, as when a native tab replaces another. These events come only for the windows asked for,
 and each request replaces the last one of the whole process: every request goes through
-`SkyLight.requestEvents`, which adds up what the borders and the parking cover ask for.
-Without the symbols, the ring leaves at the Accessibility notification.
+`SkyLight.requestEvents`, which adds up what the borders, the parking cover, and the motions
+ask for. Without the symbols, the ring leaves at the Accessibility notification.
+
+A motion leaves out a window gone for more than 80 ms: its app still lists it, so the strip
+would bring its picture back over the desktop. An app that quits at once stays under that,
+and its window still leaves with the motion. Defi keeps asking for the events of a window
+that left, or it would not learn that a hidden app shows again.
 
 On a display with round corners, macOS 27 enlarges the bottom corners of a window near them,
 and WindowServer then reads 0 for all four radii of that window. A titled window that reads 0 is

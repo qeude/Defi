@@ -89,6 +89,20 @@ struct RibbonProxyTests {
     #expect(woke.withLock { $0 })
   }
 
+  @Test func aWindowThatLeftTheScreenLongAgoStaysOutOfMotionsUntilItReturns() {
+    let store = RibbonProxyStore(), late = WindowID(rawValue: 1), closing = WindowID(rawValue: 2)
+    store.noteLeft(late, at: 10, managed: [late, closing])
+    // A second event for the same window does not restart its clock.
+    store.noteLeft(late, at: 10.1, managed: [late, closing])
+    store.noteLeft(closing, at: 10.1, managed: [late, closing])
+    #expect(store.leftWindowIDs(now: 10.12) == [late])
+    #expect(store.leftWindowIDs(after: 0, now: 10.12) == [late, closing])
+    store.noteReturned(late)
+    #expect(store.leftWindowIDs(now: 11) == [closing])
+    store.noteLeft(late, at: 12, managed: [late])
+    #expect(store.leftWindowIDs(now: 13) == [late])
+  }
+
   @Test func theEndOfTheLastMotionIsReportedOnce() {
     let store = RibbonProxyStore(), display: CGDirectDisplayID = 3, monitor = MonitorID(rawValue: 3)
     let ends = Mutex(0)

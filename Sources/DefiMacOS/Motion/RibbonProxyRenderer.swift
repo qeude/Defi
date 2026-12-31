@@ -800,7 +800,8 @@ final class RibbonProxyPresenter {
     }
     // A closed window macOS takes away under the overlay shrinks and fades behind the reflow, as in Niri.
     // Not a minimized or hidden one: macOS has already taken it away, so it would show twice.
-    for id in closed where windowLayers[id] == nil && !hiddenWindowIDs.contains(id) {
+    let left = closed.isEmpty ? [] : store.leftWindowIDs()
+    for id in closed where windowLayers[id] == nil && !hiddenWindowIDs.contains(id) && !left.contains(id) {
       guard let window = onScreen.first(where: { $0.id == id }), let picture = pictures.picture(id),
         ribbonProxyPictureMatches(captured: picture.size, native: window.frame) else { continue }
       let frame = local(window.frame, area)

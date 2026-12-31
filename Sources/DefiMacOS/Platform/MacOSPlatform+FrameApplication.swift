@@ -938,6 +938,8 @@ extension MacOSPlatform {
       proxies.append(RibbonProxyWindow(id: id, appID: window.appID, processID: processID,
         from: frame, to: frame, pinned: pinnedWindowIDs.contains(id)))
     }
+    let left = RibbonProxyStore.shared.leftWindowIDs()
+    proxies.removeAll { left.contains($0.id) }
     let plannedTargets = Dictionary(planned.map { ($0.id, $0.to) }) { first, _ in first }
     let targets = Dictionary(native.compactMap { assignment -> (WindowID, Rect)? in
       guard !hiddenWindowIDs.contains(assignment.windowID),
