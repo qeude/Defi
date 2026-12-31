@@ -161,6 +161,8 @@ func classifyWindow(_ window: WindowClassificationInput, rule: RuleWindow?) -> W
     WindowClassification(disposition: disposition, reason: reason)
   }
   let appID = window.appID.lowercased()
+  // Finder lists its desktop as a window. While an icon is dragged, a rule would match it to the drag surface.
+  if window.role == kAXScrollAreaRole { return outcome(.ignored, "desktop") }
   switch rule {
   case .forceTiled: return outcome(.tiled, "rule:force-tiled")
   case .forceFloating: return outcome(.floating, "rule:force-floating")

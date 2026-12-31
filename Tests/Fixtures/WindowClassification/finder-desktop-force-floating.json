@@ -1,0 +1,12 @@
+{
+  "disposition" : "ignored",
+  "reason" : "desktop",
+  "rule" : "force-floating",
+  "window" : {
+    "appID" : "com.apple.finder",
+    "modal" : false,
+    "resizable" : false,
+    "role" : "AXScrollArea",
+    "title" : ""
+  }
+}
