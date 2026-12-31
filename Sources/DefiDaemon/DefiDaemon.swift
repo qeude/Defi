@@ -297,7 +297,8 @@ final class Daemon {
   var preservedWindowRemovalFocusCount = 0
   var lastPointerWindowID: WindowID? { focus.lastPointerWindowID }
   var submittedCommandFocusSlot = SubmittedFocusSlot()
-  var latestCommandFocus = CommandFocus(at: 0, processID: nil)
+  /// Input time of the last command that asked for a focus.
+  var commandFocusSubmittedAt: TimeInterval = 0
   var submittedWorkspaceFocusSlot = SubmittedFocusSlot()
   var submittedPointerFocusRecoverySlot = SubmittedFocusSlot()
   var submittedPointerFocusRequestID: NativeFocusRequestID?
@@ -640,18 +641,19 @@ final class Daemon {
       submittedCommandFocusSlot.timestamp,
       submittedWorkspaceFocusSlot.timestamp,
     ].compactMap { $0 }.max()
-    let focusInput = platform.userInputTracker.snapshot
-    let pendingActivation = platform.userInputTracker.pendingApplicationActivation(
-      frontmostProcessID: platform.frontmostProcessID
+    let latestFocusIntentTimestamp = max(
+      platform.userInputTracker.snapshot.latestFocusIntent?.timestamp ?? 0,
+      platform.userInputTracker.pendingApplicationActivation(
+        frontmostProcessID: platform.frontmostProcessID
+      )?.timestamp ?? 0
     )
-    let latestFocusIntentTimestamp = max(focusInput.latestFocusIntent?.timestamp ?? 0, pendingActivation?.timestamp ?? 0)
     let nativeFocusHasNewerHumanIntent =
       pendingCommandFocusInputTimestamp.map {
         latestFocusIntentTimestamp > $0
       } ?? true
     let focusEchoWait = !nativeFocusSyncPending ? nil : focusEchoWait(
-      sinceCommandFocus: now - latestCommandFocus.at,
-      newerHumanIntent: hasNewerFocusIntent(than: latestCommandFocus, input: focusInput, activation: pendingActivation))
+      sinceCommandFocus: now - commandFocusSubmittedAt,
+      newerHumanIntent: latestFocusIntentTimestamp > commandFocusSubmittedAt)
     // A selection or a scroll bar held down moves no window: it keeps the follow-up rate.
     let windowGestureLive = liveBorderGesture
       && (dragEdgeScroll != nil || mouseGestureChangedWindowFrame || modDrag?.moving == true
