@@ -856,6 +856,34 @@ struct OverviewPreviewTests {
     #expect(ribbonProxyPictureMatches(captured: reduced.size, native: Rect(x: 0, y: 0, width: 1_024, height: 512)))
   }
 
+  /// Memory the system may take back, but until then as real as any: no footprint counts it.
+  private func volatileBytes() throws -> Int {
+    var info = task_vm_info_data_t()
+    var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
+    let result = withUnsafeMutablePointer(to: &info) {
+      $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+        task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO_PURGEABLE), $0, &count)
+      }
+    }
+    try #require(result == KERN_SUCCESS)
+    return Int(info.purgeable_volatile_resident)
+  }
+
+  @Test
+  func `Reducing and blurring pictures leaves no copy of them behind`() throws {
+    let picture = try windowServerPicture(width: 3_000, height: 2_000)
+    let before = try volatileBytes()
+    for _ in 0..<4 {
+      try autoreleasepool {
+        let image = try #require(windowServerPicture(width: 3_000, height: 2_000).image)
+        let shown = WindowPicture(contents: image, size: picture.size, capturedAt: 1, pixelScale: 2)
+        _ = try #require(shown.reduced())
+        _ = try #require(overviewBlurredPreview(image))
+      }
+    }
+    #expect(try volatileBytes() - before < picture.byteCost)
+  }
+
   @Test
   func `Blurred title band copy is small and keeps the picture aspect`() throws {
     let image = try makeRGBImage(width: 1_600, height: 1_000) { context in
