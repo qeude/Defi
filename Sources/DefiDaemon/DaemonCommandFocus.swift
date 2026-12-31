@@ -105,6 +105,7 @@ extension Daemon {
       }
     )
     submittedCommandFocusSlot.record(requestID, timestamp: focusInputTimestamp)
+    commandFocusSubmittedAt = focusInputTimestamp
   }
 
   func commitWorkspaceCommandFocus(
