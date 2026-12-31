@@ -747,8 +747,8 @@ func captureDuePictures(_ windows: [RibbonProxyWindow], focused: Set<WindowID>) 
     guard let number = CGWindowID(exactly: window.id.rawValue) else { continue }
     windowCapturesUnderWay.withLock { $0[window.id] = now }
     DispatchQueue.global(qos: .userInteractive).async {
-      guard case .image(let captured) = service.capture(number: number, id: window.id,
-        processID: window.processID, fallbackFrame: window.from), let picture = windowPicture(captured) else { return }
+      guard case .image(let captured) = service.captureNearMotion(number: number, id: window.id, processID: window.processID,
+        fallbackFrame: window.from, isMoving: { RibbonProxyStore.shared.isMoving }), let picture = windowPicture(captured) else { return }
       store.setPicture(picture, for: RibbonProxyRefresh(id: window.id, appID: window.appID, processID: window.processID,
         frame: captured.frame, distance: 0))
       NavigationActor.enqueue { RibbonProxyPresenter.picturesArrived() }
@@ -907,8 +907,8 @@ final package class WindowCaptureCache {
     DispatchQueue.global(qos: command == nil ? .userInitiated : .userInteractive).async {
       for (number, request, awaited) in captures {
         defer { awaited?.leave() }
-        guard case .image(let captured) = service.capture(number: number, id: request.id,
-          processID: request.processID, fallbackFrame: request.frame), let picture = windowPicture(captured) else { continue }
+        guard case .image(let captured) = service.captureNearMotion(number: number, id: request.id, processID: request.processID,
+          fallbackFrame: request.frame, isMoving: { RibbonProxyStore.shared.isMoving }), let picture = windowPicture(captured) else { continue }
         store.setPicture(picture, for: request)
         NavigationActor.enqueue { RibbonProxyPresenter.picturesArrived() }
       }
