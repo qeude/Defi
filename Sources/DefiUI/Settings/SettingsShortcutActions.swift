@@ -16,6 +16,22 @@ enum SettingsShortcutActions {
     return argumentKind(for: action).suggestions(workspaces: workspaces).first ?? ""
   }
 
+  static func category(of command: String) -> CommandCategory {
+    commandSpec(named: String(command.prefix { $0 != " " }))?.category ?? .other
+  }
+
+  static func style(_ category: CommandCategory?) -> (symbol: String, color: Color) {
+    switch category {
+    case .column: ("rectangle.split.3x1", .teal)
+    case .window: ("rectangle.split.1x2", .blue)
+    case .workspace: ("rectangle.3.group", .indigo)
+    case .monitor: ("display.2", .cyan)
+    case .size: ("arrow.up.left.and.arrow.down.right", .orange)
+    case .floating: ("macwindow.on.rectangle", .pink)
+    case .other, nil: ("ellipsis.circle", .gray)
+    }
+  }
+
   static func isKnown(_ action: String) -> Bool {
     actions.contains(action)
   }
@@ -60,37 +76,5 @@ enum SettingsShortcutActions {
 
   static func commands(workspaces: [String], rows: [SettingsShortcutRow]) -> [String] {
     Set(availableCommands(workspaces: workspaces) + rows.map(\.command)).sorted()
-  }
-}
-
-/// Shortcut actions in the cheatsheet's sections, each a card on the Keyboard page.
-struct SettingsShortcutGroup {
-  let title: LocalizedStringResource
-  let symbol: String
-  let color: Color
-  let commands: [String]
-
-  static func groups(_ commands: [String]) -> [SettingsShortcutGroup] {
-    let byCategory = Dictionary(grouping: commands) { command in
-      commandSpec(named: String(command.split(separator: " ").first ?? ""))?.category
-    }
-    return (CommandCategory.allCases.map(Optional.some) + [nil]).compactMap { category in
-      guard let commands = byCategory[category], !commands.isEmpty else { return nil }
-      let style = style(category)
-      return SettingsShortcutGroup(
-        title: shortcutSectionTitle(for: category), symbol: style.symbol, color: style.color, commands: commands)
-    }
-  }
-
-  private static func style(_ category: CommandCategory?) -> (symbol: String, color: Color) {
-    switch category {
-    case .column: ("rectangle.split.3x1", .teal)
-    case .window: ("rectangle.split.1x2", .blue)
-    case .workspace: ("rectangle.3.group", .indigo)
-    case .monitor: ("display.2", .cyan)
-    case .size: ("arrow.up.left.and.arrow.down.right", .orange)
-    case .floating: ("macwindow.on.rectangle", .pink)
-    case .other, nil: ("ellipsis.circle", .gray)
-    }
   }
 }

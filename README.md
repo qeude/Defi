@@ -123,7 +123,7 @@ longer shows a grant prompt:
 | **Screen Recording** | Animate window pictures, show Overview and recent windows previews, and hide the shadow of parked windows | Windows move at once; a shadow shows in the bottom corners; Overview and recent windows cards have no pictures |
 
 Window pictures stay in memory and never leave your Mac. To start Defi with
-macOS, turn on **Launch Defi at login** in Settings › General.
+macOS, turn on **Open Defi at login** in Settings › General.
 
 ### Updates
 
@@ -164,7 +164,7 @@ See [all built-in shortcuts](CONFIGURATION.md#built-in-defaults).
 > [!TIP]
 > Prefer one key? Remap Caps Lock to a Hyper key (⌃⌥⌘), then set
 > [`mod`](CONFIGURATION.md#mod) to `"ctrl+alt+cmd"` in your config or in
-> Settings › Keyboard › Mod key.
+> Settings › Shortcuts › Main modifier.
 > Hyper already holds Command, so moving takes `mod-shift` instead of `mod-cmd`,
 > and the display shortcuts need bindings of your own in `[keys]`.
 
@@ -256,8 +256,7 @@ Run `defi quit`, or quit `defi-daemon` in Activity Monitor.
 <details>
 <summary>How do I report a bug?</summary>
 
-Run `defi triage`, or choose **Start Triage** in Settings › General ›
-Diagnostics. It collects your machine facts, then starts your own `claude` or
+Run `defi triage`, or choose **Start Triage** in Settings › General. It collects your machine facts, then starts your own `claude` or
 `codex` to investigate and draft the issue with you. It asks before it fixes or
 posts anything. To use another agent, pick **another agent** in the menu or run
 `defi triage --agent <command>`; it reads its instructions from `AGENTS.md`. Without an agent, it prints a prompt

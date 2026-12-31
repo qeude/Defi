@@ -18,7 +18,7 @@ The demos on this page start with narrower columns.
 
 To change these widths, or the width of new columns, see [Layout](/docs/layout/).
 
-For an exact width, make your own shortcut. In Settings › Keyboard, click **Add Custom Shortcut** and choose `set-column-width`. Or add it to the [config file](/docs/config-file/#write-your-own-config), where `mod` means {ctrl-alt}:
+For an exact width, make your own shortcut. In Settings › Shortcuts, click **Add…** and choose `set-column-width`. Or add it to the [config file](/docs/config-file/#write-your-own-config), where `mod` means {ctrl-alt}:
 
 ```toml
 [keys]

@@ -1,9 +1,7 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "" : {
-
-    },
+    "" : {},
     ", then " : {
       "localizations" : {
         "zh-Hans" : {
@@ -275,6 +273,26 @@
         }
       }
     },
+    "3 fingers" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "三指"
+          }
+        }
+      }
+    },
+    "4 fingers" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "四指"
+          }
+        }
+      }
+    },
     "120fps Strip" : {
       "localizations" : {
         "zh-Hans" : {
@@ -476,14 +494,11 @@
       }
     },
     "Add Mouse Button Binding…" : {
-
-    },
-    "Add preset" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "添加预设"
+            "value" : "添加鼠标按键绑定…"
           }
         }
       }
@@ -538,6 +553,16 @@
         }
       }
     },
+    "Add…" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "添加…"
+          }
+        }
+      }
+    },
     "Adds this width to the sizes Cycle Width steps through." : {
       "localizations" : {
         "zh-Hans" : {
@@ -554,6 +579,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "高级"
+          }
+        }
+      }
+    },
+    "All actions" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "所有操作"
           }
         }
       }
@@ -628,12 +663,12 @@
         }
       }
     },
-    "Animation" : {
+    "Animate windows" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "动画"
+            "value" : "窗口动画"
           }
         }
       }
@@ -728,6 +763,16 @@
         }
       }
     },
+    "Apps then no longer get clicks made with exactly that modifier. If it is only Option or only Command, turn this off to keep their Option-click or Command-click." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此后，App 不再收到仅按住该修饰键的点按。如果修饰键仅为 Option 或 Command，请关闭此选项，以保留 App 的 Option 点按或 Command 点按。"
+          }
+        }
+      }
+    },
     "Argument" : {
       "localizations" : {
         "zh-Hans" : {
@@ -738,8 +783,25 @@
         }
       }
     },
+    "As in Mission Control." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "与“调度中心”相同。"
+          }
+        }
+      }
+    },
     "Assign commands to mouse buttons, with optional modifiers. Unassigned buttons keep their normal behavior." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "为鼠标按键指定命令，可搭配修饰键。未指定的按键保持原有功能。"
+          }
+        }
+      }
     },
     "Automatic" : {
       "localizations" : {
@@ -767,16 +829,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "“自动”适合大多数 App：App 窗口平铺，对话框、进度窗口和固定尺寸窗口浮动。"
-          }
-        }
-      }
-    },
-    "Automatically check for updates" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "自动检查更新"
           }
         }
       }
@@ -811,7 +863,57 @@
         }
       }
     },
-    "Border placement" : {
+    "Beside the one you left" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法与刚离开的列并排时"
+          }
+        }
+      }
+    },
+    "Between" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "窗口之间"
+          }
+        }
+      }
+    },
+    "Border" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "边框"
+          }
+        }
+      }
+    },
+    "Border color of other windows" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "其他窗口的边框颜色"
+          }
+        }
+      }
+    },
+    "Border on other windows" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "其他窗口的边框"
+          }
+        }
+      }
+    },
+    "Border position" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -831,8 +933,25 @@
         }
       }
     },
+    "Borders in screenshots" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "截屏中的边框"
+          }
+        }
+      }
+    },
     "Both %@" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "两侧 %@"
+          }
+        }
+      }
     },
     "Bottom" : {
       "localizations" : {
@@ -885,7 +1004,14 @@
       }
     },
     "Button %lld" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按键 %lld"
+          }
+        }
+      }
     },
     "Cancel" : {
       "localizations" : {
@@ -897,7 +1023,17 @@
         }
       }
     },
-    "Center a lone column" : {
+    "Category" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "类别"
+          }
+        }
+      }
+    },
+    "Center a column that is alone" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -917,12 +1053,12 @@
         }
       }
     },
-    "Center on overflow" : {
+    "Center if it doesn’t fit" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "溢出时居中"
+            "value" : "放不下时居中"
           }
         }
       }
@@ -953,6 +1089,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "检查更新"
+          }
+        }
+      }
+    },
+    "Check for updates automatically" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自动检查更新"
           }
         }
       }
@@ -1078,11 +1224,25 @@
         }
       }
     },
-    "Click a shortcut to change it. Right-click it to choose the left or right key, or to reset it. A lock marks a shortcut that pauses in password fields." : {
-
+    "Click a shortcut to change it. Right-click it to choose the left or right key, to reset it, or to remove it. A lock marks a shortcut that pauses in password fields." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "点按快捷键即可更改。右键点按可选择左侧或右侧按键、重置或移除快捷键。锁形图标表示该快捷键在密码栏中暂停。"
+          }
+        }
+      }
     },
     "Click Record, then press a middle or additional mouse button. Modifiers are optional. Escape cancels." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "点按“录制”，然后按下鼠标中键或其他附加按键。修饰键可选。按 Escape 取消。"
+          }
+        }
+      }
     },
     "Click to record a shortcut. Escape cancels." : {
       "localizations" : {
@@ -1110,6 +1270,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "关闭窗口"
+          }
+        }
+      }
+    },
+    "Color" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "颜色"
           }
         }
       }
@@ -1164,6 +1334,16 @@
         }
       }
     },
+    "Column widths to cycle through" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "循环切换的列宽"
+          }
+        }
+      }
+    },
     "Columns" : {
       "localizations" : {
         "zh-Hans" : {
@@ -1204,12 +1384,12 @@
         }
       }
     },
-    "Configuration" : {
+    "Configuration file" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "配置"
+            "value" : "配置文件"
           }
         }
       }
@@ -1234,7 +1414,7 @@
         }
       }
     },
-    "Conflicting Window Manager" : {
+    "Conflicting window manager" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -1290,16 +1470,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Control"
-          }
-        }
-      }
-    },
-    "Corner radius" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "圆角半径"
           }
         }
       }
@@ -1370,6 +1540,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "无法存储规则"
+          }
+        }
+      }
+    },
+    "Cover the edge of hidden windows" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "遮住隐藏窗口的边缘"
           }
         }
       }
@@ -1484,12 +1664,12 @@
         }
       }
     },
-    "Cycle Width switches between these sizes in list order." : {
+    "Cycle Width switches between these sizes in list order. Click a drawing to change its size or remove it." : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "“循环宽度”按列表顺序在这些尺寸间切换。"
+            "value" : "“循环宽度”按列表顺序在这些尺寸间切换。点按图示可更改或移除该尺寸。"
           }
         }
       }
@@ -1514,12 +1694,12 @@
         }
       }
     },
-    "Default column width" : {
+    "Default modifier" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "默认列宽"
+            "value" : "默认修饰键"
           }
         }
       }
@@ -1770,16 +1950,6 @@
         }
       }
     },
-    "Demo: %lld fingers swipe up for the Overview" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "演示：%lld 指向上轻扫打开概览"
-          }
-        }
-      }
-    },
     "Desktop & Dock…" : {
       "localizations" : {
         "zh-Hans" : {
@@ -1800,22 +1970,32 @@
         }
       }
     },
-    "Diagnostics" : {
+    "Different settings for one display" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "诊断"
+            "value" : "为某台显示器单独设置"
           }
         }
       }
     },
-    "Dim unfocused windows" : {
+    "Dim" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "调暗未聚焦的窗口"
+            "value" : "调暗"
+          }
+        }
+      }
+    },
+    "Dim other windows" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "调暗其他窗口"
           }
         }
       }
@@ -2017,22 +2197,22 @@
         }
       }
     },
+    "Drag a window from anywhere with the modifier" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按住修饰键，从任意位置拖移窗口"
+          }
+        }
+      }
+    },
     "Drag to reorder" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "拖移以重新排序"
-          }
-        }
-      }
-    },
-    "Drag windows with the modifier" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "按住修饰键拖移窗口"
           }
         }
       }
@@ -2087,16 +2267,6 @@
         }
       }
     },
-    "Enable animations" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "启用动画"
-          }
-        }
-      }
-    },
     "Enter a 1-based workspace position." : {
       "localizations" : {
         "zh-Hans" : {
@@ -2123,6 +2293,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "工作区等宽"
+          }
+        }
+      }
+    },
+    "Even the first and last" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "包括第一列和最后一列"
           }
         }
       }
@@ -2227,6 +2407,16 @@
         }
       }
     },
+    "Fine-tune the spring" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "微调弹簧效果"
+          }
+        }
+      }
+    },
     "Fingers" : {
       "localizations" : {
         "zh-Hans" : {
@@ -2247,22 +2437,22 @@
         }
       }
     },
-    "First declared workspace" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "首个已定义工作区"
-          }
-        }
-      }
-    },
     "First floating" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "第一个浮动窗口"
+          }
+        }
+      }
+    },
+    "First in the list" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "列表中的第一个"
           }
         }
       }
@@ -2307,12 +2497,22 @@
         }
       }
     },
-    "Floating border color" : {
+    "Floating window border color" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "浮动窗口边框颜色"
+          }
+        }
+      }
+    },
+    "Floating windows" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "浮动窗口"
           }
         }
       }
@@ -2417,7 +2617,7 @@
         }
       }
     },
-    "Focus follows pointer" : {
+    "Focus follows the pointer" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -2437,32 +2637,42 @@
         }
       }
     },
-    "Focused border color" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "聚焦窗口边框颜色"
-          }
-        }
-      }
-    },
-    "Focused column" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "聚焦的列"
-          }
-        }
-      }
-    },
     "Focused display" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "聚焦的显示器"
+          }
+        }
+      }
+    },
+    "Focused window" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "聚焦的窗口"
+          }
+        }
+      }
+    },
+    "Focused window border" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "聚焦窗口的边框"
+          }
+        }
+      }
+    },
+    "Focused window border color" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "聚焦窗口边框颜色"
           }
         }
       }
@@ -2493,16 +2703,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "强制平铺"
-          }
-        }
-      }
-    },
-    "Four" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "四指"
           }
         }
       }
@@ -2543,16 +2743,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "全屏幕轻扫目标"
-          }
-        }
-      }
-    },
-    "Gap" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "间距"
           }
         }
       }
@@ -2613,16 +2803,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "GitHub 返回了意外的响应。"
-          }
-        }
-      }
-    },
-    "Give a display its own column widths and outer gaps. Other displays use the values above." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "为某台显示器设置单独的列宽和外边距。其他显示器使用上面的值。"
           }
         }
       }
@@ -2697,16 +2877,6 @@
         }
       }
     },
-    "Height presets" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "高度预设"
-          }
-        }
-      }
-    },
     "Height presets: %@" : {
       "localizations" : {
         "zh-Hans" : {
@@ -2747,12 +2917,12 @@
         }
       }
     },
-    "Hidden windows wait at the bottom corners, so their shadows do not darken the sides of the screen." : {
+    "Hidden windows" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "隐藏的窗口停放在屏幕底部的角落，其阴影不会使屏幕两侧变暗。"
+            "value" : "隐藏的窗口"
           }
         }
       }
@@ -2763,16 +2933,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "隐藏高级设置"
-          }
-        }
-      }
-    },
-    "Hide parked window edges" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "隐藏停放窗口的边缘"
           }
         }
       }
@@ -2803,16 +2963,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "按住以打开快捷键速查表"
-          }
-        }
-      }
-    },
-    "Hold your shortcut modifier and drag anywhere in a window. Apps then no longer get clicks made with exactly that modifier: if it is only Option or only Command, turn this off to keep their Option-click or Command-click." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "按住快捷键修饰键，即可在窗口内任意位置拖移窗口。此后，App 不再收到仅按住该修饰键的点按：如果修饰键仅为 Option 或 Command，请关闭此选项，以保留 App 的 Option 点按或 Command 点按。"
           }
         }
       }
@@ -2887,6 +3037,16 @@
         }
       }
     },
+    "In the Overview" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "概览中"
+          }
+        }
+      }
+    },
     "Inactive workspaces" : {
       "localizations" : {
         "zh-Hans" : {
@@ -2897,12 +3057,12 @@
         }
       }
     },
-    "Include borders in screenshots" : {
+    "Include borders" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "截屏时包含边框"
+            "value" : "包含边框"
           }
         }
       }
@@ -2927,12 +3087,12 @@
         }
       }
     },
-    "Inside window" : {
+    "Inside" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "窗口内侧"
+            "value" : "内侧"
           }
         }
       }
@@ -2953,6 +3113,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "界面"
+          }
+        }
+      }
+    },
+    "Investigate a problem" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "排查问题"
           }
         }
       }
@@ -3007,6 +3177,16 @@
         }
       }
     },
+    "Keep hidden windows in the bottom corners" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将隐藏的窗口停放在底部角落"
+          }
+        }
+      }
+    },
     "Keep playing with the strip above, or continue when you're ready." : {
       "localizations" : {
         "zh-Hans" : {
@@ -3057,22 +3237,22 @@
         }
       }
     },
-    "Keyboard" : {
+    "Kept free for a bottom bar" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "键盘"
+            "value" : "为底部栏保留"
           }
         }
       }
     },
-    "Keyboard · Keyboard shortcuts" : {
+    "Kept free for a top bar" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "键盘 · 键盘快捷键"
+            "value" : "为顶部栏保留"
           }
         }
       }
@@ -3167,26 +3347,6 @@
         }
       }
     },
-    "Launch Defi at login" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "登录时打开 Defi"
-          }
-        }
-      }
-    },
-    "Layout" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "布局"
-          }
-        }
-      }
-    },
     "left" : {
       "localizations" : {
         "zh-Hans" : {
@@ -3208,10 +3368,24 @@
       }
     },
     "left %@" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "左侧 %@"
+          }
+        }
+      }
     },
     "Left %@" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "左侧 %@"
+          }
+        }
+      }
     },
     "Left edge" : {
       "localizations" : {
@@ -3224,7 +3398,14 @@
       }
     },
     "Left or right %@" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "左侧或右侧 %@"
+          }
+        }
+      }
     },
     "left or right for columns" : {
       "localizations" : {
@@ -3236,22 +3417,22 @@
         }
       }
     },
+    "Left out of screenshots" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不出现在截屏中"
+          }
+        }
+      }
+    },
     "Left-click any workspace pill to switch. Right-click for workspaces, Settings (⌘,), or Quit." : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "左键点按任意工作区胶囊即可切换。右键点按可打开工作区、设置（⌘,）或退出。"
-          }
-        }
-      }
-    },
-    "Like Mission Control: point at a window in the Overview, then swipe down to focus it." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "类似“调度中心”：将指针移到概览中的窗口上，向下轻扫即可聚焦。"
           }
         }
       }
@@ -3456,12 +3637,42 @@
         }
       }
     },
+    "macOS always keeps one point of a hidden window visible. Defi draws your wallpaper over it, or a thin black line without Screen Recording." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS 始终会让隐藏窗口露出一个点的宽度。Defi 会用墙纸将其遮住；未授予屏幕录制权限时，则用一条细黑线遮住。"
+          }
+        }
+      }
+    },
+    "macOS keeps these swipes for itself." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS 会保留这些轻扫手势。"
+          }
+        }
+      }
+    },
     "macOS Tiled This Window Too" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "macOS 也平铺了此窗口"
+          }
+        }
+      }
+    },
+    "Main modifier" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "主修饰键"
           }
         }
       }
@@ -3596,22 +3807,32 @@
         }
       }
     },
-    "Mod key" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Mod 键"
-          }
-        }
-      }
-    },
     "Modifier key" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "修饰键"
+          }
+        }
+      }
+    },
+    "Modifier options" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "修饰键选项"
+          }
+        }
+      }
+    },
+    "More border options" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更多边框选项"
           }
         }
       }
@@ -3626,12 +3847,22 @@
         }
       }
     },
-    "More information" : {
+    "Motion" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "更多信息"
+            "value" : "动态效果"
+          }
+        }
+      }
+    },
+    "Mouse" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "鼠标"
           }
         }
       }
@@ -3647,21 +3878,56 @@
       }
     },
     "Mouse Back" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "鼠标后退键"
+          }
+        }
+      }
     },
     "Mouse Button Binding" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "鼠标按键绑定"
+          }
+        }
+      }
     },
-    "Mouse Buttons" : {
-
+    "Mouse buttons" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "鼠标按键"
+          }
+        }
+      }
     },
     "Mouse Forward" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "鼠标前进键"
+          }
+        }
+      }
     },
     "Mouse Middle" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "鼠标中键"
+          }
+        }
+      }
     },
-    "Mouse Wheel" : {
+    "Mouse wheel" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -3851,16 +4117,6 @@
         }
       }
     },
-    "Move pointer to keyboard focus" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "键盘切换焦点时移动指针"
-          }
-        }
-      }
-    },
     "Move rule earlier" : {
       "localizations" : {
         "zh-Hans" : {
@@ -3881,18 +4137,15 @@
         }
       }
     },
-    "Move the strip with swipes" : {
+    "Move window" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "轻扫移动窗口带"
+            "value" : "移动窗口"
           }
         }
       }
-    },
-    "Move window" : {
-
     },
     "Move window down" : {
       "localizations" : {
@@ -4174,16 +4427,6 @@
         }
       }
     },
-    "New columns" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "新列"
-          }
-        }
-      }
-    },
     "New Rule" : {
       "localizations" : {
         "zh-Hans" : {
@@ -4210,6 +4453,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "新快捷键"
+          }
+        }
+      }
+    },
+    "New windows" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新窗口"
           }
         }
       }
@@ -4564,12 +4817,32 @@
         }
       }
     },
+    "Open Defi at login" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "登录时打开 Defi"
+          }
+        }
+      }
+    },
     "Open Desktop & Dock" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "打开“桌面与程序坞”"
+          }
+        }
+      }
+    },
+    "Open Folder" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开文件夹"
           }
         }
       }
@@ -4610,6 +4883,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "打开设置…"
+          }
+        }
+      }
+    },
+    "Open the Overview" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开概览"
           }
         }
       }
@@ -4694,6 +4977,26 @@
         }
       }
     },
+    "Other widths on one display" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "为某台显示器设置其他列宽"
+          }
+        }
+      }
+    },
+    "Other windows" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "其他窗口"
+          }
+        }
+      }
+    },
     "Outer gaps" : {
       "localizations" : {
         "zh-Hans" : {
@@ -4714,12 +5017,12 @@
         }
       }
     },
-    "Outside window" : {
+    "Outside" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "窗口外侧"
+            "value" : "外侧"
           }
         }
       }
@@ -4744,38 +5047,32 @@
         }
       }
     },
-    "Overview swipe" : {
+    "Overview zoom" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "概览轻扫"
-          }
-        }
-      }
-    },
-    "Park hidden windows in the corners" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "将隐藏的窗口停放在角落"
+            "value" : "概览缩放"
           }
         }
       }
     },
     "Pauses in password fields: macOS blocks shortcuts that could type text. Add Control or Command to keep it working." : {
-
-    },
-    "Pauses in password fields: there, macOS does not let Defi tell left keys from right keys." : {
-
-    },
-    "Per-display layout" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "按显示器布局"
+            "value" : "在密码栏中暂停：macOS 会阻止可能输入文本的快捷键。添加 Control 或 Command 即可继续使用。"
+          }
+        }
+      }
+    },
+    "Pauses in password fields: there, macOS does not let Defi tell left keys from right keys." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在密码栏中暂停：此时 macOS 不允许 Defi 区分左侧与右侧按键。"
           }
         }
       }
@@ -4786,6 +5083,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "权限"
+          }
+        }
+      }
+    },
+    "Pictures of your windows" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "窗口画面"
           }
         }
       }
@@ -4840,12 +5147,12 @@
         }
       }
     },
-    "Pinch to zoom the Overview" : {
+    "Pinch to zoom" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "双指捏合缩放概览"
+            "value" : "双指捏合缩放"
           }
         }
       }
@@ -4870,12 +5177,12 @@
         }
       }
     },
-    "Pointer" : {
+    "Pointer follows the keyboard focus" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "指针"
+            "value" : "指针跟随键盘焦点"
           }
         }
       }
@@ -4997,7 +5304,14 @@
       }
     },
     "Press mouse button…" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按下鼠标按键…"
+          }
+        }
+      }
     },
     "Press O while holding %@ to see all workspaces." : {
       "localizations" : {
@@ -5055,6 +5369,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "菜单栏预览"
+          }
+        }
+      }
+    },
+    "Preview of the Overview" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "概览的预览"
           }
         }
       }
@@ -5190,7 +5514,14 @@
       }
     },
     "Record a middle or additional mouse button." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "录制鼠标中键或其他附加按键。"
+          }
+        }
+      }
     },
     "Record diagnostics" : {
       "localizations" : {
@@ -5203,7 +5534,14 @@
       }
     },
     "Record Mouse Button…" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "录制鼠标按键…"
+          }
+        }
+      }
     },
     "Record shortcut for %@" : {
       "localizations" : {
@@ -5255,6 +5593,16 @@
         }
       }
     },
+    "Remove %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除 %@"
+          }
+        }
+      }
+    },
     "Remove application rule" : {
       "localizations" : {
         "zh-Hans" : {
@@ -5276,7 +5624,14 @@
       }
     },
     "Remove mouse binding for %@" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除 %@ 的鼠标绑定"
+          }
+        }
+      }
     },
     "Remove Preset" : {
       "localizations" : {
@@ -5294,16 +5649,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "移除已卸载 App 的规则？"
-          }
-        }
-      }
-    },
-    "Remove shortcut for %@" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "移除 %@ 的快捷键"
           }
         }
       }
@@ -5398,32 +5743,12 @@
         }
       }
     },
-    "Reserved bottom area" : {
+    "Required with two fingers. The mouse wheel then moves the strip too." : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "底部保留区域"
-          }
-        }
-      }
-    },
-    "Reserved top area" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "顶部保留区域"
-          }
-        }
-      }
-    },
-    "Reset" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "重置"
+            "value" : "使用双指时必须开启。此时鼠标滚轮也会移动窗口带。"
           }
         }
       }
@@ -5444,16 +5769,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "调整大小"
-          }
-        }
-      }
-    },
-    "Reveal as needed" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "按需滚动"
           }
         }
       }
@@ -5479,10 +5794,24 @@
       }
     },
     "right %@" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "右侧 %@"
+          }
+        }
+      }
     },
     "Right %@" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "右侧 %@"
+          }
+        }
+      }
     },
     "Right edge" : {
       "localizations" : {
@@ -5604,16 +5933,6 @@
         }
       }
     },
-    "Scale" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "缩放"
-          }
-        }
-      }
-    },
     "Screen Recording" : {
       "localizations" : {
         "zh-Hans" : {
@@ -5624,12 +5943,32 @@
         }
       }
     },
-    "Scroll the Overview freely" : {
+    "Screenshots" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "自由滚动概览"
+            "value" : "截屏"
+          }
+        }
+      }
+    },
+    "Scroll in every direction" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "向各个方向滚动"
+          }
+        }
+      }
+    },
+    "Scroll just enough" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仅按需滚动"
           }
         }
       }
@@ -5640,6 +5979,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "搜索 App"
+          }
+        }
+      }
+    },
+    "Search bar" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "搜索栏"
           }
         }
       }
@@ -5690,16 +6039,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "将窗口发送到工作区"
-          }
-        }
-      }
-    },
-    "Separate floating border color" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "单独的浮动窗口边框颜色"
           }
         }
       }
@@ -5764,6 +6103,16 @@
         }
       }
     },
+    "Several windows in one column" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "一列中有多个窗口"
+          }
+        }
+      }
+    },
     "SF Symbol name" : {
       "localizations" : {
         "zh-Hans" : {
@@ -5824,26 +6173,6 @@
         }
       }
     },
-    "Show as tabs" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "以标签页显示"
-          }
-        }
-      }
-    },
-    "Show cheatsheet when holding the main modifier" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "按住主修饰键时显示快捷键速查表"
-          }
-        }
-      }
-    },
     "Show columns as" : {
       "localizations" : {
         "zh-Hans" : {
@@ -5864,12 +6193,12 @@
         }
       }
     },
-    "Show focused window border" : {
+    "Show every shortcut while holding the modifier" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "显示聚焦窗口的边框"
+            "value" : "按住修饰键时显示所有快捷键"
           }
         }
       }
@@ -5894,32 +6223,12 @@
         }
       }
     },
-    "Show optional window previews" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "显示可选的窗口预览"
-          }
-        }
-      }
-    },
     "Show or hide scratchpad" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "显示或隐藏暂存区"
-          }
-        }
-      }
-    },
-    "Show search bar" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "显示搜索栏"
           }
         }
       }
@@ -5944,17 +6253,7 @@
         }
       }
     },
-    "Show unfocused window borders" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "显示未聚焦窗口的边框"
-          }
-        }
-      }
-    },
-    "Show what's new after updates" : {
+    "Show what's new after an update" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -5964,8 +6263,45 @@
         }
       }
     },
+    "shown as ✧" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示为 ✧"
+          }
+        }
+      }
+    },
+    "Shown in screenshots" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "出现在截屏中"
+          }
+        }
+      }
+    },
+    "Shows it whole, no more" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "完整显示该列即止"
+          }
+        }
+      }
+    },
     "Side of the keyboard" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "键盘的哪一侧"
+          }
+        }
+      }
     },
     "Size" : {
       "localizations" : {
@@ -5973,6 +6309,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "大小"
+          }
+        }
+      }
+    },
+    "Sizes to cycle through" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "循环切换的尺寸"
           }
         }
       }
@@ -6017,32 +6363,12 @@
         }
       }
     },
-    "Snap to columns" : {
+    "Something wrong?" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "对齐到列"
-          }
-        }
-      }
-    },
-    "Space for a bottom bar" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "为底部栏留出空间"
-          }
-        }
-      }
-    },
-    "Space for a top bar" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "为顶部栏留出空间"
+            "value" : "遇到问题？"
           }
         }
       }
@@ -6077,6 +6403,36 @@
         }
       }
     },
+    "Spacing & Displays" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "间距与显示器"
+          }
+        }
+      }
+    },
+    "Speed %@, stops on a column" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "速度 %@，停在某一列"
+          }
+        }
+      }
+    },
+    "Speed %@, stops where you let go" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "速度 %@，停在松手处"
+          }
+        }
+      }
+    },
     "Sponsor…" : {
       "localizations" : {
         "zh-Hans" : {
@@ -6107,12 +6463,12 @@
         }
       }
     },
-    "Stack windows" : {
+    "Stacked" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "堆叠窗口"
+            "value" : "堆叠"
           }
         }
       }
@@ -6147,12 +6503,12 @@
         }
       }
     },
-    "Startup" : {
+    "Startup and updates" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "启动"
+            "value" : "启动与更新"
           }
         }
       }
@@ -6173,6 +6529,32 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "第 %lld 步"
+          }
+        }
+      }
+    },
+    "Stiffness %@, damping %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Stiffness %1$@, damping %2$@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "刚度 %1$@，阻尼 %2$@"
+          }
+        }
+      }
+    },
+    "Stop on a column" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "停在某一列"
           }
         }
       }
@@ -6227,12 +6609,32 @@
         }
       }
     },
-    "Swipe down focuses the window under the pointer" : {
+    "Swipe and wheel options" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "向下轻扫聚焦指针下的窗口"
+            "value" : "轻扫与滚轮选项"
+          }
+        }
+      }
+    },
+    "Swipe between columns and workspaces" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "轻扫切换列和工作区"
+          }
+        }
+      }
+    },
+    "Swipe down goes to the window under the pointer" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "向下轻扫前往指针下的窗口"
           }
         }
       }
@@ -6247,12 +6649,22 @@
         }
       }
     },
-    "Switch Preset Window Height gives a stacked window these shares of its column in list order." : {
+    "Swipes and wheel" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "“切换窗口高度预设”会按列表顺序为堆叠窗口分配其所在列的这些比例。"
+            "value" : "轻扫与滚轮"
+          }
+        }
+      }
+    },
+    "Switch Preset Window Height gives a stacked window these shares of its column in list order. Click a drawing to change its size or remove it." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“切换窗口高度预设”会按列表顺序为堆叠窗口分配其所在列的这些比例。点按图示可更改或移除该尺寸。"
           }
         }
       }
@@ -6323,6 +6735,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "系统与App保护覆盖"
+          }
+        }
+      }
+    },
+    "Tabs" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "标签页"
           }
         }
       }
@@ -6427,26 +6849,6 @@
         }
       }
     },
-    "The mouse wheel works too." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "鼠标滚轮也可以。"
-          }
-        }
-      }
-    },
-    "The Overview swipe is off" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "概览轻扫已关闭"
-          }
-        }
-      }
-    },
     "The strip follows the wheel while you hold the modifier, and settles when you release it. Needs Screen Recording and animations; without them, the wheel moves by columns." : {
       "localizations" : {
         "zh-Hans" : {
@@ -6477,12 +6879,12 @@
         }
       }
     },
-    "The wallpaper is drawn over the edge and the shadow of hidden windows. Without Screen Recording, a thin black line covers the edge." : {
+    "The swipe that opens the Overview is on the Overview page." : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "用墙纸遮住隐藏窗口的边缘和阴影。未授予屏幕录制权限时，仅用一条细黑线遮住边缘。"
+            "value" : "打开概览的轻扫手势位于“概览”页面。"
           }
         }
       }
@@ -6503,6 +6905,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "工作区会放到此列表中第一台已连接的显示器上。拖移以重新排序。"
+          }
+        }
+      }
+    },
+    "Their shadows then stay off the sides of the screen." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这样其阴影就不会落在屏幕两侧。"
           }
         }
       }
@@ -6573,16 +6985,6 @@
         }
       }
     },
-    "Three" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "三指"
-          }
-        }
-      }
-    },
     "Three fingers" : {
       "localizations" : {
         "zh-Hans" : {
@@ -6633,22 +7035,22 @@
         }
       }
     },
-    "To use the wheel, turn on “Move the strip with swipes” under Trackpad." : {
+    "To use the wheel, turn on “Only while holding the modifier” in Mouse & Trackpad." : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "若要使用滚轮，请在“触控板”中打开“轻扫移动窗口带”。"
+            "value" : "若要使用滚轮，请在“鼠标与触控板”中打开“仅在按住修饰键时”。"
           }
         }
       }
     },
-    "To use the wheel, turn on “Only while holding the modifier” under Trackpad." : {
+    "To use the wheel, turn on “Swipe between columns and workspaces” in Mouse & Trackpad." : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "若要使用滚轮，请在“触控板”中打开“仅在按住修饰键时”。"
+            "value" : "若要使用滚轮，请在“鼠标与触控板”中打开“轻扫切换列和工作区”。"
           }
         }
       }
@@ -6703,6 +7105,16 @@
         }
       }
     },
+    "Trackpad swipe up" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "触控板向上轻扫"
+          }
+        }
+      }
+    },
     "Try another term or clear Search." : {
       "localizations" : {
         "zh-Hans" : {
@@ -6719,16 +7131,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "在这里试用 Defi"
-          }
-        }
-      }
-    },
-    "Two" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "双指"
           }
         }
       }
@@ -6799,26 +7201,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "此 App 版本不可用"
-          }
-        }
-      }
-    },
-    "Unfocused border color" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "未聚焦窗口边框颜色"
-          }
-        }
-      }
-    },
-    "Unfocused windows" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "未聚焦的窗口"
           }
         }
       }
@@ -6943,6 +7325,16 @@
         }
       }
     },
+    "Use another color" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用其他颜色"
+          }
+        }
+      }
+    },
     "Use any command documented in the configuration guide." : {
       "localizations" : {
         "zh-Hans" : {
@@ -7009,6 +7401,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "仅用于 120fps 窗口动画和概览预览。macOS 将其称为“录屏与系统录音”，但 Defi 从不录制音频。"
+          }
+        }
+      }
+    },
+    "Uses Screen Recording. Off, each window is a card with its icon." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用屏幕录制权限。关闭后，每个窗口显示为带图标的卡片。"
           }
         }
       }
@@ -7155,6 +7557,16 @@
         }
       }
     },
+    "When focus moves to another column" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "焦点移到另一列时"
+          }
+        }
+      }
+    },
     "Wider" : {
       "localizations" : {
         "zh-Hans" : {
@@ -7175,16 +7587,6 @@
         }
       }
     },
-    "Width presets" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "宽度预设"
-          }
-        }
-      }
-    },
     "Width presets: %@" : {
       "localizations" : {
         "zh-Hans" : {
@@ -7195,12 +7597,22 @@
         }
       }
     },
-    "Window borders" : {
+    "Widths" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "窗口边框"
+            "value" : "宽度"
+          }
+        }
+      }
+    },
+    "Window corner radius" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "窗口圆角半径"
           }
         }
       }
@@ -7221,6 +7633,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "窗口高度"
+          }
+        }
+      }
+    },
+    "Window heights to cycle through" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "循环切换的窗口高度"
           }
         }
       }
@@ -7286,7 +7708,14 @@
       }
     },
     "With one side, the same key on the other side stays free for typing and for your apps. Shortcuts then pause while a password field has the keyboard." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只选一侧时，另一侧的同名按键仍可用于输入和其他 App。此时，键盘焦点在密码栏中时快捷键会暂停。"
+          }
+        }
+      }
     },
     "Workspace" : {
       "localizations" : {
@@ -7504,6 +7933,32 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "窗口在连续滚动的窗口带上并排滑行，每个 App 都能保有自己的空间。"
+          }
+        }
+      }
+    },
+    "Zoom %@, corners %@ px" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Zoom %1$@, corners %2$@ px"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "缩放 %1$@，圆角 %2$@ px"
+          }
+        }
+      }
+    },
+    "Zoom and corners" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "缩放和圆角"
           }
         }
       }

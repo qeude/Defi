@@ -4,57 +4,92 @@ import DefiModel
 import SwiftUI
 import DefiMacOS
 
+private enum PointerSubpage: Identifiable {
+  case fineTune
+  /// The editor of one mouse button, or of a new one.
+  case binding(String?)
+
+  var id: String {
+    switch self {
+    case .fineTune: "fine-tune"
+    case .binding(let accelerator): "binding \(accelerator ?? "")"
+    }
+  }
+
+  var title: Text {
+    switch self {
+    case .fineTune: Text("Swipe and wheel options")
+    case .binding: Text("Mouse Button Binding")
+    }
+  }
+}
+
 @MainActor
 struct PointerSettingsView: View {
   let model: DefiSettingsModel
   let request: SettingsRevealRequest
-  @State private var gestureDemo = SettingsPointerDemo.swipe
-  @State private var mouseBindingSheet: MouseBindingSheet?
+  @State private var subpage: PointerSubpage?
 
   var body: some View {
     let input = model.config.input
     Form {
-      Section("Pointer", symbol: "cursorarrow", color: .blue) {
-        Toggle(isOn: boolBinding(model, table: "input", key: "focus_follows_mouse", value: input.focusFollowsMouse)) {
-          SettingsInfoLabel(SettingsOption.focusFollowsPointer.title,
-            "Moving the pointer onto a window focuses it, without a click.")
+      Section("Swipes and wheel", symbol: "hand.draw", color: .teal) {
+        SettingsPointerDemoView(input: input)
+        ScrollGestureSettings(model: model, request: request)
+        Toggle(isOn: boolBinding(model, table: "input", key: "haptics", value: input.haptics)) {
+          SettingsInfoLabel(SettingsOption.haptics.title,
+            "Taps a Force Touch trackpad as a swipe or a dragged window reaches another column or workspace, or a resized window its width limit.")
         }
-          .settingsSearchTarget(.focusFollowsPointer)
+        .settingsSearchTarget(.haptics)
+        Button { subpage = .fineTune } label: {
+          SettingsSummaryLabel("Swipe and wheel options", input.scrollGestureSnap
+            ? "Speed \(percent(input.scrollGestureSpeed)), stops on a column"
+            : "Speed \(percent(input.scrollGestureSpeed)), stops where you let go")
+        }
+        .buttonStyle(.settingsNavigation)
+        Button("The swipe that opens the Overview is on the Overview page.") {
+          DefiSettingsRuntimeStatus.shared.requestedSettings = .option(.overviewGesture)
+        }
+        .buttonStyle(.link)
+        .settingsNote()
+      }
+      Section("Mouse", symbol: "cursorarrow", color: .blue) {
+        Toggle(isOn: boolBinding(model, table: "input", key: "focus_follows_mouse", value: input.focusFollowsMouse)) {
+          SettingsInfoLabel(SettingsOption.focusFollowsPointer.title, "Moving the pointer onto a window focuses it, without a click.")
+        }
+        .settingsSearchTarget(.focusFollowsPointer)
         if input.focusFollowsMouse || request.reveals(.pointerFocusDelay, .pointerFocusScroll) {
           SettingsNumberRow(
-            title: SettingsOption.pointerFocusDelay.title,
-            value: Double(input.focusFollowsMouseDelayMS),
+            title: SettingsOption.pointerFocusDelay.title, value: Double(input.focusFollowsMouseDelayMS),
             range: 0...1_000, step: 10, unit: "ms",
             info: "How long the pointer must rest on a window before it takes focus. 0 ms focuses at once.",
             onChange: { model.set(table: "input", key: "focus_follows_mouse_delay_ms", value: wholeNumber($0)) }
           )
-            .settingsSearchTarget(.pointerFocusDelay)
+          .settingsSearchTarget(.pointerFocusDelay)
           SettingsNumberRow(
-            title: SettingsOption.pointerFocusScroll.title,
-            value: (input.focusFollowsMouseMaxScrollAmount ?? 0) * 100,
+            title: SettingsOption.pointerFocusScroll.title, value: (input.focusFollowsMouseMaxScrollAmount ?? 0) * 100,
             range: 0...100, step: 1, unit: "%",
             info: "How far the strip may scroll to focus a window under the pointer, as a share of the screen width. 0 % focuses only windows already fully in view.",
             onChange: { model.set(table: "input", key: "focus_follows_mouse_max_scroll_amount", value: String($0 / 100)) }
           )
-            .settingsSearchTarget(.pointerFocusScroll)
+          .settingsSearchTarget(.pointerFocusScroll)
         }
         Toggle(isOn: boolBinding(model, table: "input", key: "mouse_follows_focus", value: input.mouseFollowsFocus)) {
           SettingsInfoLabel(SettingsOption.pointerFollowsFocus.title,
             "Moves the pointer to the center of a window you focus with the keyboard, unless it is already inside.")
         }
-          .settingsSearchTarget(.pointerFollowsFocus)
+        .settingsSearchTarget(.pointerFollowsFocus)
         Toggle(isOn: boolBinding(model, table: "input", key: "mod_drag_moves_windows", value: input.modDragMovesWindows)) {
           SettingsInfoLabel(SettingsOption.modDragMovesWindows.title,
-            "Hold your shortcut modifier and drag anywhere in a window. Apps then no longer get clicks made with exactly that modifier: if it is only Option or only Command, turn this off to keep their Option-click or Command-click.")
+            "Apps then no longer get clicks made with exactly that modifier. If it is only Option or only Command, turn this off to keep their Option-click or Command-click.")
         }
-          .settingsSearchTarget(.modDragMovesWindows)
+        .settingsSearchTarget(.modDragMovesWindows)
+        WindowTilingConflict()
       }
-      Section("Mouse Buttons", symbol: "computermouse", color: .indigo) {
+      Section("Mouse buttons", symbol: "computermouse", color: .indigo) {
         ForEach(model.config.mouseBindings.keys.sorted(), id: \.self) { accelerator in
           HStack {
-            Button {
-              mouseBindingSheet = MouseBindingSheet(accelerator: accelerator)
-            } label: {
+            Button { subpage = .binding(accelerator) } label: {
               LabeledContent {
                 Text(SettingsSearchCatalog.commandTitle(model.config.mouseBindings[accelerator] ?? ""))
               } label: {
@@ -70,95 +105,87 @@ struct PointerSettingsView: View {
             .accessibilityLabel("Remove mouse binding for \(accelerator)")
           }
         }
-        Button { mouseBindingSheet = MouseBindingSheet() } label: {
-          SettingsAddLabel(title: SettingsOption.mouseButtons.title)
-        }
-        .buttonStyle(.settingsNavigation)
-        .settingsSearchTarget(.mouseButtons)
+        Button { subpage = .binding(nil) } label: { SettingsAddLabel(title: SettingsOption.mouseButtons.title) }
+          .buttonStyle(.settingsNavigation)
+          .settingsSearchTarget(.mouseButtons)
         Text("Assign commands to mouse buttons, with optional modifiers. Unassigned buttons keep their normal behavior.")
           .settingsNote()
-      }
-      Section("Mouse Wheel", symbol: "arrow.up.and.down", color: .orange) {
-        let wheelMoves = input.scrollGestures && model.config.scrollGestureModifier != "none"
-        Toggle(isOn: boolBinding(model, table: "input", key: "scroll_gesture_wheel_smooth", value: input.scrollGestureWheelSmooth)) {
-          SettingsInfoLabel(SettingsOption.scrollGestureWheelSmooth.title,
-            "The strip follows the wheel while you hold the modifier, and settles when you release it. Needs Screen Recording and animations; without them, the wheel moves by columns.")
-        }
-          .settingsSearchTarget(.scrollGestureWheelSmooth)
-          .disabled(!wheelMoves)
-        if input.scrollGestureWheelSmooth || request.reveals(.scrollGestureWheelSpeed) {
-          SettingsNumberRow(
-            title: SettingsOption.scrollGestureWheelSpeed.title,
-            value: input.scrollGestureWheelSpeed * 100,
-            range: 25...400, step: 5, unit: "%",
-            onChange: { model.set(table: "input", key: "scroll_gesture_wheel_speed", value: String($0 / 100)) }
-          )
-            .settingsSearchTarget(.scrollGestureWheelSpeed)
-            .disabled(!wheelMoves)
-        }
-        if !input.scrollGestureWheelSmooth || request.reveals(.scrollGestureWheelNotches) {
-          SettingsNumberRow(
-            title: SettingsOption.scrollGestureWheelNotches.title,
-            value: Double(input.scrollGestureWheelNotches),
-            range: 1...10, step: 1, unit: "",
-            info: "How far to turn the mouse wheel, with the modifier held, to move one column. Raise it if columns go by too fast.",
-            onChange: { model.set(table: "input", key: "scroll_gesture_wheel_notches", value: wholeNumber($0)) }
-          )
-            .settingsSearchTarget(.scrollGestureWheelNotches)
-            .disabled(!wheelMoves)
-        }
-        if !wheelMoves {
-          Text(input.scrollGestures
-            ? "To use the wheel, turn on “Only while holding the modifier” under Trackpad."
-            : "To use the wheel, turn on “Move the strip with swipes” under Trackpad.")
-            .settingsNote()
-        }
-      }
-      Section("Trackpad", symbol: "hand.draw", color: .teal) {
-        SettingsPointerDemoView(demo: gestureDemo, input: input)
-        ScrollGestureSettings(model: model, request: request)
-          .onHover { if $0 { gestureDemo = .swipe } }
-        if input.scrollGestures || request.reveals(.scrollGestureSpeed, .scrollGestureSnap) {
-          SettingsNumberRow(
-            title: SettingsOption.scrollGestureSpeed.title,
-            value: input.scrollGestureSpeed * 100,
-            range: 25...400, step: 5, unit: "%",
-            onChange: { model.set(table: "input", key: "scroll_gesture_speed", value: String($0 / 100)) }
-          )
-            .settingsSearchTarget(.scrollGestureSpeed)
-            .onHover { if $0 { gestureDemo = .swipe } }
-          Toggle(isOn: boolBinding(model, table: "input", key: "scroll_gesture_snap", value: input.scrollGestureSnap)) {
-            SettingsInfoLabel(SettingsOption.scrollGestureSnap.title, input.scrollGestureSnap
-              ? "The strip lands on the nearest column."
-              : "The strip stops where you let go. The column in the middle gets focus.")
-          }
-            .settingsSearchTarget(.scrollGestureSnap)
-            .onHover { if $0 { gestureDemo = .swipe } }
-        }
-        Toggle(isOn: boolBinding(model, table: "input", key: "haptics", value: input.haptics)) {
-          SettingsInfoLabel(SettingsOption.haptics.title,
-            "Taps a Force Touch trackpad as a swipe or a dragged window reaches another column or workspace, or a resized window its width limit.")
-        }
-          .settingsSearchTarget(.haptics)
-        OverviewGestureSettings(model: model, request: request)
-          .onHover { if $0 { gestureDemo = .overview } }
-        WindowTilingConflict()
       }
     }
     .formStyle(.settingsCards)
     .animation(.smooth(duration: 0.3), value: input.focusFollowsMouse)
     .animation(.smooth(duration: 0.3), value: input.scrollGestures)
-    .animation(.smooth(duration: 0.3), value: input.scrollGestureWheelSmooth)
-    .modifier(SettingsRevealModifier(request: request))
-    .settingsSubpage(item: $mouseBindingSheet, title: { _ in Text("Mouse Button Binding") }) { sheet in
-      SettingsShortcutEditor(model: model, recordsMouse: true, mouseBinding: sheet.accelerator)
+    .modifier(SettingsRevealModifier(request: request, prepare: prepareReveal))
+    .settingsSubpage(item: $subpage, title: \.title) {
+      switch $0 {
+      case .fineTune: SwipeOptions(model: model, request: request)
+      case .binding(let accelerator): SettingsShortcutEditor(model: model, recordsMouse: true, mouseBinding: accelerator)
+      }
     }
+  }
+
+  private func prepareReveal() {
+    guard request.destination.anchor != nil else { return }
+    subpage = request.reveals(.scrollGestureSpeed, .scrollGestureSnap, .scrollGestureWheelNotches,
+      .scrollGestureWheelSmooth, .scrollGestureWheelSpeed) ? .fineTune : nil
   }
 }
 
-private struct MouseBindingSheet: Identifiable {
-  let id = UUID()
-  var accelerator: String?
+@MainActor
+private struct SwipeOptions: View {
+  let model: DefiSettingsModel
+  let request: SettingsRevealRequest
+
+  var body: some View {
+    let input = model.config.input
+    let wheelMoves = input.scrollGestures && model.config.scrollGestureModifier != "none"
+    Form {
+      Section("Trackpad", symbol: "hand.draw", color: .teal) {
+        SettingsNumberRow(
+          title: SettingsOption.scrollGestureSpeed.title, value: input.scrollGestureSpeed * 100,
+          range: 25...400, step: 5, unit: "%",
+          onChange: { model.set(table: "input", key: "scroll_gesture_speed", value: String($0 / 100)) }
+        )
+        Toggle(isOn: boolBinding(model, table: "input", key: "scroll_gesture_snap", value: input.scrollGestureSnap)) {
+          SettingsInfoLabel(SettingsOption.scrollGestureSnap.title, input.scrollGestureSnap
+            ? "The strip lands on the nearest column."
+            : "The strip stops where you let go. The column in the middle gets focus.")
+        }
+      }
+      Section("Mouse wheel", symbol: "arrow.up.and.down", color: .orange) {
+        Toggle(isOn: boolBinding(model, table: "input", key: "scroll_gesture_wheel_smooth", value: input.scrollGestureWheelSmooth)) {
+          SettingsInfoLabel(SettingsOption.scrollGestureWheelSmooth.title,
+            "The strip follows the wheel while you hold the modifier, and settles when you release it. Needs Screen Recording and animations; without them, the wheel moves by columns.")
+        }
+        .disabled(!wheelMoves)
+        if input.scrollGestureWheelSmooth || request.reveals(.scrollGestureWheelSpeed) {
+          SettingsNumberRow(
+            title: SettingsOption.scrollGestureWheelSpeed.title, value: input.scrollGestureWheelSpeed * 100,
+            range: 25...400, step: 5, unit: "%",
+            onChange: { model.set(table: "input", key: "scroll_gesture_wheel_speed", value: String($0 / 100)) }
+          )
+          .disabled(!wheelMoves)
+        }
+        if !input.scrollGestureWheelSmooth || request.reveals(.scrollGestureWheelNotches) {
+          SettingsNumberRow(
+            title: SettingsOption.scrollGestureWheelNotches.title, value: Double(input.scrollGestureWheelNotches),
+            range: 1...10, step: 1, unit: "",
+            info: "How far to turn the mouse wheel, with the modifier held, to move one column. Raise it if columns go by too fast.",
+            onChange: { model.set(table: "input", key: "scroll_gesture_wheel_notches", value: wholeNumber($0)) }
+          )
+          .disabled(!wheelMoves)
+        }
+        if !wheelMoves {
+          Text(input.scrollGestures
+            ? "To use the wheel, turn on “Only while holding the modifier” in Mouse & Trackpad."
+            : "To use the wheel, turn on “Swipe between columns and workspaces” in Mouse & Trackpad.")
+            .settingsNote()
+        }
+      }
+    }
+    .formStyle(.settingsCards)
+    .animation(.smooth(duration: 0.3), value: input.scrollGestureWheelSmooth)
+  }
 }
 
 /// Which fingers swipe the strip, whether the modifier must be held, and what macOS
@@ -173,18 +200,21 @@ struct ScrollGestureSettings: View {
     let fingers = input.scrollGestureFingers
     let modifier = model.config.scrollGestureModifier
     let system = systemTrackpadSwipes(fingers: fingers)
-    Toggle(SettingsOption.scrollGestures.title,
-      isOn: boolBinding(model, table: "input", key: "scroll_gestures", value: input.scrollGestures))
+    Toggle(isOn: boolBinding(model, table: "input", key: "scroll_gestures", value: input.scrollGestures)) {
+      SettingsInfoLabel(SettingsOption.scrollGestures.title, verbatim: caption(fingers: fingers, modifier: modifier, system: system))
+    }
       .settingsSearchTarget(.scrollGestures)
     if input.scrollGestures || request.reveals(.scrollGestureFingers, .scrollGestureModifier) {
       Picker(SettingsOption.scrollGestureFingers.title, selection: Binding(
         get: { fingers }, set: model.setScrollGestureFingers
       )) {
-        Text("Two").tag(2)
-        Text("Three").tag(3)
-        Text("Four").tag(4)
+        ForEach(2...4, id: \.self) { Text(verbatim: "\($0)").tag($0) }
       }
+      .pickerStyle(.segmented)
       .settingsSearchTarget(.scrollGestureFingers)
+      if let conflict = conflict(fingers: fingers, system: system) {
+        SettingsWarning(text: conflict) { MoreGesturesButton() }
+      }
       Toggle(isOn: Binding(
         get: { modifier != "none" },
         set: { held in
@@ -195,32 +225,23 @@ struct ScrollGestureSettings: View {
           }
         }
       )) {
-        SettingsInfoLabel(SettingsOption.scrollGestureModifier.title, verbatim: caption(fingers: fingers, modifier: modifier, system: system))
+        SettingsInfoLabel(SettingsOption.scrollGestureModifier.title, "Required with two fingers. The mouse wheel then moves the strip too.")
       }
         .settingsSearchTarget(.scrollGestureModifier)
         .disabled(!input.scrollGestures || fingers == 2)
-      if let conflict = conflict(fingers: fingers, system: system) {
-        HStack(alignment: .firstTextBaseline) {
-          Label(conflict, systemImage: "exclamationmark.triangle")
-            .font(.caption)
-          Spacer()
-          MoreGesturesButton()
-        }
-      }
     }
   }
 
   private func caption(fingers: Int, modifier: String, system: (horizontal: Bool, vertical: Bool)) -> String {
     let count = fingers == 2 ? String(localized: "Two fingers")
       : fingers == 3 ? String(localized: "Three fingers") : String(localized: "Four fingers")
-    let hand = modifier == "none" ? count : String(localized: "\(count) with \(modifier) held")
+    let keys = modifierSymbols(Set(modifier.split(separator: "+").map(String.init)))
+    let hand = modifier == "none" ? count : String(localized: "\(count) with \(keys.isEmpty ? modifier : keys) held")
     // Only the directions macOS leaves to Defi.
     let axes = [system.horizontal ? nil : String(localized: "left or right for columns"),
       system.vertical || model.config.input.sharesSwipeFingers ? nil : String(localized: "up or down for workspaces")].compactMap { $0 }
-    let wheel = modifier == "none" ? "" : String(localized: "The mouse wheel works too.")
-    guard !axes.isEmpty else { return wheel }
-    let directions = String(localized: "\(hand): \(axes.joined(separator: ", ")).")
-    return wheel.isEmpty ? directions : "\(directions) \(wheel)"
+    guard !axes.isEmpty else { return String(localized: "macOS keeps these swipes for itself.") }
+    return String(localized: "\(hand): \(axes.joined(separator: ", ")).")
   }
 
   private func conflict(fingers: Int, system: (horizontal: Bool, vertical: Bool)) -> String? {
@@ -249,10 +270,7 @@ struct WindowTilingConflict: View {
   var body: some View {
     Group {
       if let message {
-        HStack(alignment: .firstTextBaseline) {
-          Label(message, systemImage: "exclamationmark.triangle")
-            .font(.caption)
-          Spacer()
+        SettingsWarning(text: message) {
           Button("Desktop & Dock…") { openDesktopAndDockSettings() }
         }
       }
@@ -281,52 +299,6 @@ struct MoreGesturesButton: View {
   var body: some View {
     Button("More Gestures…") {
       NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Trackpad-Settings.extension?MoreGestures")!)
-    }
-  }
-}
-
-/// Which fingers swipe the Overview open, and what keeps that swipe from working.
-@MainActor
-struct OverviewGestureSettings: View {
-  let model: DefiSettingsModel
-  let request: SettingsRevealRequest
-
-  var body: some View {
-    let input = model.config.input
-    Picker(SettingsOption.overviewGesture.title, selection: Binding(
-      get: { input.overviewGesture ? input.overviewGestureFingers : 0 },
-      set: { model.setOverviewGestureFingers($0 == 0 ? nil : $0) }
-    )) {
-      Text("Off").tag(0)
-      Text("Three fingers").tag(3)
-      Text("Four fingers").tag(4)
-    }
-    .settingsSearchTarget(.overviewGesture)
-    if input.sharesSwipeFingers {
-      Text("Same fingers as the strip: left or right moves the columns, up or down opens and closes the Overview. To swipe between workspaces, choose different numbers of fingers.")
-        .settingsNote()
-    }
-    if input.overviewGesture, systemTrackpadSwipes(fingers: input.overviewGestureFingers).vertical {
-      let three = input.overviewGestureFingers == 3
-      HStack(alignment: .firstTextBaseline) {
-        Label(three ? "macOS already uses three-finger swipes up and down. Set Mission Control's gesture to Off or another number of fingers in More Gestures; Mission Control stays on its key."
-          : "macOS already uses four-finger swipes up and down. Set Mission Control's gesture to Off or another number of fingers in More Gestures; Mission Control stays on its key.",
-          systemImage: "exclamationmark.triangle")
-          .font(.caption)
-        Spacer()
-        MoreGesturesButton()
-      }
-    }
-    if input.overviewGesture || request.reveals(.overviewGestureFocusesHovered) {
-      Toggle(isOn: Binding(
-        get: { input.overviewGestureFocusesHovered },
-        set: { model.set(table: "input", key: "overview_gesture_focuses_hovered", value: $0 ? "true" : "false") }
-      )) {
-        SettingsInfoLabel(SettingsOption.overviewGestureFocusesHovered.title,
-          "Like Mission Control: point at a window in the Overview, then swipe down to focus it.")
-      }
-        .settingsSearchTarget(.overviewGestureFocusesHovered)
-        .disabled(!input.overviewGesture)
     }
   }
 }

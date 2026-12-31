@@ -47,11 +47,13 @@ struct AppRulesSettingsView: View {
             .foregroundStyle(.secondary)
             .help("Remove the rules of apps that are no longer installed")
           }
-          TextField("Search rules", text: $search, prompt: Text("Search rules"))
-            .labelsHidden()
-            .textFieldStyle(.roundedBorder)
-            .font(.body)
-            .frame(width: 220)
+          if !model.config.rules.isEmpty {
+            TextField("Search rules", text: $search, prompt: Text("Search rules"))
+              .labelsHidden()
+              .textFieldStyle(.roundedBorder)
+              .font(.body)
+              .frame(width: 220)
+          }
         }
       }
       .settingsSearchTarget(.appRules)
@@ -73,7 +75,10 @@ struct AppRulesSettingsView: View {
     } message: {
       Text((uninstalledToRemove ?? []).joined(separator: ", "))
     }
-    .modifier(SettingsRevealModifier(request: request, prepare: { search = "" }))
+    .modifier(SettingsRevealModifier(request: request, prepare: {
+      search = ""
+      if request.destination.anchor != nil { editor = nil }
+    }))
     // The page is built hidden while the window idles; scan apps only once it shows.
     .onChange(of: visibility?.visible ?? true, initial: true) { _, visible in
       if visible { model.refreshApplications() }

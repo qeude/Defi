@@ -4,177 +4,166 @@ import DefiModel
 import SwiftUI
 import DefiMacOS
 
+private enum AppearanceSubpage: Identifiable {
+  case borders, spring
+  var id: Self { self }
+}
+
 @MainActor
 struct AppearanceSettingsView: View {
   let model: DefiSettingsModel
   let request: SettingsRevealRequest
-  @AppStorage(settingsShowAdvancedKey) private var advanced = false
+  @State private var subpage: AppearanceSubpage?
 
   var body: some View {
     let borders = model.config.decorations.borders
+    let animation = model.config.animation
     Form {
-      Section {
-        SettingsBorderPreview(config: model.config)
-          .settingsEdgeToEdge()
-      }
-      Section("Window borders", symbol: "square.dashed.inset.filled", color: .purple) {
-        settingsToggle(
-          model, title: SettingsOption.focusedBorder.title, table: "decorations.borders",
-          key: "enabled", value: borders.enabled
-        )
+      Section { SettingsBorderPreview(config: model.config) }
+      Section("Focused window", symbol: "square.dashed.inset.filled", color: .purple) {
+        settingsToggle(model, title: "Border", table: "decorations.borders", key: "enabled", value: borders.enabled)
           .settingsSearchTarget(.focusedBorder)
-        if borders.enabled || request.reveals(
-          .borderWidth, .focusedBorderColor, .floatingBorderColor, .borderPlacement, .captureBorders
-        ) {
+        if borders.enabled || request.reveals(.borderWidth, .focusedBorderColor, .borderPlacement) {
+          ColorPicker("Color", selection: model.borderColorBinding("color"), supportsOpacity: true)
+            .settingsSearchTarget(.focusedBorderColor)
           SettingsNumberRow(
-            title: SettingsOption.borderWidth.title, value: borders.width,
-            range: 0...64, step: 1, unit: "px",
+            title: "Width", value: borders.width, range: 0...64, step: 1, unit: "px",
             onChange: { model.set(table: "decorations.borders", key: "width", value: String($0)) }
           )
-            .settingsSearchTarget(.borderWidth)
-          ColorPicker(SettingsOption.focusedBorderColor.title, selection: colorBinding("color"), supportsOpacity: true)
-            .settingsSearchTarget(.focusedBorderColor)
-          Toggle("Separate floating border color", isOn: floatingColorBinding)
-          if floatingColorEnabled || request.reveals(.floatingBorderColor) {
-            ColorPicker(SettingsOption.floatingBorderColor.title, selection: colorBinding("floating_color"),
-              supportsOpacity: true)
-              .settingsSearchTarget(.floatingBorderColor)
-          }
-          Picker(SettingsOption.borderPlacement.title, selection: stringBinding(
+          .settingsSearchTarget(.borderWidth)
+          Picker("Position", selection: stringBinding(
             model, table: "decorations.borders", key: "placement", value: borders.placement
           )) {
-            Text("Inside window").tag("inside")
-            Text("Outside window").tag("outside")
+            Text("Inside").tag("inside")
+            Text("Outside").tag("outside")
           }
+          .pickerStyle(.segmented)
           .settingsSearchTarget(.borderPlacement)
-          settingsToggle(
-            model, title: SettingsOption.captureBorders.title, table: "decorations.borders",
-            key: "capture_enabled", value: borders.captureEnabled
-          )
-            .settingsSearchTarget(.captureBorders)
+          Button { subpage = .borders } label: {
+            SettingsSummaryLabel("More border options",
+              borders.captureEnabled ? "Shown in screenshots" : "Left out of screenshots")
+          }
+          .buttonStyle(.settingsNavigation)
         }
       }
-      Section("Unfocused windows", symbol: "circle.lefthalf.filled", color: .gray) {
-        SettingsNumberRow(
-          title: SettingsOption.unfocusedDim.title, value: borders.inactiveDim * 100,
-          range: 0...90, step: 5, unit: "%",
-          onChange: { model.set(table: "decorations.borders", key: "inactive_dim", value: String($0 / 100)) }
-        )
-          .settingsSearchTarget(.unfocusedDim)
-        settingsToggle(
-          model, title: SettingsOption.unfocusedBorders.title, table: "decorations.borders",
-          key: "inactive_enabled", value: borders.inactiveEnabled
-        )
+      Section("Other windows", symbol: "circle.lefthalf.filled", color: .gray) {
+        SettingsPercentRow(title: "Dim", value: borders.inactiveDim * 100, range: 0...90) {
+          model.set(table: "decorations.borders", key: "inactive_dim", value: String($0 / 100))
+        }
+        .settingsSearchTarget(.unfocusedDim)
+        settingsToggle(model, title: "Border", table: "decorations.borders", key: "inactive_enabled", value: borders.inactiveEnabled)
           .settingsSearchTarget(.unfocusedBorders)
         if borders.inactiveEnabled || request.reveals(.unfocusedBorderColor) {
-          ColorPicker(SettingsOption.unfocusedBorderColor.title, selection: colorBinding("inactive_color"), supportsOpacity: true)
+          ColorPicker("Color", selection: model.borderColorBinding("inactive_color"), supportsOpacity: true)
             .settingsSearchTarget(.unfocusedBorderColor)
         }
       }
-      Section("Animation", symbol: "wand.and.stars", color: .pink) {
-        settingsToggle(
-          model, title: SettingsOption.animations.title, table: "animation", key: "enabled",
-          value: model.config.animation.enabled
-        )
+      Section("Motion", symbol: "wand.and.stars", color: .pink) {
+        settingsToggle(model, title: SettingsOption.animations.title, table: "animation", key: "enabled", value: animation.enabled)
           .settingsSearchTarget(.animations)
-        if model.config.animation.enabled || request.reveals(.animationStiffness, .animationDamping) {
-          SettingsAdvancedButton(expanded: $advanced)
-          if advanced || request.reveals(.animationStiffness, .animationDamping) {
-            SettingsNumberRow(
-              title: SettingsOption.animationStiffness.title, value: model.config.animation.stiffness,
-              range: 100...2_000, step: 50, unit: "",
-              info: "Spring stiffness of every motion. Higher is faster.",
-              onChange: { model.set(table: "animation", key: "stiffness", value: String($0)) }
-            )
-              .settingsSearchTarget(.animationStiffness)
-            SettingsNumberRow(
-              title: SettingsOption.animationDamping.title, value: model.config.animation.dampingRatio,
-              range: 0.5...1, step: 0.05, unit: "",
-              info: "1 never overshoots. Lower values arrive sooner and overshoot slightly.",
-              onChange: { model.set(table: "animation", key: "damping_ratio", value: String($0)) }
-            )
-              .settingsSearchTarget(.animationDamping)
+        if animation.enabled {
+          Button { subpage = .spring } label: {
+            SettingsSummaryLabel("Fine-tune the spring", "Stiffness \(animation.stiffness.formatted()), damping \(animation.dampingRatio.formatted())")
           }
-        }
-      }
-      Section("Overview", symbol: "square.grid.2x2", color: .blue) {
-        settingsToggle(
-          model, title: SettingsOption.windowPreviews.title, table: "overview",
-          key: "window_previews", value: model.config.overview.windowPreviews
-        )
-          .settingsSearchTarget(.windowPreviews)
-        settingsToggle(
-          model, title: SettingsOption.overviewSearchBar.title, table: "overview",
-          key: "search_bar", value: model.config.overview.searchBar
-        )
-          .settingsSearchTarget(.overviewSearchBar)
-        settingsToggle(
-          model, title: SettingsOption.overviewFreeScroll.title, table: "overview",
-          key: "free_scroll", value: model.config.overview.freeScroll
-        )
-          .settingsSearchTarget(.overviewFreeScroll)
-        settingsToggle(
-          model, title: SettingsOption.overviewPinchZoom.title, table: "overview",
-          key: "pinch_zoom", value: model.config.overview.pinchZoom
-        )
-          .settingsSearchTarget(.overviewPinchZoom)
-        SettingsAdvancedButton(expanded: $advanced)
-        if advanced || request.reveals(.overviewScale, .overviewCornerRadius) {
-          SettingsNumberRow(
-            title: SettingsOption.overviewScale.title, value: model.config.overview.zoom * 100,
-            range: 0...75, step: 5, unit: "%",
-            onChange: { model.set(table: "overview", key: "zoom", value: String($0 / 100)) }
-          )
-            .settingsSearchTarget(.overviewScale)
-          SettingsNumberRow(
-            title: SettingsOption.overviewCornerRadius.title, value: model.config.overview.windowCornerRadius,
-            range: 0...64, step: 1, unit: "px",
-            onChange: { model.set(table: "overview", key: "window_corner_radius", value: String($0)) }
-          )
-            .settingsSearchTarget(.overviewCornerRadius)
+          .buttonStyle(.settingsNavigation)
         }
       }
     }
     .formStyle(.settingsCards)
     .animation(.smooth(duration: 0.3), value: borders.enabled)
     .animation(.smooth(duration: 0.3), value: borders.inactiveEnabled)
-    .animation(.smooth(duration: 0.3), value: floatingColorEnabled)
-    .animation(.smooth(duration: 0.3), value: model.config.animation.enabled)
-    .animation(.smooth(duration: 0.3), value: advanced)
-    .modifier(SettingsRevealModifier(request: request))
+    .animation(.smooth(duration: 0.3), value: animation.enabled)
+    .modifier(SettingsRevealModifier(request: request, prepare: prepareReveal))
+    .settingsSubpage(item: $subpage, title: { $0 == .borders ? Text("More border options") : Text("Fine-tune the spring") }) {
+      switch $0 {
+      case .borders: BorderOptions(model: model, showsFloatingColor: request.reveals(.floatingBorderColor))
+      case .spring: SpringOptions(model: model)
+      }
+    }
   }
 
-  private var floatingColorEnabled: Bool {
-    model.pendingBorderColors["floating_color"] != nil || model.config.decorations.borders.floatingColor != nil
+  private func prepareReveal() {
+    guard request.destination.anchor != nil else { return }
+    subpage = request.reveals(.floatingBorderColor, .captureBorders) ? .borders
+      : request.reveals(.animationStiffness, .animationDamping) ? .spring : nil
   }
+}
 
-  private var floatingColorBinding: Binding<Bool> {
-    Binding(
-      get: { floatingColorEnabled },
-      set: { enabled in
-        if enabled {
-          model.setBorderColor(
-            "floating_color", hex: model.pendingBorderColors["color"] ?? model.config.decorations.borders.color)
-        } else {
-          model.resetBorderColor("floating_color")
+@MainActor
+private struct BorderOptions: View {
+  let model: DefiSettingsModel
+  /// A search for this color shows it even while its switch hides it.
+  let showsFloatingColor: Bool
+
+  var body: some View {
+    let floating = model.separatesFloatingBorderColor
+    Form {
+      Section("Floating windows", symbol: "macwindow.on.rectangle", color: .purple) {
+        Toggle("Use another color", isOn: Binding(
+          get: { floating },
+          set: { separate in
+            if separate {
+              model.setBorderColor(
+                "floating_color", hex: model.pendingBorderColors["color"] ?? model.config.decorations.borders.color)
+            } else {
+              model.resetBorderColor("floating_color")
+            }
+          }
+        ))
+        if floating || showsFloatingColor {
+          ColorPicker("Color", selection: model.borderColorBinding("floating_color"), supportsOpacity: true)
         }
       }
-    )
-  }
-
-  private func colorBinding(_ key: String) -> Binding<Color> {
-    Binding(
-      get: { settingsColor(model.pendingBorderColors[key] ?? configuredBorderColor(key)) },
-      set: { model.setBorderColor(key, hex: settingsHexColor($0)) }
-    )
-  }
-
-  private func configuredBorderColor(_ key: String) -> String {
-    let borders = model.config.decorations.borders
-    switch key {
-    case "color": return borders.color
-    case "floating_color": return borders.floatingColor ?? borders.color
-    default: return borders.inactiveColor
+      Section("Screenshots", symbol: "camera.viewfinder", color: .gray) {
+        settingsToggle(model, title: "Include borders", table: "decorations.borders",
+          key: "capture_enabled", value: model.config.decorations.borders.captureEnabled)
+      }
     }
+    .formStyle(.settingsCards)
+    .animation(.smooth(duration: 0.3), value: floating)
+  }
+}
+
+@MainActor
+private struct SpringOptions: View {
+  let model: DefiSettingsModel
+
+  var body: some View {
+    Form {
+      Section {
+        SettingsNumberRow(
+          title: SettingsOption.animationStiffness.title, value: model.config.animation.stiffness,
+          range: 100...2_000, step: 50, unit: "",
+          info: "Spring stiffness of every motion. Higher is faster.",
+          onChange: { model.set(table: "animation", key: "stiffness", value: String($0)) }
+        )
+        SettingsNumberRow(
+          title: SettingsOption.animationDamping.title, value: model.config.animation.dampingRatio,
+          range: 0.5...1, step: 0.05, unit: "",
+          info: "1 never overshoots. Lower values arrive sooner and overshoot slightly.",
+          onChange: { model.set(table: "animation", key: "damping_ratio", value: String($0)) }
+        )
+      }
+    }
+    .formStyle(.settingsCards)
+  }
+}
+
+extension DefiSettingsModel {
+  fileprivate var separatesFloatingBorderColor: Bool {
+    pendingBorderColors["floating_color"] != nil || config.decorations.borders.floatingColor != nil
+  }
+
+  fileprivate func borderColorBinding(_ key: String) -> Binding<Color> {
+    let borders = config.decorations.borders
+    let configured = switch key {
+    case "color": borders.color
+    case "floating_color": borders.floatingColor ?? borders.color
+    default: borders.inactiveColor
+    }
+    return Binding(
+      get: { settingsColor(self.pendingBorderColors[key] ?? configured) },
+      set: { self.setBorderColor(key, hex: settingsHexColor($0)) }
+    )
   }
 }

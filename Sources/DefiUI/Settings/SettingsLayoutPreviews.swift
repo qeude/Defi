@@ -133,37 +133,55 @@ private struct ColumnsCanvas: View, Animatable {
 
 /// One display per preset, side by side. A width preset shows the focused column after its left
 /// neighbor, scrolled the way the focused-column choice scrolls; a height preset shows a stacked column.
-/// Hovering a chip singles its display out.
+/// A click on a display edits its preset, and the pointer singles it out.
 struct SettingsPresetsPreview: View {
   let kind: PresetKind
   let values: [Double]
-  let held: Int?
   let centering: CenterFocusedColumn
+  let save: ([Double]) -> Void
+  @State private var hovered: Int?
+  @State private var editing: Int?
+  /// The window's own scheme: the stage below is always dark, and its popovers are not.
+  @Environment(\.colorScheme) private var colorScheme
 
   private static let tints: [Color] = [.blue, .indigo, .teal, .orange, .pink, .green]
 
   var body: some View {
+    let held = editing ?? hovered
     HStack(alignment: .top, spacing: 16) {
       ForEach(Array(values.enumerated()), id: \.offset) { index, value in
         let singled = held == index
-        VStack(spacing: 8) {
-          PresetDisplay(kind: kind, tint: Self.tints[index % Self.tints.count], outlined: singled,
-            geometry: AnimatablePair(value, kind == .width ? Self.scroll(value, centering) : 0))
-            .aspectRatio(16 / 10, contentMode: .fit)
-            .frame(maxWidth: 168)
-          Text("\(Int((value * 100).rounded()))%")
-            .font(.callout.weight(.semibold).monospacedDigit())
-            .foregroundStyle(held == nil || singled ? .primary : .secondary)
+        Button { editing = index } label: {
+          VStack(spacing: 8) {
+            PresetDisplay(kind: kind, tint: Self.tints[index % Self.tints.count], outlined: singled,
+              geometry: AnimatablePair(value, kind == .width ? Self.scroll(value, centering) : 0))
+              .aspectRatio(16 / 10, contentMode: .fit)
+              .frame(maxWidth: 168)
+            Text("\(Int((value * 100).rounded()))%")
+              .font(.callout.weight(.semibold).monospacedDigit())
+              .padding(.horizontal, 12)
+              .padding(.vertical, 3)
+              .background(singled ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.white.opacity(0.16)), in: Capsule())
+          }
+          .contentShape(Rectangle())
         }
-        .opacity(held == nil || singled ? 1 : 0.4)
+        .buttonStyle(.plain)
+        .opacity(held == nil || singled ? 1 : 0.5)
+        .onHover { hovered = $0 ? index : (hovered == index ? nil : hovered) }
+        .popover(isPresented: Binding(get: { editing == index }, set: { if !$0 { editing = nil } }), arrowEdge: .bottom) {
+          PresetEditor(kind: kind, values: values, index: index, save: save, close: { editing = nil })
+            .environment(\.colorScheme, colorScheme)
+        }
+        .accessibilityLabel("Preset \(index + 1), \(Int((value * 100).rounded())) percent")
+        .accessibilityHint("Edit")
       }
     }
     .padding(.horizontal, 20)
     .animation(.smooth(duration: 0.3), value: values)
     .animation(.smooth(duration: 0.3), value: centering)
     .animation(.smooth(duration: 0.2), value: held)
-    .settingsStage(height: 170)
-    .accessibilityElement()
+    .settingsStage(height: 176)
+    .accessibilityElement(children: .contain)
     .accessibilityLabel(kind == .width
       ? String(localized: "Width presets: \(percentList)") : String(localized: "Height presets: \(percentList)"))
   }
@@ -267,7 +285,7 @@ struct PresetChips: View {
   let kind: PresetKind
   let values: [Double]
   let save: ([Double]) -> Void
-  @Binding var hovered: Int?
+  @State private var hovered: Int?
   @State private var editing: Int?
 
   var body: some View {
@@ -277,7 +295,7 @@ struct PresetChips: View {
           Text("\(Int((values[index] * 100).rounded()))%")
             .font(.body.monospacedDigit().weight(.medium))
             .padding(.horizontal, 12)
-            .padding(.vertical, 5)
+            .padding(.vertical, 4)
             .background(hovered == index || editing == index ? AnyShapeStyle(Color.accentColor.opacity(0.25))
               : AnyShapeStyle(.quaternary), in: Capsule())
             .contentShape(Capsule())
@@ -290,7 +308,6 @@ struct PresetChips: View {
         .accessibilityLabel("Preset \(index + 1), \(Int((values[index] * 100).rounded())) percent")
         .accessibilityHint("Edit")
       }
-      Spacer(minLength: 0)
     }
     .animation(.smooth(duration: 0.25), value: values)
   }

@@ -2,15 +2,16 @@ import AppKit
 import SwiftUI
 import DefiMacOS
 
-/// The subpage open on the current settings page, which the page title shows as a breadcrumb.
+/// The subpage open on the current settings page, which the window title names beside a back button.
 @MainActor @Observable
 final class SettingsSubpageNavigator {
   fileprivate(set) var title: Text?
   fileprivate var close: (() -> Void)?
+  fileprivate var discard: (() -> Void)?
 
-  func pop() {
-    title = nil
-    close?()
+  /// Goes back to the page, without the slide when the page itself changes.
+  func pop(animated: Bool = true) {
+    if animated { close?() } else { discard?() }
   }
 }
 
@@ -47,6 +48,8 @@ private struct SettingsSubpageModifier<Item: Identifiable, Destination: View>: V
   @Environment(SettingsSubpageNavigator.self) private var navigator
   @State private var slide = SubpageSlide()
   @State private var closing = false
+  /// The window title's height, which a subpage scrolls under. Its own hosting view reports no safe area there.
+  @State private var titleHeight: CGFloat = 0
 
   func body(content: Content) -> some View {
     let open = item != nil
@@ -56,7 +59,12 @@ private struct SettingsSubpageModifier<Item: Identifiable, Destination: View>: V
     let close = {
       guard !closingBinding.wrappedValue else { return }
       withAnimation(settingsSubpageAnimation) { closingBinding.wrappedValue = true }
-      slide.slideOut { binding.wrappedValue = nil }
+      let closed = item?.id
+      slide.slideOut {
+        // Another page or subpage may have opened during the slide.
+        guard closingBinding.wrappedValue, binding.wrappedValue?.id == closed else { return }
+        binding.wrappedValue = nil
+      }
     }
     ZStack {
       content
@@ -66,21 +74,36 @@ private struct SettingsSubpageModifier<Item: Identifiable, Destination: View>: V
       if let item {
         SubpageHost(slide: slide, content: destination(item)
           .environment(\.closeSettingsSubpage, CloseSettingsSubpageAction(id: AnyHashable(item.id), action: close))
-          .onExitCommand(perform: close))
+          .onExitCommand(perform: close)
+          .safeAreaPadding(.top, titleHeight))
           .id(item.id)
+          .ignoresSafeArea(.container, edges: .top)
       }
     }
-    .clipped()
+    .clipShape(SettingsPageClip())
+    .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { titleHeight = $0 }
     .animation(settingsSubpageAnimation, value: item?.id)
-    .onChange(of: item?.id, initial: true) {
+    .onChange(of: item?.id, initial: true) { old, new in
       closing = false
+      // A page built hidden has nothing to say about the title of the one on screen.
+      guard old != nil || new != nil else { return }
       navigator.title = item.map(title)
       navigator.close = open ? close : nil
+      navigator.discard = open ? { binding.wrappedValue = nil } : nil
     }
     .onDisappear {
+      guard open else { return }
       navigator.title = nil
       navigator.close = nil
+      navigator.discard = nil
     }
+  }
+}
+
+/// Clips a sliding subpage at the page's sides, not where the page scrolls under the window title.
+private struct SettingsPageClip: Shape {
+  func path(in rect: CGRect) -> Path {
+    Path(CGRect(x: rect.minX, y: rect.minY - 200, width: rect.width, height: rect.height + 200))
   }
 }
 
@@ -159,7 +182,7 @@ struct SettingsSubpageActions<Actions: View>: View {
   }
 }
 
-/// A whole row that opens a subpage, with a chevron at its trailing edge.
+/// A whole row that opens a subpage or another page, with a chevron at its trailing edge.
 struct SettingsNavigationButtonStyle: ButtonStyle {
   func makeBody(configuration: Configuration) -> some View {
     HStack(spacing: 8) {

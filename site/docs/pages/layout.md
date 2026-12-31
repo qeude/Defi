@@ -4,7 +4,7 @@ description: Column widths, gaps, centering, and different values for each displ
 ---
 <!-- search: half screen, all windows half, open at half, default width, windows too wide -->
 
-Two settings cover most needs. In Settings › Layout, they are **Default column width**, where 50% is half the screen, and **Spacing**. In the [config file](/docs/config-file/#write-your-own-config):
+Two settings cover most needs: **Column width** in Settings › Columns, where 50% is half the screen, and the gaps in Settings › Spacing & Displays. In the [config file](/docs/config-file/#write-your-own-config):
 
 ```toml
 [layout]

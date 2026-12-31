@@ -197,6 +197,12 @@ trackpad in its own list, and waking the Mac can drop the trackpad from it: ever
 swipe is then empty until the process restarts, and recreating the event tap does not
 help (issue #762). Without the symbols, AppKit reads the fingers, with that defect.
 
+Settings pages blur under the window title through `CABackdropLayer` and the `variableBlur` filter, which
+read only Defi's own window. No public API blurs by an amount that varies: a material blurs evenly and
+tints white, the system's scroll edge ends in a line in this window, `CIMaskedVariableBlur` draws nothing
+behind SwiftUI content, and a blurred copy faded over the sharp drawing shows both (macOS 27.3). Without
+the symbols, the page fades out under the title.
+
 Prototypes may try any other private API within the last two limits. One ships
 only with a gain measured beyond noise and a complete public fallback, and this
 page records why.

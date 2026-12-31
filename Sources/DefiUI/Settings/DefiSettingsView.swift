@@ -131,10 +131,10 @@ private struct DefiSettingsPane: View {
     .task(id: sidebarQuery) {
       if !sidebarQuery.isEmpty { try? await Task.sleep(for: .milliseconds(30)) }
       guard !Task.isCancelled else { return }
+      let searched = !query.isEmpty
       appliedQuery = sidebarQuery
-    }
-    .onChange(of: query) { _, query in
-      if query.isEmpty {
+      // A link that clears the search has already cleared the query and set its own destination.
+      if searched && sidebarQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
         selection = SettingsRevealRequest(destination: .page(selection.destination.page))
       }
     }
@@ -143,20 +143,20 @@ private struct DefiSettingsPane: View {
         select(.page(selection.destination.page))
       }
     }
-    .frame(minWidth: 860, idealWidth: 920, minHeight: 620, idealHeight: 680)
+    .frame(minWidth: 860, idealWidth: 920, minHeight: 620, idealHeight: 740)
     .background(ResizableSettingsWindow())
     .task {
       model.startWatching()
     }
     .onAppear {
-      consumeRequestedPage()
+      consumeRequest()
       guard managesActivationPolicy else { return }
       NSApplication.shared.setActivationPolicy(.regular)
       NotificationCenter.default.post(name: defiActivationPolicyDidChange, object: nil)
       NSApplication.shared.activate()
     }
-    .onChange(of: DefiSettingsRuntimeStatus.shared.requestedSettingsPage) { _, _ in
-      consumeRequestedPage()
+    .onChange(of: DefiSettingsRuntimeStatus.shared.requestedSettings) { _, _ in
+      consumeRequest()
     }
     .onDisappear {
       model.stopWatching()
@@ -192,9 +192,9 @@ private struct DefiSettingsPane: View {
       Label {
         Text(page.title)
       } icon: {
-        SettingsPageIcon(page: page, size: 24)
+        SettingsIcon(symbol: page.symbol, color: page.color, size: 24)
       }
-      .padding(.vertical, 4)
+      .padding(.vertical, 3)
       .tag(SettingsDestination.page(page))
     }
   }
@@ -204,12 +204,12 @@ private struct DefiSettingsPane: View {
     selection = SettingsRevealRequest(destination: exists ? destination : .page(destination.page))
   }
 
-  private func consumeRequestedPage() {
-    guard let page = DefiSettingsRuntimeStatus.shared.requestedSettingsPage else { return }
-    DefiSettingsRuntimeStatus.shared.requestedSettingsPage = nil
+  private func consumeRequest() {
+    guard let destination = DefiSettingsRuntimeStatus.shared.requestedSettings else { return }
+    DefiSettingsRuntimeStatus.shared.requestedSettings = nil
     sidebarQuery = ""
     appliedQuery = ""
-    select(.page(page))
+    select(destination)
   }
 }
 
@@ -225,6 +225,9 @@ private struct ResizableSettingsWindow: NSViewRepresentable {
       super.viewDidMoveToWindow()
       // The Settings scene's preference style centers toolbar items; the title belongs at the leading edge.
       window?.toolbarStyle = .unified
+      // Pages fade out under the title; the title bar's own background would cut them at its edge.
+      window?.titlebarAppearsTransparent = true
+      window?.titlebarSeparatorStyle = .none
       keepResizable()
       // The scene reapplies its fixed-size style mask whenever its toolbar updates.
       styleObservation = window?.observe(\.styleMask) { [weak self] _, _ in
@@ -253,10 +256,10 @@ extension SettingsPage {
 
   /// Sidebar sections in page order; the first has no title.
   static let sidebarGroups: [(title: String?, pages: [SettingsPage])] = [
-    (nil, [.general, .layout]),
-    (String(localized: "Input"), [.keyboard, .input]),
-    (String(localized: "Interface"), [.appearance, .menuBar]),
-    (String(localized: "Windows"), [.workspaces, .appRules]),
+    (nil, [.general]),
+    (String(localized: "Windows"), [.columns, .spacing, .workspaces, .appRules]),
+    (String(localized: "Interface"), [.appearance, .overview, .menuBar]),
+    (String(localized: "Input"), [.shortcuts, .input]),
     ("Defi", [.about]),
   ]
 }
@@ -265,37 +268,32 @@ private extension SettingsPage {
   var color: Color {
     switch self {
     case .general: .gray
-    case .layout: .teal
-    case .keyboard: .gray
-    case .input: .blue
-    case .appearance: .purple
-    case .menuBar: .cyan
+    case .columns: .teal
+    case .spacing: .green
     case .workspaces: .indigo
     case .appRules: .orange
+    case .appearance: .purple
+    case .overview: .pink
+    case .menuBar: .cyan
+    case .shortcuts: .gray
+    case .input: .blue
     case .about: .gray
     }
   }
   var symbol: String {
     switch self {
     case .general: "gearshape"
-    case .layout: "rectangle.split.2x1"
-    case .keyboard: "keyboard"
-    case .input: "computermouse"
-    case .appearance: "paintpalette"
-    case .menuBar: "menubar.rectangle"
+    case .columns: "rectangle.split.3x1"
+    case .spacing: "square.dashed"
     case .workspaces: "rectangle.3.group"
     case .appRules: "app"
+    case .appearance: "paintpalette"
+    case .overview: "square.grid.2x2"
+    case .menuBar: "menubar.rectangle"
+    case .shortcuts: "keyboard"
+    case .input: "computermouse"
     case .about: "info.circle"
     }
-  }
-}
-
-private struct SettingsPageIcon: View {
-  let page: SettingsPage
-  let size: CGFloat
-
-  var body: some View {
-    SettingsIcon(symbol: page.symbol, color: page.color, size: size)
   }
 }
 
@@ -330,9 +328,17 @@ private struct SettingsPageView: View {
         .environment(navigator)
         .environment(visibility))
     }
+    .ignoresSafeArea(.container, edges: .top)
     // The title sits in the toolbar beside the traffic lights: content under the toolbar gets no clicks.
     .toolbar { pageTitle(page) }
-    .onChange(of: request) { navigator.pop() }
+    .onChange(of: request) { old, new in
+      if old.destination.page != new.destination.page {
+        navigator.pop(animated: false)
+      } else if new.destination.anchor == nil {
+        // A page reveals its own options, some of them inside a subpage.
+        navigator.pop()
+      }
+    }
   }
 
   @ToolbarContentBuilder private func pageTitle(_ page: SettingsPage) -> some ToolbarContent {
@@ -344,32 +350,32 @@ private struct SettingsPageView: View {
     }
   }
 
-  /// The page title, which shrinks to its icon followed by the subpage title while one is open.
+  /// The page title, or a back button and the subpage title while one is open.
   private func header(_ page: SettingsPage) -> some View {
-    HStack(spacing: 8) {
-      Button { navigator.pop() } label: {
-        SettingsPageIcon(page: page, size: 30)
-      }
-      .buttonStyle(.plain)
-      .allowsHitTesting(navigator.title != nil)
-      .help(navigator.title == nil ? "" : String(localized: "Back to \(page.title)"))
-      .accessibilityLabel(navigator.title == nil ? page.title : String(localized: "Back to \(page.title)"))
-      if let title = navigator.title {
-        Image(systemName: "chevron.forward")
-          .font(.headline)
-          .foregroundStyle(.tertiary)
-          .accessibilityHidden(true)
-        title
-          .font(.title2.bold())
-          .lineLimit(1)
-          .accessibilityAddTraits(.isHeader)
+    HStack(spacing: 10) {
+      if navigator.title != nil {
+        Button { navigator.pop() } label: {
+          HStack(spacing: 6) {
+            Image(systemName: "chevron.backward")
+              .font(.title3.weight(.semibold))
+              .foregroundStyle(.secondary)
+            SettingsIcon(symbol: page.symbol, color: page.color, size: 30)
+          }
+          .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("Back to \(page.title)")
+        .accessibilityLabel("Back to \(page.title)")
       } else {
-        Text(page.title)
-          .font(.title2.bold())
-          .accessibilityAddTraits(.isHeader)
+        SettingsIcon(symbol: page.symbol, color: page.color, size: 30)
+          .accessibilityHidden(true)
       }
+      (navigator.title ?? Text(page.title))
+        .font(.title2.bold())
+        .lineLimit(1)
+        .accessibilityAddTraits(.isHeader)
     }
-    // Lines the title's icon up with the cards' edge below it.
+    // Lines the icon up with the cards' edge below it.
     .padding(.leading, 15)
     // Animating a toolbar item relays out the whole toolbar every frame; only the content slides.
     .transaction { $0.animation = nil }
@@ -378,13 +384,15 @@ private struct SettingsPageView: View {
   @ViewBuilder private func content(_ page: SettingsPage, request: SettingsRevealRequest) -> some View {
     switch page {
     case .general: GeneralSettingsView(model: model, request: request)
-    case .layout: LayoutSettingsView(model: model, request: request)
-    case .keyboard: KeyboardSettingsView(model: model, request: request)
-    case .input: PointerSettingsView(model: model, request: request)
-    case .appearance: AppearanceSettingsView(model: model, request: request)
-    case .menuBar: MenuBarSettingsView(model: model, request: request)
+    case .columns: ColumnsSettingsView(model: model, request: request)
+    case .spacing: SpacingSettingsView(model: model, request: request)
     case .workspaces: WorkspaceSettingsView(model: model, request: request)
     case .appRules: AppRulesSettingsView(model: model, request: request)
+    case .appearance: AppearanceSettingsView(model: model, request: request)
+    case .overview: OverviewSettingsView(model: model, request: request)
+    case .menuBar: MenuBarSettingsView(model: model, request: request)
+    case .shortcuts: ShortcutsSettingsView(model: model, request: request)
+    case .input: PointerSettingsView(model: model, request: request)
     case .about: AboutSettingsView(request: request)
     }
   }

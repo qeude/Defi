@@ -106,7 +106,7 @@ to find the right value.
 
 Give a display its own widths and outer gaps, such as narrower columns on an
 ultrawide. Use the display's name in System Settings, also listed in Settings ›
-Layout.
+Spacing & Displays.
 
 ```toml
 [layout.monitors."DELL U3818DW"]
@@ -429,7 +429,7 @@ them fails to load.
 ## `mod`
 
 `mod` stands for the keys every built-in shortcut starts with: Control and Option
-by default. Change it here or in Settings › Keyboard › Mod key.
+by default. Change it here or in Settings › Shortcuts › Main modifier.
 
 ```toml
 mod = "ctrl+alt"
@@ -449,8 +449,8 @@ mod = "ctrl+alt"
 A name stands for the keys on both sides of the keyboard. Put `l` or `r` in front
 for one side: with `mod = "lalt"`, the left Option key drives Defi, and the right
 one still types `@`, `€`, and accents. Each modifier has its own side, as in
-`"lctrl+ralt"`. In Settings, use **Side of the keyboard** under the mod key, or
-right-click a shortcut to choose its own.
+`"lctrl+ralt"`. In Settings, use **Side of the keyboard** in **Modifier options**,
+or right-click a shortcut to choose its own.
 
 <details>
 <summary>Shortcuts on one side</summary>
@@ -500,7 +500,7 @@ Keyboard Entry** on.
 | Option with an arrow, such as `alt-left` | Works |
 | On one side of the keyboard, such as `lalt-l` | Paused |
 
-No setting lifts this. Settings › Keyboard shows a lock beside each paused
+No setting lifts this. Settings › Shortcuts shows a lock beside each paused
 shortcut. To keep your shortcuts working everywhere, include Control or Command in
 `mod`, as the default does, without choosing a side.
 
@@ -519,8 +519,8 @@ show_cheatsheet_on_modifier_hold = false
 "mod-slash" = "toggle-cheatsheet"
 ```
 
-**Show mod as ✧** in Settings › Keyboard draws the `mod` keys as one symbol in
-Settings and the cheatsheet. No shortcut changes.
+**Show mod as ✧** in Settings › Shortcuts › Modifier options draws the `mod` keys as
+one symbol in Settings and the cheatsheet. No shortcut changes.
 
 ## `[keys]`
 
@@ -605,7 +605,7 @@ shortcut is off.
 
 ### Mouse button bindings
 
-Assign commands in Settings > Mouse & Trackpad > Mouse Buttons, or alongside
+Assign commands in Settings › Mouse & Trackpad › Mouse Buttons, or alongside
 keyboard shortcuts in `[keys]`. No mouse buttons are bound by default.
 
 ```toml
@@ -808,7 +808,7 @@ these. After `mod-grave`, they still list only that app. The next time, the swit
 starts from all windows again.
 
 For the Alt-Tab of Windows, record `⌥⇥` and `⌥⇧⇥` for **Recent windows** and
-**Recent windows, backward** in Settings › Keyboard, or write:
+**Recent windows, backward** in Settings › Shortcuts, or write:
 
 ```toml
 [keys]
@@ -900,8 +900,8 @@ Hold Control and Option (`mod`) and swipe with two fingers: sideways along the
 columns, or up and down between workspaces. With a mouse, hold the same keys and
 turn the wheel to change workspace, or add Shift to change column.
 
-Turn on **Move the strip with swipes** in Settings › Mouse & Trackpad, or in the
-config file:
+Turn on **Swipe between columns and workspaces** in Settings › Mouse & Trackpad, or
+in the config file:
 
 ```toml
 [input]
@@ -954,7 +954,7 @@ System Settings › Trackpad › More Gestures.
 ### Overview gesture
 
 Swipe up with four fingers to open the Overview, and down to close it. Turn on
-**Overview swipe** in Settings › Mouse & Trackpad, or in the config file:
+**Trackpad swipe up** in Settings › Overview, or in the config file:
 
 ```toml
 [input]
@@ -1017,8 +1017,8 @@ display, and the strip scrolls.
   too, but no band shows where it will land.
 
 If your `mod` is Option or Command alone, apps lose Option-click or Command-click.
-To give it back to them, turn off **Drag windows with the modifier** in Settings ›
-Mouse & Trackpad, or in the config file:
+To give it back to them, turn off **Drag a window from anywhere with the
+modifier** in Settings › Mouse & Trackpad, or in the config file:
 
 ```toml
 [input]
@@ -1087,11 +1087,11 @@ window.
 **Scroll and zoom**
 
 A sideways scroll moves the strip under the pointer. Two more ways are off until you
-turn them on in Settings › Appearance:
+turn them on in Settings › Overview:
 
-- **Scroll the Overview freely** (`free_scroll`): two fingers move the whole
+- **Scroll in every direction** (`free_scroll`): two fingers move the whole
   Overview. Hold Command to move only one strip.
-- **Pinch to zoom the Overview** (`pinch_zoom`): the next Overview opens at its
+- **Pinch to zoom** (`pinch_zoom`): the next Overview opens at its
   usual size again.
 
 <details>
@@ -1120,8 +1120,8 @@ Borders around visible windows, and the dim over unfocused ones.
 
 <!-- figure: borders -->
 
-In Settings › Appearance, these are **Focused border color**, **Border width**,
-**Border placement**, and **Dim unfocused windows**. In the config file:
+In Settings › Appearance, **Focused window** holds the color, width and position of
+the border, and **Other windows** holds the dim. In the config file:
 
 ```toml
 [decorations.borders]

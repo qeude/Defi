@@ -12,17 +12,11 @@ struct GeneralSettingsView: View {
   var body: some View {
     Form {
       if !model.conflictingWindowManagers.isEmpty {
-        Section("Conflicting Window Manager", symbol: "exclamationmark.triangle.fill", color: .orange) {
+        Section("Conflicting window manager", symbol: "exclamationmark.triangle.fill", color: .orange) {
           ForEach(model.conflictingWindowManagers) { manager in
-            HStack(alignment: .center, spacing: 10) {
-              VStack(alignment: .leading, spacing: 2) {
-                Text("\(manager.name) is running")
-                  .fontWeight(.medium)
-                Text("Another window manager can fight Defi over window sizes and shortcuts. Quit it while using Defi to avoid layout glitches.")
-                  .font(.caption)
-                  .foregroundStyle(.secondary)
-                  .fixedSize(horizontal: false, vertical: true)
-              }
+            HStack(spacing: 12) {
+              SettingsLabel("\(manager.name) is running",
+                "Another window manager can fight Defi over window sizes and shortcuts. Quit it while using Defi to avoid layout glitches.")
               Spacer(minLength: 8)
               Button("Quit \(manager.name)") {
                 model.quitConflictingWindowManager(manager)
@@ -48,7 +42,7 @@ struct GeneralSettingsView: View {
           Text(note).settingsNote()
         }
       }
-      Section("Startup", symbol: "power", color: .green) {
+      Section("Startup and updates", symbol: "power", color: .green) {
         Toggle(
           SettingsOption.launchAtLogin.title,
           isOn: Binding(
@@ -65,7 +59,7 @@ struct GeneralSettingsView: View {
         SupportPromptToggle()
           .settingsSearchTarget(.supportPrompt)
       }
-      Section("Configuration", symbol: "doc.text", color: .blue) {
+      Section("Configuration file", symbol: "doc.text", color: .blue) {
         HStack(spacing: 10) {
           Image(nsImage: NSWorkspace.shared.icon(forFile: model.configurationPath))
             .resizable()
@@ -95,14 +89,15 @@ struct GeneralSettingsView: View {
             .settingsSearchTarget(.configurationGuide)
         }
       }
-      Section("Diagnostics", symbol: "stethoscope", color: .red) {
-        HStack(spacing: 8) {
-          Button { model.openLogs() } label: { Label("Logs", systemImage: "folder") }
+      Section("Something wrong?", symbol: "stethoscope", color: .red) {
+        TriageRow()
+        HStack {
+          Text("Logs")
+          Spacer(minLength: 8)
+          Button { model.openLogs() } label: { Label("Open Folder", systemImage: "folder") }
             .help(SettingsOption.logs.title)
-            .settingsSearchTarget(.logs)
-          TriageButton()
-          Spacer(minLength: 0)
         }
+        .settingsSearchTarget(.logs)
       }
     }
     .formStyle(.settingsCards)
@@ -133,7 +128,7 @@ struct SupportPromptToggle: View {
 }
 
 @MainActor
-struct TriageButton: View {
+struct TriageRow: View {
   @State private var failure: LocalizedStringResource?
 
   private var cliURL: URL? {
@@ -142,7 +137,10 @@ struct TriageButton: View {
 
   var body: some View {
     if let cliURL, FileManager.default.isExecutableFile(atPath: cliURL.path) {
-      HStack(spacing: 6) {
+      HStack(spacing: 12) {
+        SettingsLabel("Investigate a problem",
+          failure ?? "Your own coding agent investigates a problem in Terminal and drafts an issue. It asks before it fixes or posts anything.")
+        Spacer(minLength: 8)
         Button {
           do {
             let launcher = try writeTriageLauncher(
@@ -159,16 +157,12 @@ struct TriageButton: View {
         } label: {
           Label("Start Triage", systemImage: "sparkle.magnifyingglass")
         }
-        SettingsInfoLabel(nil, failure ?? "Your own coding agent investigates a problem in Terminal and drafts an issue. It asks before it fixes or posts anything.")
-        if let failure {
-          Text(failure).font(.caption).foregroundStyle(.red).lineLimit(2)
-        }
       }
     }
   }
 }
 
-/// One permission at a glance: what it is for, and a check or a way to grant it.
+/// One permission: what it is for, and that it is granted or a way to grant it.
 struct PermissionTile: View {
   let title: LocalizedStringResource
   let symbol: String

@@ -301,7 +301,7 @@ Adding another modifier or pressing a key before the delay cancels it. After a
 shortcut, release the modifiers before holding them again. Reloading the
 configuration and display or session changes also close it.
 
-**Show mod as ✧** in Settings › Keyboard draws the `mod` combination as one symbol
+**Show mod as ✧** in Settings › Shortcuts draws the `mod` combination as one symbol
 in Settings and the cheatsheet. It does not change any shortcut. The
 cheatsheet fade follows `[animation].enabled` and Reduce Motion.
 
@@ -797,11 +797,11 @@ under 0.2% of the travel (about 2 points on a full-display move).
 ## Overview
 
 A sideways scroll moves the strip under the pointer. Two more ways are off until you
-turn them on in Settings › Appearance:
+turn them on in Settings › Overview:
 
-- **Scroll the Overview freely** (`free_scroll`): two fingers move the whole Overview
+- **Scroll in every direction** (`free_scroll`): two fingers move the whole Overview
   in any direction. Closing it moves no window.
-- **Pinch to zoom the Overview** (`pinch_zoom`): the next Overview opens at its usual
+- **Pinch to zoom** (`pinch_zoom`): the next Overview opens at its usual
   size again.
 
 - A dragged card held within 56 points of a side edge scrolls the strip under it, or

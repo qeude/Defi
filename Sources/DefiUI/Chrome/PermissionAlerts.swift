@@ -120,7 +120,7 @@ public func openDefiSettings() {
 }
 
 @MainActor
-func openDefiSettings(page: SettingsPage) {
-  DefiSettingsRuntimeStatus.shared.requestedSettingsPage = page
+func openDefiSettings(at destination: SettingsDestination) {
+  DefiSettingsRuntimeStatus.shared.requestedSettings = destination
   openDefiSettings()
 }

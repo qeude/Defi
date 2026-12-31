@@ -4,13 +4,15 @@ import DefiMacOS
 
 enum SettingsPage: String, CaseIterable, Identifiable, Sendable {
   case general = "General"
-  case layout = "Layout"
-  case keyboard = "Keyboard"
-  case input = "Mouse & Trackpad"
-  case appearance = "Appearance"
-  case menuBar = "Menu Bar"
+  case columns = "Columns"
+  case spacing = "Spacing & Displays"
   case workspaces = "Workspaces"
   case appRules = "App Rules"
+  case appearance = "Appearance"
+  case overview = "Overview"
+  case menuBar = "Menu Bar"
+  case shortcuts = "Shortcuts"
+  case input = "Mouse & Trackpad"
   case about = "About"
 
   var id: Self { self }
@@ -18,13 +20,15 @@ enum SettingsPage: String, CaseIterable, Identifiable, Sendable {
   var title: String {
     switch self {
     case .general: String(localized: "General")
-    case .layout: String(localized: "Layout")
-    case .keyboard: String(localized: "Keyboard")
-    case .input: String(localized: "Mouse & Trackpad")
-    case .appearance: String(localized: "Appearance")
-    case .menuBar: String(localized: "Menu Bar")
+    case .columns: String(localized: "Columns")
+    case .spacing: String(localized: "Spacing & Displays")
     case .workspaces: String(localized: "Workspaces")
     case .appRules: String(localized: "App Rules")
+    case .appearance: String(localized: "Appearance")
+    case .overview: String(localized: "Overview")
+    case .menuBar: String(localized: "Menu Bar")
+    case .shortcuts: String(localized: "Shortcuts")
+    case .input: String(localized: "Mouse & Trackpad")
     case .about: String(localized: "About")
     }
   }
@@ -113,9 +117,9 @@ enum SettingsOption: String, CaseIterable, Sendable {
     switch self {
     case .accessibility: (.general, "permissions accessibility settings system app protection override control all apps")
     case .screenRecording: (.general, "permissions screen recording capture animations previews")
-    case .launchAtLogin: (.general, "startup launch login")
-    case .automaticUpdates: (.general, "updates automatic check")
-    case .supportPrompt: (.general, "support prompt reminder changelog")
+    case .launchAtLogin: (.general, "startup launch login launch defi at login")
+    case .automaticUpdates: (.general, "updates automatic check automatically check for updates")
+    case .supportPrompt: (.general, "support prompt reminder changelog show what's new after updates")
     case .menuBar: (.menuBar, "menu_bar.enabled")
     case .workspaceDisplay: (.menuBar, "menu_bar.workspace_style icon only icon and name name only number none")
     case .menuBarIndicator: (.menuBar, "menu_bar.indicator dots pills boxes circles rectangles spaces")
@@ -130,67 +134,67 @@ enum SettingsOption: String, CaseIterable, Sendable {
     case .configurationGuide: (.general, "documentation configuration guide")
     case .logs: (.general, "diagnostics logs troubleshooting triage issue claude codex")
     case .about: (.about, "version build github repository releases release notes updates documentation issues website twitter support sponsor donate")
-    case .defaultColumnWidth: (.layout, "layout.default_column_width")
-    case .focusedColumn: (.layout, "layout.center_focused_column reveal as needed always center on overflow")
-    case .centerLoneColumn: (.layout, "layout.always_center_single_column single only one column middle")
-    case .newColumns: (.layout, "layout.default_column_display tabbed tabs normal stacked column display")
-    case .widthPresets: (.layout, "layout.preset_column_widths cycle width preset add remove")
+    case .defaultColumnWidth: (.columns, "layout.default_column_width default column width")
+    case .focusedColumn: (.columns, "layout.center_focused_column reveal as needed always center on overflow focused column")
+    case .centerLoneColumn: (.columns, "layout.always_center_single_column single only one column middle center a lone column")
+    case .newColumns: (.columns, "layout.default_column_display tabbed tabs normal stacked column display new columns")
+    case .widthPresets: (.columns, "layout.preset_column_widths cycle width preset add remove width presets")
     case .heightPresets: (
-      .layout, "layout.preset_window_heights switch stacked window height preset add remove"
+      .columns, "layout.preset_window_heights switch stacked window height preset add remove height presets"
     )
     case .displayLayouts: (
-      .layout, "layout.monitors display monitor screen ultrawide laptop override default_column_width preset_column_widths per-display column widths gaps outer_top_gap outer_right_gap outer_bottom_gap outer_left_gap edges struts"
+      .spacing, "layout.monitors display monitor screen ultrawide laptop override default_column_width preset_column_widths per-display column widths gaps outer_top_gap outer_right_gap outer_bottom_gap outer_left_gap edges struts per-display layout"
     )
     case .screenMargins: (
-      .layout, "layout.gaps default gap outer_top_gap outer_right_gap outer_bottom_gap outer_left_gap between windows screen margins edges"
+      .spacing, "layout.gaps default gap outer_top_gap outer_right_gap outer_bottom_gap outer_left_gap between windows screen margins edges"
     )
-    case .animations: (.appearance, "animation.enabled")
+    case .animations: (.appearance, "animation.enabled enable animations")
     case .animationStiffness: (.appearance, "animation.stiffness spring speed faster slower")
     case .animationDamping: (.appearance, "animation.damping_ratio spring overshoot bounce")
-    case .reservedTop: (.layout, "layout.reserved_top")
-    case .reservedBottom: (.layout, "layout.reserved_bottom")
-    case .hideParkedEdges: (.layout, "layout.hide_parked_edges black line sliver screen edge parked windows")
-    case .parkInCorners: (.layout, "layout.park_in_corners shadow dark band screen edge parked windows")
-    case .modSymbol: (.keyboard, "mod hyper symbol shortcut display")
-    case .focusFollowsPointer: (.input, "input.focus_follows_mouse mouse")
-    case .pointerFollowsFocus: (.input, "input.mouse_follows_focus mouse")
-    case .modDragMovesWindows: (.input, "input.mod_drag_moves_windows mouse modifier reorder option command click")
+    case .reservedTop: (.spacing, "layout.reserved_top reserved top area")
+    case .reservedBottom: (.spacing, "layout.reserved_bottom reserved bottom area")
+    case .hideParkedEdges: (.spacing, "layout.hide_parked_edges black line sliver screen edge parked windows hide parked window edges")
+    case .parkInCorners: (.spacing, "layout.park_in_corners shadow dark band screen edge parked windows park hidden windows in the corners")
+    case .modSymbol: (.shortcuts, "mod hyper symbol shortcut display")
+    case .focusFollowsPointer: (.input, "input.focus_follows_mouse mouse focus follows pointer")
+    case .pointerFollowsFocus: (.input, "input.mouse_follows_focus mouse move pointer to keyboard focus")
+    case .modDragMovesWindows: (.input, "input.mod_drag_moves_windows mouse modifier reorder option command click drag windows with the modifier")
     case .pointerFocusScroll: (.input, "input.focus_follows_mouse_max_scroll_amount mouse")
     case .pointerFocusDelay: (.input, "input.focus_follows_mouse_delay_ms mouse")
     case .mouseButtons: (.input, "keys mousemiddle mouseback mouseforward mouse button side back forward middle bindings shortcuts")
-    case .scrollGestures: (.input, "input.scroll_gestures trackpad swipe gesture wheel")
+    case .scrollGestures: (.input, "input.scroll_gestures trackpad swipe gesture wheel move the strip with swipes")
     case .scrollGestureFingers: (.input, "input.scroll_gesture_fingers trackpad three four fingers swipe gesture")
     case .scrollGestureModifier: (.input, "input.scroll_gesture_modifier trackpad swipe gesture wheel modifier")
-    case .scrollGestureSnap: (.input, "input.scroll_gesture_snap trackpad swipe free position center")
+    case .scrollGestureSnap: (.input, "input.scroll_gesture_snap trackpad swipe free position center snap to columns")
     case .scrollGestureSpeed: (.input, "input.scroll_gesture_speed trackpad swipe gesture faster slower")
     case .scrollGestureWheelNotches: (.input, "input.scroll_gesture_wheel_notches mouse trackball scroll sensitivity slower steps")
     case .scrollGestureWheelSmooth: (.input, "input.scroll_gesture_wheel_smooth mouse trackball continuous scroll glide")
     case .scrollGestureWheelSpeed: (.input, "input.scroll_gesture_wheel_speed mouse trackball scroll sensitivity faster slower")
     case .haptics: (.input, "input.haptics trackpad tap vibration force touch swipe drag resize limit")
-    case .overviewGesture: (.input, "input.overview_gesture input.overview_gesture_fingers trackpad swipe gesture three four fingers mission control")
-    case .overviewGestureFocusesHovered: (.input, "input.overview_gesture_focuses_hovered trackpad swipe gesture overview close hover mouse mission control")
-    case .modKey: (.keyboard, "mod modifier keyboard hyper prefix")
-    case .modKeySide: (.keyboard, "mod lalt ralt lcmd rcmd lctrl rctrl lshift rshift")
-    case .customShortcut: (.keyboard, "custom command keybinding keyboard binding")
-    case .cheatsheet: (.keyboard, "show_cheatsheet_on_modifier_hold shortcut guide cheatsheet")
-    case .keyboardShortcuts: (.keyboard, "keys keybinding bindings record reset actions")
-    case .focusedBorder: (.appearance, "decorations.borders.enabled")
+    case .overviewGesture: (.overview, "input.overview_gesture input.overview_gesture_fingers trackpad swipe gesture three four fingers mission control overview swipe")
+    case .overviewGestureFocusesHovered: (.overview, "input.overview_gesture_focuses_hovered trackpad swipe gesture overview close hover mouse mission control swipe down focuses the window under the pointer")
+    case .modKey: (.shortcuts, "mod modifier keyboard hyper prefix mod key")
+    case .modKeySide: (.shortcuts, "mod lalt ralt lcmd rcmd lctrl rctrl lshift rshift")
+    case .customShortcut: (.shortcuts, "custom command keybinding keyboard binding")
+    case .cheatsheet: (.shortcuts, "show_cheatsheet_on_modifier_hold shortcut guide cheatsheet show cheatsheet when holding the main modifier")
+    case .keyboardShortcuts: (.shortcuts, "keys keybinding bindings record reset actions")
+    case .focusedBorder: (.appearance, "decorations.borders.enabled show focused window border")
     case .borderWidth: (.appearance, "decorations.borders.width")
-    case .focusedBorderColor: (.appearance, "decorations.borders.color")
+    case .focusedBorderColor: (.appearance, "decorations.borders.color focused border color")
     case .floatingBorderColor: (
-      .appearance, "decorations.borders.floating_color separate floating window dialog focus ring color"
+      .appearance, "decorations.borders.floating_color separate floating window dialog focus ring color floating border color"
     )
-    case .unfocusedBorders: (.appearance, "decorations.borders.inactive_enabled")
-    case .unfocusedBorderColor: (.appearance, "decorations.borders.inactive_color")
-    case .captureBorders: (.appearance, "decorations.borders.capture_enabled")
-    case .borderPlacement: (.appearance, "decorations.borders.placement inside window outside window")
-    case .unfocusedDim: (.appearance, "decorations.borders.inactive_dim dim darken inactive unfocused")
-    case .overviewScale: (.appearance, "overview.zoom scale")
-    case .overviewCornerRadius: (.appearance, "overview.window_corner_radius")
-    case .windowPreviews: (.appearance, "overview.window_previews screen recording")
-    case .overviewSearchBar: (.appearance, "overview.search_bar filter type to filter")
-    case .overviewFreeScroll: (.appearance, "overview.free_scroll pan trackpad two finger scroll diagonal canvas command strip")
-    case .overviewPinchZoom: (.appearance, "overview.pinch_zoom trackpad pinch zoom magnify scale two finger")
+    case .unfocusedBorders: (.appearance, "decorations.borders.inactive_enabled show unfocused window borders")
+    case .unfocusedBorderColor: (.appearance, "decorations.borders.inactive_color unfocused border color")
+    case .captureBorders: (.appearance, "decorations.borders.capture_enabled include borders in screenshots")
+    case .borderPlacement: (.appearance, "decorations.borders.placement inside window outside window border placement")
+    case .unfocusedDim: (.appearance, "decorations.borders.inactive_dim dim darken inactive unfocused dim unfocused windows")
+    case .overviewScale: (.overview, "overview.zoom scale")
+    case .overviewCornerRadius: (.overview, "overview.window_corner_radius corner radius")
+    case .windowPreviews: (.overview, "overview.window_previews screen recording show optional window previews")
+    case .overviewSearchBar: (.overview, "overview.search_bar filter type to filter show search bar")
+    case .overviewFreeScroll: (.overview, "overview.free_scroll pan trackpad two finger scroll diagonal canvas command strip scroll the overview freely")
+    case .overviewPinchZoom: (.overview, "overview.pinch_zoom trackpad pinch zoom magnify scale two finger pinch to zoom the overview")
     case .namedWorkspaces: (.workspaces, "workspaces.names workspace name rename reorder add delete")
     case .defaultWorkspace: (.workspaces, "workspaces.default startup workspace")
     case .workspaceNameOnSwitch: (.workspaces, "workspaces.show_name_on_switch hud overlay announce lost")
@@ -204,9 +208,9 @@ enum SettingsOption: String, CaseIterable, Sendable {
     switch self {
     case .accessibility: "Accessibility"
     case .screenRecording: "Screen Recording"
-    case .launchAtLogin: "Launch Defi at login"
-    case .automaticUpdates: "Automatically check for updates"
-    case .supportPrompt: "Show what's new after updates"
+    case .launchAtLogin: "Open Defi at login"
+    case .automaticUpdates: "Check for updates automatically"
+    case .supportPrompt: "Show what's new after an update"
     case .menuBar: "Show Defi in the menu bar"
     case .workspaceDisplay: "Workspace labels"
     case .menuBarIndicator: "Workspace indicator"
@@ -221,59 +225,59 @@ enum SettingsOption: String, CaseIterable, Sendable {
     case .configurationGuide: "Configuration Guide…"
     case .logs: "Open Logs Folder…"
     case .about: "About Defi"
-    case .defaultColumnWidth: "Default column width"
-    case .focusedColumn: "Focused column"
-    case .centerLoneColumn: "Center a lone column"
-    case .newColumns: "New columns"
-    case .widthPresets: "Width presets"
-    case .heightPresets: "Height presets"
-    case .displayLayouts: "Per-display layout"
+    case .defaultColumnWidth: "Column width"
+    case .focusedColumn: "When focus moves to another column"
+    case .centerLoneColumn: "Center a column that is alone"
+    case .newColumns: "Several windows in one column"
+    case .widthPresets: "Column widths to cycle through"
+    case .heightPresets: "Window heights to cycle through"
+    case .displayLayouts: "Different settings for one display"
     case .screenMargins: "Spacing"
-    case .animations: "Enable animations"
+    case .animations: "Animate windows"
     case .animationStiffness: "Spring stiffness"
     case .animationDamping: "Damping ratio"
-    case .reservedTop: "Reserved top area"
-    case .reservedBottom: "Reserved bottom area"
-    case .hideParkedEdges: "Hide parked window edges"
-    case .parkInCorners: "Park hidden windows in the corners"
+    case .reservedTop: "Kept free for a top bar"
+    case .reservedBottom: "Kept free for a bottom bar"
+    case .hideParkedEdges: "Cover the edge of hidden windows"
+    case .parkInCorners: "Keep hidden windows in the bottom corners"
     case .modSymbol: "Show mod as ✧"
-    case .focusFollowsPointer: "Focus follows pointer"
-    case .pointerFollowsFocus: "Move pointer to keyboard focus"
-    case .modDragMovesWindows: "Drag windows with the modifier"
+    case .focusFollowsPointer: "Focus follows the pointer"
+    case .pointerFollowsFocus: "Pointer follows the keyboard focus"
+    case .modDragMovesWindows: "Drag a window from anywhere with the modifier"
     case .pointerFocusScroll: "Maximum pointer-focus scroll"
     case .pointerFocusDelay: "Pointer-focus delay"
     case .mouseButtons: "Add Mouse Button Binding…"
-    case .scrollGestures: "Move the strip with swipes"
+    case .scrollGestures: "Swipe between columns and workspaces"
     case .scrollGestureFingers: "Fingers"
     case .scrollGestureModifier: "Only while holding the modifier"
-    case .scrollGestureSnap: "Snap to columns"
+    case .scrollGestureSnap: "Stop on a column"
     case .scrollGestureSpeed: "Swipe speed"
     case .scrollGestureWheelNotches: "Wheel notches per column"
     case .scrollGestureWheelSmooth: "Smooth wheel scrolling"
     case .scrollGestureWheelSpeed: "Wheel speed"
     case .haptics: "Haptic feedback"
-    case .overviewGesture: "Overview swipe"
-    case .overviewGestureFocusesHovered: "Swipe down focuses the window under the pointer"
-    case .modKey: "Mod key"
+    case .overviewGesture: "Trackpad swipe up"
+    case .overviewGestureFocusesHovered: "Swipe down goes to the window under the pointer"
+    case .modKey: "Main modifier"
     case .modKeySide: "Side of the keyboard"
     case .customShortcut: "Add Custom Shortcut"
-    case .cheatsheet: "Show cheatsheet when holding the main modifier"
+    case .cheatsheet: "Show every shortcut while holding the modifier"
     case .keyboardShortcuts: "Keyboard shortcuts"
-    case .focusedBorder: "Show focused window border"
+    case .focusedBorder: "Focused window border"
     case .borderWidth: "Border width"
-    case .focusedBorderColor: "Focused border color"
-    case .floatingBorderColor: "Floating border color"
-    case .unfocusedBorders: "Show unfocused window borders"
-    case .unfocusedBorderColor: "Unfocused border color"
-    case .captureBorders: "Include borders in screenshots"
-    case .borderPlacement: "Border placement"
-    case .unfocusedDim: "Dim unfocused windows"
-    case .overviewScale: "Scale"
-    case .overviewCornerRadius: "Corner radius"
-    case .windowPreviews: "Show optional window previews"
-    case .overviewSearchBar: "Show search bar"
-    case .overviewFreeScroll: "Scroll the Overview freely"
-    case .overviewPinchZoom: "Pinch to zoom the Overview"
+    case .focusedBorderColor: "Focused window border color"
+    case .floatingBorderColor: "Floating window border color"
+    case .unfocusedBorders: "Border on other windows"
+    case .unfocusedBorderColor: "Border color of other windows"
+    case .captureBorders: "Borders in screenshots"
+    case .borderPlacement: "Border position"
+    case .unfocusedDim: "Dim other windows"
+    case .overviewScale: "Overview zoom"
+    case .overviewCornerRadius: "Window corner radius"
+    case .windowPreviews: "Pictures of your windows"
+    case .overviewSearchBar: "Search bar"
+    case .overviewFreeScroll: "Scroll in every direction"
+    case .overviewPinchZoom: "Pinch to zoom"
     case .namedWorkspaces: "Named workspaces"
     case .defaultWorkspace: "Default workspace"
     case .workspaceNameOnSwitch: "Show the workspace name when switching"
@@ -322,7 +326,7 @@ enum SettingsDestination: Hashable {
     switch self {
     case .page(let page): page
     case .option(let option): option.page
-    case .shortcut: .keyboard
+    case .shortcut: .shortcuts
     case .workspace: .workspaces
     }
   }
@@ -417,7 +421,7 @@ enum SettingsSearchCatalog {
     config: Config, shortcuts: [SettingsShortcutRow], resolution: ShortcutResolution? = nil
   ) -> [SettingsSearchResult] {
     let bindings = Dictionary(grouping: shortcuts, by: \.command)
-    let context = String(localized: "Keyboard · Keyboard shortcuts")
+    let context = String(localized: "Shortcuts")
     let notAssigned = String(localized: "Not assigned")
     return SettingsShortcutActions.commands(workspaces: config.workspaces.names, rows: shortcuts).map { command in
       let rows = bindings[command] ?? []

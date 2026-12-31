@@ -22,6 +22,7 @@ struct SettingsCardFormStyle: FormStyle {
       .padding(.vertical, 14)
       .frame(maxWidth: .infinity, alignment: .leading)
     }
+    .modifier(SettingsTopBlur(barHeight: 0))
     .labeledContentStyle(SettingsRowLabeledContentStyle())
     .toggleStyle(SettingsRowToggleStyle())
   }
@@ -73,14 +74,22 @@ private struct SettingsCard: View {
     }
   }
 
+  /// The rows right under a picture, whose edge already separates them.
+  private var rowsUnderPictures: Set<Subview.ID> {
+    guard hasEdgeToEdgeRow else { return [] }
+    return Set(zip(section.content, section.content.dropFirst())
+      .filter { $0.0.containerValues.isSettingsEdgeToEdge }.map(\.1.id))
+  }
+
   @ViewBuilder private var cardRows: some View {
+    let underPictures = rowsUnderPictures
     if !section.header.isEmpty {
       section.header
         .font(.body.weight(.medium))
         .foregroundStyle(.primary)
         .textCase(nil)
-        .modifier(SettingsRowFrame())
-      if !section.content.isEmpty { Divider().padding(.leading, 12) }
+        .settingsRow()
+      if let first = section.content.first, !first.containerValues.isSettingsEdgeToEdge { SettingsRowDivider() }
     }
     ForEach(subviews: section.content) { row in
       if row.containerValues.isSettingsEdgeToEdge {
@@ -92,13 +101,15 @@ private struct SettingsCard: View {
           .padding(.top, -4)
           .padding(.bottom, 8)
       } else {
-        if row.id != section.content.first?.id {
-          Divider().padding(.leading, 12)
-        }
-        row.modifier(SettingsRowFrame())
+        if row.id != section.content.first?.id && !underPictures.contains(row.id) { SettingsRowDivider() }
+        row.settingsRow()
       }
     }
   }
+}
+
+struct SettingsRowDivider: View {
+  var body: some View { Divider().padding(.horizontal, 12) }
 }
 
 extension ContainerValues {
@@ -122,12 +133,96 @@ extension View {
   }
 }
 
-private struct SettingsRowFrame: ViewModifier {
-  func body(content: Content) -> some View {
-    content
-      .frame(maxWidth: .infinity, minHeight: 26, alignment: .leading)
+extension View {
+  /// Pins `bar` over a scrolling page, which blurs away under it. The system's soft scroll edge ends in a
+  /// line in this window.
+  func settingsPinnedBar(@ViewBuilder _ bar: () -> some View) -> some View {
+    modifier(SettingsPinnedBarModifier(bar: bar()))
+  }
+
+  func settingsRow() -> some View {
+    frame(maxWidth: .infinity, minHeight: 26, alignment: .leading)
       .padding(.horizontal, 12)
       .padding(.vertical, 8)
+  }
+}
+
+private struct SettingsPinnedBarModifier<Bar: View>: ViewModifier {
+  let bar: Bar
+  @State private var height: CGFloat = 46
+
+  func body(content: Content) -> some View {
+    ZStack(alignment: .top) {
+      content.modifier(SettingsTopBlur(barHeight: height))
+      bar.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+    }
+  }
+}
+
+/// Blurs a scrolling page under the window title, or the bar pinned there, more and more towards the top.
+private struct SettingsTopBlur: ViewModifier {
+  let barHeight: CGFloat
+  /// The window title's height, which the page scrolls under.
+  @State private var titleHeight: CGFloat = 0
+  /// 0 while the page rests at its top, where nothing goes under the title, and 1 once scrolled.
+  @State private var strength: Double = 0
+
+  func body(content: Content) -> some View {
+    let height = titleHeight + barHeight + 20
+    // Half gone behind the title, which stays readable over a dark drawing; all gone where nothing can blur.
+    let blurs = ProgressiveBlurView.isAvailable
+    let fade = blurs ? 0.5 : 1
+    // Without the blur, a sharp row would show through the controls of a pinned bar.
+    let faded = blurs || barHeight == 0 ? 0.35 : 1 - 28 / height
+    content
+      .contentMargins(.top, barHeight, for: .scrollContent)
+      .modifier(HiddenTopScrollEdge())
+      .onScrollGeometryChange(for: Double.self) {
+        min(max(($0.contentOffset.y + $0.contentInsets.top) / 24, 0), 1)
+      } action: { _, new in strength = new }
+      .overlay(alignment: .top) {
+        ProgressiveBlur()
+          .frame(height: height)
+          .padding(.top, -titleHeight)
+          .opacity(strength)
+          .allowsHitTesting(false)
+          .accessibilityHidden(true)
+      }
+      .mask {
+        VStack(spacing: 0) {
+          LinearGradient(stops: Self.stops(faded: faded) { 1 - fade * strength * $0 }, startPoint: .top, endPoint: .bottom)
+            .frame(height: height)
+          Color.black
+        }
+        .padding(.top, -titleHeight)
+      }
+      .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { titleHeight = $0 }
+  }
+
+  /// Fades fully over the top `faded` share. A straight ramp shows where it starts and ends.
+  private static func stops(faded: Double, _ opacity: (Double) -> Double) -> [Gradient.Stop] {
+    stride(from: 0.0, through: 1, by: 0.05).map { position in
+      let ramp = min((1 - position) / (1 - faded), 1)
+      return Gradient.Stop(color: .black.opacity(opacity(ramp * ramp * (3 - 2 * ramp))), location: position)
+    }
+  }
+}
+
+private struct ProgressiveBlur: NSViewRepresentable {
+  func makeNSView(context: Context) -> ProgressiveBlurView {
+    ProgressiveBlurView(radius: 10) { pow(min($0 / 0.75, 1), 1.3) }
+  }
+
+  func updateNSView(_ view: ProgressiveBlurView, context: Context) {}
+}
+
+private struct HiddenTopScrollEdge: ViewModifier {
+  func body(content: Content) -> some View {
+    if #available(macOS 26, *) {
+      content.scrollEdgeEffectHidden(true, for: .top)
+    } else {
+      content
+    }
   }
 }
 

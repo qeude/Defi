@@ -82,7 +82,7 @@ Otherwise, go on with [First steps](/docs/first-steps/).
 
 <!-- search: start at login, launch at login, startup, autostart -->
 
-Right-click Defi in the menu bar and choose **Settings…**. In General, turn on **Launch Defi at login**.
+Right-click Defi in the menu bar and choose **Settings…**. In General, turn on **Open Defi at login**.
 
 ## Update Defi
 

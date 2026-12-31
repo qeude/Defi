@@ -165,7 +165,7 @@ struct SettingsSearchViewTests {
     }
     _ = await converge { descendants(window).contains { $0 is NSTableView } }
     let sidebar = try #require(descendants(window).compactMap { $0 as? NSTableView }.first)
-    let keyboard = try #require(SettingsPage.sidebarRowIndex(of: .keyboard))
+    let keyboard = try #require(SettingsPage.sidebarRowIndex(of: .shortcuts))
     sidebar.selectRowIndexes([keyboard], byExtendingSelection: false)
     func field() -> NSTextField? {
       descendants(window).compactMap { $0 as? NSTextField }.first { $0.placeholderString == "Search shortcuts" }
@@ -183,36 +183,47 @@ struct SettingsSearchViewTests {
     #expect(search.currentEditor() != nil, "The results appearing must not take focus from the search field")
   }
 
-  @Test func keyboardShortcutsResultScrollsTheShortcutListBackToItsSection() async throws {
+  @Test func aSearchResultOpensTheSubpageThatHoldsItsOption() async throws {
     let (window, directory) = try hostSettings()
     defer {
       window.close()
       try? FileManager.default.removeItem(at: directory)
     }
-    func rows() -> Int? { descendants(window).compactMap { $0 as? NSTableView }.first?.numberOfRows }
-    // The full shortcut list is the tallest visible scroll view on the Keyboard page.
-    func list() -> NSScrollView? {
-      descendants(window).compactMap { $0 as? NSScrollView }
-        .filter { !$0.isHiddenOrHasHiddenAncestor && !($0.documentView is NSTableView) }
-        .max { ($0.documentView?.frame.height ?? 0) < ($1.documentView?.frame.height ?? 0) }
-    }
     #expect(await converge { descendants(window).contains { $0 is NSTableView } })
-    let sidebar = try #require(descendants(window).compactMap { $0 as? NSTableView }.first)
-    sidebar.selectRowIndexes([try #require(SettingsPage.sidebarRowIndex(of: .keyboard))], byExtendingSelection: false)
-    #expect(await converge { (list()?.documentView?.frame.height ?? 0) > 3000 })
-    let scroll = try #require(list())
-    let document = try #require(scroll.documentView)
-    document.scroll(NSPoint(x: 0, y: document.isFlipped ? document.bounds.maxY : 0))
-    scroll.reflectScrolledClipView(scroll.contentView)
-    #expect(await converge { scroll.contentView.bounds.minY > 2000 }, "The list must start scrolled far past its first sections")
-    let pages = sidebar.numberOfRows
     let search = try #require(descendants(window).compactMap { $0 as? NSSearchField }
       .first { $0.placeholderString == "Search settings" })
+    func shows(_ value: String) -> Bool {
+      descendants(window).compactMap { $0 as? NSTextField }.contains { $0.stringValue == value && !$0.isHiddenOrHasHiddenAncestor }
+    }
+    func type(_ query: String) {
+      search.stringValue = query
+      search.sendAction(search.action, to: search.target)
+    }
+    func results() -> Int? { descendants(window).compactMap { $0 as? NSTableView }.first?.numberOfRows }
+    // From one page to another, back to the first, then to an option of the same subpage.
+    for (query, value) in [
+      ("animation.stiffness", "800"), ("scroll_gesture_wheel_notches", "1"), ("damping_ratio", 0.9.formatted()), ("animation.stiffness", "800"),
+    ] {
+      type("no such setting")
+      #expect(await converge { results() == 0 })
+      type(query)
+      #expect(await converge { results() == 1 })
+      #expect(window.makeFirstResponder(search))
+      window.sendEvent(try arrowDown(window))
+      #expect(await converge { shows(value) }, "\(query) must open its subpage")
+    }
+    type("")
+    #expect(await converge { !shows("800") }, "Leaving the search goes back to the page")
+
+    func wells() -> Int { descendants(window).count { $0 is NSColorWell && !$0.isHiddenOrHasHiddenAncestor } }
+    // The page under the subpage keeps the color of the focused window.
+    type("borders.floating_color")
+    #expect(await converge { results() == 1 })
     #expect(window.makeFirstResponder(search))
-    try #require(search.currentEditor() as? NSTextView).insertText("Keyboard shortcuts", replacementRange: NSRange(location: 0, length: 0))
-    #expect(await converge { (rows() ?? 0) > 0 && rows() != pages })
     window.sendEvent(try arrowDown(window))
-    #expect(await converge { scroll.contentView.bounds.minY < 600 },
-      "Choosing Keyboard shortcuts must scroll the full list back to that section")
+    #expect(await converge { wells() == 2 }, "The searched color must show while its switch is off")
+
+    DefiSettingsRuntimeStatus.shared.requestedSettings = .shortcut("toggle-overview")
+    #expect(await converge { shows("toggle-overview") }, "A link must keep its target when it clears the search")
   }
 }

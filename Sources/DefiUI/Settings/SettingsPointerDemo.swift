@@ -2,17 +2,10 @@ import DefiConfig
 import SwiftUI
 import DefiMacOS
 
-/// What the trackpad demo plays: the gesture setting under the pointer.
-enum SettingsPointerDemo: Hashable {
-  case swipe
-  case overview
-}
-
 /// A looping illustration in the manner of System Settings' trackpad videos, drawn live from the
 /// configuration: turning a setting off shows what happens without it. Still when motion is reduced
 /// or the window is inactive.
 struct SettingsPointerDemoView: View {
-  let demo: SettingsPointerDemo
   let input: InputConfig
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.controlActiveState) private var activeState
@@ -21,78 +14,36 @@ struct SettingsPointerDemoView: View {
   private static let period = 4.0
 
   var body: some View {
-    ZStack {
-      // Each demo is its own layer, so switching demos crossfades instead of cutting.
-      scene(demo).id(demo).transition(.opacity)
-    }
-    .animation(.easeInOut(duration: 0.3), value: demo)
-    .settingsStage(height: 210)
-    .accessibilityElement()
-    .accessibilityLabel(accessibilityText)
-  }
-
-  private func scene(_ demo: SettingsPointerDemo) -> some View {
     TimelineView(.animation(minimumInterval: nil, paused: reduceMotion || activeState == .inactive || visibility?.visible == false)) { timeline in
       let time = reduceMotion ? Self.period * 0.45 : timeline.date.timeIntervalSinceReferenceDate
       Canvas { context, size in
-        draw(demo, in: &context, size: size, phase: time.truncatingRemainder(dividingBy: Self.period) / Self.period)
+        draw(in: &context, size: size, phase: time.truncatingRemainder(dividingBy: Self.period) / Self.period)
       }
     }
-  }
-
-  private var accessibilityText: String {
-    switch demo {
-    case .swipe: String(localized: "Demo: \(input.scrollGestureFingers) fingers swipe the strip")
-    case .overview: input.overviewGesture ? String(localized: "Demo: \(input.overviewGestureFingers) fingers swipe up for the Overview")
-      : String(localized: "The Overview swipe is off")
-    }
+    .settingsStage(height: 210)
+    .accessibilityElement()
+    .accessibilityLabel(String(localized: "Demo: \(input.scrollGestureFingers) fingers swipe the strip"))
   }
 
   // MARK: Scene
 
-  private func draw(_ demo: SettingsPointerDemo, in context: inout GraphicsContext, size: CGSize, phase: Double) {
+  private func draw(in context: inout GraphicsContext, size: CGSize, phase: Double) {
     // A display beside a Magic Trackpad, both at their real proportions.
-    let height = size.height - 44
-    let display = CGSize(width: height * 1.6, height: height)
+    let height = size.height - 36
+    let display = CGRect(x: 0, y: 18, width: height * 1.6, height: height)
     let pad = CGSize(width: height * 0.8 * 1.42, height: height * 0.8)
     let left = (size.width - display.width - 40 - pad.width) / 2
-    drawGestureScene(demo, in: &context,
-      display: CGRect(origin: CGPoint(x: left, y: 22), size: display),
-      pad: CGRect(origin: CGPoint(x: left + display.width + 40, y: 22 + (height - pad.height) / 2), size: pad),
-      phase: phase)
-  }
-
-  private func drawGestureScene(
-    _ demo: SettingsPointerDemo, in context: inout GraphicsContext, display: CGRect, pad: CGRect, phase: Double
-  ) {
-    var strip = StripState(offset: 0, focused: 1, scale: 1)
-    var touch: CGPoint
-    var start: CGPoint
-    var touching: Bool
-    var fingers = input.scrollGestureFingers
-    switch demo {
-    case .swipe:
-      let (travel, moving) = Self.swipe(phase)
-      if input.scrollGestures {
-        strip.offset = travel * (input.scrollGestureSnap ? 1 : 0.6)
-        strip.focused = 1 + Int(strip.offset.rounded())
-      }
-      touching = moving
-      touch = CGPoint(x: 0.7 - travel * 0.4, y: 0.5)
-      start = CGPoint(x: phase < 0.5 ? 0.7 : 0.3, y: 0.5)
-    case .overview:
-      fingers = input.overviewGestureFingers
-      let up = Self.smooth(Self.window(phase, 0.1, 0.35))
-      let down = Self.smooth(Self.window(phase, 0.6, 0.85))
-      if input.overviewGesture { strip.scale = 1 - 0.42 * up * (1 - down) }
-      touching = (0.1..<0.35).contains(phase) || (0.6..<0.85).contains(phase)
-      touch = CGPoint(x: 0.5, y: phase < 0.5 ? 0.74 - 0.48 * up : 0.26 + 0.48 * down)
-      start = CGPoint(x: 0.5, y: phase < 0.5 ? 0.74 : 0.26)
+    let (travel, moving) = Self.swipe(phase)
+    var strip = StripState(offset: 0, focused: 1)
+    if input.scrollGestures {
+      strip.offset = travel * (input.scrollGestureSnap ? 1 : 0.6)
+      strip.focused = 1 + Int(strip.offset.rounded())
     }
-    drawDisplay(in: &context, display: display, strip: strip)
-    let enabled = demo == .swipe ? input.scrollGestures : input.overviewGesture
-    drawTrackpad(in: &context, pad: pad, fingers: fingers, touch: touch, from: start, touching: touching,
-      enabled: enabled)
+    drawDisplay(in: &context, display: display.offsetBy(dx: left, dy: 0), strip: strip)
+    drawTrackpad(in: &context,
+      pad: CGRect(origin: CGPoint(x: left + display.width + 40, y: 18 + (height - pad.height) / 2), size: pad),
+      fingers: input.scrollGestureFingers, touch: CGPoint(x: 0.7 - travel * 0.4, y: 0.5),
+      from: CGPoint(x: phase < 0.5 ? 0.7 : 0.3, y: 0.5), touching: moving, enabled: input.scrollGestures)
   }
 
   // MARK: Parts
@@ -100,7 +51,6 @@ struct SettingsPointerDemoView: View {
   private struct StripState {
     var offset: Double
     var focused: Int
-    var scale: Double
   }
 
   private func drawDisplay(in context: inout GraphicsContext, display: CGRect, strip: StripState) {
@@ -119,27 +69,21 @@ struct SettingsPointerDemoView: View {
   /// Five columns, the second centered at rest; `offset` is in columns.
   private func drawStrip(in context: inout GraphicsContext, screen: CGRect, state: StripState) {
     let gap: CGFloat = 5
-    let width = screen.width * 0.44 * state.scale
-    let height = (screen.height - 16) * state.scale
-    let pitch = width + gap * state.scale
+    let width = screen.width * 0.44
+    let height = screen.height - 16
+    let pitch = width + gap
     let originX = screen.midX - width / 2 - pitch * (1 + state.offset)
     let y = screen.midY - height / 2
     for index in 0..<5 {
       let rect = CGRect(x: originX + CGFloat(index) * pitch, y: y, width: width, height: height)
-      drawSettingsMockWindow(in: &context, rect: rect, radius: 6 * state.scale,
+      drawSettingsMockWindow(in: &context, rect: rect, radius: 6,
         tint: [Color.green, .blue, .orange, .purple, .pink][index], shadow: false)
       if index == state.focused {
-        context.stroke(Path(roundedRect: rect.insetBy(dx: -1.5, dy: -1.5), cornerRadius: 7.5 * state.scale),
+        context.stroke(Path(roundedRect: rect.insetBy(dx: -1.5, dy: -1.5), cornerRadius: 7.5),
           with: .color(.white), lineWidth: 2)
       } else {
-        context.fill(Path(roundedRect: rect, cornerRadius: 6 * state.scale), with: .color(.black.opacity(0.35)))
+        context.fill(Path(roundedRect: rect, cornerRadius: 6), with: .color(.black.opacity(0.35)))
       }
-    }
-    if state.scale < 0.98 {
-      // The Overview shows the next workspace below.
-      let shown = (1 - state.scale) / 0.42
-      let below = CGRect(x: screen.midX - width * 1.6, y: y + height + 8, width: width * 3.2, height: height * 0.45)
-      context.fill(Path(roundedRect: below, cornerRadius: 5), with: .color(.white.opacity(0.12 * shown)))
     }
   }
 

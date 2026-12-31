@@ -1180,7 +1180,7 @@ final class DesktopE2ETests: XCTestCase {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     let configURL = directory.appendingPathComponent("config.toml")
-    try "[layout]\nreserved_top = 321\n".write(to: configURL, atomically: true, encoding: .utf8)
+    try "[layout]\ndefault_column_width = 0.37\n[input]\nfocus_follows_mouse = true\nfocus_follows_mouse_delay_ms = 321\n".write(to: configURL, atomically: true, encoding: .utf8)
     let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 920, height: 620),
       styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
@@ -1196,12 +1196,13 @@ final class DesktopE2ETests: XCTestCase {
     window.makeKeyAndOrderFront(nil)
     func views(_ root: NSView) -> [NSView] { [root] + root.subviews.flatMap(views) }
     func descendants() -> [NSView] { window.contentView.map(views) ?? [] }
-    func reservedTopField() -> NSTextField? {
-      descendants().compactMap { $0 as? NSTextField }.first { $0.stringValue == "321" }
+    func field(_ value: String) -> NSTextField? {
+      descendants().compactMap { $0 as? NSTextField }.first { $0.stringValue == value }
     }
-    func targetIsVisible() -> Bool {
-      guard let target = reservedTopField(), !target.isHiddenOrHasHiddenAncestor,
-        let scroll = target.enclosingScrollView else { return false }
+    // The pages are too short to hide it at their top, so revealing it is scrolling to it.
+    func targetIsRevealed() -> Bool {
+      guard let target = field("321"), !target.isHiddenOrHasHiddenAncestor,
+        let scroll = target.enclosingScrollView, scroll.contentView.bounds.minY > 0 else { return false }
       return !target.convert(target.bounds, to: nil).intersection(scroll.convert(scroll.bounds, to: nil)).isEmpty
     }
     XCTAssertTrue(pumpApplicationEvents(until: { window.isKeyWindow && descendants().contains { $0 is NSTableView } }, timeout: 2))
@@ -1212,25 +1213,25 @@ final class DesktopE2ETests: XCTestCase {
       windowNumber: window.windowNumber, context: nil, characters: "\u{f701}",
       charactersIgnoringModifiers: "\u{f701}", isARepeat: false, keyCode: 125))
     NSApplication.shared.sendEvent(down)
-    XCTAssertTrue(pumpRunLoop(until: { sidebar.selectedRow == 1 && descendants().contains { $0 is NSStepper } }, timeout: 2),
-      "Layout must be open before searching")
-    // The Keyboard page, prebuilt hidden while the window idles, has a search field of its own.
+    XCTAssertTrue(pumpRunLoop(until: { sidebar.selectedRow == SettingsPage.sidebarRowIndex(of: .columns) && field("37") != nil }, timeout: 2),
+      "Columns must be open before searching")
+    // The Shortcuts page, prebuilt hidden while the window idles, has a search field of its own.
     let search = try XCTUnwrap(descendants().compactMap { $0 as? NSSearchField }
       .first { $0.placeholderString == "Search settings" })
     // Pumping leaves a stale window-less NSApp.currentEvent, which the field's focus guard refuses.
     search.selectText(nil)
     let editor = try XCTUnwrap(search.currentEditor() as? NSTextView)
-    editor.insertText("RESERVED_TOP", replacementRange: NSRange(location: 0, length: 0))
+    editor.insertText("FOCUS_FOLLOWS_MOUSE_DELAY_MS", replacementRange: NSRange(location: 0, length: 0))
     XCTAssertTrue(pumpRunLoop(until: { sidebar.numberOfRows == 1 }, timeout: 2))
     NSApplication.shared.sendEvent(down)
     // SwiftUI scrolls a ScrollView from the application's event loop, not from a bare run loop.
-    XCTAssertTrue(pumpApplicationEvents(until: targetIsVisible, timeout: 2),
-      "Selecting RESERVED_TOP must reveal its control in the viewport")
-    let scroll = try XCTUnwrap(reservedTopField()?.enclosingScrollView)
+    XCTAssertTrue(pumpApplicationEvents(until: targetIsRevealed, timeout: 2),
+      "Selecting the pointer delay must reveal its control in the viewport")
+    let scroll = try XCTUnwrap(field("321")?.enclosingScrollView)
     try XCTUnwrap(scroll.documentView).scroll(.zero)
     scroll.reflectScrolledClipView(scroll.contentView)
-    XCTAssertTrue(pumpApplicationEvents(until: { !targetIsVisible() }, timeout: 2),
-      "Scrolling to the top must move the reserved-area control out of the viewport")
+    XCTAssertTrue(pumpApplicationEvents(until: { !targetIsRevealed() }, timeout: 2),
+      "The page must be back at its top")
     XCTAssertEqual(sidebar.selectedRow, 0)
     let row = sidebar.rect(ofRow: 0)
     let location = sidebar.convert(NSPoint(x: row.midX, y: row.midY), to: nil)
@@ -1239,8 +1240,8 @@ final class DesktopE2ETests: XCTestCase {
         with: type, location: location, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
         windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
     }
-    XCTAssertTrue(pumpApplicationEvents(until: targetIsVisible, timeout: 2),
-      "Clicking the already-selected result must reveal the reserved-area control again")
+    XCTAssertTrue(pumpApplicationEvents(until: targetIsRevealed, timeout: 2),
+      "Clicking the already-selected result must reveal the pointer delay again")
     XCTAssertEqual(sidebar.selectedRow, 0)
   }
 

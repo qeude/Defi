@@ -51,7 +51,7 @@ struct WorkspaceSettingsView: View {
             }
           )
         ) {
-          Text("First declared workspace").tag("")
+          Text("First in the list").tag("")
           ForEach(model.config.workspaces.names, id: \.self) { name in Text(name).tag(name) }
         }
         .settingsSearchTarget(.defaultWorkspace)

@@ -46,6 +46,17 @@ struct SettingsPictureTests {
     let row = try #require(SettingsPage.sidebarRowIndex(of: page))
     sidebar.selectRowIndexes([row], byExtendingSelection: false)
     await settle(60)
+    if let query = Self.environment["DEFI_SETTINGS_SEARCH"] {
+      let search = try #require(views(content).compactMap { $0 as? NSSearchField }.first { $0.placeholderString == "Search settings" })
+      search.stringValue = query
+      search.sendAction(search.action, to: search.target)
+      await settle(20)
+      _ = window.makeFirstResponder(search)
+      window.sendEvent(try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+        windowNumber: window.windowNumber, context: nil, characters: "\u{f701}", charactersIgnoringModifiers: "\u{f701}",
+        isARepeat: false, keyCode: 125)))
+      await settle(100)
+    }
     content.layoutSubtreeIfNeeded()
     let bitmap = try #require(content.bitmapImageRepForCachingDisplay(in: content.bounds))
     content.cacheDisplay(in: content.bounds, to: bitmap)
