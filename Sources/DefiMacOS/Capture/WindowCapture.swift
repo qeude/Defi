@@ -200,10 +200,12 @@ private func windowPixelsSurface(_ image: CGImage) -> CVPixelBuffer? {
   guard let buffer = windowPixelsBuffer(width: image.width, height: image.height) else { return nil }
   CVPixelBufferLockBaseAddress(buffer, [])
   defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
-  // The picture's own space: pixels are copied as captured.
-  guard let space = image.colorSpace, let context = CGContext(data: CVPixelBufferGetBaseAddress(buffer),
+  // The picture's own space: pixels are copied as captured. A bitmap takes no other kind than RGB.
+  let own = image.colorSpace.flatMap { $0.model == .rgb && $0.supportsOutput ? $0 : nil }
+  guard let context = CGContext(data: CVPixelBufferGetBaseAddress(buffer),
     width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(buffer),
-    space: space, bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+    space: own ?? CGColorSpaceCreateDeviceRGB(),
+    bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
   else { return nil }
   context.interpolationQuality = .none
   context.setBlendMode(.copy)
