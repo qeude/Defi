@@ -47,7 +47,7 @@ Input that comes before a motion does: the shortcut modifier, the pointer reachi
 a click outside the focused one, Command-Tab, Command-N, Command-W, a shortcut with two modifiers, three
 fingers landing, or an app making a window. Typing, copying, scrolling and clicks in the focused
 window ask for nothing. Only the windows in view whose picture is too old to depart with are recaptured.
-A script's command waits for the picture of the app in front on its own connection, 50 ms at most, or the motion would show the old text
+A script's command waits for the picture of the front window on its own connection, 50 ms at most, or the motion would show the old text
 for about 50 ms. No capture may hold navigation: any other motion nothing announced departs at once with old pictures,
 and the new ones replace them within the first frames, without a dissolve. A shortcut of one modifier pressed just
 before it, as one another app runs `defi` with, announces the next ones.

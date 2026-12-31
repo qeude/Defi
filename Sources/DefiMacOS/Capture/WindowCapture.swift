@@ -892,12 +892,13 @@ final package class WindowCaptureCache {
     // WindowServer can take tens of milliseconds to list its windows: a command waits, so it takes the last list.
     let listed = command == nil ? ribbonProxyOnScreenWindows() : RibbonProxyStore.shared.onScreen
     let frames = Dictionary(listed.filter { ribbonProxyVisibleOnScreen($0.frame) }.map { ($0.id, $0.frame) }) { first, _ in first }
-    // WindowServer captures one window at a time: the app in front, where someone types, goes first.
-    let ordered = due.filter { $0.processID == frontmost } + due.filter { $0.processID != frontmost }
+    // WindowServer lists windows front to back and captures them one at a time: the one typed in goes first.
+    let front = listed.first { window in queue.windows.contains { $0.id == window.id && $0.processID == frontmost } }?.id
+    let ordered = due.filter { $0.id == front } + due.filter { $0.id != front }
     let captures = ordered.compactMap { window -> (number: CGWindowID, request: RibbonProxyRefresh, awaited: DispatchGroup?)? in
       guard let frame = frames[window.id], let number = CGWindowID(exactly: window.id.rawValue) else { return nil }
       return (number, RibbonProxyRefresh(id: window.id, appID: window.appID, processID: window.processID,
-        frame: frame, distance: 0), window.processID == frontmost ? command : nil)
+        frame: frame, distance: 0), window.id == front ? command : nil)
     }
     windowCapturesUnderWay.withLock { started in for capture in captures { started[capture.request.id] = now } }
     for capture in captures { capture.awaited?.enter() }
