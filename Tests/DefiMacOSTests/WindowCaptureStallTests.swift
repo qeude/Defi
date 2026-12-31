@@ -44,6 +44,19 @@ struct WindowCaptureStallTests {
     }
     #expect(resumed == [], "Captures resume once the stalled ones return")
   }
+
+  @Test func `An area that stalls leaves those read before it`() throws {
+    let context = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 0,
+      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+    let image = try #require(context?.makeImage()), release = DispatchSemaphore(value: 0)
+    defer { release.signal() }
+    let capture = boundedAreaCaptures(deadline: 0.1) { windows, _ in
+      if windows == [2] { release.wait() }
+      return image
+    }
+    let images = capture([1, 2, 3].map { WindowAreaRead(windows: [$0], area: .zero) })
+    #expect(images.map { $0 != nil } == [true, false, false])
+  }
 }
 
 private func statusAnswers(within seconds: Double) -> Bool {
