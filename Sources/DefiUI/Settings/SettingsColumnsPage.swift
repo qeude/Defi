@@ -94,10 +94,9 @@ private struct FocusedColumnChoices: View {
           .background(LinearGradient(colors: [Color(hex: 0x1B3A8C), Color(hex: 0x0B1330)], startPoint: .bottomLeading, endPoint: .topTrailing))
           .clipShape(shape)
           .overlay { shape.inset(by: -3).strokeBorder(Color.accentColor, lineWidth: 2.5).opacity(selected ? 1 : 0) }
-          .settingsTallRowTopBlur()
           .padding(.bottom, 6)
-        Text(title).fontWeight(selected ? .semibold : .regular).settingsTopBlur()
-        Text(caption).font(.caption).foregroundStyle(.secondary).settingsTopBlur()
+        Text(title).fontWeight(selected ? .semibold : .regular)
+        Text(caption).font(.caption).foregroundStyle(.secondary)
       }
       .multilineTextAlignment(.center)
       .frame(maxWidth: .infinity)

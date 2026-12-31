@@ -29,7 +29,6 @@ extension View {
       .background(SettingsStageBackground())
       .environment(\.colorScheme, .dark)
       .clipped()
-      .settingsTallRowTopBlur()
       .settingsEdgeToEdge()
   }
 }

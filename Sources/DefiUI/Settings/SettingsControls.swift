@@ -314,7 +314,6 @@ struct SettingsWarning<Action: View>: View {
     .padding(.horizontal, 12)
     .padding(.vertical, 8)
     .background(Color.orange.opacity(0.12))
-    .settingsTopBlur()
     .settingsEdgeToEdge()
   }
 }
