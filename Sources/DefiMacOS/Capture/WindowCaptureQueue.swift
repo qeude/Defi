@@ -37,7 +37,7 @@ struct WindowCaptureQueue {
   /// Missing or resized windows are captured at once; after a landing, windows in view
   /// and Overview cards are recaptured too, others when older than a minute.
   // shortcut: unchanged windows are recaptured too; a per-window damage signal would skip them.
-  mutating func due(at now: CFTimeInterval, afterLanding: Bool, warm: Set<WindowID>,
+  mutating func due(at now: CFTimeInterval, afterLanding: Bool,
     picture: (WindowID) -> WindowPicture?) -> [RibbonProxyRefresh] {
     let due = windows.filter { window in
       let isCard = overviewRefreshes.contains(window.id)
@@ -48,15 +48,19 @@ struct WindowCaptureQueue {
       if picture.capturedAt == 0 { return true }
       // Reduced to fit the byte cap: recaptured once shown, not on every landing.
       if picture.isReduced && window.distance > 0 && !isCard { return false }
-      // Aged pictures refresh only with a landing, or on screen while the user is active.
+      // Aged pictures refresh only with a landing, or at a sign of the next motion.
       // Outstanding Overview refreshes stay selected across passes until attempted.
       let age = now - picture.capturedAt
       return (isCard && (!canCaptureDirect || age > ribbonProxyPictureFreshness))
         || (afterLanding && age > (window.distance == 0 ? ribbonProxyPictureFreshness : 60))
-        || warm.contains(window.id)
     }.sorted { $0.distance < $1.distance }
     // A card still fresh needs nothing more from this opening.
     overviewRefreshes.formIntersection(due.map(\.id))
     return due
   }
+}
+
+/// Whether a picture is too old for a motion that may follow. The app worked in changes most; windows beside it age longer.
+func windowPictureIsDue(age: CFTimeInterval, isFrontmost: Bool, maximumAge: CFTimeInterval? = nil) -> Bool {
+  age > maximumAge ?? (isFrontmost ? 2.5 : 6)
 }

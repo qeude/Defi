@@ -7,6 +7,7 @@ import DefiModel
 import OSLog
 import QuartzCore
 import ScreenCaptureKit
+import Synchronization
 import VideoToolbox
 
 let ribbonProxyLogger = Logger(subsystem: "com.qeude.defi", category: "ribbon-proxy")
@@ -195,6 +196,8 @@ final class RibbonProxyPresenter {
   static var dimFocus: (current: WindowID?, previous: WindowID?) = (nil, nil)
   /// When the desktop's focus last moved: the previous window is still lit only while its dim fades in.
   static var dimFocusChangedAt: CFTimeInterval = 0
+  /// Read by the event tap thread.
+  nonisolated static let focusedWindow = Atomic<UInt64>(0)
   /// Floating windows, which no native dim covers, so their cards stay lit too.
   static var floatingWindowIDs: Set<WindowID> = []
   /// Each other monitor's selection, which the native dim leaves lit.
@@ -208,6 +211,7 @@ final class RibbonProxyPresenter {
   static func setDimFocus(_ windowID: WindowID?) {
     guard dimFocus.current != windowID else { return }
     dimFocus = (windowID, dimFocus.current)
+    focusedWindow.store(windowID?.rawValue ?? 0, ordering: .relaxed)
     dimFocusChangedAt = CACurrentMediaTime()
   }
   /// Native corner radii, so each card and its ring match the real window's.
@@ -256,8 +260,10 @@ final class RibbonProxyPresenter {
   /// The shortcut's modifier is down: a motion may follow. At rest a ProMotion display and the GPU slow down, and drew
   /// the first frames of a motion late: some 50 ms of drawing every frame wakes them.
   static func expectMotion(modifierHeld held: Bool) {
+    let pressed = held && !modifierHeld
     modifierHeld = held
     guard held, enabled else { return }
+    if pressed { WindowCaptureCache.motionMayFollow(maximumAge: 0.5) }
     for presenter in presenters.values { presenter.warm() }
   }
 
@@ -485,6 +491,13 @@ final class RibbonProxyPresenter {
     else {
       DispatchQueue.main.async { WindowCaptureCache.shared.requestBackground(screen) }
       return fallback("background")
+    }
+    // A click moves the strip within milliseconds, and nothing announces a script's command.
+    if !presenting, !holds {
+      // A click moves the focus first: the window it leaves was the one worked in.
+      let focused = Set([Self.dimFocus.current, CACurrentMediaTime() - Self.dimFocusChangedAt < 0.5 ? Self.dimFocus.previous : nil].compactMap { $0 })
+      awaitDuePictures(windows.filter { $0.appID != "" && $0.card == nil && windowProxyVisibleOverlap($0.from, area) > 1.01 }
+        .sorted { focused.contains($0.id) && !focused.contains($1.id) }, focused: focused)
     }
     // A released gesture also brings back windows it drew on screen but that rest off it.
     let drawnOnScreen = panRelease == nil ? [] : Set(windowLayers.compactMap { id, layer in
@@ -914,6 +927,8 @@ final class RibbonProxyPresenter {
       window.appID != "" && window.card == nil && !veiled.contains(window.id) && window.to.ribbonIntersects(area)
         && pictures.picture(window.id).map { veiledSince - $0.capturedAt > ribbonProxyPictureFreshness } == true
     }.map(\.id))
+    // Its capture did not come in time: shown as soon as it does.
+    refreshing.formUnion(shown.map(\.id).filter { !veiled.contains($0) && windowCaptureIsUnderWay($0) })
     let unpictured = shown.filter { pictures.picture($0.id) == nil }.map(\.id.rawValue)
     // Pictures that do not match their window's size or are old: the landing shows the
     // live content reflowed or changed, which reads as a zoom or resize.
@@ -1322,6 +1337,9 @@ final class RibbonProxyPresenter {
         !ribbonProxyPictureMatches(captured: $0.size, native: window.frame)
       } == true
     })
+    // A picture that came with the landing is drawn first: the fills below are taken from it, and a card still
+    // waiting to show it went clear, onto the desktop.
+    picturesArrived()
     // Always a cross-fade, never a cut: stale or resized pictures dissolve smoothly
     // directly into the live windows already in place below, without stalling to recapture.
     if let layers {
@@ -1339,7 +1357,7 @@ final class RibbonProxyPresenter {
           abs(to.width - from.width) < 40, abs(to.height - from.height) < 40 else { continue }
         let starts = Dictionary(sublayerFrames(layer, size: from.size).map { (ObjectIdentifier($0.0), $0.1) }) { a, _ in a }
         ribbonProxyGlide(layer, from: from, to: to, duration: duration, timing: easing)
-        if let content = layer.sublayers?.first(where: { $0.name == "content" }),
+        if let content = layer.sublayers?.first(where: { $0.name == "content" }), content.contents != nil,
           let picture = WindowCaptureStore.shared.picture(id) {
           content.backgroundColor = ribbonProxyEdgeFill(picture, drawn: ribbonProxyDrawnSize(content), covering: CGSize(
             width: max(from.width, to.width), height: max(from.height, to.height)))

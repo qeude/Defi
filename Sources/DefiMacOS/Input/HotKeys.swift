@@ -295,6 +295,16 @@ public final class HotKeyManager {
           .interceptModDrag(type: type, event: event)
       }, role: .modDrag)
       try context.installTap(options: inputMonitorTapOptions, mask: mask, callback: callback)
+      if pointerMotionHandler == nil {
+        _ = try? context.installTap(options: .listenOnly, mask: 1 << CGEventMask(CGEventType.mouseMoved.rawValue),
+          callback: { _, type, event, userInfo in
+            guard let userInfo else { return Unmanaged.passUnretained(event) }
+            let context = Unmanaged<InputMonitor>.fromOpaque(userInfo).takeUnretainedValue()
+            guard type == .mouseMoved else { return context.handle(type: type, event: event) }
+            context.notePointer(at: event.location, timestamp: Double(event.timestamp) / 1_000_000_000)
+            return Unmanaged.passUnretained(event)
+          })
+      }
     } catch {
       context.stop()
       throw error
@@ -392,6 +402,8 @@ public final class HotKeyManager {
 
 final class InputMonitor: @unchecked Sendable {
   private static let commandTabKeyCode = CGKeyCode(48)
+  /// N on most layouts; elsewhere the opening waits for its pictures.
+  private static let newWindowKeyCode = CGKeyCode(45)
 
   private var bindings: [Key: String] {
     didSet { keySides = ModifierSides(bindings.keys.map(\.modifierBits)) }
@@ -535,11 +547,22 @@ final class InputMonitor: @unchecked Sendable {
     textInputFocused: @escaping @Sendable () -> Bool = { settingsTextInputFocused.withLock { $0 } },
     overviewTextInputFocused: @escaping @Sendable () -> Bool = { DefiMacOS.overviewTextInputFocused.withLock { $0 } },
     keyboardCaptured: @escaping @Sendable () -> Bool = { false },
+    motionSign: @escaping @Sendable (_ maximumAge: TimeInterval?) -> Void = { WindowCaptureCache.motionMayFollow(maximumAge: $0) },
+    pointerSigned: @escaping @Sendable (WindowID) -> Void = { WindowCaptureCache.motionMayFollow(pointerOver: $0) },
+    windowAt: @escaping @Sendable (CGPoint) -> WindowID? = { point in
+      RibbonProxyStore.shared.onScreen.first { window in
+        window.layer == 0 && window.processID != getpid()
+          && CGRect(x: window.frame.x, y: window.frame.y, width: window.frame.width, height: window.frame.height).contains(point)
+      }?.id
+    },
     secureInputEnabled: @escaping @Sendable () -> Bool = { IsSecureEventInputEnabled() },
     uptime: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
     afterPendingTouches: @escaping (_ delay: TimeInterval, _ body: @escaping () -> Void) -> Void = InputMonitor.afterPendingTouches
   ) {
     self.afterPendingTouches = afterPendingTouches
+    self.motionSign = motionSign
+    self.pointerSigned = pointerSigned
+    self.windowAt = windowAt
     self.bindings = bindings
     keySides = ModifierSides(bindings.keys.map(\.modifierBits))
     mouseSides = ModifierSides(mouseBindings.keys.map(\.modifierBits))
@@ -773,7 +796,6 @@ final class InputMonitor: @unchecked Sendable {
       return Unmanaged.passUnretained(event)
     }
     let timestamp = Double(event.timestamp) / 1_000_000_000
-    wakeKeepWarmOnInput()
     if eventTracksPhysicalPointerMotion(type) {
       pointerMotionTracker.record(timestamp: timestamp)
       if type == .mouseMoved, tracksPointerWindowTransitions {
@@ -782,6 +804,7 @@ final class InputMonitor: @unchecked Sendable {
         let rawWindowID = event.getIntegerValueField(
           .mouseEventWindowUnderMousePointer
         )
+        notePointer(at: event.location, timestamp: timestamp)
         enqueuePointerMotionIfNeeded(
           PointerMotionInvocation(
             windowID: mouseFocusIntentWindowID(rawWindowID: rawWindowID),
@@ -847,6 +870,7 @@ final class InputMonitor: @unchecked Sendable {
     if isDefiTextInput && (isKeyDown || type == .flagsChanged) {
       return Unmanaged.passUnretained(event)
     }
+    noteMotionSign(type, event)
     if type == .flagsChanged {
       let bits = sidedModifierBits(event.flags)
       // Shift added to the modifier is a shortcut too.
@@ -900,6 +924,39 @@ final class InputMonitor: @unchecked Sendable {
         .flatMap { $0 == 0 ? nil : $0 })
     return Unmanaged.passUnretained(event)
   }
+
+  /// Tap thread. What brings another window forward, opens or closes one: a click outside the window worked in, Command-Tab,
+  /// Command-N, Command-W, or a launcher's shortcut, which holds two modifiers, or a shortcut that did before.
+  /// Typing, copying, accents and clicks in it do not.
+  private func noteMotionSign(_ type: CGEventType, _ event: CGEvent) {
+    if eventIsMouseButtonDown(type) {
+      let window = windowAt(event.location)?.rawValue
+      if window == nil || window != RibbonProxyPresenter.focusedWindow.load(ordering: .relaxed) { motionSign(nil) }
+      return
+    }
+    guard type == .keyDown, event.getIntegerValueField(.keyboardEventAutorepeat) == 0 else { return }
+    let code = CGKeyCode(event.getIntegerValueField(.keyboardEventKeycode)), command = event.flags.contains(.maskCommand)
+    let held = [CGEventFlags.maskCommand, .maskControl, .maskAlternate].count { event.flags.contains($0) }
+    guard held > 0 else { return }
+    let announces = held >= 2 || command && (code == Self.commandTabKeyCode || code == Self.newWindowKeyCode || lock.withLock({ closeWindowKeyCodes }).contains(code))
+    let learned = motionShortcuts.withLock { $0.pressed(Key(code: code, flags: event.flags.rawValue), at: ProcessInfo.processInfo.systemUptime) }
+    if announces || learned { motionSign(nil) }
+  }
+  private var pointerSign: (window: WindowID?, movedAt: TimeInterval) = (nil, 0)
+
+  /// Tap thread, for each move. A click follows the pointer onto another window: its press leaves no time to capture.
+  /// Where focus follows the pointer, reaching the window is too late: starting to move announces it.
+  func notePointer(at point: CGPoint, timestamp: TimeInterval) {
+    let window = windowAt(point), settled = timestamp - pointerSign.movedAt > 1
+    defer { pointerSign = (window, timestamp) }
+    guard let window, window != pointerSign.window || settled, settled && tracksPointerWindowTransitions
+      || window.rawValue != RibbonProxyPresenter.focusedWindow.load(ordering: .relaxed) else { return }
+    pointerSigned(window)
+  }
+  /// From the last list of windows: events another app posts do not say which one they are over.
+  private let windowAt: @Sendable (CGPoint) -> WindowID?
+  private let pointerSigned: @Sendable (WindowID) -> Void
+  private let motionSign: @Sendable (_ maximumAge: TimeInterval?) -> Void
 
   private func boundKey(_ code: CGKeyCode, _ flags: CGEventFlags) -> Key {
     let (bindings, sides) = lock.withLock { (self.bindings, keySides) }
@@ -1169,7 +1226,7 @@ final class InputMonitor: @unchecked Sendable {
     else { return Unmanaged.passUnretained(event) }
     _ = lock.withLock { capturedMouseButtons.insert(button) }
     let timestamp = Double(event.timestamp) / 1_000_000_000
-    wakeKeepWarmOnInput()
+    motionSign(nil)
     if modifierBits != 0 || lock.withLock({ cheatsheetVisible }) {
       deliverCheatsheet(.keyDown(modifiersHeld: modifierBits != 0))
     }
@@ -1202,7 +1259,7 @@ final class InputMonitor: @unchecked Sendable {
       holdPointer(at: event.location, pressed: true)
       lock.withLock { modDrag = (event.location, false, false) }
       // The passive tap and the mouse monitor never see this press: what they record happens here.
-      wakeKeepWarmOnInput()
+      motionSign(nil)
       capturedModifierReleaseState.reset()
       event.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: Int64(windowID.rawValue))
       recordGeneralUserInput(type: type, event: event, isDefiTextInput: false)
@@ -1331,7 +1388,11 @@ final class InputMonitor: @unchecked Sendable {
     (swipeLocation, swipeTimestamp) = (event.location, Double(event.timestamp) / 1_000_000_000)
     let counts = [modifierBits == nil ? nil : scrollGestureFingers, overviewSwipe?.fingers].compactMap { $0 }
     let (touches, began) = restingTouches.swiping(touches, at: event.timestamp, counts: counts)
-    if restingTouches.landedAt == event.timestamp { landed = (event.flags, announcedModifierBits) }
+    if restingTouches.landedAt == event.timestamp {
+      landed = (event.flags, announcedModifierBits)
+      // Fewer fingers point, click and scroll.
+      if touches.count >= max(3, counts.min() ?? .max) { motionSign(0.5) }
+    }
     // The swipe was theirs since they landed, unless one was already under way.
     if let began, scrollGestures.pan == nil, !overviewStripSwipe.isPanning, overviewSwipe?.isActive != true,
       let landing = event.copy() {

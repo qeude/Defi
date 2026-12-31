@@ -719,12 +719,14 @@ final class ParkingCoverManager {
   }
 
   /// macOS announces no change of the desktop picture, nor an icon dropped on it: compares what the covers show
-  /// with the desktop, every frame or two after a hint or a change, then less and less often.
-  func watchWallpaper() {
+  /// with the desktop, every frame or two after a hint or a change, then less and less often until it rests.
+  /// `unannounced`: it changed without a hint, as a widget or an icon does, and may again: watched a minute longer.
+  func watchWallpaper(unannounced: Bool = false) {
     guard enabled, reads else { return }
     wallpaperWatch?.cancel()
+    watchesWallpaper = true
     wallpaperWatch = Task { [weak self] in
-      var pause = 0.016, changes = 0, first = self?.wallpapers.isEmpty == true
+      var pause = 0.016, changes = 0, quiet = 0, first = self?.wallpapers.isEmpty == true
       while true {
         try? await Task.sleep(for: .seconds(pause), tolerance: .seconds(pause / 4))
         guard !Task.isCancelled, let self, enabled else { return }
@@ -739,8 +741,20 @@ final class ParkingCoverManager {
         changes = changed ? changes + 1 : 0
         // Followed frame by frame for a fade; a picture that never rests is worth ten reads a second.
         pause = !changed || lacksWallpaper ? min(pause * 1.25, 2) : changes < 120 ? 0.016 : 0.1
+        quiet = changed || pause < 2 ? 0 : quiet + 1
+        if quiet > (unannounced ? 30 : 0), !lacksWallpaper { watchesWallpaper = false; return }
       }
     }
+  }
+
+  private var watchesWallpaper = false, wallpaperCheckedAt: TimeInterval = 0
+
+  /// A motion landed or may follow: one read, no more often than a watch at rest.
+  func checkWallpaper() {
+    let now = ProcessInfo.processInfo.systemUptime
+    guard enabled, reads, !watchesWallpaper, now - wallpaperCheckedAt > 2 else { return }
+    wallpaperCheckedAt = now
+    Task { if await wallpaperChanged(), !watchesWallpaper { watchWallpaper(unannounced: true) } }
   }
 
   private func wallpaperChanged() async -> Bool {

@@ -706,14 +706,59 @@ final package class WindowCaptureStore: @unchecked Sendable {
   }
 }
 
-private let keepWarmParked = Atomic<Bool>(false)
+/// When a sign of motion last had each window captured: one press sends several signs, and the motion waits for its picture.
+private let windowCapturesUnderWay = Mutex<[WindowID: CFTimeInterval]>([:])
+func windowCaptureIsUnderWay(_ id: WindowID) -> Bool {
+  windowCapturesUnderWay.withLock { started in
+    started = started.filter { CACurrentMediaTime() - $0.value < 0.3 }
+    return started[id] != nil
+  }
+}
 
-/// Called on the event tap thread for each input event: re-arms an idle-parked keep-warm loop once.
-func wakeKeepWarmOnInput() {
-  guard keepWarmParked.load(ordering: .relaxed),
-    keepWarmParked.exchange(false, ordering: .acquiringAndReleasing)
-  else { return }
-  DispatchQueue.main.async { MainActor.assumeIsolated { WindowCaptureCache.shared.keepWarm() } }
+/// Shortcuts of one modifier that started a motion nothing had announced, as those another app runs `defi` with. Learned as
+/// they are used, since most only edit text.
+struct MotionShortcuts {
+  private var last: (key: Key, at: TimeInterval)?, learned: Set<Key> = []
+
+  /// Whether a motion usually follows.
+  mutating func pressed(_ key: Key, at time: TimeInterval) -> Bool {
+    last = (key, time)
+    return learned.contains(key)
+  }
+  mutating func motionBegan(at time: TimeInterval) {
+    if let last, time - last.at < 0.3 { learned.insert(last.key) }
+    last = nil
+  }
+}
+let motionShortcuts = Mutex(MotionShortcuts())
+
+/// Blocks the navigation actor until the windows in view have pictures fit to depart with, 50 ms at most, as for a
+/// window that spawns: an old picture blinks out what was typed since. Costs nothing when they are recent.
+func awaitDuePictures(_ windows: [RibbonProxyWindow], focused: Set<WindowID>) {
+  let store = WindowCaptureStore.shared, service = windowCaptureService
+  guard service.canCaptureDirect, RibbonProxyStore.shared.isAuthorized else { return }
+  func due() -> [RibbonProxyWindow] {
+    let now = CACurrentMediaTime()
+    return windows.filter { window in
+      store.picture(window.id).map { windowPictureIsDue(age: now - $0.capturedAt, isFrontmost: focused.contains(window.id)) } == true
+    }
+  }
+  let started = CACurrentMediaTime(), waiting = due()
+  guard !waiting.isEmpty else { return }
+  motionShortcuts.withLock { $0.motionBegan(at: started) }
+  for window in waiting where !windowCaptureIsUnderWay(window.id) {
+    guard let number = CGWindowID(exactly: window.id.rawValue) else { continue }
+    windowCapturesUnderWay.withLock { $0[window.id] = started }
+    DispatchQueue.global(qos: .userInteractive).async {
+      guard case .image(let captured) = service.capture(number: number, id: window.id,
+        processID: window.processID, fallbackFrame: window.from), let picture = windowPicture(captured) else { return }
+      store.setPicture(picture, for: RibbonProxyRefresh(id: window.id, appID: window.appID, processID: window.processID,
+        frame: captured.frame, distance: 0), enforcingBudget: false)
+      NavigationActor.enqueue { RibbonProxyPresenter.picturesArrived() }
+    }
+  }
+  while CACurrentMediaTime() - started < 0.05, !due().isEmpty { usleep(1_000) }
+  ribbonProxyLogger.notice("depart-wait windows=\(waiting.count) late=\(due().count) ms=\(Int((CACurrentMediaTime() - started) * 1_000))")
 }
 
 /// Main-thread side: decides what to capture and when, for every consumer.
@@ -725,9 +770,6 @@ final package class WindowCaptureCache {
   /// Includes a pass waiting out a motion: it still captures once the motion ends.
   package var isCapturing: Bool { refresh != nil || slowCapturesRunning }
   private var refresh: Task<Void, Never>?
-  private var warming: Task<Void, Never>?
-  /// Aged pictures on screen that the next pass refreshes.
-  private var warmIDs: Set<WindowID> = []
   private var refreshDue: CFTimeInterval = 0
   private var refreshQueuedSoon = false
   /// The last pass found a motion running: retry shortly, never in a tight loop.
@@ -804,57 +846,63 @@ final package class WindowCaptureCache {
       }
     }
     for processID in Set(windows.map(\.processID)) { prepareIcon(processID) }
+    if afterLanding {
+      refreshAgedBackgrounds()
+      ParkingCoverManager.shared.checkWallpaper()
+    }
     // Right after a landing: rapid navigation would otherwise start the next motion
     // first, and pictures aged until every arrival showed an old one under a veil.
     scheduleRefresh(after: afterLanding ? 0.05 : 0.5, afterLanding: afterLanding)
   }
 
-  /// While someone uses the Mac, visible windows are recaptured on a gentle cadence so
-  /// the next motion departs with a recent picture and a window opening can hold the screen
-  /// (pictures under `ribbonProxyPictureFreshness`). An idle desktop parks the loop until
-  /// the next input event; fresh pictures or a running motion capture nothing, and
-  /// ScreenCaptureKit never refreshes a picture that is merely old.
-  fileprivate func keepWarm() {
-    guard warming == nil else { return }
-    warming = Task { [weak self] in
-      while !Task.isCancelled {
-        try? await Task.sleep(for: .seconds(2.5))
-        guard let self else { return }
-        guard RibbonProxyRenderer.shared.enabled else { warming = nil; return }
-        guard CGEventSource.secondsSinceLastEventType(.combinedSessionState,
-          eventType: CGEventType(rawValue: ~0)!) < ribbonProxyPictureFreshness
-        else {
-          warming = nil
-          keepWarmParked.store(true, ordering: .releasing)
-          return
-        }
-        guard RibbonProxyStore.shared.isAuthorized, windowCaptureService.canCaptureDirect,
-          !RibbonProxyStore.shared.isMoving
-        else { continue }
-        // Checked here, in memory, against the last pass's WindowServer list: a pass only
-        // starts when a capture is due. Not `distance`: a staircase offsets it from the screen.
-        let now = CACurrentMediaTime(), store = WindowCaptureStore.shared
-        // Wallpaper and desktop icons change without any signal: recaptured when aged,
-        // aged from the attempt so a failing capture never retries every tick.
-        let staleScreens = RibbonProxyStore.shared.allScreens.filter {
-          backgroundCapturedAt[$0.displayID].map { now - $0 > ribbonProxyBackgroundMaxAge } == true
-        }
-        for screen in staleScreens {
-          pendingDisplays[screen.displayID] = screen
-          agedBackgrounds.insert(screen.displayID)
-          backgroundCapturedAt[screen.displayID] = now
-        }
-        let shown = Set(RibbonProxyStore.shared.onScreen.filter { ribbonProxyVisibleOnScreen($0.frame) }.map(\.id))
-        // The app worked in keeps fresh pictures; static windows beside it age longer.
-        let frontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier
-        let due = queue.windows.filter { window in
-          let maximumAge: CFTimeInterval = window.processID == frontmost ? 2.5 : 6
-          return shown.contains(window.id) && store.picture(window.id).map { now - $0.capturedAt > maximumAge } == true
-        }.map(\.id)
-        guard !due.isEmpty || !staleScreens.isEmpty else { continue }
-        warmIDs = Set(due)
-        scheduleRefresh(after: 0, afterLanding: false)
+  /// Input that often comes before a motion: a modifier, a click, fingers landing, Return, a window on its way.
+  nonisolated static func motionMayFollow(maximumAge: CFTimeInterval? = nil, pointerOver window: WindowID? = nil) {
+    DispatchQueue.main.async { MainActor.assumeIsolated { shared.refreshForMotion(maximumAge: maximumAge, pointerOver: window) } }
+  }
+
+  /// Windows in view whose picture is too old to depart with are captured now. Nothing captures them while someone
+  /// only types or reads: macOS 15 may light its recording indicator for each capture (issue #778).
+  private func refreshForMotion(maximumAge: CFTimeInterval?, pointerOver pointed: WindowID?) {
+    guard RibbonProxyRenderer.shared.enabled, RibbonProxyStore.shared.isAuthorized,
+      windowCaptureService.canCaptureDirect, !RibbonProxyStore.shared.isMoving else { return }
+    let now = CACurrentMediaTime(), store = WindowCaptureStore.shared
+    let frontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier
+    // In memory, as most signs find fresh pictures: WindowServer lists its windows only for a capture.
+    let shown = Set(RibbonProxyStore.shared.onScreen.filter { ribbonProxyVisibleOnScreen($0.frame) }.map(\.id))
+    // The Dock, the menu bar or a window Defi leaves alone.
+    if let pointed, !shown.contains(pointed) || !queue.windows.contains(where: { $0.id == pointed }) { return }
+    ParkingCoverManager.shared.checkWallpaper()
+    let due = queue.windows.filter { window in
+      shown.contains(window.id) && !windowCaptureIsUnderWay(window.id) && store.picture(window.id).map {
+        windowPictureIsDue(age: now - $0.capturedAt, isFrontmost: window.processID == frontmost, maximumAge: maximumAge)
+      } == true
+    }
+    guard !due.isEmpty else { return }
+    let frames = Dictionary(ribbonProxyOnScreenWindows().filter { ribbonProxyVisibleOnScreen($0.frame) }
+      .map { ($0.id, $0.frame) }) { first, _ in first }
+    for window in due {
+      guard let frame = frames[window.id], let number = CGWindowID(exactly: window.id.rawValue) else { continue }
+      windowCapturesUnderWay.withLock { $0[window.id] = now }
+      let request = RibbonProxyRefresh(id: window.id, appID: window.appID, processID: window.processID,
+        frame: frame, distance: 0), service = windowCaptureService
+      // Outside the passes, which wait out a motion: this one may already have started.
+      Task.detached(priority: .userInitiated) {
+        guard case .image(let captured) = service.capture(number: number, id: request.id,
+          processID: request.processID, fallbackFrame: frame), let picture = windowPicture(captured) else { return }
+        store.setPicture(picture, for: request, enforcingBudget: false)
+        NavigationActor.enqueue { RibbonProxyPresenter.picturesArrived() }
       }
+    }
+  }
+  /// Desktop icons change without any signal: an aged wallpaper is read again as a motion lands.
+  private func refreshAgedBackgrounds() {
+    let now = CACurrentMediaTime()
+    for screen in RibbonProxyStore.shared.allScreens
+    where backgroundCapturedAt[screen.displayID].map({ now - $0 > ribbonProxyBackgroundMaxAge }) == true {
+      pendingDisplays[screen.displayID] = screen
+      agedBackgrounds.insert(screen.displayID)
+      // Aged from the attempt, so a failing capture never retries at every landing.
+      backgroundCapturedAt[screen.displayID] = now
     }
   }
 
@@ -908,7 +956,6 @@ final package class WindowCaptureCache {
   // Throttled, not debounced: rapid navigation must not postpone captures
   // forever. A running batch is never cancelled; it reruns once.
   private func scheduleRefresh(after delay: TimeInterval, afterLanding: Bool) {
-    keepWarm()
     refreshAfterLanding = refreshAfterLanding || afterLanding
     guard !refreshing else {
       refreshQueued = true
@@ -967,8 +1014,6 @@ final package class WindowCaptureCache {
     let store = WindowCaptureStore.shared, ribbon = RibbonProxyStore.shared
     guard !ribbon.isMoving else { return deferForMotion(afterLanding: afterLanding) }
     // One WindowServer list per pass gives native frames, stacking and liveness at once.
-    let warm = warmIDs
-    warmIDs = []
     let known = store.pictureIDs.union(queue.windows.map(\.id))
     let onScreen = ribbonProxyOnScreenWindows(), shown = Set(onScreen.map(\.id))
     // Hidden and minimized windows are alive but absent from the on-screen list.
@@ -993,7 +1038,7 @@ final package class WindowCaptureCache {
       }
     }
     let now = CACurrentMediaTime()
-    var requests = queue.due(at: now, afterLanding: afterLanding, warm: warm, picture: store.picture)
+    var requests = queue.due(at: now, afterLanding: afterLanding, picture: store.picture)
     // The wallpaper gates every presentation, so it is captured first, once per
     // display geometry. A display gone or reshaped since its request uses its current geometry.
     let screens = Dictionary(ribbon.allScreens.map { ($0.displayID, $0) }) { first, _ in first }

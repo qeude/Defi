@@ -187,7 +187,7 @@ window whose Space slides is frozen. The hidden set lags a landing by up to 75 m
 showing one point counts as parked too, and the overlay lifts only once the covers are placed
 under it. Without the symbols, the cover is put back at the next layout pass. macOS announces no change of the desktop
 picture, so Defi compares the covered corners with the desktop: every frame or two after a
-hint, then less and less often, down to every 2 seconds. Without Screen Recording there is
+hint, then less and less often until it rests, then once as a motion lands or may follow. Without Screen Recording there is
 no wallpaper to draw, and a 1 pt black line covers the sliver but not the shadow. While
 the daemon restarts, nothing covers either. A process that exits while it reads the screen makes
 macOS ask the user about direct access to the screen, so Defi stops reading it first when it quits.

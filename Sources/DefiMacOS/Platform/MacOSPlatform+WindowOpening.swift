@@ -73,6 +73,7 @@ extension MacOSPlatform {
     launching: Bool = false,
     shown: @escaping @MainActor @Sendable () -> Void = {}) -> NewWindowFollow? {
     guard RibbonProxyRenderer.shared.enabled else { return nil }
+    WindowCaptureCache.motionMayFollow()
     let follow = NewWindowFollow()
     let siblings = processIDs.filter { $0.value == processID }.compactMap { CGWindowID(exactly: $0.key.rawValue) }
     let guesses = !siblings.contains { SkyLight.windowTraits($0).map { showsSheetOrZooms(tags: $0.tags) } ?? false }

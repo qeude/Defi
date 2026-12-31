@@ -42,6 +42,15 @@ capture sessions, no disk cache, and no frame history. Persistent per-window
 streams kept the capture badge on captured windows and disrupted ribbon motion,
 so every capture is one-shot.
 
+No timer recaptures windows either: macOS 15 may light its indicator for each capture (issue #778).
+Input that comes before a motion does: the shortcut modifier, the pointer reaching another window,
+a click outside the focused one, Command-Tab, Command-N, Command-W, a shortcut with two modifiers, three
+fingers landing, or an app making a window. Typing, copying, scrolling and clicks in the focused
+window ask for nothing. Only the windows in view whose picture is too old to depart with are recaptured.
+A motion nothing announced, such as a script's command, waits for the pictures, 50 ms at most:
+swapping them in once it runs showed the old text for up to 0.3 s. A shortcut of one modifier pressed just
+before it, as one another app runs `defi` with, announces the next ones.
+
 When another app shares a whole display, it shares the Overview and ribbon
 overlay too, so other workspaces' windows can appear in the share.
 `NSWindow.sharingType = .none` cannot guarantee exclusion, because the capturing

@@ -50,7 +50,7 @@ app() { # app NAME FILE...: opens each file in a new instance, and waits for its
   shift
   count=$(($(window_count) + $#))
   before=" $(pgrep -x "$name" | xargs || true) "
-  open -n -F -a "$name" "$@"
+  open -n -F -a "$name" "$@" --args -ApplePersistenceIgnoreState YES
   for _ in {1..100}; do
     for pid in $(pgrep -x "$name"); do
       [[ "$before" == *" $pid "* ]] || grep -qx "$pid" "$DEFI_FILM_PIDS" || echo "$pid" >> "$DEFI_FILM_PIDS"
