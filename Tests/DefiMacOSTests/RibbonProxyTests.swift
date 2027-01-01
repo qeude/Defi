@@ -157,10 +157,12 @@ struct RibbonProxyTests {
       self.area = area
       staying = window(1, 10); leaving = window(2, 200)
       let screen = RibbonProxyScreen(displayID: display, frame: area, visibleFrame: area, scale: 1, refreshRate: 60)
+      // Any other test that sets its screens drops the backgrounds of the shared store.
+      store.pictures = WindowCaptureStore()
       store.update(screens: [screen], authorized: true)
       let context = try #require(CGContext(data: nil, width: 400, height: 200, bitsPerComponent: 8, bytesPerRow: 0,
         space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-      WindowCaptureStore.shared.setBackground(try #require(context.makeImage()), for: display)
+      store.pictures.setBackground(try #require(context.makeImage()), for: display)
       // Not empty, or the presenter reads the real screen.
       store.onScreen = [RibbonProxyOnScreenWindow(id: staying.id, processID: 0, layer: 0, frame: staying.to)]
       presenter = RibbonProxyPresenter(display: display, store: store)

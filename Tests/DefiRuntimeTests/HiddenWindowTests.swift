@@ -189,6 +189,42 @@ struct HiddenWindowTests {
   }
 
   @Test
+  func `A workspace that emptied gets its floating selection and its scroll back`() throws {
+    var desk = Desk(windowCount: 3)
+    try desk.run(.toggleFloating)
+    let before = try #require(desk.workspace("a"))
+    #expect(before.selectedWindowID == wid(3) && before.focusedLayer == .floating)
+    desk.hide(1, 2, 3)
+    desk.restore(1, 2, 3)
+    let after = try #require(desk.workspace("a"))
+    #expect(after.selectedWindowID == wid(3) && after.focusedLayer == .floating)
+    #expect(after.targetScrollOffset == before.targetScrollOffset)
+
+    // A floating window that stayed keeps the selection.
+    _ = focusWindow(wid(1), state: &desk.state)
+    desk.hide(1, 2)
+    _ = focusWindow(wid(3), state: &desk.state)
+    desk.restore(1, 2)
+    #expect(desk.workspace("a")?.selectedWindowID == wid(3) && desk.workspace("a")?.focusedLayer == .floating)
+  }
+
+  @Test
+  func `A workspace that emptied gets its centered column back`() throws {
+    var desk = Desk(windowCount: 3)
+    desk.viewports = [mid(1): Rect(x: 0, y: 0, width: 1_000, height: 800)]
+    _ = focusWindow(wid(1), state: &desk.state)
+    try desk.run(.setColumnWidth(.set(.fraction(0.5))), .centerColumn)
+    synchronizeScrollOffsets(state: &desk.state, viewports: desk.viewports)
+    let before = try #require(desk.workspace("a")?.targetScrollOffset)
+    #expect(before < 0)
+    desk.hide(1, 2, 3)
+    synchronizeScrollOffsets(state: &desk.state, viewports: desk.viewports)
+    desk.restore(1, 2, 3)
+    synchronizeScrollOffsets(state: &desk.state, viewports: desk.viewports)
+    #expect(desk.workspace("a")?.targetScrollOffset == before)
+  }
+
+  @Test
   func `A floating window returns floating, and a scratchpad window to the scratchpad`() throws {
     var desk = Desk(windowCount: 3)
     try desk.run(.toggleFloating)

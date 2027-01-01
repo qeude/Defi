@@ -258,6 +258,96 @@ struct IncrementalDiscoveryRegressionTests {
     #expect(snapshot(away: true).hiddenWindowIDs.isEmpty, "It closed while Defi was stopped")
   }
 
+  /// Discussion #790: another desktop of Mission Control shows, then the first one again.
+  @MainActor @Test(arguments: [false, true], [false, true])
+  func windowsKeepTheirPlacesWhileAnotherDesktopShows(stillSliding: Bool, sameApp: Bool) throws {
+    let (platform, reads, _, _) = fixture()
+    let engine = platform.snapshotEngine
+    defer { withExtendedLifetime(platform) {} }
+    let elements = (0..<5).map { AXUIElementCreateApplication(-61010 - pid_t($0)) }
+    // Four windows on the first desktop, and one on the second, maybe of the same app and at the same frame.
+    let all = (0..<5).map {
+      Window(id: WindowID(rawValue: 4110 + UInt64($0)), appID: "measurement", title: "window \($0)", frame: reads.frame,
+        role: kAXWindowRole, subrole: kAXStandardWindowSubrole, processID: sameApp && $0 == 4 ? 41 : 41 + pid_t($0))
+    }
+    let first = Array(all[0..<4]), other = all[4]
+    engine.primeCachedWindows(
+      processIDs: Set(all.map { $0.processID! }), appID: { _ in "measurement" }, windows: first,
+      elementsByID: Dictionary(uniqueKeysWithValues: zip(first.map(\.id), elements)),
+      applicationWindows: Dictionary(grouping: zip(all, elements), by: { $0.0.processID! })
+        .mapValues { $0.filter { $0.0.id != other.id }.map(\.1) })
+    engine.processIDs = Dictionary(uniqueKeysWithValues: first.map { ($0.id, $0.processID!) })
+    for (window, element) in zip(all, elements) { reads.windowsByHash[CFHash(element)] = window }
+    engine.readApplicationFacts = { _, _ in
+      RunningApplicationFacts(terminated: false, regular: true, bundleIdentifier: "measurement", localizedName: "Measurement")
+    }
+    let config = Config(rules: [Rule(appID: "measurement", window: .forceTiled)])
+    var state = RuntimeState(config: config)
+    state.attachMonitor(MonitorID(rawValue: 1))
+    for window in first { try discoverWindow(window, decision: RuleDecision(), state: &state) }
+    let active = state.monitors[0].workspaces[0].id
+    state.monitors[0].workspaces[0].columns = [Column(windows: [all[0].id, all[1].id], focusedWindow: 1, width: .fraction(0.3)),
+      Column(windows: [all[3].id], focusedWindow: 0, width: .fraction(0.9))]
+    let inactive = WorkspaceID(rawValue: "second")
+    state.monitors[0].workspaces.insert(Workspace(id: inactive, kind: .ordinary,
+      columns: [Column(windows: [all[2].id], focusedWindow: 0, width: .fraction(0.7))]), at: 1)
+    state.maintainWorkspaceLifecycle()
+    let before = state.monitors[0].workspaces.map(\.columns)
+    let selected = state.monitors[0].workspaces.map(\.selectedWindowID)
+    #expect(selected[0] == all[1].id)
+
+    func show(desktop: UInt64, sliding: Bool = false, unread: Set<WindowID> = [], now: Double) -> DesktopSnapshot {
+      reads.state.withLock { $0.now = now }
+      let shown = desktop == 1 ? first : [other]
+      reads.windowLists = Dictionary(grouping: zip(all, elements), by: { $0.0.processID! }).mapValues {
+        $0.filter { window, _ in shown.contains { $0.id == window.id } && !unread.contains(window.id) }.map(\.1)
+      }
+      var access = reads.access()
+      access.nativeFocus = { _ in nil }
+      access.cachedWindowState = { _ in (.success, false) }
+      access.snapshotCGWindows = {
+        all.map { window in
+          CGWindowRecord(id: UInt32(window.id.rawValue), processID: window.processID!, layer: 0, title: window.title,
+            frame: window.frame, isOnscreen: shown.contains { $0.id == window.id } || sliding && window.id == all[1].id)
+        }
+      }
+      access.spaces = SkyLightSpaceObserver(
+        displaySpaces: { [SkyLightDisplaySpace(displayUUID: "A", currentSpaceType: 0, currentSpaceID: desktop, desktopSpaceIDs: [1, 2])] },
+        spaceType: { _ in 0 }, displayUUID: { _ in "A" }, spaceIDsForWindow: { $0 == 4114 ? [2] : [1] })
+      engine.discoveryMeasurementAccess = access
+      for window in all { engine.recordObservation(.windows, processID: window.processID) }
+      let snapshot = engine.snapshot(config: config, forceFullWindowRefresh: false, forceWindowListRefresh: true)
+      reconcileWindows(snapshot.windows, config: config, windowIDReplacements: snapshot.windowIDReplacements,
+        explicitlyRemovedWindowIDs: snapshot.explicitlyDestroyedWindowIDs, pendingWindowIDs: snapshot.pendingWindowIDs,
+        hiddenWindowIDs: snapshot.hiddenWindowIDs, state: &state)
+      return snapshot
+    }
+    for round in 0..<2 {
+      let start = Double(round) * 10
+      _ = show(desktop: 2, sliding: stillSliding, now: start + 1)
+      #expect(Set(state.windows.keys) == [other.id], "The other windows leave together, without waiting")
+      _ = show(desktop: 2, now: start + 5)
+      #expect(Set(state.windows.keys) == [other.id])
+      #expect(state.monitors[0].workspaces.first { $0.id == active }?.columns.map(\.windows) == [[other.id]], "No gap")
+      _ = show(desktop: 1, unread: [all[0].id, all[2].id], now: start + 7)
+      #expect(state.windows.isEmpty, "They come back together, not as their apps are read")
+      #expect(engine.nextProcessWindowRetryAt(now: start + 7) == start + 7.05)
+      _ = show(desktop: 1, now: start + 7.05)
+      #expect(state.monitors[0].workspaces.map(\.columns) == before)
+      #expect(state.monitors[0].workspaces.map(\.selectedWindowID) == selected)
+    }
+    _ = show(desktop: 2, now: 21)
+    _ = show(desktop: 1, unread: [all[3].id], now: 25)
+    #expect(state.windows.isEmpty)
+    engine.unresponsiveRetries[44] = (1, 25.2)
+    #expect(engine.dueProcessWindowRetryIDs(now: 25.1).isDisjoint(with: [44]), "A hung app keeps its own retry")
+    #expect(engine.dueProcessWindowRetryIDs(now: 25.2).contains(44))
+    _ = show(desktop: 1, unread: [all[3].id], now: 26)
+    #expect(Set(state.windows.keys) == Set(first.dropLast().map(\.id)), "An app that does not answer holds nothing back")
+    _ = show(desktop: 1, now: 27)
+    #expect(state.monitors[0].workspaces.map(\.columns) == before)
+  }
+
   /// Issue #583: the desktop's windows are unlisted during a video's fullscreen, and an app too busy to
   /// answer as it ends still has only that empty list cached.
   @MainActor @Test(arguments: [true, false])

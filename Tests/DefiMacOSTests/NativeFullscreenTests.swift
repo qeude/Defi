@@ -548,6 +548,28 @@ struct SkyLightSpaceObserverTests {
   }
 
   @Test
+  func `Only a window on a desktop its display does not show counts as elsewhere`() {
+    let ids = (10...15).map { WindowID(rawValue: $0) }
+    func elsewhere(_ spaces: [SkyLightDisplaySpace]?) -> Set<WindowID> {
+      // On each desktop, on both, closed, in full screen, and on the second display.
+      Self.observer(spaces: spaces, windowSpaces: [10: [1], 11: [2], 12: [1, 2], 13: [], 14: [3], 15: [7]])
+        .windowIDsOnOtherDesktops(among: Set(ids))
+    }
+    func display(_ current: UInt64, type: Int = 0) -> SkyLightDisplaySpace {
+      SkyLightDisplaySpace(displayUUID: "A", currentSpaceType: type, currentSpaceID: current, desktopSpaceIDs: [1, 2])
+    }
+    let second = SkyLightDisplaySpace(displayUUID: "B", currentSpaceType: 0, currentSpaceID: 7, desktopSpaceIDs: [7, 8])
+    #expect(elsewhere([display(1), second]) == [ids[1]])
+    #expect(elsewhere([display(2), second]) == [ids[0]])
+    #expect(elsewhere([display(3, type: fullscreenSpaceType), second]).isEmpty, "Full screen only covers the desktop")
+    #expect(elsewhere([second]).isEmpty && elsewhere(nil).isEmpty)
+    #expect(SkyLightSpaceParser.displaySpaces(from: [[
+      "Display Identifier": "A", "Current Space": ["id64": 1, "type": 0] as NSDictionary,
+      "Spaces": [["id64": 1, "type": 0], ["ManagedSpaceID": 2, "type": 0], ["id64": 3, "type": 4]] as [NSDictionary],
+    ]]) == [display(1)])
+  }
+
+  @Test
   func `Space metadata names a fullscreen display the surface list misses`() {
     let monitorID = MonitorID(rawValue: 42)
     let observer = Self.observer(

@@ -10,6 +10,7 @@ struct DiscoveryMeasurementAccess: Sendable {
   var batchedAttributeReadError: (@Sendable (AXUIElement) -> AXError)? = nil
   var closeButton: (@Sendable (AXUIElement) -> WindowButtonRead)? = nil
   var leftMouseButtonDown: (@Sendable () -> Bool)? = nil
+  var spaces: SkyLightSpaceObserver? = nil
   var now: @Sendable () -> TimeInterval
   var applicationWindows: @Sendable (AXUIElement, pid_t) -> [AXUIElement]?
   var windowAttributes: @Sendable (AXUIElement, pid_t) -> AXWindowAttributes
@@ -19,6 +20,10 @@ struct DiscoveryMeasurementAccess: Sendable {
 extension SnapshotEngine {
   var discoveryNow: TimeInterval {
     self.discoveryMeasurementAccess?.now() ?? ProcessInfo.processInfo.systemUptime
+  }
+
+  var spaceObserver: SkyLightSpaceObserver? {
+    self.discoveryMeasurementAccess == nil ? .live : self.discoveryMeasurementAccess?.spaces
   }
 
   func readDiscoveryApplicationWindows(_ element: AXUIElement, processID: pid_t) -> [AXUIElement]? {

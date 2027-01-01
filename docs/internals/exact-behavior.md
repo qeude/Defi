@@ -194,6 +194,9 @@ workspace.
   width, or to its floating frame, and Defi goes there when macOS focuses it. A
   workspace that went away because it was empty comes back. If its display is gone,
   the window opens on another one.
+- So does a window on another desktop of Mission Control, once that desktop shows again.
+  Until then it holds no column: Defi tiles the windows of the desktop each display shows,
+  in the same workspaces. Full screen is not another desktop.
 - Workspaces, focus, widths, and scroll positions survive a restart of Defi
   within the same macOS login session.
 - Command arguments are split on spaces, so a name with a space cannot be used in

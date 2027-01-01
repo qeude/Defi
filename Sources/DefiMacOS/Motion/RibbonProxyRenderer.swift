@@ -456,7 +456,7 @@ final class RibbonProxyPresenter {
       cancel()
       return false
     }
-    let pictures = WindowCaptureStore.shared
+    let pictures = store.pictures
     // Every overlay starts here, so none brings back a window that already left the screen. Only a layout
     // leaves a grace: a hold or a gesture would keep the picture over the desktop until it ends.
     let left = store.leftWindowIDs(after: held || holds ? 0 : ribbonProxyLeftGrace)

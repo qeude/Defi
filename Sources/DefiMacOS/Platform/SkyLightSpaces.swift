@@ -5,6 +5,9 @@ import Foundation
 /// `kCGSSpaceFullscreen`: the Space type macOS gives a window sent to native fullscreen.
 let fullscreenSpaceType = 4
 
+/// `kCGSSpaceUser`: a desktop of Mission Control.
+private let desktopSpaceType = 0
+
 /// `CGSSpaceMask.all`: every Space a window can live in.
 private let allSpacesMask: Int32 = 0x7
 
@@ -12,6 +15,7 @@ struct SkyLightDisplaySpace: Equatable, Sendable {
   let displayUUID: String
   let currentSpaceType: Int?
   let currentSpaceID: UInt64?
+  var desktopSpaceIDs: Set<UInt64> = []
 }
 
 enum SkyLightSpaceParser {
@@ -24,16 +28,22 @@ enum SkyLightSpaceParser {
         let currentSpace = row["Current Space"] as? NSDictionary
       else { return nil }
       let type = (currentSpace["type"] as? NSNumber)?.intValue
-      let spaceID = (currentSpace["id64"] as? NSNumber)?.uint64Value
-        ?? (currentSpace["ManagedSpaceID"] as? NSNumber)?.uint64Value
+      let spaceID = spaceIdentifier(currentSpace)
       guard type != nil || spaceID != nil else { return nil }
       spaces.append(SkyLightDisplaySpace(
         displayUUID: displayUUID,
         currentSpaceType: type,
-        currentSpaceID: spaceID
+        currentSpaceID: spaceID,
+        desktopSpaceIDs: Set((row["Spaces"] as? [NSDictionary] ?? []).compactMap { space in
+          (space["type"] as? NSNumber)?.intValue == desktopSpaceType ? spaceIdentifier(space) : nil
+        })
       ))
     }
     return spaces
+  }
+
+  private static func spaceIdentifier(_ space: NSDictionary) -> UInt64? {
+    (space["id64"] as? NSNumber)?.uint64Value ?? (space["ManagedSpaceID"] as? NSNumber)?.uint64Value
   }
 }
 
@@ -101,6 +111,24 @@ extension SkyLightSpaceObserver {
       }
     }
     return queriedAny && (!queriedAnySpaceType || resolvedAnySpaceType) ? fullscreen : nil
+  }
+
+  /// Windows on a desktop that its display does not show, because it shows another desktop. Empty when
+  /// SkyLight cannot answer, and for a display in native fullscreen: its desktop is only covered.
+  /// A closed window whose surface WindowServer keeps has no Space, so it never counts.
+  func windowIDsOnOtherDesktops(among windowIDs: Set<WindowID>) -> Set<WindowID> {
+    guard !windowIDs.isEmpty, let displays = displaySpaces() else { return [] }
+    var otherDesktops = Set<UInt64>()
+    for display in displays {
+      guard let current = display.currentSpaceID, display.desktopSpaceIDs.contains(current) else { continue }
+      otherDesktops.formUnion(display.desktopSpaceIDs.subtracting([current]))
+    }
+    guard !otherDesktops.isEmpty else { return [] }
+    return windowIDs.filter { windowID in
+      guard let id = UInt32(exactly: windowID.rawValue), let spaces = spaceIDsForWindow(id), !spaces.isEmpty
+      else { return false }
+      return otherDesktops.isSuperset(of: spaces)
+    }
   }
 }
 

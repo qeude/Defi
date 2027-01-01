@@ -502,3 +502,37 @@ func retainedFrameEventWindowIDs(
 ) -> Set<WindowID> {
   observedFrameEventWindowIDs.intersection(retainedWindowIDs)
 }
+
+/// Windows of a desktop that shows again, held back until each one WindowServer shows is listed.
+struct DesktopWindowsReturn: Equatable, Sendable {
+  /// A hung app must not hold the others back for longer, give or take the idle timer's 0.3 s.
+  static let patience: TimeInterval = 1
+  static let retryDelay: TimeInterval = 0.05
+
+  let deadline: TimeInterval
+  let retryAt: TimeInterval
+  let processIDs: Set<pid_t>
+}
+
+func desktopWindowsReturn(
+  previous: DesktopWindowsReturn?, expected: Set<WindowID>, listed: [Window],
+  cgWindows: [CGWindowRecord], now: TimeInterval
+) -> (pending: DesktopWindowsReturn?, withheldWindowIDs: Set<WindowID>, returnedWindowIDs: Set<WindowID>) {
+  let returning = listed.filter { expected.contains($0.id) }
+  let returningIDs = Set(returning.map(\.id))
+  let awaited = cgWindows.filter {
+    let id = WindowID(rawValue: UInt64($0.id))
+    return $0.isOnscreen && expected.contains(id) && !returningIDs.contains(id)
+  }
+  guard !awaited.isEmpty, previous != nil || !returning.isEmpty else { return (nil, [], returningIDs) }
+  let deadline = previous?.deadline ?? now + DesktopWindowsReturn.patience
+  guard now < deadline else {
+    return (nil, [], returningIDs.union(awaited.map { WindowID(rawValue: UInt64($0.id)) }))
+  }
+  return (
+    DesktopWindowsReturn(
+      deadline: deadline, retryAt: min(now + DesktopWindowsReturn.retryDelay, deadline),
+      processIDs: Set(returning.compactMap(\.processID)).union(awaited.map(\.processID))),
+    returningIDs, []
+  )
+}
