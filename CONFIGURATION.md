@@ -421,8 +421,8 @@ some apps set them late. To match several titles, use a pattern:
 it. Defi leaves the menus and palettes an app draws itself alone, unless a rule
 sets `force-floating`.
 
-The old keys `floating` and `force_tiling` are now `window`. A file that still has
-them fails to load.
+The old keys `floating` and `force_tiling` are now `window`. Defi rewrites them in
+your file when it loads it, and keeps the previous file beside it as `config.toml.bak`.
 
 </details>
 
@@ -483,7 +483,8 @@ The built-in shortcuts come in three groups:
   modifiers wins. Yours always win.
 
 The old settings `default_key_modifier` and `[modifier_combinations]` are now
-`mod`. A file that still has them fails to load.
+`mod`. Defi rewrites them in your file when it loads it, shortcuts included, and
+keeps the previous file beside it as `config.toml.bak`.
 
 </details>
 

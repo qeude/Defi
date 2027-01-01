@@ -1,6 +1,6 @@
 import TOMLDecoder
 
-/// Keys whose migration Defi no longer ships, as dotted paths mapped to what replaces them.
+/// Renamed keys as dotted paths mapped to what replaces them, for a file `ConfigMigration` could not rewrite.
 /// A path through an array of tables, such as `rules.floating`, matches any of its entries.
 /// Empty the table at the first stable release. See CONTRIBUTING.md.
 public let removedConfigKeys: [String: String] = [
