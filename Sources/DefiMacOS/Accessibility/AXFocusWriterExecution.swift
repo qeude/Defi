@@ -50,13 +50,17 @@ extension AXFocusWriter {
           targetIsFocused: readTargetIsFocused()
         )
       }
-      let raisesBuried = !request.buriedWindowElements.isEmpty
+      // A covered pin shows through at once, so it is raised even when the target already has the keyboard.
+      let pins = request.coveredPins?() ?? []
+      let buried = (!request.buriedWindowElements.isEmpty
         && (!operations.applicationIsActive(request.processID) || !readTargetIsFocused())
+        ? request.buriedWindowElements : []) + pins
+      let raisesBuried = !buried.isEmpty
       if raisesBuried {
         selectsSpecificWindow = true
         let buriedStart = operations.now()
         defer { raiseDurationMS += (operations.now() - buriedStart) * 1_000 }
-        for element in request.buriedWindowElements where isCurrent(queued) && inputGuardIsCurrent(request) {
+        for element in buried where isCurrent(queued) && inputGuardIsCurrent(request) {
           operations.withTimeout(frameRefreshInterval, [element]) {
             // One that timed out may still happen.
             if [.success, .cannotComplete].contains(operations.raise(element)) { focusMutationApplied = true }

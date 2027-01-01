@@ -40,6 +40,8 @@ struct AsyncFocusRequest: @unchecked Sendable {
   /// Shown windows of the target's app that parked ones cover, back to front: raised before the target takes the keyboard,
   /// since raising one afterwards hands it the keyboard for a moment.
   var buriedWindowElements: [AXUIElement] = []
+  /// Pinned windows of the target's app that a strip window covers, read once the request runs; raised with the buried ones.
+  var coveredPins: (@Sendable () -> [AXUIElement])? = nil
   let foregroundWindowElements: [AXUIElement]
   let inputGuard: FocusInputGuard?
   let recoveryRequest: NativeFocusRecoveryRequest?
