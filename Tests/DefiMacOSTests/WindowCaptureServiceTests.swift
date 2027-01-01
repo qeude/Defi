@@ -140,6 +140,35 @@ struct WindowCaptureServiceTests {
     }
   }
 
+  @Test func aCaptureOvertakenByAMotionNeverReadsTheCompositor() throws {
+    let own = try makeImage(red: 0.2, green: 0.2, blue: 0.2), overlay = try makeImage(red: 0.9, green: 0.9, blue: 0.9)
+    let frame = Rect(x: 0, y: 0, width: 100, height: 50), id = WindowID(rawValue: 7)
+    let store = WindowCaptureStore()
+    let service = WindowCaptureService(direct: { _ in [own] }, composite: { _, _ in overlay },
+      nativeFrame: { _ in frame }, isFullyOnScreen: { _ in true }, store: store)
+    let request = RibbonProxyRefresh(id: id, appID: "com.example.moving", processID: 42, frame: frame, distance: 0)
+    func capture(moving: Bool) -> WindowCaptureResult {
+      service.captureNearMotion(number: 7, id: id, processID: 42, fallbackFrame: frame, isMoving: { moving })
+    }
+
+    guard case .image(let undecided) = capture(moving: true) else {
+      Issue.record("Expected the window's own pixels")
+      return
+    }
+    #expect(undecided.mode == .windowServer && undecided.backdropRequired == nil)
+
+    store.setPicture(try #require(windowPicture(undecided.withBackdropRequired(true))), for: request)
+    guard case .preserved = capture(moving: true) else {
+      Issue.record("Expected the picture taken before the motion")
+      return
+    }
+    guard case .image(let still) = capture(moving: false) else {
+      Issue.record("Expected a composited image")
+      return
+    }
+    #expect(still.mode == .composited && still.backdropRequired == true)
+  }
+
   @Test func contentThatChangesDuringTheProbeIsNotABackdrop() throws {
     let frames = [try makeImage(red: 0.2, green: 0.2, blue: 0.2), try makeImage(red: 0.9, green: 0.9, blue: 0.9)]
     let frame = Rect(x: 0, y: 0, width: 100, height: 50)

@@ -272,6 +272,7 @@ extension Daemon {
         overviewToggleState.recordControllerState(isOpen,
           sessionGeneration: overviewController?.sessionGeneration)
         overviewInputMode(isOpen)
+        WindowCaptureCache.shared.overviewIsOpen = isOpen
         if isOpen {
           workspaceNameController?.close()
           fullscreenSwipeHUDController?.close()

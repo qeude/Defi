@@ -85,6 +85,7 @@ private func ipcEventHandler(
             }
             let receivedAt = ProcessInfo.processInfo.systemUptime
             let deferred = DeferredCommandReply()
+            if case .layout = try? parseVerb(request.command) { WindowCaptureCache.awaitPicturesForCommand() }
             let response = NavigationActor.shared.queue.sync {
               NavigationActor.assumeIsolated {
                 guard let daemon else { return CommandResponse.failure("daemon unavailable") }
