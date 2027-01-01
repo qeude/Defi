@@ -894,6 +894,35 @@ struct OverviewPreviewTests {
     #expect(blurred.width == 256 && blurred.height == 160)
   }
 
+  @Test(arguments: [0...0.25, 0.3...0.6, 0.8...1] as [ClosedRange<CGFloat>])
+  func `A band blurs as it does in the whole picture`(rows: ClosedRange<CGFloat>) throws {
+    let image = try makeRGBImage(width: 1_600, height: 1_000) { context in
+      for row in 0..<25 {
+        context.setFillColor(CGColor(red: CGFloat(row * 7 % 10) / 10, green: CGFloat(row) / 25, blue: 0.4, alpha: 1))
+        context.fill(CGRect(x: row * 30, y: row * 40, width: 900, height: 40))
+      }
+    }
+    func pixels(_ image: CGImage) throws -> [UInt8] {
+      let data = try #require(image.dataProvider?.data as Data?)
+      return (0..<image.height).flatMap { data[($0 * image.bytesPerRow)..<($0 * image.bytesPerRow + image.width * 4)] }
+    }
+    let band = try #require(overviewBlurredRows(image, rows: rows))
+    let whole = try #require(overviewBlurredRows(image, rows: 0...1))
+    let same = try #require(whole.cropping(to: CGRect(x: 0, y: (CGFloat(whole.height) * rows.lowerBound).rounded(.down),
+      width: CGFloat(band.width), height: CGFloat(band.height))))
+    let space = try #require(band.colorSpace)
+    let copy = try #require(CGContext(data: nil, width: band.width, height: band.height, bitsPerComponent: 8,
+      bytesPerRow: band.width * 4, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    func drawn(_ image: CGImage) throws -> [UInt8] {
+      copy.clear(CGRect(x: 0, y: 0, width: band.width, height: band.height))
+      copy.draw(image, in: CGRect(x: 0, y: 0, width: band.width, height: band.height))
+      let image = try #require(copy.makeImage())
+      return try pixels(image)
+    }
+    let difference = zip(try drawn(band), try drawn(same)).map { abs(Int($0) - Int($1)) }.max()
+    #expect(difference ?? 255 <= 2)
+  }
+
   @Test
   func `Preview reveal fades in and respects reduced motion`() {
     #expect(overviewPreviewOpacity(startedAt: 10, now: 10, reduceMotion: false) == 0)

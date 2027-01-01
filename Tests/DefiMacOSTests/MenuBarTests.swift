@@ -209,6 +209,28 @@ struct MenuBarTests {
   }
 
   @Test
+  func aMorphShownBeforeIsNotDrawnAgain() throws {
+    let workspaces = [MenuWorkspace(id: "1", label: "1"), MenuWorkspace(id: "2", label: "2")]
+    let layouts = ["1", "2"].map {
+      menuBarLayout([MenuMonitor(id: 1, isFocused: true, activeWorkspace: $0, workspaces: workspaces)], config: MenuBarConfig())
+    }
+    let drawn = DrawnMenuBarMorphs(), button = NSStatusBarButton(frame: NSRect(x: 0, y: 0, width: 80, height: 24))
+    var draws = 0
+    func show(_ from: Int, _ to: Int, tint: NSColor = .white) throws {
+      let look = MenuBarLook(bounds: button.bounds, place: button.bounds, scale: 2, tint: tint, appearance: .aqua)
+      let image = try #require(button.menuBarBitmap {}?.cgImage)
+      _ = drawn.frames(from: layouts[from], to: layouts[to], count: 1, spring: AnimationConfig(), look: look) {
+        draws += 1
+        return [image]
+      }
+    }
+    try show(0, 1); try show(1, 0); try show(0, 1); try show(1, 0)
+    #expect(draws == 2)
+    try show(0, 1, tint: .black)
+    #expect(draws == 3, "the menu bar changed colour")
+  }
+
+  @Test
   func animationMorphsMarksBetweenLayouts() {
     let config = MenuBarConfig()
     let workspaces = [MenuWorkspace(id: "1", label: "1"), MenuWorkspace(id: "2", label: "2")]

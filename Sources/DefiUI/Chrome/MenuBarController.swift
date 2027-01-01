@@ -17,6 +17,7 @@ public final class MenuBarController: NSObject {
   private var target: MenuBarLayout?
   private var updateAvailable = false
   private var morph: MenuBarMorph<MenuBarLayout>?
+  private let drawnMorphs = DrawnMenuBarMorphs()
 
   public init(state: MenuBarState, commandHandler: @escaping (String) -> Void) {
     self.state = state
@@ -77,10 +78,12 @@ public final class MenuBarController: NSObject {
   }
 
   private func show(_ layout: MenuBarLayout, from: MenuBarLayout? = nil) {
+    // Interrupted on its way, a morph starts from a place no other will.
+    let rested = self.morph.map { CACurrentMediaTime() - $0.start >= $0.duration } == true
     let morph = MenuBarMorph(from: from ?? layout, to: layout, mix: interpolate)
     self.morph = morph
     MotionSignpost.cause("menubar") {
-      item.button?.show(morph, image: menuBarImage) { [weak self] in self?.morph?.start == morph.start }
+      item.button?.show(morph, image: menuBarImage, drawn: rested ? drawnMorphs : nil) { [weak self] in self?.morph?.start == morph.start }
     }
   }
 
@@ -201,11 +204,35 @@ struct MenuBarMorph<Layout: Equatable> {
   }
 }
 
+/// Where and in which colour the menu bar draws an item.
+struct MenuBarLook: Equatable {
+  let bounds: CGRect, place: CGRect, scale: CGFloat, tint: NSColor, appearance: NSAppearance.Name
+}
+
+/// The frames of the last few morphs: going back and forth between workspaces draws the same dozens each time.
+@MainActor
+final class DrawnMenuBarMorphs {
+  private struct Morph { let from: MenuBarLayout, to: MenuBarLayout, count: Int, spring: AnimationConfig, look: MenuBarLook, frames: [CGImage] }
+  private var morphs: [Morph] = []
+
+  func frames(from: MenuBarLayout, to: MenuBarLayout, count: Int, spring: AnimationConfig, look: MenuBarLook,
+    draw: () -> [CGImage]) -> [CGImage] {
+    let known = morphs.firstIndex {
+      $0.from == from && $0.to == to && $0.count == count && $0.spring == spring && $0.look == look
+    }.map { morphs.remove(at: $0) }
+    let morph = known ?? Morph(from: from, to: to, count: count, spring: spring, look: look, frames: draw())
+    morphs.append(morph)
+    if morphs.count > 4 { morphs.removeFirst() }
+    return morph.frames
+  }
+}
+
 extension NSStatusBarButton {
   /// Shows the final image once and lets the render server play the frames before it: AppKit lays out,
   /// redraws and copies a status item for every image it is given, several milliseconds each.
   fileprivate func show<Layout>(
-    _ morph: MenuBarMorph<Layout>, image: (Layout) -> NSImage, stillCurrent: @escaping @MainActor () -> Bool
+    _ morph: MenuBarMorph<Layout>, image: (Layout) -> NSImage, drawn: DrawnMenuBarMorphs? = nil,
+    stillCurrent: @escaping @MainActor () -> Bool
   ) {
     let final = image(morph.to)
     pixelLayer?.removeAnimation(forKey: "morph")
@@ -220,7 +247,10 @@ extension NSStatusBarButton {
     let count = Int((duration * rate).rounded(.up))
     let frames = menuBarFrames((0..<count).map { index in
       image(morph.layout(after: (Double(index) + 0.5) * duration / Double(count)))
-    })
+    }) { look, draw in
+      guard let drawn, let from = morph.from as? MenuBarLayout, let to = morph.to as? MenuBarLayout else { return draw() }
+      return drawn.frames(from: from, to: to, count: count, spring: morph.spring, look: look, draw: draw)
+    }
     guard frames.count == count, let pixelLayer else { return self.image = final }
     let animation = CAKeyframeAnimation(keyPath: "contents")
     animation.values = frames
@@ -240,7 +270,9 @@ extension NSStatusBarButton {
 
   /// What the button would draw with these images of one size. Its cell draws one solid image,
   /// for the menu bar's tint and the place: every frame through it cost three times as much.
-  func menuBarFrames(_ images: [NSImage]) -> [CGImage] {
+  func menuBarFrames(
+    _ images: [NSImage], reusing: (MenuBarLook, () -> [CGImage]) -> [CGImage] = { $1() }
+  ) -> [CGImage] {
     guard let size = images.first?.size, let cell = cell?.copy() as? NSButtonCell else { return [] }
     let solid = NSImage(size: size, flipped: false) { rect in
       NSColor.black.setFill()
@@ -255,7 +287,9 @@ extension NSStatusBarButton {
     guard let sample = menuBarBitmap({ cell.draw(withFrame: bounds, in: self) }),
       let tint = sample.colorAt(x: sample.pixelsWide / 2, y: sample.pixelsHigh / 2), tint.alphaComponent > 0
     else { return [] }
-    return images.compactMap { image in
+    let look = MenuBarLook(bounds: bounds, place: place, scale: window?.backingScaleFactor ?? 1, tint: tint,
+      appearance: effectiveAppearance.name)
+    return reusing(look) { images.compactMap { image in
       menuBarBitmap {
         if isFlipped, let context = NSGraphicsContext.current?.cgContext {
           // The cell turns its image over for a flipped view.
@@ -267,7 +301,7 @@ extension NSStatusBarButton {
         tint.setFill()
         place.fill(using: .sourceIn)
       }?.cgImage
-    }
+    } }
   }
 
   func menuBarBitmap(_ draw: () -> Void) -> NSBitmapImageRep? {

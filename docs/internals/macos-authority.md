@@ -117,6 +117,12 @@ gesture event, or calls on Defi-owned
 surfaces. Symbols are resolved dynamically, and every use has a fully
 functional public fallback.
 
+The windows on screen come from SkyLight's window query, for a third of the processor time of
+`CGWindowListCopyWindowInfo`, which sends every property as a dictionary: Defi lists them several
+times per navigation. The first read of a session is compared with the public list, and Defi keeps
+to the public one if they disagree or a symbol is missing. The windows of WindowServer itself, such
+as the cursor's, have no process in the query (macOS 27.3).
+
 Accessibility reports a minimized window only once its animation ends. WindowServer
 flags the window, then posts an event as the animation starts, 0.5 s earlier, so the
 ring leaves with the window (macOS 27.3). Without the symbols, the ring leaves at the

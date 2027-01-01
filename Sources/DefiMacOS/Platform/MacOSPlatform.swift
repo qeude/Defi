@@ -662,6 +662,7 @@ public final class MacOSPlatform {
   @MainActor var windowBorderStacking = WindowBorderStacking.inactive(for: nil)
   @MainActor var borderStackingRefreshState = WindowBorderStackingRefreshState()
   @MainActor var borderStackingRefreshTask: Task<Void, Never>?
+  @MainActor var borderStackingReadAt: TimeInterval = 0
   @MainActor var borderSettleTask: Task<Void, Never>?
   @MainActor var borderConfig: BordersConfig?
   @MainActor var borderStyle = WindowBorderStyle(config: BordersConfig())
