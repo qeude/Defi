@@ -32,8 +32,9 @@ package let windowListImageDirect: WindowListImage? = {
 }
 
 package func pictureSurface(_ image: CGImage) -> (IOSurface, Data)? {
-  let space = image.colorSpace.flatMap { $0.model == .rgb ? $0 : nil } ?? CGColorSpace(name: CGColorSpace.sRGB)!
-  guard let profile = space.copyICCData() as Data?,
+  let own = image.colorSpace.flatMap { space in space.model == .rgb ? space.copyICCData().map { (space, $0) } : nil }
+  let space = own?.0 ?? CGColorSpace(name: CGColorSpace.sRGB)!
+  guard let profile = (own?.1 ?? space.copyICCData()) as Data?,
     let surface = IOSurface(properties: [
       .width: image.width, .height: image.height, .bytesPerElement: 4, .pixelFormat: 0x4247_5241, // BGRA
     ])

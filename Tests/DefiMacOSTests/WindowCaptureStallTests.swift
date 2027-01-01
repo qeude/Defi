@@ -135,6 +135,7 @@ struct WindowCaptureStallTests {
     for row in 0..<2 {
       #expect(bytes[row * received.bytesPerRow..<row * received.bytesPerRow + 12] == wanted[row * 12..<row * 12 + 12])
     }
+    #expect(sent.copy(colorSpace: CGColorSpaceCreateDeviceRGB()).flatMap(pictureSurface) != nil, "A colour space without a profile")
   }
 
   @Test(arguments: [(999, 60, false), (1000, 60, true), (5000, 14, false)])

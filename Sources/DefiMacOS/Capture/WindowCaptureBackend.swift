@@ -14,15 +14,28 @@ private let windowListImage: WindowListImage? = windowListImageDirect.map { dire
   return { process.picture($0, $1, $2, $3, otherwise: direct) }
 }
 
+/// What several pictures make, or nothing once the Overview opens: none starts during its zoom, which waits for the one
+/// under way, and a result that misses some of them is worse than none.
+func picturesUnlessOverviewOpens<Output>(_ capture: @escaping WindowListImage, store: RibbonProxyStore = .shared,
+  _ make: (WindowListImage) -> Output?) -> Output? {
+  let isRefused = Atomic(false)
+  let output = make { rect, windows, windowID, image in
+    let picture: CGImage?? = isRefused.load(ordering: .relaxed) ? nil
+      : store.readUnlessOverviewOpens { .some(capture(rect, windows, windowID, image)) }
+    if picture == nil { isRefused.store(true, ordering: .relaxed) }
+    return picture ?? nil
+  }
+  return isRefused.load(ordering: .relaxed) ? nil : output
+}
+
 private let windowCaptureDirectRaw: (@Sendable ([CGWindowID]) -> [CGImage]?)? = windowListImage.map { capture in
   { @Sendable (windowIDs: [CGWindowID]) -> [CGImage]? in
     // Only windows WindowServer shows: macOS 27 draws an alert through a separate host
     // window, and capturing the alert's own hidden window blanks it until it redraws.
     let shown = onMainThread { ribbonProxyWindowDescriptions(windowIDs).filter(\.cgWindowIsOnscreen).compactMap(\.cgWindowID) }
     guard !shown.isEmpty else { return nil }
-    // Inside, the wait for the main thread would hold up the zoom that waits for this read.
-    return RibbonProxyStore.shared.readUnlessOverviewOpens {
-      MotionSignpost.cause("capture") {
+    return MotionSignpost.cause("capture") {
+      picturesUnlessOverviewOpens(capture) { capture in
         // Without a rect, a parked window comes whole rather than as its one-point strip.
         shown.compactMap { capture(.null, .optionIncludingWindow, $0, [.boundsIgnoreFraming, .bestResolution]) }
       }
@@ -55,8 +68,7 @@ private let windowCaptureAreaReader: (@Sendable () -> (WindowAreaRead) -> CGImag
   { @Sendable () -> (WindowAreaRead) -> CGImage? in
     var known: [CGRect: [CGWindowID: CGImage]] = [:]
     return { read in
-      // Around the whole read: a picture that misses some of its windows is worse than none.
-      RibbonProxyStore.shared.readUnlessOverviewOpens {
+      picturesUnlessOverviewOpens(capture) { capture in
         windowAreaPicture(read, window: { windowID in
           if let picture = known[read.area]?[windowID] { return picture }
           let picture = capture(read.area, .optionIncludingWindow, windowID, .bestResolution)
