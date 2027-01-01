@@ -78,14 +78,15 @@ final class AXFocusWriter: @unchecked Sendable {
     raise({ elements.value.map { [$0] } }, while: inputGuard)
   }
 
-  /// `groups` is read on the focus queue, once the requests before it ran. A group is never left half
-  /// raised: the last one gives the keyboard back to the window that had it.
+  /// `groups` is read on the focus queue, once the requests before it ran. The last window of a group gives the
+  /// keyboard back to the one that had it, so only a window the user clicks meanwhile leaves a group half raised.
   func raise(_ groups: @escaping @Sendable () -> [[AXUIElement]], while inputGuard: FocusInputGuard) {
     let generation = lock.withLock { latestGeneration }
     queue.async { [self] in
       for group in groups() {
         guard lock.withLock({ latestGeneration == generation }), inputGuard.isCurrent else { return }
         for element in group {
+          guard !inputGuard.windowWasClicked else { return }
           operations.withTimeout(frameRefreshInterval, [element]) { _ = operations.raise(element) }
         }
       }

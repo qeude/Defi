@@ -28,6 +28,13 @@ struct FocusInputGuard: @unchecked Sendable {
     }
     return guardedFocusIsCurrent(latestInputTimestamp: latest, maximumInputTimestamp: maximumTimestamp)
   }
+
+  /// A window clicked since then, which took the keyboard itself.
+  var windowWasClicked: Bool {
+    guard let intent = tracker.snapshot.latestFocusIntent, intent.timestamp > maximumTimestamp,
+      case .mouse(windowID: _?) = intent.source else { return false }
+    return true
+  }
 }
 
 struct AsyncFocusRequest: @unchecked Sendable {

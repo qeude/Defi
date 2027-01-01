@@ -176,6 +176,24 @@ struct FocusMutationTests {
     #expect(raised.withLock { $0 } == expected)
   }
 
+  /// The last window of a group gives the keyboard back to the selection, unless a click just gave it to another.
+  @Test(arguments: [(UserInputTracker.FocusIntentSource.keyboard, 2), (.mouse(windowID: WindowID(rawValue: 9)), 1)])
+  func aGroupStopsHalfWayOnlyAtAClickedWindow(input: UserInputTracker.FocusIntentSource, expected: Int) {
+    let tracker = UserInputTracker(), raised = Mutex(0)
+    let writer = AXFocusWriter(operations: AXFocusOperations(
+      raise: { _ in
+        raised.withLock { $0 += 1 }
+        tracker.record(timestamp: 10, focusIntent: input, press: true)
+        return .success
+      },
+      withTimeout: { _, _, perform in perform() }
+    ))
+    writer.raise({ [[AXUIElementCreateApplication(-74), AXUIElementCreateApplication(-75)]] },
+      while: FocusInputGuard(tracker: tracker, maximumTimestamp: 0, cancelledBy: .switching))
+    writer.queue.sync {}
+    #expect(raised.withLock { $0 } == expected)
+  }
+
   @Test func onlyShownWindowsBehindAParkedOneComeForward() {
     let ids = (1...5).map { WindowID(rawValue: $0) }
     let buried = { windowIDsBuried(ids, shown: $0, target: ids[0]) }
