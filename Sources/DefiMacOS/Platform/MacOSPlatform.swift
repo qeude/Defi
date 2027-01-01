@@ -369,6 +369,8 @@ public final class MacOSPlatform {
   public var windowIDRaisedByNextFocus: WindowID?
   /// The pinned windows a strip window passes under: raised after each focus change.
   public var pinnedWindowIDsOverStrip: Set<WindowID> = []
+  /// The strip windows passing under them.
+  public var stripWindowIDsUnderPins: Set<WindowID> = []
 
   /// The placeholders of `monitor` as overlay windows, so they travel with the ribbon.
   func nativeFullscreenProxies(_ monitor: WindowProxyMonitor, from previous: [WindowID: Rect])

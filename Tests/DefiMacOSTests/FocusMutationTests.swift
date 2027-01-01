@@ -66,11 +66,11 @@ struct FocusMutationTests {
   }
 
   /// Raised after the target, a window of the same app takes the keyboard from it for a moment.
-  @Test(arguments: [false, true])
-  func buriedWindowsComeForwardBeforeTheTargetTakesTheKeyboard(alreadyFocused: Bool) {
+  @Test(arguments: [false, true], [false, true])
+  func buriedWindowsComeForwardBeforeTheTargetTakesTheKeyboard(alreadyFocused: Bool, pinned: Bool) {
     let buried = AXUIElementCreateApplication(-74)
     var target = request(-71)
-    target.buriedWindowElements = [buried]
+    if pinned { target.coveredPins = { [AXUIElementCreateApplication(-74)] } } else { target.buriedWindowElements = [buried] }
     let calls = Mutex<[String]>([])
     let writer = AXFocusWriter(operations: AXFocusOperations(
       targetIsFocused: { _, _ in alreadyFocused || calls.withLock { $0.contains("main") } },
@@ -83,7 +83,27 @@ struct FocusMutationTests {
     ))
     writer.submit(target) { _ in }
     writer.queue.sync {}
-    #expect(calls.withLock { $0 } == (alreadyFocused ? [] : ["buried", "main"]))
+    #expect(calls.withLock { $0 } == (alreadyFocused && !pinned ? [] : ["buried", "main"]))
+  }
+
+  /// The pins are read on the focus queue, off the navigation actor.
+  @Test @NavigationActor func aPinnedWindowOfTheSelectedAppComesForward() {
+    let platform = MacOSPlatform(), pin = WindowID(rawValue: 1), selected = WindowID(rawValue: 2)
+    for id in [pin, selected] {
+      platform.elements[id] = AXUIElementCreateApplication(-71)
+      platform.processIDs[id] = -71
+    }
+    platform.pinnedWindowIDsOverStrip = [pin]
+    platform.stripWindowIDsUnderPins = [WindowID(rawValue: 3)]
+    platform.raisePinnedWindows(selected: selected)
+    platform.focusWriter.queue.sync {}
+  }
+
+  @Test func aPinnedWindowComesForwardOnlyFromBehindTheStrip() {
+    let ids = (1...4).map { WindowID(rawValue: $0) }
+    #expect(pinsCovered([ids[0], ids[3]], by: [ids[1]], frontToBack: ids) == [ids[3]])
+    #expect(pinsCovered([ids[0]], by: [ids[1], ids[2]], frontToBack: ids) == [])
+    #expect(pinsCovered([ids[3]], by: [], frontToBack: ids) == [])
   }
 
   /// A focus that changed nothing must not be undone; a raise that timed out may still happen.
@@ -152,6 +172,24 @@ struct FocusMutationTests {
     default: tracker.record(timestamp: 10, typing: true, press: true)
     }
     writer.queue.resume()
+    writer.queue.sync {}
+    #expect(raised.withLock { $0 } == expected)
+  }
+
+  /// The last window of a group gives the keyboard back to the selection, unless a click just gave it to another.
+  @Test(arguments: [(UserInputTracker.FocusIntentSource.keyboard, 2), (.mouse(windowID: WindowID(rawValue: 9)), 1)])
+  func aGroupStopsHalfWayOnlyAtAClickedWindow(input: UserInputTracker.FocusIntentSource, expected: Int) {
+    let tracker = UserInputTracker(), raised = Mutex(0)
+    let writer = AXFocusWriter(operations: AXFocusOperations(
+      raise: { _ in
+        raised.withLock { $0 += 1 }
+        tracker.record(timestamp: 10, focusIntent: input, press: true)
+        return .success
+      },
+      withTimeout: { _, _, perform in perform() }
+    ))
+    writer.raise({ [[AXUIElementCreateApplication(-74), AXUIElementCreateApplication(-75)]] },
+      while: FocusInputGuard(tracker: tracker, maximumTimestamp: 0, cancelledBy: .switching))
     writer.queue.sync {}
     #expect(raised.withLock { $0 } == expected)
   }

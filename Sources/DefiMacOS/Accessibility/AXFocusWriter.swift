@@ -74,12 +74,21 @@ final class AXFocusWriter: @unchecked Sendable {
   /// Brings windows forward, the last on top, until a newer focus request or input that may ask for one: raised after it, an older
   /// window would take the keyboard back. On the focus queue, a raise under way ends before that request starts.
   func raise(_ elements: [AXUIElement], while inputGuard: FocusInputGuard) {
+    let elements = AssumedThreadSafe(elements)
+    raise({ elements.value.map { [$0] } }, while: inputGuard)
+  }
+
+  /// `groups` is read on the focus queue, once the requests before it ran. The last window of a group gives the
+  /// keyboard back to the one that had it, so only a window the user clicks meanwhile leaves a group half raised.
+  func raise(_ groups: @escaping @Sendable () -> [[AXUIElement]], while inputGuard: FocusInputGuard) {
     let generation = lock.withLock { latestGeneration }
-    let windows = AssumedThreadSafe(elements)
     queue.async { [self] in
-      for element in windows.value {
+      for group in groups() {
         guard lock.withLock({ latestGeneration == generation }), inputGuard.isCurrent else { return }
-        operations.withTimeout(frameRefreshInterval, [element]) { _ = operations.raise(element) }
+        for element in group {
+          guard !inputGuard.windowWasClicked else { return }
+          operations.withTimeout(frameRefreshInterval, [element]) { _ = operations.raise(element) }
+        }
       }
     }
   }

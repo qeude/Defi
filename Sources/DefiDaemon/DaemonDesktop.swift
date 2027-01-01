@@ -457,6 +457,7 @@ extension Daemon {
     let pinned = overStrip.reduce(into: Set<WindowID>()) { $0.formUnion($1.pinned) }
     let beneath = overStrip.reduce(into: Set<WindowID>()) { $0.formUnion($1.beneath) }
     platform.pinnedWindowIDsOverStrip = pinned
+    platform.stripWindowIDsUnderPins = beneath
     let raises = !focusFollows && pinnedWindowsNeedRaise(beneath: beneath, selected: selected, raised: raisedPins)
     raisedPins = (beneath, selected)
     if raises { platform.raisePinnedWindows(selected: selected) }

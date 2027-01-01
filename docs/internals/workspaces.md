@@ -85,7 +85,9 @@ the activated app's windows forward, so the focus writer then raises the pinned
 windows a column passes under (`pinnedWindowIDsOverStrip`). Such a raise lands
 behind the active app's key window but above its other windows (see
 [macOS authority](macos-authority.md)), and the key window is always scrolled
-clear of the pins, so columns of the active app pass under too. Command-Tab and
+clear of the pins, so columns of the active app pass under too. A pinned window
+of the active app itself would take the keyboard: it is raised before the focus
+moves, and only when a strip window covers it. Command-Tab and
 the Dock bring all of an app's windows forward, so they raise the pins again even
 when the selection stays the same.
 
