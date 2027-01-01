@@ -75,6 +75,72 @@ struct PinnedColumnTests {
   }
 
   @Test
+  func `Reordering the columns keeps the pin one waits to get back`() {
+    var waiting = col(1, 0.25)
+    waiting.crampedPin = CrampedPin(pin: .workspaceLeft, displayWidth: 800)
+    var ws = makeWorkspace([waiting, col(2, 0.25, pin: .workspaceRight), col(3, 0.5)])
+    normalizeColumnPins(&ws)
+    #expect(ws.columns.map(\.windows[0].rawValue) == [1, 3, 2])
+    #expect(ws.columns[0].crampedPin == waiting.crampedPin)
+  }
+
+  @Test
+  func `A workspace's pinned column sits inside the display's without resizing it`() throws {
+    let alone = frames(makeWorkspace([col(1, 0.25, pin: .left), col(3, 0.5)]))
+    var ws = makeWorkspace([col(1, 0.25, pin: .left), col(2, 0.25), col(3, 0.5), col(4, 0.5)], focused: 1)
+    try togglePinnedColumn(.workspaceLeft, in: &ws, viewport: viewport, settings: settings)
+    #expect(ws.columns.map(\.pin) == [.left, .workspaceLeft, nil, nil] && ws.focusedColumn == 1)
+    let both = frames(ws)
+    #expect(both[1] == alone[1] && both[2]!.x == both[1]!.x + both[1]!.width + 8)
+    ws.scrollOffset += 0.3
+    #expect(frames(ws)[1] == both[1] && frames(ws)[2] == both[2] && frames(ws)[3] != both[3])
+
+    // Out of the inner pin, then across both on the way back.
+    try focusColumn(.right, in: &ws, viewport: viewport, settings: settings); #expect(ws.focusedColumn == 2)
+    try focusColumn(.left, in: &ws, viewport: viewport, settings: settings); #expect(ws.focusedColumn == 1)
+    try focusColumn(.left, in: &ws, viewport: viewport, settings: settings); #expect(ws.focusedColumn == 0)
+    try focusColumn(.right, in: &ws, viewport: viewport, settings: settings); #expect(ws.focusedColumn == 1)
+
+    // The other command on the same column changes places with the display's.
+    try togglePinnedColumn(.left, in: &ws, viewport: viewport, settings: settings)
+    #expect(ws.columns.map(\.windows[0].rawValue) == [2, 1, 3, 4] && ws.columns.map(\.pin) == [.left, .workspaceLeft, nil, nil])
+    try togglePinnedColumn(.left, in: &ws, viewport: viewport, settings: settings)
+    #expect(ws.columns.filter { $0.pin != nil }.map(\.windows[0].rawValue) == [1])
+  }
+
+  @Test
+  func `Pinned columns leave the strip a third, and one without room is refused`() throws {
+    var ws = makeWorkspace([col(1, 0.25, pin: .left), col(2, 0.5, pin: .workspaceLeft), col(3, 0.5, pin: .workspaceRight)])
+    let strip = stripViewport(viewport, settings: settings).width
+    #expect(scrollingStripWidth(ws.columns, viewport: viewport, settings: settings) >= strip / 3 - 1)
+
+    ws = makeWorkspace([col(1, 0.5, pin: .left), col(2, 0.5), col(3, 0.5, pin: .right)], focused: 1)
+    let before = ws
+    #expect(throws: LayoutError.noRoomToPin) {
+      try togglePinnedColumn(.workspaceLeft, in: &ws, viewport: viewport, settings: settings)
+    }
+    #expect(ws == before)
+
+    // A window that keeps its own size takes its real width from the room, whatever its column asks for.
+    let window = Window(
+      id: wid(1), appID: "app", title: "", frame: Rect(x: 0, y: 0, width: 450, height: 700), intrinsicSize: true)
+    var fixed = [col(1, 0.1, pin: .left), col(2, 0.2, pin: .workspaceLeft), col(3, 0.2, pin: .workspaceRight)]
+    #expect(!workspacePinsFit(fixed, viewport: viewport, windowsByID: [window.id: window], settings: settings))
+    fixed[0].width = .fraction(0.5)
+    var capped = coreWindow(1, appID: "app", frame: viewport)
+    capped.maximumTiledWidth = 200
+    #expect(workspacePinsFit(fixed, viewport: viewport, windowsByID: [capped.id: capped], settings: settings))
+  }
+
+  @Test(arguments: [(0, 2), (1, 2), (2, 3), (3, 3)])
+  func `A new column opens between the pinned ones`(focused: Int, index: Int) {
+    var ws = makeWorkspace(
+      [col(1, 0.2, pin: .left), col(2, 0.2, pin: .workspaceLeft), col(3, 0.3), col(4, 0.2, pin: .right)], focused: focused)
+    insertNewWindow(wid(9), width: .fraction(0.3), into: &ws, settings: settings)
+    #expect(ws.columns.firstIndex { $0.windows == [wid(9)] } == index)
+  }
+
+  @Test
   func `Pinning at an edge replaces only the column pinned there`() throws {
     var ws = makeWorkspace([col(1, 0.25, pin: .left), col(2, 0.5), col(3, 0.5), col(4, 0.5)], focused: 3)
     let ids = { (ws: Workspace) in ws.columns.map(\.windows[0].rawValue) }
@@ -198,6 +264,33 @@ struct PinnedColumnTests {
       let last = after[6]!.x + after[6]!.width
       #expect(after[2]!.x <= (edge == .left ? innerEdge(after[1]!) + 8 : 8) + 0.001)
       #expect(last >= (edge == .left ? 992 : innerEdge(after[1]!) - 8) - 0.001)
+    }
+  }
+
+  @Test(arguments: [ColumnPin.left, .right], [[ColumnPin.workspaceLeft], [.workspaceRight], [.workspaceLeft, .workspaceRight]])
+  func `A workspace's pinned columns yield to the display's as the overlay draws them`(edge: ColumnPin, own: [ColumnPin]) throws {
+    for (width, resized) in [(0.2, 0.3), (0.3, 0.45), (0.45, 0.2)] {
+      let pins = own.enumerated().map { col(UInt64(10 + $0), 0.35, pin: $1) } + [col(1, width, pin: edge)]
+      var ws = makeWorkspace(pins + (2...6).map { col(UInt64($0), 0.2) })
+      normalizeColumnPins(&ws)
+      let before = frames(ws), previous = ws
+      let held = try #require(pinnedColumnIndices(ws.columns)[edge])
+      ws.columns[held].width = .fraction(resized)
+      followPinnedColumnResize(from: previous, in: &ws, viewport: viewport, windowsByID: [:], settings: settings)
+      let after = frames(ws)
+      let reach = try #require(pinnedColumnReaches(
+        previous, viewport: viewport, windowsByID: [:], settings: settings)[edge])
+      let delta = (after[1]!.width - before[1]!.width) * (edge == .left ? 1 : -1)
+      for (index, pin) in own.enumerated() {
+        let id = UInt64(10 + index), drawn = reach.yieldingFrame(before[id]!, at: pin, innerEdge: delta)
+        #expect(reach.yieldingPin(of: wid(id)) == pin)
+        #expect(abs(drawn.x - after[id]!.x) < 0.001 && abs(drawn.width - after[id]!.width) < 0.001)
+      }
+      #expect(abs(after[2]!.x - before[2]!.x - reach.stripShift(innerEdge: delta)) < 0.001)
+      // The wallpaper between the pins and the strip follows the last one on that side.
+      let innermost = own.firstIndex { $0.isLeft == edge.isLeft }.map { UInt64(10 + $0) } ?? 1
+      let inner = { (frame: Rect) in edge.isLeft ? frame.x + frame.width : frame.x }
+      #expect(abs(inner(after[innermost]!) - inner(before[innermost]!) - reach.innermostShift(innerEdge: delta)) < 0.001)
     }
   }
 

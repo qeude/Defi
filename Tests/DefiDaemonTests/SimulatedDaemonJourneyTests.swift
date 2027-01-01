@@ -1008,6 +1008,38 @@ struct SimulatedDaemonJourneyTests {
   }
 
   @Test @NavigationActor
+  func `Command-Q in Overview quits the card's whole app and spares a refusing app, Finder, and Defi`() async throws {
+    let left = monitor(1, name: "Left"), right = monitor(2, x: 1_440, name: "Right")
+    try await withDesktop(monitors: [left, right]) { desktop in
+      let app: pid_t = 4_001
+      let keeper = desktop.openWindow(refusesClose: true, on: left.id)
+      let card = desktop.openWindow(appID: "app", on: left.id, processID: app)
+      let finder = desktop.openWindow(appID: "com.apple.finder", on: left.id)
+      let settings = desktop.openWindow(appID: "com.qeude.defi", on: left.id, processID: getpid())
+      let elsewhere = desktop.openWindow(appID: "app", on: right.id, processID: app)
+      try desktop.run("focus-window-id \(card.rawValue)")
+      try desktop.run("move-window-to-workspace down")
+      let front = desktop.openWindow(on: left.id)
+      @NavigationActor func quit(_ id: WindowID) -> Bool {
+        desktop.daemon.quitAppFromOverview(id, expectedAppID: desktop.windows[id]?.appID ?? "app")
+      }
+      #expect(!quit(card) && desktop.quitRequests.isEmpty, "Closed, the Overview quits nothing")
+      try desktop.run("toggle-overview")
+      #expect(!quit(finder) && !quit(settings) && desktop.quitRequests.isEmpty)
+      #expect(!desktop.daemon.quitAppFromOverview(card, expectedAppID: "other"), "A reused window ID quits no other app")
+
+      #expect(quit(card) && desktop.quitRequests == [app])
+      desktop.sync()
+      #expect(Set(desktop.daemon.state.windows.keys) == [keeper, finder, settings, front])
+      #expect(desktop.windows[elsewhere] == nil && !quit(card), "A card already gone quits nothing more")
+
+      #expect(quit(keeper))
+      desktop.sync()
+      #expect(desktop.daemon.state.windows[keeper] != nil && desktop.daemon.overviewState.isOpen)
+    }
+  }
+
+  @Test @NavigationActor
   func `Column move carries focused floating window across workspaces, Overview, and monitors`() async throws {
     let left = monitor(1, name: "Left"), right = monitor(2, x: 1_440, name: "Right")
     try await withDesktop(config: "[workspaces]\nnames = [\"a\", \"b\"]\n", monitors: [left, right]) { desktop in
@@ -1606,6 +1638,41 @@ struct SimulatedDaemonJourneyTests {
 
       try desktop.run("workspace a")
       #expect(desktop.frame(of: pinned) == pinnedFrame && Set(desktop.members(of: "a")) == Set([pinned] + strip))
+    }
+  }
+
+  @Test(arguments: ["left", "right"]) @NavigationActor
+  func `A column pinned to its workspace leaves and returns with it beside the display's`(edge: String) async throws {
+    let config = "[layout]\ndefault_column_width = 0.25\n[workspaces]\nnames = [\"a\", \"b\"]\n[input]\nscroll_gestures = true\nscroll_gesture_modifier = \"ctrl+alt\"\n"
+    try await withDesktop(config: config) { desktop in
+      try desktop.run("workspace a")
+      let strip = (0..<3).map { _ in desktop.openWindow() }
+      let local = desktop.openWindow()
+      try desktop.run("pin-column-to-workspace \(edge)")
+      let global = desktop.openWindow()
+      try desktop.run("pin-column \(edge)")
+      let globalFrame = try #require(desktop.frame(of: global)), localFrame = try #require(desktop.frame(of: local))
+      #expect(edge == "left" ? globalFrame.maxX < localFrame.x : localFrame.maxX < globalFrame.x)
+
+      @NavigationActor func verify(_ label: String, home: Bool) {
+        #expect(desktop.frame(of: global) == globalFrame, "the display's pin moved after \(label)")
+        #expect(desktop.isParked(local) == !home, "the workspace's pin after \(label)")
+        if home { #expect(desktop.frame(of: local) == localFrame, "the workspace's pin moved after \(label)") }
+      }
+      for direction in ["left", "left", "left", "right", "right", "right"] {
+        try desktop.run("focus-column \(direction)")
+        verify("focus-column \(direction)", home: true)
+      }
+      desktop.swipe(vertical: false, steps: 12, deltaPerStep: 40)
+      verify("a sideways swipe", home: true)
+      try desktop.run("workspace b")
+      verify("leaving", home: false)
+      #expect(desktop.members(of: "b") == [global] && Set(desktop.members(of: "a")) == Set(strip + [local]))
+      try desktop.run("workspace a")
+      verify("coming back", home: true)
+      // There and back before the first switch ends.
+      for target in ["b", "a", "b", "a"] { try desktop.run("workspace \(target)") }
+      verify("quick switches", home: true)
     }
   }
 

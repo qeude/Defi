@@ -69,6 +69,133 @@ struct PinColumnRuntimeTests {
   }
 
   @Test
+  func `A workspace's pinned column stays in it while the display's follows`() throws {
+    var state = try makeState(windowCount: 3)
+    try reduce(.setColumnWidth(.set(.fraction(0.25))), on: monitorID, state: &state, viewports: viewports)
+    try reduce(.pinColumn(.left), on: monitorID, state: &state, viewports: viewports)
+    try reduce(.focusColumn(.last), on: monitorID, state: &state, viewports: viewports)
+    try reduce(.setColumnWidth(.set(.fraction(0.25))), on: monitorID, state: &state, viewports: viewports)
+    try reduce(.pinColumn(.workspaceLeft), on: monitorID, state: &state, viewports: viewports)
+    #expect(state.monitors[0].workspaces[0].columns.map(\.pin) == [.left, .workspaceLeft, nil])
+    let local = state.monitors[0].workspaces[0].columns[1].windows
+
+    try reduce(.focusWorkspace(.relative(.down)), on: monitorID, state: &state, viewports: viewports)
+    #expect(state.monitors[0].workspaces.map(\.kind) == [.ordinary, .trailing])
+    #expect(state.monitors[0].workspaces[1].columns.map(\.pin) == [.left])
+    #expect(state.monitors[0].workspaces[0].columns.map(\.pin) == [.workspaceLeft, nil])
+
+    try reduce(.focusWorkspace(.relative(.up)), on: monitorID, state: &state, viewports: viewports)
+    #expect(state.monitors[0].workspaces[0].columns.map(\.pin) == [.left, .workspaceLeft, nil])
+    #expect(state.monitors[0].workspaces[0].columns[1].windows == local)
+  }
+
+  @Test
+  func `A display's pinned column leaves every workspace room for its own`() throws {
+    var state = try makeState(windowCount: 3)
+    func run(_ command: Command) throws { try reduce(command, on: monitorID, state: &state, viewports: viewports) }
+    try run(.setColumnWidth(.set(.fraction(0.25))))
+    try run(.pinColumn(.workspaceLeft))
+    try run(.focusWorkspace(.relative(.down)))
+    for id: UInt64 in [4, 5] {
+      try discoverWindow(
+        testWindow(id, monitorID: monitorID), decision: RuleDecision(followFocus: true), isNativelyFocused: true, state: &state)
+    }
+    try run(.setColumnWidth(.set(.fraction(0.25))))
+    try run(.pinColumn(.left))
+    let pinned = state.monitors[0].workspaces[1].columns[0]
+    try run(.setColumnWidth(.set(.fraction(0.5))))
+    let room = try #require(state.displayPinRoom(pinned, viewport: viewport))
+    // Alone it would get half; the workspace above keeps 15% for its own.
+    #expect(abs(room / stripViewport(viewport, settings: state.layout).width - (2.0 / 3 - 0.15)) < 0.001)
+
+    // A second one leaves none: refused here, for the workspace above.
+    try run(.focusColumn(.last))
+    let before = state
+    #expect(throws: ReducerError.noRoomToPin) { try run(.pinColumn(.right)) }
+    #expect(state == before)
+
+    // What no command asked for returns the workspace's column to its strip instead.
+    state.windows[pinned.windows[0]]?.minimumTiledWidth = 600
+    synchronizeScrollOffsets(state: &state, viewports: viewports)
+    #expect(state.monitors[0].workspaces[0].columns.allSatisfy { $0.pin == nil })
+    #expect(state.monitors[0].workspaces[1].columns.map(\.pin) == [.left, nil])
+  }
+
+  @Test
+  func `Cycling the width of a display's pinned column stops where a workspace's own keep their room`() throws {
+    var state = try makeState(windowCount: 3)
+    func run(_ command: Command) throws { try reduce(command, on: monitorID, state: &state, viewports: viewports) }
+    for (focus, pin) in [(Direction.first, ColumnPin.workspaceLeft), (.last, .workspaceRight)] {
+      try run(.focusColumn(focus))
+      try run(.setColumnWidth(.set(.fraction(0.15))))
+      try run(.pinColumn(pin))
+    }
+    try run(.focusWindowID(wid(2)))
+    try run(.setColumnWidth(.set(.fraction(0.2))))
+    try run(.pinColumn(.left))
+    for _ in 0..<6 {
+      try run(.cycleWidth(.next))
+      synchronizeScrollOffsets(state: &state, viewports: viewports)
+      #expect(state.monitors[0].workspaces[0].columns.compactMap(\.pin) == [.left, .workspaceLeft, .workspaceRight])
+    }
+  }
+
+  /// The column pinned at the other edge widens, and leaves the workspace's no room.
+  @Test
+  func `A display's pinned column always returns to the strip`() throws {
+    var state = try makeState(windowCount: 4)
+    func run(_ command: Command) throws { try reduce(command, on: monitorID, state: &state, viewports: viewports) }
+    for (id, width, pin) in [(UInt64(1), 0.5, ColumnPin.left), (4, 0.1, .right), (2, 0.2, .workspaceLeft)] {
+      try run(.focusWindowID(wid(id)))
+      try run(.setColumnWidth(.set(.fraction(width))))
+      try run(.pinColumn(pin))
+    }
+    state.windows[wid(2)]?.minimumTiledWidth = 200
+    try run(.focusWindowID(wid(4)))
+    try run(.pinColumn(.right))
+    synchronizeScrollOffsets(state: &state, viewports: viewports)
+    #expect(state.monitors[0].workspaces[0].columns.compactMap(\.pin) == [.left])
+  }
+
+  /// Two apps that refuse to narrow: unplugging the wide display must not unpin them for good.
+  @Test
+  func `A pinned column a smaller display had no room for comes back on the wider one`() throws {
+    let wide = [monitorID: Rect(x: 0, y: 0, width: 2_560, height: 1_400)], narrow = viewports
+    var state = try makeState(windowCount: 3)
+    for id: UInt64 in [1, 3] { state.windows[wid(id)]?.minimumTiledWidth = viewport.width * 0.45 }
+    try reduce(.pinColumn(.workspaceRight), on: monitorID, state: &state, viewports: wide)
+    try reduce(.focusColumn(.first), on: monitorID, state: &state, viewports: wide)
+    try reduce(.pinColumn(.workspaceLeft), on: monitorID, state: &state, viewports: wide)
+    synchronizeScrollOffsets(state: &state, viewports: wide)
+    let pinned = state.monitors[0].workspaces[0].columns
+    #expect(pinned.map(\.pin) == [.workspaceLeft, nil, .workspaceRight])
+
+    synchronizeScrollOffsets(state: &state, viewports: narrow)
+    #expect(state.monitors[0].workspaces[0].columns.compactMap(\.pin) == [.workspaceRight])
+    try reduce(.moveColumn(.right), on: monitorID, state: &state, viewports: narrow)
+    synchronizeScrollOffsets(state: &state, viewports: wide)
+    #expect(state.monitors[0].workspaces[0].columns == pinned)
+    #expect(state.selectedWindowID(on: monitorID) == wid(1))
+  }
+
+  @Test
+  func `A workspace holding only its own pinned column is kept`() throws {
+    var state = try makeState(windowCount: 1)
+    try reduce(.pinColumn(.workspaceRight), on: monitorID, state: &state, viewports: viewports)
+    let home = state.monitors[0].activeWorkspace
+    try reduce(.focusWorkspace(.relative(.down)), on: monitorID, state: &state, viewports: viewports)
+    #expect(state.monitors[0].workspaces.map(\.kind) == [.ordinary, .trailing])
+    #expect(state.monitors[0].workspaces[0].id == home && state.monitors[0].workspaces[1].columns.isEmpty)
+
+    // Sent to another workspace, it is pinned there.
+    try reduce(.focusWorkspace(.relative(.up)), on: monitorID, state: &state, viewports: viewports)
+    try reduce(.moveColumnToWorkspace(.relative(.down), follow: true), on: monitorID, state: &state, viewports: viewports)
+    let active = state.monitors[0].activeWorkspace
+    #expect(active != home)
+    #expect(state.monitors[0].workspaces.first { $0.id == active }?.columns.map(\.pin) == [.workspaceRight])
+  }
+
+  @Test
   func `A rule pins at its own edge unless a column is there`() throws {
     var state = try makeState(windowCount: 2)
     try reduce(.pinColumn(.left), on: monitorID, state: &state, viewports: viewports)
@@ -284,7 +411,8 @@ struct PinColumnRuntimeTests {
       settings: settings
     ).first { $0.windowID == WindowID(rawValue: 2) }?.frame)
     let strip = stripViewport(viewport, settings: settings)
-    let slotWidth = strip.width * maximumPinnedColumnFraction(in: workspace.columns)
+    let slotWidth = strip.width * maximumPinnedColumnFraction(
+        .left, in: workspace.columns, stripWidth: 1_000, windowsByID: [:], settings: LayoutSettings())
     #expect(abs(frame.width - (slotWidth - 2 * settings.innerHorizontalGap)) < 0.001)
     #expect(abs(frame.x - settings.outerLeftGap) < 0.001)
   }

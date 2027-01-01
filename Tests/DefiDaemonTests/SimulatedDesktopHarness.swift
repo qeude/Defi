@@ -116,6 +116,7 @@ final class SimulatedDesktop: SimulatedPlatformBackend {
   var applyLog: [(animated: Bool, source: String, changedCount: Int)] = []
   var focusRequests: [(windowID: WindowID, requestID: NativeFocusRequestID)] = []
   var cursorWarps: [Rect] = []
+  var quitRequests: [pid_t] = []
   var defersFocus = false
   var widthRequests: [(windowID: WindowID, width: Double)] = []
   var pendingWidthAnswers: [@NavigationActor () -> Void] = []
@@ -325,6 +326,12 @@ final class SimulatedDesktop: SimulatedPlatformBackend {
         focusedWindowID = windowOrder.last
       }
     }
+    return true
+  }
+
+  func quitApplication(_ processID: pid_t) -> Bool {
+    quitRequests.append(processID)
+    for window in windows.values where window.processID == processID { _ = pressCloseButton(window.id) }
     return true
   }
 

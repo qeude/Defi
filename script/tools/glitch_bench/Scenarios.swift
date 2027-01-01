@@ -165,6 +165,171 @@ func pinned(_ bench: Bench, _ rng: inout SeededRandom, _ rounds: Int) throws {
   try bench.act("unpin", ["pin-column", "left"], expect: number)
 }
 
+/// A column pinned to its workspace beside the display's, at each edge: it leaves and returns with its
+/// workspace while the display's stays put.
+/// `DEFI_PIN_ONLY=display` leaves out the workspace's own pinned column, which a build without it can run.
+/// `DEFI_PIN_WIDTH=50%` widens the display's, which puts the workspace's past the middle.
+func pinnedBoth(_ bench: Bench, _ rng: inout SeededRandom, _ rounds: Int) throws {
+  let fixture = try bench.fixture("a"), global = try must(bench.main.first, "IndexError"), own = bench.main[1]
+  let displayWidth = ProcessInfo.processInfo.environment["DEFI_PIN_WIDTH"] ?? "25%"
+  let displayOnly = ProcessInfo.processInfo.environment["DEFI_PIN_ONLY"] == "display"
+  let pins = displayOnly ? [(global, "pin-column")] : [(own, "pin-column-to-workspace"), (global, "pin-column")]
+
+  func frame(_ number: Int) throws -> JSON {
+    try must(try fixture.windows().first { $0["windowNumber"].int == number })["frame"]
+  }
+
+  for edge in ProcessInfo.processInfo.environment["DEFI_PIN_EDGE"].map({ [$0] }) ?? ["left", "right"] {
+    for (number, command) in pins {
+      try bench.command("focus-window-id", String(number))
+      _ = try bench.waitSettled()
+      try bench.command("set-column-width", number == global ? displayWidth : "25%")
+      _ = try bench.waitSettled()
+      try bench.act("pin", [command, edge], expect: number)
+      _ = try bench.waitSettled()
+    }
+    let places = try Dictionary(uniqueKeysWithValues: pins.map { ($0.0, try frame($0.0)) })
+    func still(_ action: String, _ numbers: [Int]) throws {
+      for number in numbers {
+        let current = try frame(number)
+        bench.check("pinned_moved", current == places[number], ["action": JSON(action), "frame": current])
+      }
+    }
+    for _ in 0..<rounds {
+      for _ in 0..<8 {
+        let direction = rng.choice(["left", "right"])
+        try bench.act("pinned-column", ["focus-column", direction], direction: direction, pause: rng.uniform(0.1, 0.5))
+        try still("pinned-column", pins.map(\.0))
+      }
+      for target in Array(repeating: [bench.otherWorkspace, bench.homeWorkspace], count: 3).joined() {
+        try bench.act("pinned-workspace", ["workspace", target], direction: "vertical", pause: rng.uniform(0.1, 0.4))
+        bench.check("lost_command", try bench.activeID() == target, ["action": "pinned-workspace", "target": JSON(target)])
+        _ = try bench.waitSettled()
+        try still("pinned-workspace", target == bench.homeWorkspace ? pins.map(\.0) : [global])
+      }
+    }
+    for (number, command) in pins {
+      try bench.command("focus-window-id", String(number))
+      _ = try bench.waitSettled()
+      try bench.act("unpin", [command, edge], expect: number)
+      _ = try bench.waitSettled()
+    }
+  }
+}
+
+/// Real trackpad swipes over both kinds of pinned column: sideways the pins stay, vertically the workspace's
+/// leaves and comes back. Needs DEFI_GLITCH_CONFIG="[input]\nscroll_gestures = true\n".
+func pinnedSwipe(_ bench: Bench, _ rng: inout SeededRandom, _ rounds: Int) throws {
+  guard ProcessInfo.processInfo.environment["DEFI_GLITCH_CONFIG"]?.filter({ $0 != " " }).contains("scroll_gestures=true") == true else {
+    bench.logEvent("lane-not-run", ["reason": "scroll gestures are off"])
+    return
+  }
+  let fixture = try bench.fixture("a"), global = try must(bench.main.first, "IndexError"), own = bench.main[1]
+  let displayOnly = ProcessInfo.processInfo.environment["DEFI_PIN_ONLY"] == "display"
+  func frame(_ number: Int) throws -> JSON {
+    try must(try fixture.windows().first { $0["windowNumber"].int == number })["frame"]
+  }
+  func swipe(_ dx: Int, _ dy: Int, until: @escaping () throws -> Bool) throws {
+    let start = now(), pids = try bench.daemons()
+    bench.logEvent("pinned-swipe", ["t": JSON(start), "args": ["swipe", JSON(dx), JSON(dy)], "direction": JSON(dx == 0 ? "vertical" : dx < 0 ? "right" : "left")])
+    let status = try run([bench.tools.appendingPathComponent("GlitchCamera").path, "swipe", "1100", "700", String(dx), String(dy)], capture: false).status
+    bench.check("swipe_sent", status == 0, ["action": "pinned-swipe"])
+    try bench.judge("pinned-swipe", start, nil, pids, until: until)
+    if try !until() {
+      bench.check("swipe_landed", false, ["action": "pinned-swipe", "workspace": JSON(try bench.activeID())])
+      try bench.trace().write(to: bench.out.appendingPathComponent("swipe-\(pythonRepr(pythonRound(start, 1)))-trace.txt"), atomically: true, encoding: .utf8)
+    }
+  }
+  for edge in ["left", "right"] {
+    let pins = [(own, "pin-column-to-workspace"), (global, "pin-column")].filter { !displayOnly || $0.0 == global }
+    for (number, command) in pins {
+      try bench.command("focus-window-id", String(number))
+      _ = try bench.waitSettled()
+      try bench.command("set-column-width", "20%")
+      _ = try bench.waitSettled()
+      try bench.act("pin", [command, edge], expect: number)
+    }
+    let places = [global: try frame(global), own: try frame(own)]
+    func still(_ numbers: [Int]) throws {
+      for number in numbers {
+        let current = try frame(number)
+        bench.check("pinned_moved", current == places[number], ["action": "pinned-swipe", "frame": current])
+      }
+    }
+    for _ in 0..<rounds {
+      for dx in [-14, -14, 14, -30, 30] {
+        try swipe(dx, 0) { true }
+        try still(pins.map(\.0))
+      }
+      try swipe(0, -24) { try bench.activeID() == bench.otherWorkspace }
+      try still([global])
+      try swipe(0, 24) { try bench.activeID() == bench.homeWorkspace }
+      try still(pins.map(\.0))
+    }
+    for (number, command) in pins {
+      try bench.command("focus-window-id", String(number))
+      _ = try bench.waitSettled()
+      try bench.act("unpin", [command, edge], expect: number)
+    }
+  }
+}
+
+/// A workspace with a pinned column of its own goes to the other display and comes back.
+func pinnedDisplays(_ bench: Bench, _ rng: inout SeededRandom, _ rounds: Int) throws {
+  if try bench.layout()["monitors"].array.count < 2 {
+    bench.logEvent("lane-not-run", ["reason": "one display"])
+    return
+  }
+  let fixture = try bench.fixture("a"), global = try must(bench.main.first, "IndexError"), own = bench.main[1]
+  func frame(_ number: Int) throws -> JSON {
+    try must(try fixture.windows().first { $0["windowNumber"].int == number })["frame"]
+  }
+  for (number, command) in [(own, "pin-column-to-workspace"), (global, "pin-column")] {
+    try bench.command("focus-window-id", String(number))
+    _ = try bench.waitSettled()
+    try bench.command("set-column-width", "25%")
+    _ = try bench.waitSettled()
+    try bench.act("pin", [command, "left"], expect: number)
+  }
+  let home = try frame(global), place = try frame(own)
+  for _ in 0..<rounds {
+    try bench.command("focus-window-id", String(own))
+    _ = try bench.waitSettled()
+    try bench.act("pinned-display", ["move-workspace-to-monitor", "next"], expect: own)
+    bench.check("pinned_moved", try frame(global) == home, ["action": "pinned-display"])
+    bench.check("pinned_left", try frame(own) != place, ["action": "pinned-display", "frame": try frame(own)])
+    try bench.act("pinned-display", ["move-workspace-to-monitor", "previous"], expect: own)
+    bench.check("pinned_moved", try frame(own) == place && frame(global) == home, ["action": "pinned-display", "frame": try frame(own)])
+  }
+  for (number, command) in [(own, "pin-column-to-workspace"), (global, "pin-column")] {
+    try bench.command("focus-window-id", String(number))
+    _ = try bench.waitSettled()
+    try bench.act("unpin", [command, "left"], expect: number)
+  }
+}
+
+/// Leaving a workspace from the display's pinned column, then coming back: the keyboard goes to the
+/// workspace's own window, another window of the same app.
+func pinnedReturn(_ bench: Bench, _ rng: inout SeededRandom, _ rounds: Int) throws {
+  let global = try must(bench.main.first, "IndexError"), edge = ProcessInfo.processInfo.environment["DEFI_PIN_EDGE"] ?? "right"
+  try bench.command("focus-window-id", String(global))
+  _ = try bench.waitSettled()
+  try bench.command("set-column-width", "25%")
+  _ = try bench.waitSettled()
+  try bench.act("pin", ["pin-column", edge], expect: global)
+  for _ in 0..<rounds {
+    try bench.command("focus-window-id", String(global))
+    _ = try bench.waitSettled()
+    for target in [bench.otherWorkspace, bench.homeWorkspace] {
+      try bench.act("pinned-return", ["workspace", target], direction: "vertical", pause: rng.uniform(0.1, 0.4))
+      _ = try bench.waitSettled()
+    }
+  }
+  try bench.command("focus-window-id", String(global))
+  _ = try bench.waitSettled()
+  try bench.act("unpin", ["pin-column", edge], expect: global)
+}
+
 func millis() -> Int { Int(Date().timeIntervalSince1970 * 1000) }
 
 /// The live fixture showing this window, and the window's fixture id.
@@ -607,6 +772,7 @@ func appSwitch(_ bench: Bench, _ rng: inout SeededRandom, _ rounds: Int) throws 
 let scenarios: [(String, Scenario)] = [
   ("columns", columns), ("workspaces", workspaces), ("windows", windows), ("activation", activation),
   ("overview", overview), ("fullscreen", fullscreen), ("restart", restart), ("slow", slow),
-  ("displays", displays), ("settings", settings), ("hidden-close", hiddenClose), ("pinned", pinned), ("tabs", tabs),
+  ("displays", displays), ("settings", settings), ("hidden-close", hiddenClose), ("pinned", pinned), ("pinned-both", pinnedBoth),
+  ("pinned-return", pinnedReturn), ("pinned-swipe", pinnedSwipe), ("pinned-displays", pinnedDisplays), ("tabs", tabs),
   ("app-switch", appSwitch), ("requested", requested),
 ]

@@ -297,6 +297,8 @@ final class Daemon {
   var preservedWindowRemovalFocusCount = 0
   var lastPointerWindowID: WindowID? { focus.lastPointerWindowID }
   var submittedCommandFocusSlot = SubmittedFocusSlot()
+  /// Input time of the last command that asked for a focus.
+  var commandFocusSubmittedAt: TimeInterval = 0
   var submittedWorkspaceFocusSlot = SubmittedFocusSlot()
   var submittedPointerFocusRecoverySlot = SubmittedFocusSlot()
   var submittedPointerFocusRequestID: NativeFocusRequestID?
@@ -649,6 +651,9 @@ final class Daemon {
       pendingCommandFocusInputTimestamp.map {
         latestFocusIntentTimestamp > $0
       } ?? true
+    let focusEchoWait = !nativeFocusSyncPending ? nil : focusEchoWait(
+      sinceCommandFocus: now - commandFocusSubmittedAt,
+      newerHumanIntent: latestFocusIntentTimestamp > commandFocusSubmittedAt)
     // A selection or a scroll bar held down moves no window: it keeps the follow-up rate.
     let windowGestureLive = liveBorderGesture
       && (dragEdgeScroll != nil || mouseGestureChangedWindowFrame || modDrag?.moving == true
@@ -666,7 +671,14 @@ final class Daemon {
       }
       let otherFollowUp = hasPendingWork
       let syncPending = needsDesktopSync || platform.hasPendingFrameDebt
-      if syncPending, !otherFollowUp, !liveBorderGesture, !nativeFocusSyncPending,
+      if let focusEchoWait, syncPending, !otherFollowUp, !liveBorderGesture, !platform.hasPendingFrameDebt,
+        !platform.hasPendingWindowTopologyEvent
+      {
+        followUpTickSignature = nil
+        followUpBackoffSteps = 0
+        followUpWakeAt = now + focusEchoWait
+        scheduleTimer(after: focusEchoWait)
+      } else if syncPending, !otherFollowUp, !liveBorderGesture, !nativeFocusSyncPending,
         !platform.hasPendingWindowTopologyEvent,
         let wait = desktopSyncWait(
           moving: platform.windowProxiesMoving, frameDebtPending: platform.hasPendingFrameDebt,
@@ -756,7 +768,7 @@ final class Daemon {
         || windowListRefreshDue
         || applicationInventoryRefreshDue,
       commandQuietPeriodElapsed: commandQuietPeriodElapsed,
-      nativeFocusSyncPending: nativeFocusSyncPending,
+      nativeFocusSyncPending: nativeFocusSyncPending && focusEchoWait == nil,
       frameDebtPending: platform.hasPendingFrameDebt,
       lifecycleEventPending: platform.hasPendingWindowTopologyEvent
     ) {

@@ -90,6 +90,8 @@ public enum OverviewKeyAction: Equatable, Sendable {
   /// Escape: clears the type-to-filter query first, then closes like `cancel`.
   case escape
   case layout(Command)
+  /// Command-Q: asks the selected card's app to quit.
+  case quitApp
   case filter(OverviewFilterKey)
 }
 
@@ -122,22 +124,22 @@ func overviewFilterKey(keyCode: CGKeyCode, modifierBits: UInt64, characters: Str
   return !characters.isEmpty && printable ? .text(characters) : nil
 }
 
-/// Overview actions from a configured binding or Command-W, rather than unmodified keys that an
+/// Overview actions from a configured binding, Command-W, or Command-Q, rather than unmodified keys that an
 /// active IME must see first during composition.
 func overviewBoundKeyAction(
   keyCode: CGKeyCode,
   modifierBits: UInt64,
   configuredCommand: String?,
-  closeWindowKeyCode: CGKeyCode = 13
+  closeWindowKeyCodes: CloseWindowKeyCodes = CloseWindowKeyCodes()
 ) -> OverviewKeyAction? {
   guard configuredCommand != nil
-    || (keyCode == closeWindowKeyCode && modifierBits == hotKeyModifierBits(.maskCommand))
+    || (closeWindowKeyCodes.contains(keyCode) && modifierBits == hotKeyModifierBits(.maskCommand))
   else { return nil }
   return overviewKeyAction(
     keyCode: keyCode,
     modifierBits: modifierBits,
     configuredCommand: configuredCommand,
-    closeWindowKeyCode: closeWindowKeyCode
+    closeWindowKeyCodes: closeWindowKeyCodes
   )
 }
 
@@ -145,7 +147,7 @@ func overviewKeyAction(
   keyCode: CGKeyCode,
   modifierBits: UInt64,
   configuredCommand: String? = nil,
-  closeWindowKeyCode: CGKeyCode = 13
+  closeWindowKeyCodes: CloseWindowKeyCodes = CloseWindowKeyCodes()
 ) -> OverviewKeyAction? {
   let command = configuredCommand.flatMap { try? parseCommand($0) }
   if let command {
@@ -203,8 +205,9 @@ func overviewKeyAction(
   case 76 where modifierBits == 0: .select
   case 53 where modifierBits == 0: .escape
   case _ where command == .toggleOverview: .cancel
-  // Command-W closes the selected card's window, not the frontmost app's.
-  case closeWindowKeyCode where modifierBits == hotKeyModifierBits(.maskCommand): .layout(.closeWindow(nil))
+  // Both act on the selected card, not the frontmost app.
+  case closeWindowKeyCodes.close where modifierBits == hotKeyModifierBits(.maskCommand): .layout(.closeWindow(nil))
+  case closeWindowKeyCodes.quit where modifierBits == hotKeyModifierBits(.maskCommand): .quitApp
   default: nil
   }
 }

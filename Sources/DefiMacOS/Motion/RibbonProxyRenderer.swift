@@ -207,6 +207,7 @@ final class RibbonProxyPresenter {
   static var tabProcessIDs: [WindowID: Int32] = [:]
   static func setDimFocus(_ windowID: WindowID?) {
     guard dimFocus.current != windowID else { return }
+    noteInputOtherThanTyping()
     dimFocus = (windowID, dimFocus.current)
     dimFocusChangedAt = CACurrentMediaTime()
   }
@@ -389,7 +390,8 @@ final class RibbonProxyPresenter {
 
   /// The strip stops at a pinned column as at a screen edge: nothing of it, nor its ring, shows
   /// in the gaps around the column.
-  private func coverPins(_ windows: [RibbonProxyWindow], in layers: RibbonProxyLayers) {
+  @discardableResult
+  private func coverPins(_ windows: [RibbonProxyWindow], in layers: RibbonProxyLayers) -> [RibbonProxyPinCover] {
     let covers = ribbonProxyPinCovers(windows, area: layers.area, cornerRadii: cornerRadii)
     while pinCovers.count > covers.count { pinCovers.removeLast().removeFromSuperlayer() }
     while pinCovers.count < covers.count {
@@ -401,13 +403,24 @@ final class RibbonProxyPresenter {
       pinCovers.append(cover)
     }
     let bounds = layers.root.bounds, wallpaper = layers.backdrop.contentsRect
-    for (layer, span) in zip(pinCovers, covers) {
+    return zip(pinCovers, covers).map { layer, span in
       if layer.superlayer !== layers.root { layers.root.addSublayer(layer) }
-      layer.frame = CGRect(x: span.lowerBound, y: 0, width: span.upperBound - span.lowerBound, height: bounds.height)
       setContents(layer, layers.backdrop.contents as AnyObject?)
-      layer.contentsRect = CGRect(
-        x: wallpaper.minX + wallpaper.width * layer.frame.minX / bounds.width, y: wallpaper.minY,
-        width: wallpaper.width * layer.frame.width / bounds.width, height: wallpaper.height)
+      let cover = RibbonProxyPinCover(layer: layer, span: span, bounds: bounds.size, wallpaper: wallpaper)
+      cover.place(span)
+      return cover
+    }
+  }
+
+  /// A pinned column sliding with its workspace has no cover: the strip windows under it are cut at
+  /// its inner corners instead, for they slide along with it.
+  private func clipStrip(_ windows: [RibbonProxyWindow], under pins: Set<WindowID>, in layers: RibbonProxyLayers) {
+    let clips = ribbonProxyPinClips(windows, under: pins, cornerRadii: cornerRadii)
+    for window in windows {
+      guard let layer = windowLayers[window.id], let clip = clips[window.id] else { continue }
+      if clip.isEmpty { layer.isHidden = true } else if layer.animation(forKey: "bounds.size") == nil {
+        layer.crop(to: clip.lowerBound - window.to.x ... clip.upperBound - window.to.x)
+      }
     }
   }
 
@@ -488,7 +501,7 @@ final class RibbonProxyPresenter {
     }
     // A released gesture also brings back windows it drew on screen but that rest off it.
     let drawnOnScreen = panRelease == nil ? [] : Set(windowLayers.compactMap { id, layer in
-      ribbonProxyShows((layer.presentation() ?? layer).frame, in: layers.root.bounds) ? id : nil
+      ribbonProxyShows(layer.drawnFrame, in: layers.root.bounds) ? id : nil
     })
     // The swapped neighbour passes beneath the column on the overlay, though it never shows at either end.
     let swap = held || holds || panRelease != nil ? nil
@@ -571,7 +584,8 @@ final class RibbonProxyPresenter {
       first, _ in first
     }
 
-    let previous = presenting ? windowLayers.mapValues { ($0.presentation() ?? $0).frame } : [:]
+    let previous = presenting ? windowLayers.mapValues(\.drawnFrame) : [:]
+    windowLayers.values.forEach { $0.uncrop() }
     let droppingID: WindowID? = if case .dropping(let id) = drag { id } else { nil }
     let droppingShadowOpacity: Float? = droppingID.flatMap { id in
       windowLayers[id]?.sublayers?.first { $0.name == "shadow" }.map { ($0.presentation() ?? $0).opacity }
@@ -810,7 +824,18 @@ final class RibbonProxyPresenter {
         }
       }
     }
-    coverPins(shown.filter { $0.id != carriedWindowID && $0.id != draggedWindowID }, in: layers)
+    // A pin also slides when it settles from where a swipe or an earlier switch left it drawn.
+    let sliding = Set(shown.filter { window in
+      window.pinned && (abs(window.from.y - window.to.y) >= 1
+        || previous[window.id].map { abs($0.minY - local(window.to, layers.area).minY) >= 1 } == true)
+    }.map(\.id))
+    // The mouse moves the pins further in than the one it resizes, too.
+    let stretched = shown.first { $0.id == draggedWindowID && $0.pinned }
+    coverPins(shown.filter { window in
+      window.id != carriedWindowID && window.id != draggedWindowID && !sliding.contains(window.id)
+        && stretched.map { ribbonProxyPinFollows(window, resized: $0) } != true
+    }, in: layers)
+    clipStrip(shown, under: sliding, in: layers)
     // Otherwise nothing on screen would say the column moved: it dips and leans its way and back.
     var nudges: [WindowID: (lean: CGFloat, scale: CGFloat)] = [:]
     if let swap {
@@ -858,7 +883,7 @@ final class RibbonProxyPresenter {
       // Nothing shown moves (an empty workspace, or only stills): the stack returns by itself.
       if hypot(rigid.x, rigid.y) < 1 { rigid = panReturn }
       for (id, layer) in windowLayers where !shownIDs.contains(id) {
-        let from = (layer.presentation() ?? layer).frame
+        let from = layer.drawnFrame
         let launched = ribbonProxyMove(layer, from: from, to: from.offsetBy(dx: rigid.x, dy: rigid.y), velocity: releasedPan)
         stop = max(stop, ribbonProxyVisualStop(travel: hypot(rigid.x, rigid.y), velocity: launched.position))
       }
@@ -915,6 +940,8 @@ final class RibbonProxyPresenter {
       window.appID != "" && window.card == nil && !veiled.contains(window.id) && window.to.ribbonIntersects(area)
         && pictures.picture(window.id).map { veiledSince - $0.capturedAt > ribbonProxyPictureFreshness } == true
     }.map(\.id))
+    // Its capture did not come in time: shown as soon as it does.
+    refreshing.formUnion(shown.map(\.id).filter { !veiled.contains($0) && windowCaptureIsUnderWay($0) })
     let unpictured = shown.filter { pictures.picture($0.id) == nil }.map(\.id.rawValue)
     // Pictures that do not match their window's size or are old: the landing shows the
     // live content reflowed or changed, which reads as a zoom or resize.
@@ -1323,6 +1350,9 @@ final class RibbonProxyPresenter {
         !ribbonProxyPictureMatches(captured: $0.size, native: window.frame)
       } == true
     })
+    // A picture that came with the landing is drawn first: the fills below are taken from it, and a card still
+    // waiting to show it went clear, onto the desktop.
+    picturesArrived()
     // Always a cross-fade, never a cut: stale or resized pictures dissolve smoothly
     // directly into the live windows already in place below, without stalling to recapture.
     if let layers {
@@ -1334,13 +1364,13 @@ final class RibbonProxyPresenter {
       // Landing tolerates a few points (an app's own clamp or rounding): the pictures
       // glide onto the real windows over the exact fade duration, so nothing shifts in the dissolve.
       for (id, layer) in windowLayers {
-        guard let native = landedNative[id] else { continue }
+        guard !layer.isCropped, let native = landedNative[id] else { continue }
         let to = local(native, layers.area), from = layer.frame
         guard from != to, abs(to.minX - from.minX) < 40, abs(to.minY - from.minY) < 40,
           abs(to.width - from.width) < 40, abs(to.height - from.height) < 40 else { continue }
         let starts = Dictionary(sublayerFrames(layer, size: from.size).map { (ObjectIdentifier($0.0), $0.1) }) { a, _ in a }
         ribbonProxyGlide(layer, from: from, to: to, duration: duration, timing: easing)
-        if let content = layer.sublayers?.first(where: { $0.name == "content" }),
+        if let content = layer.sublayers?.first(where: { $0.name == "content" }), content.contents != nil,
           let picture = WindowCaptureStore.shared.picture(id) {
           content.backgroundColor = ribbonProxyEdgeFill(picture, drawn: ribbonProxyDrawnSize(content), covering: CGSize(
             width: max(from.width, to.width), height: max(from.height, to.height)))
@@ -1428,9 +1458,9 @@ final class RibbonProxyPresenter {
     } else {
       cancel()
     }
-    let windows = landedRefresh, stills = stills
+    let windows = landedRefresh, stills = stills, display = display
     DispatchQueue.main.async {
-      WindowCaptureCache.shared.noteWindows(windows, afterLanding: true)
+      WindowCaptureCache.shared.noteWindows(windows, on: display, afterLanding: true)
       WindowCaptureCache.shared.noteStills(stills)
     }
   }
@@ -1474,6 +1504,7 @@ final class RibbonProxyPresenter {
       show(picture, in: content, dissolve: 0.13)
       if matchesSlot { resizingIDs.remove(id) }
     }
+    let workedIn = CACurrentMediaTime() - Self.dimFocusChangedAt < 0.5 ? Self.dimFocus.previous : Self.dimFocus.current
     // A fresh picture lifts the veil and icon in one smooth dissolve.
     CATransaction.begin(); CATransaction.setAnimationDuration(0.22)
     CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeInEaseOut))
@@ -1483,7 +1514,10 @@ final class RibbonProxyPresenter {
       for sublayer in layer.sublayers ?? [] {
         switch sublayer.name {
         case "content":
-          show(picture, in: sublayer, dissolve: 0.22)
+          // In the first frames a cut passes for the departure, where a dissolve would keep the text typed in view. In
+          // another window it flashes the title bar.
+          let departs = id == workedIn && !veiled.contains(id) && CACurrentMediaTime() - veiledSince < 0.1
+          show(picture, in: sublayer, dissolve: departs ? nil : 0.22)
         case "icon": sublayer.opacity = 0
         default: break
         }
@@ -1632,31 +1666,39 @@ final class RibbonProxyPresenter {
       layer.zPosition = 200_000
       // The picture keeps its start width: narrowed, it spilled into the gap.
       layer.sublayers?.first { $0.name == "content" }?.masksToBounds = true
+      let cover = pin.flatMap { pin in
+        coverPins(ribbonProxyPinsBeside(windows, resized: id, slot: slot, pin: pin), in: layers)
+          .first { pin.edge.isLeft ? $0.span.lowerBound == 0 : $0.span.upperBound == $0.bounds.width }
+      }
       ribbonProxyCommit(#line)
       if let held = windows.first(where: { $0.id == id }) {
         let base = slot ?? held.to
         let picture = WindowCaptureStore.shared.picture(id)
         var siblings: [RibbonProxyStretchSibling] = []
         var ribbon: [(CALayer, Rect)] = []
+        var yielding: [(pin: ColumnPin, window: RibbonProxyStretchSibling)] = []
+        func sibling(_ window: RibbonProxyWindow, _ layer: CALayer) -> RibbonProxyStretchSibling {
+          layer.sublayers?.first { $0.name == "content" }?.masksToBounds = true
+          let picture = WindowCaptureStore.shared.picture(window.id)
+          return RibbonProxyStretchSibling(layer: layer, base: window.to, pictureSize: picture?.size ?? .zero,
+            edgeColor: picture?.edge ?? CGColor(gray: 0.16, alpha: 1))
+        }
         for window in windows where window.id != id {
           guard let neighborLayer = windowLayers[window.id] else { continue }
           if !window.floats && window.pinned == held.pinned
             && abs(window.to.x - base.x) < 1 && abs(window.to.width - base.width) < 1 {
-            neighborLayer.sublayers?.first { $0.name == "content" }?.masksToBounds = true
-            let siblingPicture = WindowCaptureStore.shared.picture(window.id)
-            siblings.append(RibbonProxyStretchSibling(
-              layer: neighborLayer, base: window.to,
-              pictureSize: siblingPicture?.size ?? .zero,
-              edgeColor: siblingPicture?.edge ?? CGColor(gray: 0.16, alpha: 1)))
+            siblings.append(sibling(window, neighborLayer))
           } else if !window.pinned {
             ribbon.append((neighborLayer, window.to))
+          } else if let place = pin?.yieldingPin(of: window.id) {
+            yielding.append((place, sibling(window, neighborLayer)))
           }
         }
         // Without a picture, the grey card `style` draws.
         RibbonProxyPointerTrack.shared.set(.stretch(RibbonProxyStretch(
           // Its ribbon place: a fast drag has resized the native window before the overlay starts.
           id: id, layer: layer, area: layers.area, base: base, widths: widths,
-          siblings: siblings, ribbon: ribbon, pin: pin,
+          siblings: siblings, ribbon: ribbon, pin: pin, yielding: yielding, cover: cover,
           borderStyle: borderStyle, pictureSize: picture?.size ?? .zero,
           edgeColor: picture?.edge ?? CGColor(gray: 0.16, alpha: 1), haptics: haptics)), display: display)
       }
@@ -1689,7 +1731,7 @@ final class RibbonProxyPresenter {
     viewport: Rect, generation submission: UInt64, selectedWindowID: WindowID?, scale: Double,
     bounds: ClosedRange<Double>, dimension: Double, stiffness: Double) -> Double? {
     guard case .idle = drag else { return nil }
-    let drawn = presenting ? windowLayers.mapValues { ($0.presentation() ?? $0).frame } : [:]
+    let drawn = presenting ? windowLayers.mapValues(\.drawnFrame) : [:]
     let now = CACurrentMediaTime(), running = activeSpring
     let velocities = presenting ? slides.mapValues { slide in
       ribbonProxySpringVelocity(from: CGPoint(x: slide.from.midX, y: slide.from.midY),
@@ -1701,6 +1743,11 @@ final class RibbonProxyPresenter {
     else { return nil }
     guard let layers else { ribbonProxyCommit(#line); return nil }
     drag = .panning
+    if vertical {
+      let leaving = Set(windows.filter { $0.pinned && ribbon.contains($0.id) }.map(\.id))
+      coverPins(windows.filter { !leaving.contains($0.id) }, in: layers)
+      clipStrip(windows, under: leaving, in: layers)
+    }
     var rests: [(CALayer, CGPoint)] = []
     // A motion still running continues from where it is drawn: along the gesture's axis the
     // strip moves as one, across it each window finishes its own way.
@@ -2446,9 +2493,8 @@ let ribbonProxyClearEventShape: (@Sendable (Int) -> Void)? = {
 
 /// The wallpaper and desktop icons of a display (`area` in global top-left points).
 @MainActor func ribbonProxyDesktopRead(_ area: CGRect) -> WindowAreaRead? {
-  (cgWindowInfoList(options: .optionOnScreenOnly) ?? []).first { info in
-    (info.cgWindowLayer ?? 0) < 0 && info.cgWindowBounds.map(area.contains) == true
-  }?.cgWindowID.map { WindowAreaRead(area: area, desktop: .from($0)) }
+  screenWindows(includingDesktop: true).first { $0.layer < 0 && area.contains($0.bounds) }
+    .map { WindowAreaRead(area: area, desktop: .from($0.id)) }
 }
 
 /// A full-screen Space, or the slide to one, shows no wallpaper: captured then, it is all black.
@@ -2476,15 +2522,16 @@ func ribbonProxyImageIsBlack(_ image: CGImage) -> Bool {
 typealias RibbonProxyOnScreenWindow = (id: WindowID, processID: Int32, layer: Int, frame: Rect)
 
 func ribbonProxyOnScreenWindow(from info: NSDictionary) -> RibbonProxyOnScreenWindow? {
-  guard let id = info.cgWindowNumber, let owner = info.cgWindowOwnerPID,
-    let layer = info.cgWindowLayer, let frame = info.cgWindowRect,
-    info.cgWindowAlpha > 0.01, frame.width > 1, frame.height > 1
-  else { return nil }
-  return (id, owner, layer, frame)
+  ScreenWindow(info).flatMap(ribbonProxyOnScreenWindow)
+}
+
+func ribbonProxyOnScreenWindow(_ window: ScreenWindow) -> RibbonProxyOnScreenWindow? {
+  guard window.alpha > 0.01, window.bounds.width > 1, window.bounds.height > 1 else { return nil }
+  return (window.windowID, window.processID, window.layer, window.frame)
 }
 
 func ribbonProxyOnScreenWindows() -> [RibbonProxyOnScreenWindow] {
-  (cgWindowInfoList() ?? []).compactMap(ribbonProxyOnScreenWindow)
+  screenWindows().compactMap(ribbonProxyOnScreenWindow)
 }
 
 extension AnimationConfig {
@@ -2615,7 +2662,7 @@ func ribbonColumnSwap(selected: WindowID?, windows: [RibbonProxyWindow], area: R
   return nil
 }
 
-/// The horizontal spans of `area` from each edge of the screen to the inner corners of the column
+/// The horizontal spans of `area` from each edge of the screen to the inner corners of the innermost column
 /// pinned there, while that column stays at its edge: a resized one covers its narrowest width.
 func ribbonProxyPinCovers(
   _ windows: [RibbonProxyWindow], area: Rect, cornerRadii: [WindowID: Double]
@@ -2624,13 +2671,70 @@ func ribbonProxyPinCovers(
     $0.pinned && !$0.tucked && abs($0.from.y - $0.to.y) < 1 && $0.to.ribbonIntersects(area)
   }
   func radius(_ window: RibbonProxyWindow) -> Double { cornerRadii[window.id] ?? defaultWindowCornerRadius }
-  func isLeft(_ window: RibbonProxyWindow) -> Bool { window.to.x + window.to.width / 2 < area.x + area.width / 2 }
-  let left = still.filter { isLeft($0) && abs($0.from.x - $0.to.x) < 1 }
-  let right = still.filter { !isLeft($0) && abs($0.from.x + $0.from.width - $0.to.x - $0.to.width) < 1 }
-  let leftEnd = left.map { $0.to.x + min($0.from.width, $0.to.width) - radius($0) - area.x }.min()
-  let rightStart = right.map { max($0.from.x, $0.to.x) + radius($0) - area.x }.max()
+  let left = still.filter { !$0.pinnedRight && abs($0.from.x - $0.to.x) < 1 }
+  let right = still.filter { $0.pinnedRight && abs($0.from.x + $0.from.width - $0.to.x - $0.to.width) < 1 }
+  // Windows of one column share its outer edge; a second column starts further in.
+  let leftEnd = Dictionary(grouping: left) { $0.to.x.rounded() }.values
+    .compactMap { $0.map { $0.to.x + min($0.from.width, $0.to.width) - radius($0) - area.x }.min() }.max()
+  let rightStart = Dictionary(grouping: right) { ($0.to.x + $0.to.width).rounded() }.values
+    .compactMap { $0.map { max($0.from.x, $0.to.x) + radius($0) - area.x }.max() }.min()
   return [leftEnd.flatMap { $0 > 0 ? 0...$0 : nil }, rightStart.flatMap { $0 < area.width ? $0...area.width : nil }]
     .compactMap { $0 }
+}
+
+/// Whether a pinned column stands further in than the `resized` one at its edge, and so moves with that one's inner edge.
+func ribbonProxyPinFollows(_ window: RibbonProxyWindow, resized: RibbonProxyWindow) -> Bool {
+  guard window.pinned, window.pinnedRight == resized.pinnedRight else { return false }
+  return resized.pinnedRight ? window.to.x + window.to.width < resized.to.x + resized.to.width - 1 : window.to.x > resized.to.x + 1
+}
+
+/// The windows to cover pins for when `resized` starts to widen or narrow: a workspace's one at the other edge
+/// counts at the narrowest it may get, for only the cover on this side follows the mouse. `slot` is the place
+/// the resized one had: a fast drag has changed its native frame already.
+func ribbonProxyPinsBeside(
+  _ windows: [RibbonProxyWindow], resized: WindowID, slot: Rect?, pin: PinnedColumnReach
+) -> [RibbonProxyWindow] {
+  guard let base = slot ?? windows.first(where: { $0.id == resized })?.to else { return windows }
+  let widening = max(pin.maximumWidth - base.width, 0) * (pin.edge.isLeft ? 1 : -1)
+  return windows.map { window in
+    var window = window
+    if window.id == resized { window.to = base }
+    if window.pinned { window.from = window.to }
+    guard let place = pin.yieldingPin(of: window.id), place.isLeft != pin.edge.isLeft else { return window }
+    window.from = pin.yieldingFrame(window.to, at: place, innerEdge: widening)
+    return window
+  }
+}
+
+/// The horizontal span, in global points, left to each strip window that reaches under one of `pins`,
+/// its workspace's own pinned columns. Empty for one that shows nothing beside them.
+func ribbonProxyPinClips(
+  _ windows: [RibbonProxyWindow], under pins: Set<WindowID>, cornerRadii: [WindowID: Double]
+) -> [WindowID: Range<Double>] {
+  let pinned = windows.filter { pins.contains($0.id) && !$0.tucked }
+  guard !pinned.isEmpty else { return [:] }
+  // Another workspace sliding at the same time is a screen away: none of its windows is level with the pin.
+  func together(_ a: RibbonProxyWindow, _ b: RibbonProxyWindow) -> Bool {
+    a.to.y < b.to.y + b.to.height && b.to.y < a.to.y + a.to.height
+  }
+  var clips: [WindowID: Range<Double>] = [:]
+  for window in windows where !window.pinned && !window.floats && !window.unmanaged
+    && abs(window.from.x - window.to.x) < 1 && abs(window.from.width - window.to.width) < 1 {
+    let left = window.to.x - 50, right = window.to.x + window.to.width + 50
+    var span = (left, right), shown = (window.to.x, window.to.x + window.to.width)
+    for pin in pinned where together(window, pin) {
+      let radius = cornerRadii[pin.id] ?? defaultWindowCornerRadius
+      if !pin.pinnedRight {
+        if window.to.x < pin.to.x + pin.to.width {
+          span.0 = max(span.0, pin.to.x + pin.to.width - radius); shown.0 = max(shown.0, pin.to.x + pin.to.width)
+        }
+      } else if window.to.x + window.to.width > pin.to.x {
+        span.1 = min(span.1, pin.to.x + radius); shown.1 = min(shown.1, pin.to.x)
+      }
+    }
+    if span != (left, right) { clips[window.id] = shown.1 - shown.0 < 1 ? span.0..<span.0 : span.0..<span.1 }
+  }
+  return clips
 }
 
 /// How long the overlay dissolves into the live desktop once the spring settles.
@@ -2809,6 +2913,35 @@ private let ribbonProxyRetargetKey = "retarget."
 private let ribbonProxyDriftKey = "drift"
 
 extension CALayer {
+  private static let fullSizeKey = "ribbonProxyFullSize"
+  var isCropped: Bool { value(forKey: Self.fullSizeKey) != nil }
+
+  /// Draws only `span` of a card, in its own points. The anchor keeps the card's centre at its
+  /// position, so motions and gestures move it as before.
+  func crop(to span: ClosedRange<CGFloat>) {
+    uncrop()
+    let full = bounds.size
+    let shown = CGRect(x: span.lowerBound, y: -100, width: span.upperBound - span.lowerBound, height: full.height + 200)
+    setValue(NSValue(size: full), forKey: Self.fullSizeKey)
+    bounds = shown; masksToBounds = true
+    anchorPoint = CGPoint(x: (full.width / 2 - shown.minX) / shown.width, y: (full.height / 2 - shown.minY) / shown.height)
+  }
+
+  func uncrop() {
+    guard let full = value(forKey: Self.fullSizeKey) as? NSValue else { return }
+    setValue(nil, forKey: Self.fullSizeKey)
+    masksToBounds = false; anchorPoint = CGPoint(x: 0.5, y: 0.5)
+    bounds = CGRect(origin: .zero, size: full.sizeValue)
+  }
+
+  /// Where the card is drawn now, whole even while cropped.
+  var drawnFrame: CGRect {
+    let drawn = presentation() ?? self
+    guard let full = (value(forKey: Self.fullSizeKey) as? NSValue)?.sizeValue else { return drawn.frame }
+    return CGRect(x: drawn.position.x - full.width / 2, y: drawn.position.y - full.height / 2,
+      width: full.width, height: full.height)
+  }
+
   /// The absolute motion and everything stacked on it; a gesture keeps the drift across its axis.
   func removePositionAnimations(keepingDrift: Bool = false) {
     for key in animationKeys() ?? [] where key == "position" || key.hasPrefix(ribbonProxyRetargetKey)

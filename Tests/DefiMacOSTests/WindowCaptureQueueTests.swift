@@ -1,3 +1,4 @@
+import CoreGraphics
 import DefiModel
 import Foundation
 import Testing
@@ -46,5 +47,30 @@ struct WindowCaptureQueueTests {
     queue.requestOverview([window(near, distance: 1, width: 40)], landing: false, followsSizes: true)
     queue.requestOverview([window(near, distance: 1)], landing: false, followsSizes: true)
     #expect(queue.due(at: 101, afterLanding: false, warm: []) { _ in picture(at: 100) }.isEmpty)
+  }
+
+  /// Captures may light macOS's recording indicator (issue #778): none while someone only types, once the picture shows all but the text.
+  @Test func typingSparesPicturesUntilItEnds() {
+    var spell = TypingSpell()
+    func ended(at now: TimeInterval) -> Bool { spell.noteOther(at: now) }
+    #expect(!ended(at: 100), "Nothing was typed")
+    #expect(!spell.spares(pictureAt: 102), "Nobody types")
+    spell.noteKey()
+    #expect(!spell.spares(pictureAt: 100.5), "It may show the title bar of before")
+    #expect(spell.spares(pictureAt: 102))
+    #expect(ended(at: 120), "The text is captured before a motion")
+    #expect(!ended(at: 120.1), "Once")
+    spell.noteKey()
+    #expect(!ended(at: 121), "A letter between two moves: the picture is recent")
+  }
+
+  @Test func onlyPlainKeysAreTyping() throws {
+    func ends(_ type: CGEventType, _ flags: CGEventFlags) throws -> Bool {
+      let event = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true))
+      event.flags = flags
+      return !isTyping(type, event)
+    }
+    #expect(try !ends(.keyDown, []) && !ends(.keyDown, .maskShift) && !ends(.flagsChanged, .maskShift) && !ends(.keyUp, .maskCommand))
+    #expect(try ends(.keyDown, .maskCommand) && ends(.flagsChanged, .maskControl) && ends(.mouseMoved, []) && ends(.scrollWheel, []))
   }
 }

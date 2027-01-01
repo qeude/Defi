@@ -230,3 +230,6 @@ nothing and the probe counts those 30-60 ms as late frames nobody sees.
   focus echo of Defi's own write wait for the landing. Border reorders stopped
   delaying frames, but late frames overall rose (66 to 83, 93 to 125 over two
   four-trial runs), with the 80 Hz minimum as with 120
+- letting the focus echo of Defi's own write wait for the landing, alone: a third
+  as many snapshots met a late frame, yet the time lost per motion did not move
+  (100 to 98 ms per column, 113 to 113 per workspace down, seven trials each)

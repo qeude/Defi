@@ -264,7 +264,8 @@ public final class MacOSPlatform {
     let windows = windowProxyCarryWindows(monitor, swiping: true).filter { neighbors[$0.id] == nil }
       + lastSnapshotWindows.compactMap { window in
         guard let frame = neighbors[window.id], let processID = window.processID else { return nil }
-        return RibbonProxyWindow(id: window.id, appID: window.appID, processID: processID, from: frame, to: frame)
+        return RibbonProxyWindow(id: window.id, appID: window.appID, processID: processID, from: frame, to: frame,
+          pinned: pinnedWindowIDs.contains(window.id), pinnedRight: rightPinnedWindowIDs.contains(window.id))
       }
     return RibbonProxyPresenter.on(display).pan(id, windows: windows, ribbon: moving, vertical: vertical,
       viewport: viewport, generation: frameSubmissionGeneration, selectedWindowID: desiredSelectedWindowID,
@@ -346,29 +347,39 @@ public final class MacOSPlatform {
       let logical = previousLogicalRibbonFrames[id]
       if let frame = native[id], windowProxyStartsAtNative(frame, logical: logical, viewport: viewport, swiping: swiping) {
         return RibbonProxyWindow(id: id, appID: window.appID, processID: processID, from: frame, to: frame,
-          pinned: pinnedWindowIDs.contains(id))
+          pinned: pinnedWindowIDs.contains(id), pinnedRight: rightPinnedWindowIDs.contains(id))
       }
       // Parked at a corner, its native y is the display's bottom: the ribbon place is logical.
       guard let logical else { return nil }
       return RibbonProxyWindow(id: id, appID: window.appID, processID: processID, from: logical, to: logical,
-        pinned: pinnedWindowIDs.contains(id))
+        pinned: pinnedWindowIDs.contains(id), pinnedRight: rightPinnedWindowIDs.contains(id))
     } + nativeFullscreenProxies(monitor, from: previousNativeFullscreenRibbonFrames)
   }
   var previousLogicalRibbonFrames: [WindowID: Rect] = [:]
   /// Native fullscreen placeholders at their ribbon place, set before each layout.
   public var nativeFullscreenRibbonPlaceholders: [WindowID: NativeFullscreenPlaceholder] = [:]
   var previousNativeFullscreenRibbonFrames: [WindowID: Rect] = [:]
-  /// Windows of pinned columns, set before each layout: strip windows slide beneath them.
+  /// Windows of pinned columns on every workspace, set before each layout: strip windows slide
+  /// beneath them, also those of a workspace sliding in.
   public var pinnedWindowIDs: Set<WindowID> = [] {
     didSet { previousPinnedWindowIDs = oldValue }
   }
   var previousPinnedWindowIDs: Set<WindowID> = []
+  /// Those at the right edge.
+  public var rightPinnedWindowIDs: Set<WindowID> = []
+  /// Those pinned on every workspace. One that changes sides here presses into place where it stands.
+  public var displayPinnedWindowIDs: Set<WindowID> = [] {
+    didSet { previousDisplayPinnedWindowIDs = oldValue }
+  }
+  var previousDisplayPinnedWindowIDs: Set<WindowID> = []
   /// Set with `pinnedWindowIDs`; `maximumWidth` is the window's own, without its column's gaps.
   public var pinnedColumnReaches: [WindowID: PinnedColumnReach] = [:]
   /// A window macOS made its app's focused one without bringing it forward: focusing it raises it too.
   public var windowIDRaisedByNextFocus: WindowID?
   /// The pinned windows a strip window passes under: raised after each focus change.
   public var pinnedWindowIDsOverStrip: Set<WindowID> = []
+  /// The strip windows passing under them.
+  public var stripWindowIDsUnderPins: Set<WindowID> = []
 
   /// The placeholders of `monitor` as overlay windows, so they travel with the ribbon.
   func nativeFullscreenProxies(_ monitor: WindowProxyMonitor, from previous: [WindowID: Rect])
@@ -662,6 +673,7 @@ public final class MacOSPlatform {
   @MainActor var windowBorderStacking = WindowBorderStacking.inactive(for: nil)
   @MainActor var borderStackingRefreshState = WindowBorderStackingRefreshState()
   @MainActor var borderStackingRefreshTask: Task<Void, Never>?
+  @MainActor var borderStackingReadAt: TimeInterval = 0
   @MainActor var borderSettleTask: Task<Void, Never>?
   @MainActor var borderConfig: BordersConfig?
   @MainActor var borderStyle = WindowBorderStyle(config: BordersConfig())

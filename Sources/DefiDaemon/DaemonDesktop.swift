@@ -309,7 +309,15 @@ extension Daemon {
       processIDs[id] = state.windows[id]?.processID
     }
     platform.pinnedWindowIDs = Set(state.monitors.flatMap { monitor in
-      monitor.workspaces.filter { $0.id == monitor.activeWorkspace }.flatMap { pinnedWindowIDs($0.columns) }
+      monitor.workspaces.flatMap { pinnedWindowIDs($0.columns) }
+    })
+    platform.rightPinnedWindowIDs = Set(state.monitors.flatMap { monitor in
+      monitor.workspaces.flatMap { workspace in
+        workspace.columns.filter { $0.pin?.isLeft == false }.flatMap(\.windows)
+      }
+    })
+    platform.displayPinnedWindowIDs = Set(state.monitors.flatMap { monitor in
+      monitor.workspaces.flatMap { displayPinnedWindowIDs($0.columns) }
     })
     platform.pinnedColumnReaches = state.monitors.reduce(into: [:]) { reaches, monitor in
       guard let viewport = viewports[monitor.id],
@@ -321,8 +329,9 @@ extension Daemon {
         guard let column = pins[edge].map({ workspace.columns[$0] }) else { continue }
         for windowID in column.windows {
           reaches[windowID] = PinnedColumnReach(edge: edge,
-            maximumWidth: reach.maximumWidth - columnHorizontalGaps(column, settings: settings),
-            before: reach.before, after: reach.after)
+            maximumWidth: min(reach.maximumWidth, state.displayPinRoom(column, viewport: viewport) ?? .infinity)
+              - columnHorizontalGaps(column, settings: settings),
+            before: reach.before, after: reach.after, yielding: reach.yielding)
         }
       }
     }
@@ -460,6 +469,7 @@ extension Daemon {
     let pinned = overStrip.reduce(into: Set<WindowID>()) { $0.formUnion($1.pinned) }
     let beneath = overStrip.reduce(into: Set<WindowID>()) { $0.formUnion($1.beneath) }
     platform.pinnedWindowIDsOverStrip = pinned
+    platform.stripWindowIDsUnderPins = beneath
     let raises = !focusFollows && pinnedWindowsNeedRaise(beneath: beneath, selected: selected, raised: raisedPins)
     raisedPins = (beneath, selected)
     if raises { platform.raisePinnedWindows(selected: selected) }

@@ -151,7 +151,7 @@ public struct WorkspaceWindowSnapshot: Codable, Equatable, Sendable {
   public let floating: Bool
   /// In the scratchpad, shown as a floating window or parked until the scratchpad shows.
   public let scratchpad: Bool
-  /// In the monitor's pinned column, shown on every workspace; listed under the active one.
+  /// In a pinned column. One shown on every workspace is listed under the active one.
   public let pinned: Bool
   public let selected: Bool
   public let nativeFullscreen: Bool
@@ -163,6 +163,8 @@ public struct WorkspaceWindowSnapshot: Codable, Equatable, Sendable {
   public var windowHeight: String? = nil
   /// `left` or `right` in the pinned column, as `pin-column` takes it.
   public var pinEdge: String? = nil
+  /// `display` when the pinned column shows on every workspace, `workspace` when on its own only.
+  public var pinScope: String? = nil
 }
 
 public func makeWorkspaceStateSnapshot(
@@ -209,11 +211,12 @@ public func makeWorkspaceStateSnapshot(
               tab: presentation?.tab,
               columnWidth: presentation?.columnWidth,
               windowHeight: presentation?.windowHeight,
-              pinEdge: presentation?.pinEdge
+              pinEdge: presentation?.pinEdge,
+              pinScope: presentation?.pinScope
             ))
           }
-          // The pinned column and the scratchpad ride every workspace, so they occupy none.
-          let occupyingWindows = workspaceWindows.filter { !$0.pinned && !$0.scratchpad }
+          // The display's pinned columns and the scratchpad ride every workspace, so they occupy none.
+          let occupyingWindows = workspaceWindows.filter { $0.pinScope != "display" && !$0.scratchpad }
           var snapshot = WorkspaceSnapshot(
             id: workspace.id.rawValue,
             position: offset + 1,
@@ -236,7 +239,7 @@ public func makeWorkspaceStateSnapshot(
             return ColumnSnapshot(
               index: offset + 1, windows: column.windows.map(\.rawValue),
               widthFraction: fraction, widthPoints: points, focusedRow: column.focusedWindow + 1,
-              tabbed: column.isTabbed, pinned: column.pin?.rawValue)
+              tabbed: column.isTabbed, pinned: column.pin?.edgeName)
           }
           if geometry != nil { snapshot.scrollOffset = workspace.targetScrollOffset }
           return snapshot
@@ -266,6 +269,7 @@ struct WorkspaceWindowPresentation {
   let columnWidth: String
   let windowHeight: String?
   let pinEdge: String?
+  let pinScope: String?
 }
 
 func workspaceWindowPresentations(
@@ -288,7 +292,8 @@ func workspaceWindowPresentations(
         tab: column.isTabbed ? (row == column.focusedWindow ? "shown" : "hidden") : nil,
         columnWidth: width,
         windowHeight: heights[windowID].map { commandNumber($0 * 100) + "%" },
-        pinEdge: column.pin?.rawValue)
+        pinEdge: column.pin?.edgeName,
+        pinScope: column.pin.map { $0.staysOnWorkspace ? "workspace" : "display" })
     }
   }
   return result

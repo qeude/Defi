@@ -66,7 +66,8 @@ func moveFocusedSelectionToWorkspace(
   // A pinned column shows on every workspace, so it has none to move to.
   let source = state.monitors[sourceMonitorIndex].workspaces[sourceWorkspaceIndex]
   if source.focusedLayer == .tiled,
-    pinnedColumnIndices(source.columns).values.contains(source.focusedColumn)
+    source.columns.indices.contains(source.focusedColumn),
+    source.columns[source.focusedColumn].pin?.staysOnWorkspace == false
   { throw ReducerError.pinnedColumnStays }
   if source.focusedLayer == .floating,
     source.focusedFloatingWindowID.map(state.scratchpadWindowIDs.contains) == true
@@ -403,8 +404,8 @@ func moveActiveWorkspaceToMonitor(
   var workspace = state.monitors[sourceMonitorIndex].workspaces.remove(
     at: sourceWorkspaceIndex
   )
-  // Pinned columns belong to the monitor, so they stay behind.
-  let pinned = removePinnedColumns(from: &workspace)
+  // The display's pinned columns stay behind.
+  let pinned = removeDisplayPinnedColumns(from: &workspace)
   let sourceViewport = viewports[sourceMonitorID] ?? monitorFrames[sourceMonitorID]
   let targetViewport = viewports[targetMonitorID] ?? monitorFrames[targetMonitorID]
   let widthScale = state.displayWidthScale(

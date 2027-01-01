@@ -1,6 +1,6 @@
 import DefiModel
 
-/// The pinned columns, keyed by their edge: the first column that claims each. A later claim
+/// The pinned columns, keyed by their place: the first column that claims each. A later claim
 /// stays in the strip until `normalizeColumnPins` clears it.
 public func pinnedColumnIndices(_ columns: [Column]) -> [ColumnPin: Int] {
   var pins: [ColumnPin: Int] = [:]
@@ -10,9 +10,16 @@ public func pinnedColumnIndices(_ columns: [Column]) -> [ColumnPin: Int] {
   return pins
 }
 
-/// Removes the pinned columns, left then right, keeping the focused column where it is when possible.
-public func removePinnedColumns(from workspace: inout Workspace) -> [Column] {
-  ColumnPin.allCases.compactMap { removePinnedColumn($0, from: &workspace) }
+/// The indices of the columns pinned on the left, then on the right, each from the left.
+func pinnedColumnSides(_ columns: [Column]) -> (left: [Int], right: [Int]) {
+  let pins = pinnedColumnIndices(columns)
+  return ([.left, .workspaceLeft].compactMap { pins[$0] }, [.workspaceRight, .right].compactMap { pins[$0] })
+}
+
+/// Removes the display's pinned columns, left then right, keeping the focused column where it is when
+/// possible. The workspace's own stay in it.
+public func removeDisplayPinnedColumns(from workspace: inout Workspace) -> [Column] {
+  ColumnPin.display.compactMap { removePinnedColumn($0, from: &workspace) }
 }
 
 /// Removes the column pinned to `edge`, keeping the focused column where it is when possible.
@@ -24,7 +31,7 @@ public func removePinnedColumn(_ edge: ColumnPin, from workspace: inout Workspac
   return column
 }
 
-/// Adds a pinned column at its edge, keeping the focused column, and settles the strip
+/// Adds a display's pinned column at its edge, keeping the focused column, and settles the strip
 /// beside it at once.
 public func insertPinnedColumn(
   _ column: Column,
@@ -46,27 +53,116 @@ public func pinnedWindowIDs(_ columns: [Column]) -> Set<WindowID> {
   Set(pinnedColumnIndices(columns).values.flatMap { columns[$0].windows })
 }
 
-/// The widest a pinned column of `columns` gets, in whole-strip widths, so the strip keeps
-/// room to scroll: half alone, a third when both edges have one.
-public func maximumPinnedColumnFraction(in columns: [Column]) -> Double {
-  pinnedColumnIndices(columns).count > 1 ? 1.0 / 3 : 0.5
+/// The windows of the display's pinned columns, which also stay put from one workspace to the next.
+public func displayPinnedWindowIDs(_ columns: [Column]) -> Set<WindowID> {
+  let pins = pinnedColumnIndices(columns)
+  return Set(ColumnPin.display.compactMap { pins[$0] }.flatMap { columns[$0].windows })
+}
+
+/// The narrowest share of the strip a workspace's pinned column is worth pinning at.
+private let minimumWorkspacePinFraction = 0.15
+
+/// The widest the column at `pin` gets, in whole-strip widths, so the strip keeps room to scroll:
+/// half alone, a third when both edges have one. The display's pinned columns never depend on the
+/// workspace's, so a switch resizes none; the workspace's share what those leave of two thirds.
+public func maximumPinnedColumnFraction(
+  _ pin: ColumnPin,
+  in columns: [Column],
+  stripWidth: Double,
+  windowsByID: [WindowID: Window],
+  settings: LayoutSettings
+) -> Double {
+  guard let share = workspacePinShare(
+    pin, in: columns, stripWidth: stripWidth, windowsByID: windowsByID, settings: settings)
+  else { return displayPinLimit(columns) }
+  return max(share, minimumWorkspacePinFraction)
+}
+
+private func displayPinLimit(_ columns: [Column]) -> Double {
+  let pins = pinnedColumnIndices(columns)
+  return pins[.left] != nil && pins[.right] != nil ? 1.0 / 3 : 0.5
+}
+
+/// What a pinned column of the workspace would get, before its minimum. Nil for a display's pin.
+private func workspacePinShare(
+  _ pin: ColumnPin, in columns: [Column], stripWidth: Double, windowsByID: [WindowID: Window],
+  settings: LayoutSettings
+) -> Double? {
+  guard pin.staysOnWorkspace else { return nil }
+  let pins = pinnedColumnIndices(columns)
+  let count = pins.keys.filter(\.staysOnWorkspace).count
+  let display = ColumnPin.display.compactMap { pins[$0] }.map { columns[$0] }
+  guard !display.isEmpty else { return count > 1 ? 1.0 / 3 : 0.5 }
+  let limit = displayPinLimit(columns)
+  let strip = Rect(x: 0, y: 0, width: stripWidth, height: 1)
+  let taken = display.map { column in
+    let width = preferredColumnLayoutWidth(
+      column, viewport: strip, windowsByID: windowsByID, gaps: columnHorizontalGaps(column, settings: settings))
+    return max(
+      min(width / stripWidth, limit), minimumSlotWidth(column, windowsByID: windowsByID, settings: settings) / stripWidth)
+  }
+  return (2.0 / 3 - taken.reduce(0, +)) / Double(max(count, 1))
+}
+
+/// The widest slot, in points, the display's pinned `column` gets before the workspace's own in
+/// `columns` lose their room. Nil when it has none.
+public func displayPinRoom(
+  _ column: Column, in columns: [Column], viewport: Rect, windowsByID: [WindowID: Window], settings: LayoutSettings
+) -> Double? {
+  let pins = pinnedColumnIndices(columns)
+  let own = pins.filter { $0.key.staysOnWorkspace }.map { columns[$0.value] }
+  guard !own.isEmpty else { return nil }
+  let stripWidth = stripViewport(viewport, settings: settings).width
+  let widths = pinnedColumnWidths(columns, viewport: viewport, windowsByID: windowsByID, settings: settings)
+  let others = pins.keys.filter { !$0.staysOnWorkspace && $0 != column.pin }.compactMap { widths[$0] }
+  // Sharing equally, each gets what the widest needs.
+  let needed = own.map {
+    max(minimumWorkspacePinFraction * stripWidth, minimumSlotWidth($0, windowsByID: windowsByID, settings: settings))
+  }.max()! * Double(own.count)
+  return stripWidth * 2 / 3 - others.reduce(0, +) - needed
+}
+
+/// Whether every pinned column of the workspace is wide enough to use, without squeezing the strip.
+public func workspacePinsFit(
+  _ columns: [Column], viewport: Rect, windowsByID: [WindowID: Window], settings: LayoutSettings
+) -> Bool {
+  let stripWidth = stripViewport(viewport, settings: settings).width
+  return pinnedColumnIndices(columns).allSatisfy { pin, index in
+    guard let share = workspacePinShare(
+      pin, in: columns, stripWidth: stripWidth, windowsByID: windowsByID, settings: settings)
+    else { return true }
+    let minimum = minimumSlotWidth(columns[index], windowsByID: windowsByID, settings: settings) / stripWidth
+    return share >= max(minimumWorkspacePinFraction, minimum) - 1e-6
+  }
 }
 
 /// Each pinned column's width, gaps included. A pinned column resolves its width against the
-/// whole strip, up to `maximumPinnedColumnFraction(in:)`; the scrolling columns share what it leaves.
+/// whole strip, up to `maximumPinnedColumnFraction`; the scrolling columns share what it leaves.
 func pinnedColumnWidths(
   _ columns: [Column],
   viewport: Rect,
   windowsByID: [WindowID: Window],
   settings: LayoutSettings
 ) -> [ColumnPin: Double] {
-  let limit = stripViewport(viewport, settings: settings).width * maximumPinnedColumnFraction(in: columns)
-  return pinnedColumnIndices(columns).mapValues {
-    min(
+  Dictionary(uniqueKeysWithValues: pinnedColumnIndices(columns).map { pin, index in
+    (pin, min(
       columnLayoutWidths(
-        [columns[$0]], viewport: viewport, windowsByID: windowsByID, settings: settings)[0],
-      max(limit, minimumSlotWidth(columns[$0], windowsByID: windowsByID, settings: settings)))
-  }
+        [columns[index]], viewport: viewport, windowsByID: windowsByID, settings: settings)[0],
+      pinnedSlotLimit(
+        pin, columns[index], in: columns, viewport: viewport, windowsByID: windowsByID, settings: settings)))
+  })
+}
+
+/// The widest slot, in points, of a column pinned at `pin`.
+private func pinnedSlotLimit(
+  _ pin: ColumnPin, _ column: Column, in columns: [Column], viewport: Rect,
+  windowsByID: [WindowID: Window], settings: LayoutSettings
+) -> Double {
+  let stripWidth = stripViewport(viewport, settings: settings).width
+  return max(
+    stripWidth * maximumPinnedColumnFraction(
+      pin, in: columns, stripWidth: stripWidth, windowsByID: windowsByID, settings: settings),
+    minimumSlotWidth(column, windowsByID: windowsByID, settings: settings))
 }
 
 /// The widest slot a column gets beside pinned ones, gaps included: its own limit when it is
@@ -80,9 +176,11 @@ public func columnWidthLimit(
 ) -> Double? {
   let pins = pinnedColumnIndices(columns)
   guard !pins.isEmpty else { return nil }
-  let limit = pins.values.contains(index)
-    ? stripViewport(viewport, settings: settings).width * maximumPinnedColumnFraction(in: columns)
-    : scrollingStripWidth(columns, viewport: viewport, windowsByID: windowsByID, settings: settings)
+  if let pin = pins.first(where: { $0.value == index })?.key {
+    return pinnedSlotLimit(
+      pin, columns[index], in: columns, viewport: viewport, windowsByID: windowsByID, settings: settings)
+  }
+  let limit = scrollingStripWidth(columns, viewport: viewport, windowsByID: windowsByID, settings: settings)
   return max(limit, minimumSlotWidth(columns[index], windowsByID: windowsByID, settings: settings))
 }
 
@@ -96,10 +194,11 @@ public func scrollingViewport(
 ) -> Rect {
   let widths = pinnedColumnWidths(
     columns, viewport: viewport, windowsByID: windowsByID, settings: settings)
-  let left = widths[.left] ?? 0
+  let left = (widths[.left] ?? 0) + (widths[.workspaceLeft] ?? 0)
+  let right = (widths[.right] ?? 0) + (widths[.workspaceRight] ?? 0)
   var scrolling = viewport
   scrolling.x += left
-  scrolling.width = max(viewport.width - left - (widths[.right] ?? 0), 1)
+  scrolling.width = max(viewport.width - left - right, 1)
   return scrolling
 }
 
@@ -117,14 +216,14 @@ public func scrollingStripWidth(
 }
 
 /// Each column's slot, gaps included, at the workspace's scroll offset: a pinned column at
-/// its edge of the whole strip, the others scrolling beside it.
+/// its edge of the whole strip, a workspace's inside the display's, the others scrolling beside it.
 public func columnSlots(
   _ workspace: Workspace,
   viewport: Rect,
   windowsByID: [WindowID: Window],
   settings: LayoutSettings
 ) -> [(x: Double, width: Double)] {
-  let pins = pinnedColumnIndices(workspace.columns)
+  let pins = Dictionary(uniqueKeysWithValues: pinnedColumnIndices(workspace.columns).map { ($1, $0) })
   let pinnedWidths = pinnedColumnWidths(
     workspace.columns, viewport: viewport, windowsByID: windowsByID, settings: settings)
   var stripWidths = scrollingColumnWidths(
@@ -136,9 +235,9 @@ public func columnSlots(
     settings: settings)
   var stripX = strip.x - workspace.scrollOffset * strip.width
   return workspace.columns.indices.map { index in
-    if pins[.left] == index, let width = pinnedWidths[.left] { return (wholeStrip.x, width) }
-    if pins[.right] == index, let width = pinnedWidths[.right] {
-      return (wholeStrip.x + wholeStrip.width - width, width)
+    if let pin = pins[index], let width = pinnedWidths[pin] {
+      let outer = pin.staysOnWorkspace ? pinnedWidths[pin.isLeft ? .left : .right] ?? 0 : 0
+      return (pin.isLeft ? wholeStrip.x + outer : wholeStrip.x + wholeStrip.width - outer - width, width)
     }
     let width = stripWidths.next()!
     defer { stripX += width }
@@ -178,10 +277,8 @@ private func minimumSlotWidth(
 /// strip, keeping the focused column.
 public func normalizeColumnPins(_ workspace: inout Workspace) {
   let pins = pinnedColumnIndices(workspace.columns)
-  let order =
-    (pins[.left].map { [$0] } ?? [])
-    + workspace.columns.indices.filter { !pins.values.contains($0) }
-    + (pins[.right].map { [$0] } ?? [])
+  let sides = pinnedColumnSides(workspace.columns)
+  let order = sides.left + workspace.columns.indices.filter { !pins.values.contains($0) } + sides.right
   let pinned = Set(pins.values)
   guard order != Array(workspace.columns.indices)
     || workspace.columns.indices.contains(where: {
@@ -190,19 +287,20 @@ public func normalizeColumnPins(_ workspace: inout Workspace) {
   else { return }
   workspace.columns = order.map {
     var column = workspace.columns[$0]
-    if !pinned.contains($0) { column.pin = nil }
+    // Setting a pin forgets the cramped one.
+    if !pinned.contains($0), column.pin != nil { column.pin = nil }
     return column
   }
   workspace.focusedColumn = order.firstIndex(of: workspace.focusedColumn) ?? 0
 }
 
-/// Pins the focused column to `edge`, or returns it to the strip when it is already there.
-/// A column already at that edge takes the focused column's place, in the strip or at the
-/// other edge; the column pinned to the other edge stays. An
+/// Pins the focused column at `place`, or returns it to the strip when it is already there.
+/// A column already there takes the focused column's place, in the strip or at the
+/// pin it leaves; the other pinned columns stay. An
 /// unpinned column returns at the edge of the view it was pinned to. The strip keeps
 /// its first visible column in place.
 public func togglePinnedColumn(
-  _ edge: ColumnPin,
+  _ place: ColumnPin,
   in workspace: inout Workspace,
   viewport: Rect = Rect(x: 0, y: 0, width: 1_000, height: 1),
   windows: [Window] = [],
@@ -211,6 +309,7 @@ public func togglePinnedColumn(
   guard workspace.columns.indices.contains(workspace.focusedColumn) else {
     throw LayoutError.emptyWorkspace
   }
+  let original = workspace
   normalizeColumnPins(&workspace)
   let windowsByID = Dictionary(uniqueKeysWithValues: windows.map { ($0.id, $0) })
   let visible = visibleStripColumns(workspace, viewport: viewport, windowsByID: windowsByID, settings: settings)
@@ -228,33 +327,41 @@ public func togglePinnedColumn(
     if index < anchor { anchor += 1 }
   }
   func returnToStrip(_ column: Column, from pin: ColumnPin) {
-    insert(column, at: pin == .left ? anchor : min((lastVisible ?? strip.count - 1) + 1, strip.count))
+    insert(column, at: pin.isLeft ? anchor : min((lastVisible ?? strip.count - 1) + 1, strip.count))
   }
 
   var focused = workspace.columns[workspace.focusedColumn]
   if let pin = focused.pin {
     slots[pin] = nil
-    if pin == edge {
+    if pin == place {
       returnToStrip(focused, from: pin)
     } else {
-      focused.pin = edge
-      if var occupant = slots[edge] {
+      focused.pin = place
+      if var occupant = slots[place] {
         occupant.pin = pin
         slots[pin] = occupant
       }
-      slots[edge] = focused
+      slots[place] = focused
     }
   } else {
     let position = strip.firstIndex(of: focused)!
     strip.remove(at: position)
     if position < anchor { anchor -= 1 }
-    if let occupant = slots[edge] { insert(occupant, at: position) }
-    focused.pin = edge
-    slots[edge] = focused
+    if let occupant = slots[place] { insert(occupant, at: position) }
+    focused.pin = place
+    slots[place] = focused
   }
 
   let focusedWindows = focused.windows
-  workspace.columns = (slots[.left].map { [$0] } ?? []) + strip + (slots[.right].map { [$0] } ?? [])
+  workspace.columns = [.left, .workspaceLeft].compactMap { slots[$0] } + strip
+    + [.workspaceRight, .right].compactMap { slots[$0] }
+  guard workspace.columns.first(where: { $0.windows == focusedWindows })?.pin == nil
+    || workspacePinsFit(
+      workspace.columns, viewport: viewport, windowsByID: windowsByID, settings: settings)
+  else {
+    workspace = original
+    throw LayoutError.noRoomToPin
+  }
   workspace.focusedColumn = workspace.columns.firstIndex { $0.windows == focusedWindows } ?? 0
   let widths = columnWidthsInViewports(
     workspace.columns, viewport: viewport, windowsByID: windowsByID, settings: settings)
@@ -276,24 +383,68 @@ public struct PinnedColumnReach: Equatable, Sendable {
   public let maximumWidth: Double
   public let before: Double
   public let after: Double
+  /// The workspace's own pinned columns, which a display's one narrows as it widens.
+  public let yielding: [ColumnPin: YieldingPin]
 
-  public init(edge: ColumnPin, maximumWidth: Double, before: Double, after: Double) {
+  public init(
+    edge: ColumnPin, maximumWidth: Double, before: Double, after: Double, yielding: [ColumnPin: YieldingPin] = [:]
+  ) {
     self.edge = edge
     self.maximumWidth = maximumWidth
     self.before = before
     self.after = after
+    self.yielding = yielding
+  }
+
+  /// The pin of the workspace's own column holding `window`, when the resize may change its width.
+  public func yieldingPin(of window: WindowID) -> ColumnPin? {
+    yielding.first { $0.value.windows.contains(window) }?.key
   }
 
   /// How many points the strip scrolls back when the column leaves it `room` more points: none,
   /// unless a gap would open past its last column. A strip at its end stays there.
   func scrollsBack(room: Double) -> Double {
     if room > 0 { return min(max(room - after, 0), max(before, 0)) }
-    return edge == .right && before > 0.5 && abs(after) < 0.5 ? room : 0
+    return !edge.isLeft && before > 0.5 && abs(after) < 0.5 ? room : 0
+  }
+
+  /// How far the inner edge of the last pinned column on the resized one's side moves with it.
+  public func innermostShift(innerEdge delta: Double) -> Double {
+    edge.isLeft
+      ? delta + (yielding[.workspaceLeft]?.change(beside: delta) ?? 0)
+      : delta - (yielding[.workspaceRight]?.change(beside: -delta) ?? 0)
   }
 
   /// How far the strip moves on screen when the column's inner edge moves by `delta`.
   public func stripShift(innerEdge delta: Double) -> Double {
-    edge == .left ? delta + scrollsBack(room: -delta) : scrollsBack(room: delta)
+    let widening = edge.isLeft ? delta : -delta
+    let left = (edge.isLeft ? widening : 0) + (yielding[.workspaceLeft]?.change(beside: widening) ?? 0)
+    let right = (edge.isLeft ? 0 : widening) + (yielding[.workspaceRight]?.change(beside: widening) ?? 0)
+    return left + scrollsBack(room: -left - right)
+  }
+
+  /// Where the workspace's own column at `pin` is drawn when the resized one's inner edge moves by `delta`.
+  public func yieldingFrame(_ frame: Rect, at pin: ColumnPin, innerEdge delta: Double) -> Rect {
+    let change = yielding[pin]?.change(beside: edge.isLeft ? delta : -delta) ?? 0
+    return Rect(
+      x: frame.x + (pin.isLeft == edge.isLeft ? delta : 0) - (pin.isLeft ? 0 : change), y: frame.y,
+      width: frame.width + change, height: frame.height)
+  }
+}
+
+/// A workspace's own pinned column beside a display's one being resized, in slot points.
+public struct YieldingPin: Equatable, Sendable {
+  let windows: Set<WindowID>
+  let preferred: Double
+  let minimum: Double
+  /// What it shares with the workspace's other one, and between how many.
+  let room: Double
+  let count: Double
+
+  /// How much wider it gets when the display's column widens by `widening`.
+  func change(beside widening: Double) -> Double {
+    func width(_ room: Double) -> Double { min(preferred, max(room / count, minimum)) }
+    return width(room - widening) - width(room)
   }
 }
 
@@ -305,19 +456,31 @@ public func pinnedColumnReaches(
 ) -> [ColumnPin: PinnedColumnReach] {
   let pins = pinnedColumnIndices(workspace.columns)
   guard !pins.isEmpty else { return [:] }
-  let limit = stripViewport(viewport, settings: settings).width
-    * maximumPinnedColumnFraction(in: workspace.columns)
   let strip = scrollingStripWidth(
     workspace.columns, viewport: viewport, windowsByID: windowsByID, settings: settings)
   let content = scrollingColumnWidths(
     workspace.columns, viewport: viewport, windowsByID: windowsByID, settings: settings).reduce(0, +)
   let before = workspace.targetScrollOffset * strip
+  let whole = stripViewport(viewport, settings: settings).width
+  let own = pins.filter { $0.key.staysOnWorkspace }
+  let yielding = own.reduce(into: [ColumnPin: YieldingPin]()) { yielding, entry in
+    let column = workspace.columns[entry.value]
+    guard let share = workspacePinShare(
+      entry.key, in: workspace.columns, stripWidth: whole, windowsByID: windowsByID, settings: settings) else { return }
+    yielding[entry.key] = YieldingPin(
+      windows: Set(column.windows),
+      preferred: columnLayoutWidths([column], viewport: viewport, windowsByID: windowsByID, settings: settings)[0],
+      minimum: max(
+        minimumWorkspacePinFraction * whole, minimumSlotWidth(column, windowsByID: windowsByID, settings: settings)),
+      room: share * Double(own.count) * whole, count: Double(own.count))
+  }
   return Dictionary(uniqueKeysWithValues: pins.map { edge, index in
     (edge, PinnedColumnReach(
       edge: edge,
-      maximumWidth: max(limit, minimumSlotWidth(
-        workspace.columns[index], windowsByID: windowsByID, settings: settings)),
-      before: before, after: content - strip - before))
+      maximumWidth: pinnedSlotLimit(
+        edge, workspace.columns[index], in: workspace.columns, viewport: viewport,
+        windowsByID: windowsByID, settings: settings),
+      before: before, after: content - strip - before, yielding: edge.staysOnWorkspace ? [:] : yielding))
   })
 }
 

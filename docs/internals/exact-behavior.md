@@ -110,9 +110,19 @@ every display. This works like Niri's per-output `layout` and `struts`.
 - Each edge holds one pinned column. Pinning at a taken edge sends the column
   there to the place the newly pinned one leaves, in the strip or at the other
   edge. The other edge keeps its column.
+- `pin-column-to-workspace` pins the column on its workspace only. Each edge of a
+  workspace holds one such column, beside the display's and further in. Pinning
+  a column with the other scope changes its scope. Everything below holds for
+  both, except where it says otherwise.
 - A pinned column takes half the usable width at most, or a third when both
-  edges have one, so the strip always keeps room to scroll.
-- It cannot move to another workspace. `move-workspace-to-monitor` leaves it on
+  edges have one, so the strip always keeps room to scroll. A workspace's pinned
+  columns share what the display's leave of two thirds of the width. A pin or a
+  resize that would leave one of them less than 15%, on any workspace of the
+  display, is refused or stops there.
+- A column pinned on its workspace slides with it during a switch, and goes with
+  it to another display. Moving the column to another workspace pins it there,
+  unless that workspace already has its own at that edge.
+- One pinned on the display cannot move to another workspace. `move-workspace-to-monitor` leaves it on
   its display, and `move-column-to-monitor` pins it on the other display unless
   that edge already has a pinned column there.
 - It cannot be maximized. The widths of the other columns stay fractions of the
@@ -819,6 +829,9 @@ turn them on in Settings › Overview:
   without moving the view.
 - After Command-W or `close-window`, the selection moves to the neighbor once the
   window is gone; if the app asks to save first, the card stays selected.
+- Command-Q asks the selected card's app to quit, which closes its windows on every
+  workspace and display. The selection moves as after Command-W. Holding the keys quits
+  one app. Finder ignores Command-Q, as it does outside the Overview, and so does Defi.
 
 - The outer quarter of a column makes a new column beside it; its middle half adds
   the card to the stack, at the height of the pointer. The Overview shows the

@@ -402,6 +402,8 @@ final class InputMonitor: @unchecked Sendable {
   private var mouseButtonsEnabled = true
   private var capturedMouseButtons = Set<Int>()
   private var closeWindowKeyCodes = CloseWindowKeyCodes()
+  /// Tap thread.
+  private var heldOverviewQuitKey: CGKeyCode?
   private var scopeKeys = recentWindowsScopeKeys(layout: nil)
   private let userInputTracker: UserInputTracker
   private let displayPointerRouter: DisplayPointerRouter?
@@ -774,6 +776,7 @@ final class InputMonitor: @unchecked Sendable {
     }
     let timestamp = Double(event.timestamp) / 1_000_000_000
     wakeKeepWarmOnInput()
+    noteTyping(type, event)
     if eventTracksPhysicalPointerMotion(type) {
       pointerMotionTracker.record(timestamp: timestamp)
       if type == .mouseMoved, tracksPointerWindowTransitions {
@@ -870,8 +873,8 @@ final class InputMonitor: @unchecked Sendable {
     }
     let code = CGKeyCode(event.getIntegerValueField(.keyboardEventKeycode))
     let key = boundKey(code, event.flags)
-    let (overviewModeEnabled, cheatsheetVisible, bindings, closeWindowKeyCode) = lock.withLock {
-      (self.overviewModeEnabled, self.cheatsheetVisible, self.bindings, closeWindowKeyCodes.close)
+    let (overviewModeEnabled, cheatsheetVisible, bindings, closeWindowKeyCodes) = lock.withLock {
+      (self.overviewModeEnabled, self.cheatsheetVisible, self.bindings, closeWindowKeyCodes)
     }
     if cheatsheetVisible && code == 53 { return Unmanaged.passUnretained(event) }
     if overviewModeEnabled,
@@ -881,7 +884,7 @@ final class InputMonitor: @unchecked Sendable {
     }
     if overviewModeEnabled,
       overviewKeyAction(keyCode: code, modifierBits: key.modifierBits,
-                        configuredCommand: bindings[key], closeWindowKeyCode: closeWindowKeyCode) != nil {
+                        configuredCommand: bindings[key], closeWindowKeyCodes: closeWindowKeyCodes) != nil {
       return Unmanaged.passUnretained(event)
     }
     guard hasRegisteredHotKeys else { return Unmanaged.passUnretained(event) }
@@ -918,8 +921,8 @@ final class InputMonitor: @unchecked Sendable {
     guard secureInputEnabled() else { return }
     // Newer than any input or app activation already recorded, as a press seen by the tap would be.
     let timestamp = max(userInputTracker.latestEventTimestamp, pointerMotionTracker.latestTimestamp, uptime()).nextUp
-    let (overviewModeEnabled, bindings, closeWindowKeyCode) = lock.withLock {
-      (self.overviewModeEnabled, self.bindings, closeWindowKeyCodes.close)
+    let (overviewModeEnabled, bindings, closeWindowKeyCodes) = lock.withLock {
+      (self.overviewModeEnabled, self.bindings, closeWindowKeyCodes)
     }
     let typing = key.modifierBits & CGEventFlags.maskCommand.rawValue == 0
     // As the tap's intercept path takes an open switcher's keys, ahead of their bindings.
@@ -933,7 +936,7 @@ final class InputMonitor: @unchecked Sendable {
     // As the tap's intercept path does for an Overview key.
     if overviewModeEnabled,
       let action = overviewKeyAction(keyCode: key.code, modifierBits: key.modifierBits,
-                                     configuredCommand: bindings[key], closeWindowKeyCode: closeWindowKeyCode) {
+                                     configuredCommand: bindings[key], closeWindowKeyCodes: closeWindowKeyCodes) {
       capturedModifierReleaseState.reset()
       userInputTracker.record(timestamp: timestamp, typing: typing, press: true)
       userInputTracker.recordCapturedCommand(at: timestamp)
@@ -967,6 +970,8 @@ final class InputMonitor: @unchecked Sendable {
 
   private func dispatch(_ command: String, modifierBits: UInt64, timestamp: TimeInterval,
     sourceProcessID: Int32?, mouseButton: Int? = nil) {
+    // A shortcut without Command, Control or Option passed for typing until here.
+    noteInputOtherThanTyping()
     lock.withLock { captured += 1 }
     capturedModifierReleaseState.capture(modifierBits: modifierBits)
     if case .recentWindows(let action) = try? parseCommand(command) {
@@ -1062,6 +1067,10 @@ final class InputMonitor: @unchecked Sendable {
       return interceptScroll(event, modifierBits: bits)
     }
     guard type == .keyDown else { return Unmanaged.passUnretained(event) }
+    let code = CGKeyCode(event.getIntegerValueField(.keyboardEventKeycode))
+    // Held, Command-Q quits one app: its repeats reach neither the next card nor, once the Overview closes, an app.
+    if code == heldOverviewQuitKey, event.getIntegerValueField(.keyboardEventAutorepeat) != 0 { return nil }
+    heldOverviewQuitKey = nil
     // Before the shortcut: it acts from the column the strip shows.
     releaseWheel(at: Double(event.timestamp) / 1_000_000_000, flags: event.flags)
     if let record = ShortcutCapture.captureHandler.withLock({ $0 }) {
@@ -1073,7 +1082,6 @@ final class InputMonitor: @unchecked Sendable {
     }
     let targetPID = pid_t(exactly: event.getIntegerValueField(.eventTargetUnixProcessID))
     if targetPID == getpid(), textInputFocused() { return Unmanaged.passUnretained(event) }
-    let code = CGKeyCode(event.getIntegerValueField(.keyboardEventKeycode))
     if code == 53, lock.withLock({ modDrag?.moving == true && modDrag?.cancelled == false }) {
       capturedModifierReleaseState.reset()
       recordGeneralUserInput(type: type, event: event, isDefiTextInput: false)
@@ -1081,8 +1089,8 @@ final class InputMonitor: @unchecked Sendable {
       return nil
     }
     let key = boundKey(code, event.flags)
-    let (overview, cheatsheet, bindings, closeWindowKeyCode) = lock.withLock {
-      (overviewModeEnabled, cheatsheetVisible, self.bindings, closeWindowKeyCodes.close)
+    let (overview, cheatsheet, bindings, closeWindowKeyCodes) = lock.withLock {
+      (overviewModeEnabled, cheatsheetVisible, self.bindings, closeWindowKeyCodes)
     }
     // Taken before the passive tap, so a held mod with one of these keys never reaches its binding.
     if let action = recentWindowsAction(keyCode: code) {
@@ -1105,7 +1113,7 @@ final class InputMonitor: @unchecked Sendable {
     if overview {
       let boundAction = overviewBoundKeyAction(
         keyCode: code, modifierBits: key.modifierBits, configuredCommand: bindings[key],
-        closeWindowKeyCode: closeWindowKeyCode
+        closeWindowKeyCodes: closeWindowKeyCodes
       )
       // When an Overview panel is key, pass unbound keys through so macOS IME can compose them.
       if boundAction == nil, bindings[key] == nil, overviewTextInputFocused(),
@@ -1115,10 +1123,15 @@ final class InputMonitor: @unchecked Sendable {
       }
       if let action = boundAction ?? overviewKeyAction(
         keyCode: code, modifierBits: key.modifierBits, configuredCommand: bindings[key],
-        closeWindowKeyCode: closeWindowKeyCode
+        closeWindowKeyCodes: closeWindowKeyCodes
       ) ?? (bindings[key] != nil ? nil : overviewFilterKey(
         keyCode: code, modifierBits: key.modifierBits, characters: typedCharacters(event)
       ).map(OverviewKeyAction.filter)) {
+        if action == .quitApp {
+          heldOverviewQuitKey = code
+          // Held since before the Overview opened, it was meant for another app.
+          if event.getIntegerValueField(.keyboardEventAutorepeat) != 0 { return nil }
+        }
         capturedModifierReleaseState.reset()
         recordGeneralUserInput(type: type, event: event, isDefiTextInput: false)
         let timestamp = Double(event.timestamp) / 1_000_000_000
@@ -1170,6 +1183,7 @@ final class InputMonitor: @unchecked Sendable {
     _ = lock.withLock { capturedMouseButtons.insert(button) }
     let timestamp = Double(event.timestamp) / 1_000_000_000
     wakeKeepWarmOnInput()
+    noteInputOtherThanTyping()
     if modifierBits != 0 || lock.withLock({ cheatsheetVisible }) {
       deliverCheatsheet(.keyDown(modifiersHeld: modifierBits != 0))
     }
@@ -1203,6 +1217,7 @@ final class InputMonitor: @unchecked Sendable {
       lock.withLock { modDrag = (event.location, false, false) }
       // The passive tap and the mouse monitor never see this press: what they record happens here.
       wakeKeepWarmOnInput()
+      noteInputOtherThanTyping()
       capturedModifierReleaseState.reset()
       event.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: Int64(windowID.rawValue))
       recordGeneralUserInput(type: type, event: event, isDefiTextInput: false)
@@ -1331,7 +1346,10 @@ final class InputMonitor: @unchecked Sendable {
     (swipeLocation, swipeTimestamp) = (event.location, Double(event.timestamp) / 1_000_000_000)
     let counts = [modifierBits == nil ? nil : scrollGestureFingers, overviewSwipe?.fingers].compactMap { $0 }
     let (touches, began) = restingTouches.swiping(touches, at: event.timestamp, counts: counts)
-    if restingTouches.landedAt == event.timestamp { landed = (event.flags, announcedModifierBits) }
+    if restingTouches.landedAt == event.timestamp {
+      landed = (event.flags, announcedModifierBits)
+      noteInputOtherThanTyping()
+    }
     // The swipe was theirs since they landed, unless one was already under way.
     if let began, scrollGestures.pan == nil, !overviewStripSwipe.isPanning, overviewSwipe?.isActive != true,
       let landing = event.copy() {

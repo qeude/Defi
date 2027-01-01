@@ -127,6 +127,13 @@ struct WorkspaceStateTests {
     #expect(pinned.windows.map(\.pinEdge) == ["left"] && pinned.windows.map(\.columnWidth) == ["30%"])
     #expect(!pinned.occupied)
     #expect(pinned.applications.isEmpty)
+    pinnedColumn.pin = .workspaceLeft
+    let own = makeWorkspaceStateSnapshot(
+      monitors: [Monitor(id: firstMonitor, workspaces: [Workspace(id: dev, columns: [pinnedColumn])],
+        activeWorkspace: dev)],
+      windows: windows, displayOrder: [firstMonitor], focusedMonitorID: nil
+    ).monitors[0].workspaces[0]
+    #expect(own.occupied && own.windows.map(\.pinEdge) == ["left"] && own.windows.map(\.pinScope) == ["workspace"])
     #expect(pinned.windows.map(\.tab) == [nil])
     #expect(tiled["tab"] == nil)
 

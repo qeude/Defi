@@ -291,6 +291,30 @@ func scenario(_ out: String, _ label: String, _ rounds: Int, _ onReady: () throw
         }
         continue
       case "pin":
+        // DEFI_PROBE_PINS=display|both (none: the same windows, unpinned): narrow pinned columns on the left, the second on its workspace only, then
+        // columns passing under them and workspace switches.
+        if let pins = environment["DEFI_PROBE_PINS"], !pins.isEmpty {
+          let commands = pins == "none" ? [] : ["pin-column"] + (pins == "both" ? ["pin-column-to-workspace"] : [])
+          for (n, pin) in commands.enumerated() {
+            _ = try command("focus-window-id", String(expected[n].number))
+            sleep(seconds: 1)
+            _ = try command("set-column-width", "20%")
+            sleep(seconds: 1)
+            try go(pin, pin, "left")
+          }
+          for direction in Array(repeating: "right", count: 4) + Array(repeating: "left", count: 4) {
+            try go("pinned-column", "focus-column", direction)
+          }
+          for direction in Array(repeating: ["down", "up"], count: 4).flatMap({ $0 }) {
+            try go("pinned-workspace-\(direction)", "focus-workspace", direction)
+          }
+          for (n, pin) in commands.enumerated() {
+            _ = try command("focus-window-id", String(expected[n].number))
+            sleep(seconds: 1.2)
+            try go("un" + pin, pin, "left")
+          }
+          continue
+        }
         for edge in ["left", "right"] {
           try go("pin", "pin-column", edge)
           // Off the pinned column, so the next one is not it.

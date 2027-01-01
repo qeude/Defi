@@ -117,6 +117,12 @@ gesture event, or calls on Defi-owned
 surfaces. Symbols are resolved dynamically, and every use has a fully
 functional public fallback.
 
+The windows on screen come from SkyLight's window query, for a third of the processor time of
+`CGWindowListCopyWindowInfo`, which sends every property as a dictionary: Defi lists them several
+times per navigation. The first read of a session is compared with the public list, and Defi keeps
+to the public one if they disagree or a symbol is missing. The windows of WindowServer itself, such
+as the cursor's, have no process in the query (macOS 27.3).
+
 Accessibility reports a minimized window only once its animation ends. WindowServer
 flags the window, then posts an event as the animation starts, 0.5 s earlier, so the
 ring leaves with the window (macOS 27.3). Without the symbols, the ring leaves at the
@@ -175,7 +181,8 @@ otherwise shows the picture it had the last time that window was focused. A reor
 proves no focus change: an app can raise its windows from the background. It also hides when a visible window moves.
 Several layout passes follow each motion, and each picture read costs the processor time: a pass that finds
 the windows, their order and the focus as they were reads no new picture, but for one check in the next 0.6 s, for an
-app slow to draw its shadow. An app raises its windows one by one and buries again
+app slow to draw its shadow. Once two reads of the same windows, order and focus agreed, coming back to them reads the guard
+no more: the check of the desktop picture finds what else changed, within two seconds. An app raises its windows one by one and buries again
 the one Defi just raised, so Defi asks up to four times. Raising another window of the app in front hands it the keyboard for 13 to 36 ms, so that one
 is raised before the focus moves instead, and otherwise stays under until the next focus: the
 guard then draws its rounded corner, and adds back the light the shadow takes. Reading the screen

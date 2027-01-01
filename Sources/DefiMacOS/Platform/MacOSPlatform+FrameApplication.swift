@@ -647,9 +647,10 @@ func windowProxyOpening(_ slot: Rect, placed: Rect?, covered: Bool) -> (from: Re
 
 /// How far a column leans while it presses into place: towards its edge when pinned, back from it
 /// when unpinned. One that travels there only presses.
-func windowProxyDockingLean(pinned: Bool, from: Rect, to: Rect, viewport: Rect) -> Double {
+func windowProxyDockingLean(pinned: Bool, right: Bool = false, from: Rect, to: Rect, viewport: Rect) -> Double {
   guard abs(to.x - from.x) < 1 else { return 0 }
-  let towardsEdge = to.x + to.width / 2 < viewport.x + viewport.width / 2 ? -10.0 : 10
+  let left = pinned ? !right : to.x + to.width / 2 < viewport.x + viewport.width / 2
+  let towardsEdge = left ? -10.0 : 10
   return pinned ? towardsEdge : -towardsEdge
 }
 
@@ -756,7 +757,9 @@ extension MacOSPlatform {
         hiddenWindowIDs.contains(id) == lastHiddenWindowIDs.contains(id) ? nil : (id, !hiddenWindowIDs.contains(id))
       })
     let docked = source != "command-layout-animation" ? []
-      : pinnedWindowIDs.symmetricDifference(previousPinnedWindowIDs).subtracting(hiddenWindowIDs)
+      : pinnedWindowIDs.symmetricDifference(previousPinnedWindowIDs)
+        .union(displayPinnedWindowIDs.symmetricDifference(previousDisplayPinnedWindowIDs))
+        .subtracting(hiddenWindowIDs)
     // Each display moves on its own overlay, exactly as a single display does.
     for monitor in windowProxyMonitors {
       guard let display = RibbonProxyStore.shared.screen(containing: monitor.viewport)?.displayID else {
@@ -870,8 +873,8 @@ extension MacOSPlatform {
           processID: processID, frame: observed[assignment.windowID] ?? window.frame,
           distance: distance)
       }
-      DispatchQueue.main.async {
-        WindowCaptureCache.shared.noteWindows(noted, afterLanding: false)
+      DispatchQueue.main.async { [display = presenter.display] in
+        WindowCaptureCache.shared.noteWindows(noted, on: display, afterLanding: false)
       }
       return false
     }
@@ -920,12 +923,13 @@ extension MacOSPlatform {
       let start = opened.contains(plan.id)
         ? windowProxyOpening(plan.from, placed: spawnedFrames[plan.id], covered: covered)
         : (from: plan.id == dropped?.0 ? dropped?.1 ?? plan.from : spawnedFrames[plan.id] ?? plan.from, appears: false)
-      let pinned = pinnedWindowIDs.contains(plan.id)
+      let pinned = pinnedWindowIDs.contains(plan.id), right = rightPinnedWindowIDs.contains(plan.id)
       return RibbonProxyWindow(id: plan.id, appID: window.appID, processID: processID,
         from: start.from, to: plan.to, appears: start.appears,
-        placed: start.appears ? spawnedFrames[plan.id]?.cgSize : nil, pinned: pinned,
+        placed: start.appears ? spawnedFrames[plan.id]?.cgSize : nil,
+        pinned: pinned, pinnedRight: right,
         dockingLean: docked.contains(plan.id)
-          ? windowProxyDockingLean(pinned: pinned, from: start.from, to: plan.to, viewport: viewport) : nil,
+          ? windowProxyDockingLean(pinned: pinned, right: right, from: start.from, to: plan.to, viewport: viewport) : nil,
         tucked: tucked[plan.id] != nil)
     }
     proxies += nativeFullscreenProxies(monitor, from: previousPlaceholderFrames)
@@ -936,7 +940,7 @@ extension MacOSPlatform {
       guard let processID = window.processID, let frame = observed[id],
         windowProxyVisibleOverlap(frame, viewport) > 1.01 else { continue }
       proxies.append(RibbonProxyWindow(id: id, appID: window.appID, processID: processID,
-        from: frame, to: frame, pinned: pinnedWindowIDs.contains(id)))
+        from: frame, to: frame, pinned: pinnedWindowIDs.contains(id), pinnedRight: rightPinnedWindowIDs.contains(id)))
     }
     let plannedTargets = Dictionary(planned.map { ($0.id, $0.to) }) { first, _ in first }
     let targets = Dictionary(native.compactMap { assignment -> (WindowID, Rect)? in

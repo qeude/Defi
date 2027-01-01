@@ -8,19 +8,42 @@ import Foundation
 public struct DisplayRuleMemory: Codable, Equatable, Sendable {
   struct Placement: Codable, Equatable, Sendable {
     var workspaceID: WorkspaceID
-    var pin: ColumnPin?
+    var pin: ColumnPin? { workspacePin ?? displayPin }
+    private var displayPin: ColumnPin?
+    private var workspacePin: ColumnPin?
     /// Nil for a floating window.
     var width: ColumnWidth?
+
+    init(workspaceID: WorkspaceID, pin: ColumnPin?, width: ColumnWidth?) {
+      self.workspaceID = workspaceID
+      self.width = width
+      (displayPin, workspacePin) = ColumnPin.saved(pin)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+      case workspaceID, workspacePin, width
+      case displayPin = "pin"
+    }
   }
 
   struct ManualChanges: Codable, Equatable, Sendable {
     /// Moved off the place the rules chose: they leave the window alone there.
     var moved = false
     var changedPin = false
-    var pin: ColumnPin?
+    var pin: ColumnPin? {
+      get { workspacePin ?? displayPin }
+      set { (displayPin, workspacePin) = ColumnPin.saved(newValue) }
+    }
+    private var displayPin: ColumnPin?
+    private var workspacePin: ColumnPin?
     var width: ColumnWidth?
     /// Where the window last stood on the display.
     var workspaceID: WorkspaceID?
+
+    private enum CodingKeys: String, CodingKey {
+      case moved, changedPin, workspacePin, width, workspaceID
+      case displayPin = "pin"
+    }
   }
 
   /// The display whose rules are in effect; nil once it is gone.
@@ -76,7 +99,7 @@ extension RuntimeState {
       if let display = memory.display {
         // A pinned column follows the active workspace of its display on its own.
         let moved = memory.ruledWorkspaceID.map { ruled in
-          current.placement.pin == nil
+          current.placement.pin?.staysOnWorkspace != false
             ? ruled != current.placement.workspaceID
             : workspaceLocation(for: ruled).map { monitors[$0.monitorIndex].id } != current.monitorID
         } ?? (monitorNames[current.monitorID]?.caseInsensitiveCompare(display) != .orderedSame)
@@ -224,7 +247,8 @@ extension RuntimeState {
       monitors[monitorIndex].workspaces[workspaceIndex].columns[columnIndex].preMaximizedWidth = nil
     }
     let edgeIsFree = pin.map { edge in
-      !monitors[monitorIndex].workspaces.flatMap(\.columns).contains {
+      let workspaces = monitors[monitorIndex].workspaces
+      return !(edge.staysOnWorkspace ? workspaces[workspaceIndex].columns : workspaces.flatMap(\.columns)).contains {
         $0.pin == edge && !$0.windows.contains(windowID)
       }
     } ?? true

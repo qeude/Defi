@@ -23,8 +23,8 @@ struct RibbonProxyWindow {
   let id: WindowID
   let appID: String
   let processID: Int32
-  let from: Rect
-  let to: Rect
+  var from: Rect
+  var to: Rect
   /// Just opened: it grows in its slot while its app draws it there under the overlay.
   var appears = false
   /// The size macOS gave a window just opened: it waits, unseen, for its app to draw it at another one.
@@ -33,6 +33,8 @@ struct RibbonProxyWindow {
   var card: NativeFullscreenPlaceholderCard? = nil
   /// In a pinned column: drawn above the strip scrolling beneath it.
   var pinned = false
+  /// That column stands on the right: a wide one at the left edge puts its neighbor past the middle.
+  var pinnedRight = false
   /// Just pinned or unpinned: it presses into place, and leans this many points.
   var dockingLean: CGFloat? = nil
   /// A scratchpad sliding in or out: above the strip, as its native windows are.
@@ -379,7 +381,17 @@ final package class RibbonProxyStore: @unchecked Sendable {
   /// The Overview's opening zoom is a motion too, kept apart so neither clears the other.
   package func setOverviewZooming(_ zooming: Bool, _ monitorID: MonitorID) {
     change { if zooming { zoomingOverviews.insert(monitorID) } else { zoomingOverviews.remove(monitorID) } }
+    if zooming { _ = serverReads.wait(timeout: .now() + 0.05) }
   }
+  /// Captures and window reads off the main thread. One that starts as the Overview is ordered in waits for the main thread's
+  /// transaction, which waits for it: both froze for half a second, until WindowServer gave up (macOS 27.3). So none starts
+  /// during the zoom, and the zoom first lets those under way end.
+  func readUnlessOverviewOpens<Output>(_ read: () -> Output?) -> Output? {
+    guard locked({ if zoomingOverviews.isEmpty { serverReads.enter() }; return zoomingOverviews.isEmpty }) else { return nil }
+    defer { serverReads.leave() }
+    return read()
+  }
+  private let serverReads = DispatchGroup()
   package func setOverviewMoving(_ moving: Bool, _ monitorID: MonitorID) {
     change { if moving { movingOverviews.insert(monitorID) } else { movingOverviews.remove(monitorID) } }
   }

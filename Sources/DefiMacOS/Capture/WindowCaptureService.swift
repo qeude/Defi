@@ -108,6 +108,20 @@ struct WindowCaptureService: Sendable {
     return previous == nil ? .failed : .preserved
   }
 
+  /// A capture a motion may overtake. The compositor shows the overlay or nothing where a moving window was: read then,
+  /// an opaque window passed for one that needs its backdrop, and its picture was empty.
+  func captureNearMotion(number: CGWindowID, id: WindowID, processID: Int32, fallbackFrame: Rect,
+    isMoving: () -> Bool) -> WindowCaptureResult {
+    guard let previous = store.picture(id), previous.processID == processID, previous.backdropRequired == true else {
+      return WindowCaptureService(direct: direct, composite: nil, nativeFrame: nativeFrame,
+        isFullyOnScreen: isFullyOnScreen, store: store)
+        .capture(number: number, id: id, processID: processID, fallbackFrame: fallbackFrame)
+    }
+    guard !isMoving() else { return .preserved }
+    let result = capture(number: number, id: id, processID: processID, fallbackFrame: fallbackFrame)
+    return isMoving() ? .preserved : result
+  }
+
   private func directImage(number: CGWindowID, id: WindowID, fallbackFrame: Rect) -> WindowCaptureImage? {
     guard let direct, let images = direct([number]), images.count == 1 else { return nil }
     return WindowCaptureImage(image: images[0], frame: nativeFrame(id) ?? fallbackFrame,

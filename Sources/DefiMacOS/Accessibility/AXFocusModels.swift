@@ -28,6 +28,13 @@ struct FocusInputGuard: @unchecked Sendable {
     }
     return guardedFocusIsCurrent(latestInputTimestamp: latest, maximumInputTimestamp: maximumTimestamp)
   }
+
+  /// A window clicked since then, which took the keyboard itself.
+  var windowWasClicked: Bool {
+    guard let intent = tracker.snapshot.latestFocusIntent, intent.timestamp > maximumTimestamp,
+      case .mouse(windowID: _?) = intent.source else { return false }
+    return true
+  }
 }
 
 struct AsyncFocusRequest: @unchecked Sendable {
@@ -40,6 +47,8 @@ struct AsyncFocusRequest: @unchecked Sendable {
   /// Shown windows of the target's app that parked ones cover, back to front: raised before the target takes the keyboard,
   /// since raising one afterwards hands it the keyboard for a moment.
   var buriedWindowElements: [AXUIElement] = []
+  /// Pinned windows of the target's app that a strip window covers, read once the request runs; raised with the buried ones.
+  var coveredPins: (@Sendable () -> [AXUIElement])? = nil
   let foregroundWindowElements: [AXUIElement]
   let inputGuard: FocusInputGuard?
   let recoveryRequest: NativeFocusRecoveryRequest?

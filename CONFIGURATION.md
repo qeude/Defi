@@ -167,16 +167,27 @@ Press `mod-p` to pin the focused column on the left, or
 `mod-shift-p` on the right. Press the same shortcut again to return the column
 to the strip of the workspace you are on.
 
-Each edge of a display holds one pinned column. Alone, it takes up to half the
-width; with both edges pinned, each takes up to a third. The other columns keep
-their widths and scroll in the space left.
+To pin a column on one workspace only, bind `pin-column-to-workspace left` or
+`right`. The column leaves and comes back with its workspace. When a column is
+also pinned to that edge on every workspace, both show side by side, the
+workspace's one further in.
+
+Each edge of a display holds one pinned column, and each edge of a workspace
+one of its own. Alone, a pinned column takes up to half the width; with both edges
+pinned, each takes up to a third. The other columns keep their widths and scroll
+in the space left.
 
 <details>
 <summary>What a pinned column does with other commands</summary>
 
 - Pinning at an edge already taken swaps the two columns: the old one takes the
   place the new one leaves. The other edge does not change.
-- A pinned column cannot be maximized, or moved to another workspace.
+- A pinned column cannot be maximized. One pinned on every workspace cannot be moved
+  to another workspace; one pinned on its workspace is pinned again where you move it,
+  or returns to the strip when that workspace already has its own at that edge.
+- A workspace's pinned columns share what the display's leave of two thirds of the
+  width. Defi refuses a pin, on either scope, that would leave one of them less
+  than 15% on any workspace of the display.
 - `move-column-to-monitor` pins it on the other display, unless a column is
   already pinned to that edge there.
 - `focus-column` reaches it from the end of the strip on its side.
@@ -736,6 +747,7 @@ A floating window has no column. While one is focused:
 | `center-column` | Center the column, or the floating window. | `mod-c` |
 | `center-visible-columns` | Center the columns in view, as a group. | unset |
 | `pin-column left\|right` | [Pin](#pinned-columns) the column to that edge, or return it to the strip. | `mod-p` / `mod-shift-p` |
+| `pin-column-to-workspace left\|right` | [Pin](#pinned-columns) the column to that edge on this workspace only, or return it to the strip. | unset |
 | `toggle-column-tabbed-display` | Show the column's windows as [tabs](#tabbed-columns), or stack them again. | `mod-w` |
 | `join-window left\|right` | Add the window to the column on the left or right. | `mod-semicolon` / `mod-quote` |
 | `unjoin-windows` | Take the window out of its stack, into a column of its own at the same width. | `mod-period` |
@@ -1083,7 +1095,7 @@ and Escape clears the search.
 Drag a card beside a column to give it a column of its own, or onto a column to
 stack it. Hold it at an edge of the screen to scroll to columns or workspaces out of
 view. Drop it between two workspaces to make a new one. Command-W closes the selected
-window.
+window, and Command-Q quits its app, with all its windows. Finder and Defi stay open.
 
 **Scroll and zoom**
 
@@ -1483,6 +1495,7 @@ Each window, in `windows`:
 | `scratchpad` | Whether it is in the scratchpad. A hidden one is listed on the workspace that holds it. |
 | `pinned` | Whether it is in a pinned column, which is listed under the active workspace. |
 | `pinEdge` | In a pinned column, `"left"` or `"right"`, as `pin-column` takes it. |
+| `pinScope` | In a pinned column, `"display"` when it shows on every workspace, `"workspace"` when on its own only. |
 | `columnWidth` | The width of its column, `"60%"` or `"960"`, as `set-column-width` takes it. Absent for a floating window. |
 | `windowHeight` | The share of a stacked column it asks for, `"40%"`, as `set-window-height` takes it. Its real height can differ when an app limits its size. Absent when it is alone in its column, a tab, or in macOS full screen. |
 | `nativeFullscreen` | Whether it is in macOS full screen. Its card takes the last column. |
@@ -1574,7 +1587,7 @@ one line per change. Every line has `version` (now 1) and `event`:
 | `window-opened` | `window` | Defi starts managing a window |
 | `window-closed` | `windowID` | Defi stops managing a window |
 | `window-moved` | `window` | a window changes workspace, display, column, or row, or starts or stops floating |
-| `window-changed` | `window` | a window's title, app, tab, scratchpad, pinned, or full screen state changes, or its `columnWidth`, `windowHeight`, or `pinEdge`. One `set-window-height` changes every window of the stack, so only a stack of two windows replays its heights exactly |
+| `window-changed` | `window` | a window's title, app, tab, scratchpad, pinned, or full screen state changes, or its `columnWidth`, `windowHeight`, `pinEdge`, or `pinScope`. One `set-window-height` changes every window of the stack, so only a stack of two windows replays its heights exactly |
 | `focus-changed` | `window`, `windowID`, `monitorID` | the focused window or display changes; an empty workspace has no `window` |
 | `overview-opened` / `overview-closed` | | the Overview opens or closes |
 | `config-reloaded` | `ok`, `message` | Defi reloads the config; `message` holds the error when `ok` is false |

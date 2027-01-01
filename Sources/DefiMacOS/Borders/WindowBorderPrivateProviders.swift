@@ -139,6 +139,7 @@ enum SkyLight {
   /// Each caller's windows: a request replaces the one before it for the whole process.
   @MainActor private static var requestedWindowIDs: [EventSubscriber: Set<CGWindowID>] = [:]
   enum EventSubscriber { case parkingCover, borders, motion }
+  static var reportsStacking: Bool { requestNotifications != nil && registerNotify != nil }
   @MainActor private static var stackingHandler: (@MainActor (CGWindowID, _ reordered: Bool) -> Void)?
 
   /// WindowServer tells within milliseconds that a window moved or changed place in the stack, by whatever
@@ -231,6 +232,33 @@ enum SkyLight {
       if parent != 0 { parents[iteratorWindowID(iterator)] = parent }
     }
     return parents
+  }
+
+  private typealias IteratorIntFunc = @convention(c) (UnsafeRawPointer?) -> Int32
+  private static let iteratorLevel: IteratorIntFunc? = symbol("SLSWindowIteratorGetLevel")
+  private static let iteratorProcessID: IteratorIntFunc? = symbol("SLSWindowIteratorGetPID")
+  private static let iteratorAlpha: (@convention(c) (UnsafeRawPointer?) -> Float)? = symbol("SLSWindowIteratorGetAlpha")
+  private static let iteratorBounds: (@convention(c) (UnsafeRawPointer?) -> CGRect)? = symbol("SLSWindowIteratorGetBounds")
+
+  /// These windows in the order given, as the public list describes them, for a third of its processor time:
+  /// that one sends every property as a dictionary. The windows of WindowServer itself have no process here.
+  static func windows(_ rawWindowIDs: [UInt32]) -> [ScreenWindow]? {
+    guard !rawWindowIDs.isEmpty, let mainConnectionID, let windowQuery, let queryCopyWindows, let iteratorAdvance,
+      let iteratorWindowID, let iteratorLevel, let iteratorProcessID, let iteratorAlpha, let iteratorBounds
+    else { return nil }
+    let windowIDs = rawWindowIDs.map { NSNumber(value: $0) } as NSArray
+    guard let query = windowQuery(mainConnectionID(), Unmanaged.passUnretained(windowIDs).toOpaque(), 0)
+    else { return nil }
+    defer { Unmanaged<AnyObject>.fromOpaque(query).release() }
+    guard let iterator = queryCopyWindows(query) else { return nil }
+    defer { Unmanaged<AnyObject>.fromOpaque(iterator).release() }
+    var windows: [ScreenWindow] = []
+    windows.reserveCapacity(rawWindowIDs.count)
+    while iteratorAdvance(iterator) {
+      windows.append(ScreenWindow(id: iteratorWindowID(iterator), processID: iteratorProcessID(iterator),
+        layer: Int(iteratorLevel(iterator)), alpha: Double(iteratorAlpha(iterator)), bounds: iteratorBounds(iterator)))
+    }
+    return windows
   }
 }
 

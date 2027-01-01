@@ -74,6 +74,26 @@ struct RibbonProxyTests {
     #expect(!store.isMoving)
   }
 
+  @Test func theOverviewOpensOnceWindowReadsEndAndLetsNoneStart() {
+    let store = RibbonProxyStore(), monitor = MonitorID(rawValue: 3)
+    let ended = Mutex(false), reading = DispatchSemaphore(value: 0), opening = DispatchSemaphore(value: 0)
+    Thread.detachNewThread {
+      _ = store.readUnlessOverviewOpens { () -> Bool? in
+        reading.signal()
+        opening.wait()
+        ended.withLock { $0 = true }
+        return true
+      }
+    }
+    reading.wait()
+    opening.signal()
+    store.setOverviewZooming(true, monitor)
+    #expect(ended.withLock { $0 }, "The Overview was shown over a read under way")
+    #expect(store.readUnlessOverviewOpens { true } == nil)
+    store.setOverviewZooming(false, monitor)
+    #expect(store.readUnlessOverviewOpens { true } == true)
+  }
+
   @Test func untilStillWakesOnTheLandingNotBefore() async {
     let store = RibbonProxyStore(), display: CGDirectDisplayID = 3
     await store.untilStill()
@@ -143,6 +163,26 @@ struct RibbonProxyTests {
     #expect(stage.cards.filter { $0.opacity == 1 }.count == 2)
   }
 
+  /// A swipe given up, or a second layout during a switch: the plan has no height left to travel, the card does.
+  @Test @NavigationActor func aPinSettlingBackWithItsWorkspaceIsNotCoveredWhileItSlides() throws {
+    let stage = try OverlayStage(display: 7682)
+    defer { stage.presenter.cancel() }
+    func pinned(from y: Double) -> RibbonProxyWindow {
+      let to = stage.staying.to, from = Rect(x: to.x, y: y, width: to.width, height: to.height)
+      return RibbonProxyWindow(id: stage.staying.id, appID: "", processID: 0, from: from, to: to, pinned: true)
+    }
+    var covers: Int { (stage.root.sublayers ?? []).filter { $0.zPosition == 110_000 }.count }
+    #expect(stage.begin([pinned(from: stage.staying.to.y)]))
+    #expect(covers == 1)
+    stage.presenter.cancel()
+    #expect(stage.begin([pinned(from: stage.staying.to.y - 200)]))
+    #expect(covers == 0)
+    // Plain layers draw no frame in between: where the slide has got to is set by hand.
+    try #require(stage.cards.first).position.y -= 150
+    #expect(stage.begin([pinned(from: stage.staying.to.y)]))
+    #expect(covers == 0)
+  }
+
   /// A presenter over plain layers, on a display of its own far from the real ones.
   @NavigationActor private struct OverlayStage {
     let store = RibbonProxyStore(), presenter: RibbonProxyPresenter, root = CALayer(), area: Rect
@@ -171,9 +211,9 @@ struct RibbonProxyTests {
         area: screen.overlayArea))
     }
 
-    func begin(holds: Bool = false, held: Bool = false) -> Bool {
+    func begin(_ windows: [RibbonProxyWindow]? = nil, holds: Bool = false, held: Bool = false) -> Bool {
       defer { if held { CATransaction.commit() } }
-      return presenter.begin(windows: [staying, leaving], viewport: area, generation: 1, nativeTargets: [:],
+      return presenter.begin(windows: windows ?? [staying, leaving], viewport: area, generation: 1, nativeTargets: [:],
         duration: 0.3, selectedWindowID: staying.id, holds: holds, managedWindowIDs: [staying.id, leaving.id], held: held)
     }
     var cards: [CALayer] { (root.sublayers ?? []).filter { $0.sublayers?.contains { $0.name == "content" } == true } }
@@ -403,27 +443,62 @@ struct RibbonProxyTests {
     #expect(windowProxyDisplayMoves(monitor, displayCount: 2, ribbonTargets: [a: left], previousRibbonFrames: [a: left],
       opened: [], dropped: nil, docked: [a]))
     #expect(windowProxyDockingLean(pinned: true, from: left, to: left, viewport: viewport) == -10)
-    #expect(windowProxyDockingLean(pinned: true, from: right, to: right, viewport: viewport) == 10)
+    #expect(windowProxyDockingLean(pinned: true, right: true, from: right, to: right, viewport: viewport) == 10)
     #expect(windowProxyDockingLean(pinned: false, from: left, to: left, viewport: viewport) == 10)
     #expect(windowProxyDockingLean(pinned: true, from: right, to: left, viewport: viewport) == 0)
   }
 
   @Test func `The strip stays out of the gaps around a still pinned column`() {
     let area = Rect(x: 100, y: 25, width: 1_440, height: 875)
-    func window(_ id: UInt64, x: Double, from: Double? = nil, pinned: Bool = true) -> RibbonProxyWindow {
+    func window(_ id: UInt64, x: Double, from: Double? = nil, pinned: Bool = true, right: Bool = false) -> RibbonProxyWindow {
       RibbonProxyWindow(id: WindowID(rawValue: id), appID: "", processID: 1,
         from: Rect(x: from ?? x, y: 33, width: 400, height: 800), to: Rect(x: x, y: 33, width: 400, height: 800),
-        pinned: pinned)
+        pinned: pinned, pinnedRight: right)
     }
     let radii = [WindowID(rawValue: 1): 10.0, WindowID(rawValue: 2): 10]
-    let left = window(1, x: 108), right = window(2, x: 1_132), strip = window(3, x: 516, pinned: false)
+    let left = window(1, x: 108), right = window(2, x: 1_132, right: true), strip = window(3, x: 516, pinned: false)
     #expect(ribbonProxyPinCovers([left, strip, right], area: area, cornerRadii: radii) == [0...398, 1_042...1_440])
     #expect(ribbonProxyPinCovers([strip], area: area, cornerRadii: radii).isEmpty)
     let narrowed = RibbonProxyWindow(id: right.id, appID: "", processID: 1, from: right.to,
-      to: Rect(x: 1_232, y: 33, width: 300, height: 800), pinned: true)
+      to: Rect(x: 1_232, y: 33, width: 300, height: 800), pinned: true, pinnedRight: true)
     #expect(ribbonProxyPinCovers([narrowed], area: area, cornerRadii: radii) == [1_142...1_440])
+    // A workspace's column pinned beside the display's: the strip stops at the inner one.
+    #expect(ribbonProxyPinCovers([left, window(4, x: 516)], area: area, cornerRadii: radii.merging([WindowID(rawValue: 4): 10]) { $1 })
+      == [0...806])
+    // Beside a wide display's one it stands past the middle, still on the left.
+    #expect(ribbonProxyPinCovers([left, window(4, x: 916)], area: area, cornerRadii: radii.merging([WindowID(rawValue: 4): 10]) { $1 })
+      == [0...1_206])
     // On its way to its edge, it covers nothing it has not reached.
     #expect(ribbonProxyPinCovers([window(1, x: 108, from: 516)], area: area, cornerRadii: radii).isEmpty)
+  }
+
+  @Test func `Strip windows sliding under their workspace's pinned column stop at its inner edge`() {
+    func window(_ id: UInt64, x: Double, y: Double = 33, width: Double = 400, height: Double = 800, pinned: Bool = false) -> RibbonProxyWindow {
+      RibbonProxyWindow(id: WindowID(rawValue: id), appID: "", processID: 1,
+        from: Rect(x: x, y: y, width: width, height: height), to: Rect(x: x, y: y - 900, width: width, height: height),
+        pinned: pinned)
+    }
+    let pin = window(1, x: 308, width: 300, pinned: true)
+    let clips = ribbonProxyPinClips(
+      [pin, window(2, x: 416), window(3, x: 150), window(4, x: 616), window(5, x: 416, y: 933),
+        // The bottom of a stack above, nearer the pin's top than half a screen.
+        window(8, x: 416, y: -330, height: 260)],
+      under: [pin.id], cornerRadii: [pin.id: 10])
+    let layer = CALayer()
+    layer.frame = CGRect(x: 416, y: 33, width: 400, height: 800)
+    layer.crop(to: 182...450)
+    #expect(layer.frame == CGRect(x: 598, y: -67, width: 268, height: 1_000) && layer.drawnFrame == CGRect(x: 416, y: 33, width: 400, height: 800))
+    layer.uncrop()
+    #expect(layer.frame == CGRect(x: 416, y: 33, width: 400, height: 800) && !layer.masksToBounds)
+    // Resized by the mouse, the display's pin takes the workspace's one with it, not the other way round.
+    let display = window(6, x: 8, width: 300, pinned: true)
+    #expect(ribbonProxyPinFollows(pin, resized: display) && !ribbonProxyPinFollows(display, resized: pin))
+    var wide = window(7, x: 1_100, width: 300, pinned: true)
+    #expect(ribbonProxyPinFollows(wide, resized: display))
+    wide.pinnedRight = true
+    #expect(!ribbonProxyPinFollows(wide, resized: display))
+    // Partly under, wholly under; the next column and the workspace sliding in keep their width.
+    #expect(clips == [WindowID(rawValue: 2): 598..<866, WindowID(rawValue: 3): 598..<598])
   }
 
   @Test func enteringWindowTravelsWithTheSharedNavigationMotion() {
@@ -1117,6 +1192,43 @@ struct RibbonProxyTests {
     #expect(ribbonStretchWindowRect(beneath, held: held, originalBase: base, pin: pin).x == 200)
   }
 
+  @Test(arguments: [ColumnPin.left, .right])
+  func `The cover of a workspace's pin stays within it while the display's at the other edge widens`(edge: ColumnPin) throws {
+    let area = Rect(x: 0, y: 0, width: 1_000, height: 800), settings = LayoutSettings()
+    let own: ColumnPin = edge.isLeft ? .workspaceRight : .workspaceLeft
+    var columns = [(1, 0.25), (2, 0.5), (3, 0.4)].map { Column(window: WindowID(rawValue: $0.0), width: .fraction($0.1)) }
+    columns[0].pin = edge; columns[2].pin = own
+    var workspace = Workspace(id: WorkspaceID(rawValue: "w"), columns: columns)
+    normalizeColumnPins(&workspace)
+    let reach = try #require(pinnedColumnReaches(workspace, viewport: area, windowsByID: [:], settings: settings)[edge])
+    let windows = computeLayout(workspace: workspace, viewport: area, windows: [], settings: settings).map {
+      RibbonProxyWindow(id: $0.windowID, appID: "", processID: 1, from: $0.frame, to: $0.frame,
+        pinned: $0.windowID.rawValue != 2, pinnedRight: $0.windowID.rawValue == (edge.isLeft ? 3 : 1))
+    }
+    func coversAtStart(_ windows: [RibbonProxyWindow], slot: Rect?) -> [ClosedRange<Double>] {
+      ribbonProxyPinCovers(ribbonProxyPinsBeside(windows, resized: WindowID(rawValue: 1), slot: slot, pin: reach),
+        area: area, cornerRadii: [WindowID(rawValue: 3): 10])
+    }
+    let covers = coversAtStart(windows, slot: nil)
+    // A fast drag resized the native window before the overlay starts: the covers start from its place all the same.
+    var dragged = windows
+    let held = try #require(dragged.firstIndex { $0.id.rawValue == 1 }), slot = dragged[held].to
+    dragged[held].to.width += 60
+    if !edge.isLeft { dragged[held].to.x -= 60 }
+    dragged[held].from = dragged[held].to
+    #expect(coversAtStart(dragged, slot: slot) == covers && coversAtStart(dragged, slot: nil) != covers)
+    #expect(covers.count == 2)
+    let cover = try #require(edge.isLeft ? covers.last : covers.first), width = cover.upperBound - cover.lowerBound
+    #expect(width > 140 && width < 260)
+    #expect(edge.isLeft ? cover.upperBound == 1_000 : cover.lowerBound == 0)
+    // On the resized side it follows the inner edge.
+    let side = RibbonProxyPinCover(layer: CALayer(), span: edge.isLeft ? 0...240 : 760...1_000,
+      bounds: CGSize(width: 1_000, height: 800), wallpaper: CGRect(x: 0, y: 0, width: 1, height: 1))
+    side.follow(edge.isLeft ? 100 : -100, left: edge.isLeft)
+    #expect(side.layer.frame == CGRect(x: edge.isLeft ? 0 : 660, y: 0, width: 340, height: 800))
+    #expect(abs(side.layer.contentsRect.minX - (edge.isLeft ? 0 : 0.66)) < 1e-9)
+  }
+
   @Test func layoutTransformSpringIsCriticallyDampedAndRespectsSlowerUserConfig() {
     let defaultLayout = ribbonLayoutTransformSpring(AnimationConfig())
     #expect(defaultLayout.dampingRatio == 1.0)
@@ -1333,6 +1445,23 @@ struct RibbonProxyTests {
     ]
     #expect(ribbonProxyOnScreenWindow(from: invisible) == nil)
     #expect(ribbonProxyOnScreenWindow(from: visible)?.id == WindowID(rawValue: 87))
+  }
+
+  @Test func aPrivateWindowReadThatDisagreesWithThePublicListIsNotUsed() {
+    func window(_ id: CGWindowID, processID: pid_t = 42, layer: Int = 0, x: Double = 0) -> ScreenWindow {
+      ScreenWindow(id: id, processID: processID, layer: layer, alpha: 1, bounds: CGRect(x: x, y: 0, width: 800, height: 600))
+    }
+    let described = (1...6).map { window($0) } + [window(7, processID: 665, layer: 24)]
+    // WindowServer's own windows come without a process.
+    let read = (1...6).map { window($0) } + [window(7, processID: 0, layer: 24)]
+    #expect(screenWindowsAgree(read, described))
+    #expect(screenWindowsAgree([window(1, x: 40)] + read.dropFirst(), described), "one window moved between both reads")
+    #expect(!screenWindowsAgree(read.map { window($0.id, processID: 1) }, described))
+    #expect(!screenWindowsAgree(read.map { window($0.id, layer: 3) }, described))
+    #expect(!screenWindowsAgree(read.map { window($0.id, x: 999) }, described))
+    #expect(!screenWindowsAgree(read.reversed(), described), "the order says what covers what")
+    #expect(!screenWindowsAgree([window(1)], described))
+    #expect(!screenWindowsAgree([], described))
   }
 
   @Test func aSheetRidesTheManagedWindowItHangsFrom() {

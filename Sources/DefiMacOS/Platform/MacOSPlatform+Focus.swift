@@ -380,6 +380,7 @@ extension MacOSPlatform {
     let frameAcceptedAt = frameCoordinator.lastAcceptedWriteAt(for: windowID)
     let raisesTarget = windowIDRaisedByNextFocus == windowID
     windowIDRaisedByNextFocus = nil
+    let pins = pinnedWindows(besides: windowID, ofSameApp: true)
     return focusWriter.submit(
       AsyncFocusRequest(
         element: element,
@@ -389,9 +390,8 @@ extension MacOSPlatform {
         validatesSpecificWindowFocus: !selectsSpecificWindow,
         activatesApplication: activatesApplication,
         buriedWindowElements: buriedWindowElements(under: windowID),
-        foregroundWindowElements: (raisesTarget ? [element] : []) + foregroundWindowElements(
-          above: windowID
-        ),
+        coveredPins: pins.isEmpty ? nil : coveredPins(pins),
+        foregroundWindowElements: (raisesTarget ? [element] : []) + foregroundWindowElements(above: windowID, without: pins),
         inputGuard: maximumUserInputTimestamp.map {
           FocusInputGuard(
             tracker: userInputTracker,
@@ -626,10 +626,10 @@ extension MacOSPlatform {
   /// What stays above the strip once `targetWindowID` has the focus: the pinned windows it passes
   /// under, on every display since an app comes forward on all of them, then the floating ones.
   private func foregroundWindowElements(
-    above targetWindowID: WindowID
+    above targetWindowID: WindowID, without excluded: [(id: WindowID, element: AXUIElement)] = []
   ) -> [AXUIElement] {
-    let pinned = pinnedWindowIDsOverStrip.subtracting([targetWindowID])
-      .sorted { $0.rawValue < $1.rawValue }.compactMap { elements[$0] }
+    let pinned = pinnedWindows(besides: targetWindowID, ofSameApp: nil)
+      .filter { pin in !excluded.contains { $0.id == pin.id } }.map(\.element)
     let floatingWindowIDs = floatingWindowIDs.union(layoutFloatingWindowIDs)
     // The pinned windows come forward, then the floating target over them.
     if floatingWindowIDs.contains(targetWindowID) {
@@ -652,6 +652,23 @@ extension MacOSPlatform {
       }
     ordered.append(contentsOf: remaining.sorted { $0.rawValue < $1.rawValue })
     return pinned + ordered.compactMap { elements[$0] }
+  }
+
+  private func pinnedWindows(besides targetWindowID: WindowID, ofSameApp: Bool?) -> [(id: WindowID, element: AXUIElement)] {
+    pinnedWindowIDsOverStrip.subtracting([targetWindowID]).sorted { $0.rawValue < $1.rawValue }
+      .filter { ofSameApp == nil || (processIDs[$0] == processIDs[targetWindowID]) == ofSameApp }
+      .compactMap { id in elements[id].map { (id, $0) } }
+  }
+
+  /// macOS hands the keyboard to the last window raised of the app in front, so the pinned windows of the
+  /// focused app come forward before its focused window, which they never cover, and only when they must.
+  private func coveredPins(_ pins: [(id: WindowID, element: AXUIElement)]) -> @Sendable () -> [AXUIElement] {
+    let strip = stripWindowIDsUnderPins, pins = AssumedThreadSafe(pins)
+    return {
+      let order = copyCGWindows(options: [.optionOnScreenOnly, .excludeDesktopElements]).map { WindowID(rawValue: UInt64($0.id)) }
+      let covered = pinsCovered(pins.value.map(\.id), by: strip, frontToBack: order)
+      return pins.value.filter { covered.contains($0.id) }.map(\.element)
+    }
   }
 
   private func buriedWindowElements(under targetWindowID: WindowID) -> [AXUIElement] {
@@ -756,7 +773,7 @@ extension MacOSPlatform {
       id != selected && !lastHiddenWindowIDs.contains(id) && processIDs[id].map(front.contains) != true
     }
     guard !shown.isEmpty || selected.map(windowIDs.contains) == true else { return }
-    let target = selected.flatMap { elements[$0] }, over = selected.map(foregroundWindowElements) ?? []
+    let target = selected.flatMap { elements[$0] }, over = selected.map { foregroundWindowElements(above: $0) } ?? []
     // Raised over the selected window, another one of its app keeps the keyboard; under it, it disappears.
     guard !over.contains(where: { element in
       var processID: pid_t = 0
@@ -774,7 +791,20 @@ extension MacOSPlatform {
   /// Brings the pinned windows back over the strip, and the floating ones back over them.
   public func raisePinnedWindows(selected windowID: WindowID?) {
     guard !pinnedWindowIDsOverStrip.isEmpty else { return }
-    raise(windowID.map(foregroundWindowElements) ?? pinnedWindowIDsOverStrip.compactMap { elements[$0] })
+    guard let windowID, let selected = elements[windowID] else {
+      return raise(pinnedWindowIDsOverStrip.compactMap { elements[$0] })
+    }
+    let pins = pinnedWindows(besides: windowID, ofSameApp: true)
+    let over = foregroundWindowElements(above: windowID, without: pins)
+    guard !pins.isEmpty else { return raise(over) }
+    let covered = coveredPins(pins), then = AssumedThreadSafe((selected: selected, over: over))
+    focusWriter.raise({
+      let pins = covered()
+      return (pins.isEmpty ? [] : [pins + [then.value.selected]]) + then.value.over.map { [$0] }
+    }, while: FocusInputGuard(tracker: userInputTracker, maximumTimestamp: userInputTracker.snapshot.latestSwitchInput,
+      cancelledBy: .switching))
+    let raisedPins = pinnedWindowIDsOverStrip
+    focusWriter.queue.async { [weak self] in self?.enqueuePresentation { $0.borderManager.orderDimsAgain(over: raisedPins) } }
   }
 
   private func raise(_ elements: [AXUIElement]) {
@@ -799,6 +829,17 @@ extension MacOSPlatform {
     let window = PreparedAXWindowElement(
       windowID: windowID, processID: processIDs[windowID] ?? 0, element: element, usesBatchedAttributeReads: false)
     pressCloseButton(window, retries: [0.1, 0.25, 0.5])
+    return true
+  }
+
+  /// Sends the quit request off the input path, never a forced one: the app may ask to save, or refuse.
+  public func quitApplication(_ processID: pid_t) -> Bool {
+    if let simulatedBackend { return simulatedBackend.quitApplication(processID) }
+    guard let application = NSRunningApplication(processIdentifier: processID), !application.isTerminated else { return false }
+    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+      let sent = application.terminate()
+      NavigationActor.enqueue { self?.recordPerformanceTrace("quit-app pid=\(processID) sent=\(sent)") }
+    }
     return true
   }
 
@@ -845,4 +886,10 @@ func floatingWindowIDsRaised(
   over target: WindowID, floating: Set<WindowID>, scratchpad: Set<WindowID>, processIDs: [WindowID: pid_t]
 ) -> Set<WindowID> {
   floating.filter { !scratchpad.contains($0) || processIDs[$0] != processIDs[target] }
+}
+
+/// The pinned windows behind one of the strip windows passing under them.
+func pinsCovered(_ pins: [WindowID], by strip: Set<WindowID>, frontToBack: [WindowID]) -> Set<WindowID> {
+  guard let front = frontToBack.firstIndex(where: strip.contains) else { return [] }
+  return Set(frontToBack[front...]).intersection(pins)
 }

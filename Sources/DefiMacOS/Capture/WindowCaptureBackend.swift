@@ -20,9 +20,12 @@ private let windowCaptureDirectRaw: (@Sendable ([CGWindowID]) -> [CGImage]?)? = 
     // window, and capturing the alert's own hidden window blanks it until it redraws.
     let shown = onMainThread { ribbonProxyWindowDescriptions(windowIDs).filter(\.cgWindowIsOnscreen).compactMap(\.cgWindowID) }
     guard !shown.isEmpty else { return nil }
-    return MotionSignpost.cause("capture") {
-      // Without a rect, a parked window comes whole rather than as its one-point strip.
-      shown.compactMap { capture(.null, .optionIncludingWindow, $0, [.boundsIgnoreFraming, .bestResolution]) }
+    // Inside, the wait for the main thread would hold up the zoom that waits for this read.
+    return RibbonProxyStore.shared.readUnlessOverviewOpens {
+      MotionSignpost.cause("capture") {
+        // Without a rect, a parked window comes whole rather than as its one-point strip.
+        shown.compactMap { capture(.null, .optionIncludingWindow, $0, [.boundsIgnoreFraming, .bestResolution]) }
+      }
     }
   }
 }
@@ -52,12 +55,15 @@ private let windowCaptureAreaReader: (@Sendable () -> (WindowAreaRead) -> CGImag
   { @Sendable () -> (WindowAreaRead) -> CGImage? in
     var known: [CGRect: [CGWindowID: CGImage]] = [:]
     return { read in
-      windowAreaPicture(read, window: { windowID in
-        if let picture = known[read.area]?[windowID] { return picture }
-        let picture = capture(read.area, .optionIncludingWindow, windowID, .bestResolution)
-        known[read.area, default: [:]][windowID] = picture
-        return picture
-      }, from: { capture(read.area, [.optionOnScreenBelowWindow, .optionIncludingWindow], $0, .bestResolution) })
+      // Around the whole read: a picture that misses some of its windows is worse than none.
+      RibbonProxyStore.shared.readUnlessOverviewOpens {
+        windowAreaPicture(read, window: { windowID in
+          if let picture = known[read.area]?[windowID] { return picture }
+          let picture = capture(read.area, .optionIncludingWindow, windowID, .bestResolution)
+          known[read.area, default: [:]][windowID] = picture
+          return picture
+        }, from: { capture(read.area, [.optionOnScreenBelowWindow, .optionIncludingWindow], $0, .bestResolution) })
+      }
     }
   }
 }
@@ -151,8 +157,10 @@ let windowCaptureDirectSpawned = windowCaptureDirectRaw.map {
   ribbonProxyBoundedCapture(deadline: 0.035, $0)
 }
 
-let windowCaptureComposite: (@Sendable (CGWindowID, CGRect) -> CGImage?)? = windowCaptureCompositeRaw.map {
-  boundedCompositeCapture(deadline: windowCaptureDeadline, $0)
+let windowCaptureComposite: (@Sendable (CGWindowID, CGRect) -> CGImage?)? = windowCaptureCompositeRaw.map { capture in
+  boundedCompositeCapture(deadline: windowCaptureDeadline) { window, area in
+    RibbonProxyStore.shared.readUnlessOverviewOpens { capture(window, area) }
+  }
 }
 
 struct WindowAreaRead: @unchecked Sendable {

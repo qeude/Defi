@@ -253,6 +253,8 @@ let shortcutLabels: [(command: String, label: String)] = [
   ("expand-column-to-available-width", String(localized: "Fill free width")),
   ("pin-column left", String(localized: "Pin column left")),
   ("pin-column right", String(localized: "Pin column right")),
+  ("pin-column-to-workspace left", String(localized: "Pin left on this workspace")),
+  ("pin-column-to-workspace right", String(localized: "Pin right on this workspace")),
   ("toggle-column-tabbed-display", String(localized: "Tabs or stack")),
   ("set-window-height", String(localized: "Window height")),
   ("switch-preset-window-height", String(localized: "Next window height")),

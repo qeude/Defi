@@ -159,7 +159,7 @@ public func columnLayoutWidths(
   return widths
 }
 
-private func preferredColumnLayoutWidth(
+func preferredColumnLayoutWidth(
   _ column: Column,
   viewport: Rect,
   windowsByID: [WindowID: Window],

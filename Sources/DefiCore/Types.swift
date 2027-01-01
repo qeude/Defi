@@ -17,4 +17,5 @@ public enum LayoutError: Error, Equatable, Sendable {
   case emptyWorkspace
   case unsupportedDirection
   case focusOutOfBounds
+  case noRoomToPin
 }

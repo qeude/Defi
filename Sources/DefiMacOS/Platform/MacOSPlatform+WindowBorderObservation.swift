@@ -59,7 +59,7 @@ extension MacOSPlatform {
       }
       if tabTakes(ribbonProxyOnScreenWindows()) { return }
       // The event can come before the next tab shows: it has two frames to.
-      if rechecks, tabTakes((cgWindowInfoList(options: .optionAll) ?? []).compactMap(ribbonProxyOnScreenWindow)) {
+      if rechecks, tabTakes((cgWindowInfoList(options: .optionAll) ?? []).compactMap(ribbonProxyOnScreenWindow(from:))) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.032) { [weak self] in
           self?.noteWindowThatLeft(windowID, at: time, rechecks: false)
         }
@@ -242,6 +242,7 @@ extension MacOSPlatform {
       guard let self else { return }
       let windowID = WindowID(rawValue: UInt64(number))
       if !shown {
+        ParkingCoverManager.shared.windowLeft()
         noteWindowThatLeft(windowID, at: ProcessInfo.processInfo.systemUptime)
         return
       }
@@ -556,6 +557,11 @@ extension MacOSPlatform {
     guard let request, drawnBorderStyle.drawsAnything else { return }
     borderStackingRefreshTask = Task { @MainActor [weak self] in
       guard let self else { return }
+      // At once after a quiet moment; events come in bursts, and each pass lists every window.
+      let wait = borderStackingReadAt + 0.016 - ProcessInfo.processInfo.systemUptime
+      if wait > 0 {
+        do { try await Task.sleep(for: .seconds(wait)) } catch { return }
+      }
       // The window-list read below waits on a WindowServer transaction; during an overlay
       // motion that wait stalls the compositor, and the hidden border can wait for landing.
       while frameCoordinator.isBusy(for: request.windowID) || RibbonProxyStore.shared.isMoving {
@@ -567,6 +573,7 @@ extension MacOSPlatform {
         }
         guard !Task.isCancelled else { return }
       }
+      borderStackingReadAt = ProcessInfo.processInfo.systemUptime
       let monitorFrames = lastMonitorFrames
       let knownWindowIDs = Set(elements.keys)
       let targetProcessID = processIDs[request.windowID]
@@ -610,8 +617,8 @@ extension MacOSPlatform {
       }
       // Off-main window-list reads contend with main-thread AppKit border geometry inside
       // SkyLight's CA transaction sync and stall the main thread and the ribbon ~0.5 s.
-      // With dims, one full read serves both the ring's stacking and the dims' elevation.
-      let onScreen = borderManager.dimCandidateWindowIDs.isEmpty ? nil : copyOnScreenWindowStackEntries()
+      // One full read serves both the ring's stacking and the dims' elevation.
+      let onScreen = copyOnScreenWindowStackEntries()
       let stacking = copyWindowBorderStacking(
         targetWindowID: request.windowID,
         targetProcessID: targetProcessID,
@@ -622,7 +629,7 @@ extension MacOSPlatform {
         onScreen: onScreen
       )
       refreshWindowBorderStacking(request, stacking: stacking)
-      refreshWindowDimElevations(onScreen ?? [])
+      refreshWindowDimElevations(onScreen)
     }
   }
 
