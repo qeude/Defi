@@ -1297,8 +1297,14 @@ extension SnapshotEngine {
     let owners = self.processIDs, ownerRetries = self.transientOwnerResolutionRetryAfter
     let deadlines = Array(synchronizeProcessWindowRetryDeadlines(now: now))
       + ownerRetries.compactMap { id, deadline in owners[id].map { ($0, deadline) } }
-    let returning = self.desktopWindowsReturn.flatMap { $0.retryAt <= now ? $0.processIDs : nil } ?? []
+    let returning = self.desktopWindowsReturn.map { $0.retryAt <= now } == true ? returningProcessIDs(now: now) : []
     return Set(deadlines.compactMap { processID, deadline in deadline <= now + 0.000001 ? processID : nil }).union(returning)
+  }
+
+  /// Apps whose windows come back with their desktop. A hung one waits for its own retry.
+  func returningProcessIDs(now: TimeInterval) -> Set<pid_t> {
+    let retries = self.unresponsiveRetries
+    return (self.desktopWindowsReturn?.processIDs ?? []).filter { retries[$0].map { $0.retryAt <= now } ?? true }
   }
 
   func nextProcessWindowRetryAt(now: TimeInterval) -> TimeInterval? {

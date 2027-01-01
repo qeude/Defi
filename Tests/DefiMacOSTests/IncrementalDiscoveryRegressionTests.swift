@@ -337,10 +337,13 @@ struct IncrementalDiscoveryRegressionTests {
       #expect(state.monitors[0].workspaces.map(\.selectedWindowID) == selected)
     }
     _ = show(desktop: 2, now: 21)
-    _ = show(desktop: 1, unread: [all[0].id], now: 25)
+    _ = show(desktop: 1, unread: [all[3].id], now: 25)
     #expect(state.windows.isEmpty)
-    _ = show(desktop: 1, unread: [all[0].id], now: 26)
-    #expect(Set(state.windows.keys) == Set(first.dropFirst().map(\.id)), "An app that does not answer holds nothing back")
+    engine.unresponsiveRetries[44] = (1, 25.2)
+    #expect(engine.dueProcessWindowRetryIDs(now: 25.1).isDisjoint(with: [44]), "A hung app keeps its own retry")
+    #expect(engine.dueProcessWindowRetryIDs(now: 25.2).contains(44))
+    _ = show(desktop: 1, unread: [all[3].id], now: 26)
+    #expect(Set(state.windows.keys) == Set(first.dropLast().map(\.id)), "An app that does not answer holds nothing back")
     _ = show(desktop: 1, now: 27)
     #expect(state.monitors[0].workspaces.map(\.columns) == before)
   }

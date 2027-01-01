@@ -75,7 +75,7 @@ extension SnapshotEngine {
     let dueCGWindowRetryProcessIDs = self.cgWindowDiscoveryRetries.dueProcessIDs(
       now: snapshotStartedAt
     )
-    let returningProcessIDs = self.desktopWindowsReturn?.processIDs ?? []
+    let returningProcessIDs = returningProcessIDs(now: snapshotStartedAt)
     let dueWindowRetryProcessIDs = dueCGWindowRetryProcessIDs.union(dueProcessWindowRetryIDs(now: snapshotStartedAt))
       .union(returningProcessIDs)
     let observations = consumeObservations()
