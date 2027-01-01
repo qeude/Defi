@@ -12,7 +12,7 @@ script/dev.sh verify  # build, tests, and workflow checks; never touches your de
 
 **Contents**: [Prerequisites](#prerequisites) · [Build and run](#build-and-run) ·
 [Checks](#checks) · [Code boundaries](#code-boundaries) ·
-[Pull requests](#pull-requests) · [Removed configuration keys](#removed-configuration-keys) ·
+[Pull requests](#pull-requests) · [Changing configuration keys](#changing-configuration-keys) ·
 [Release packaging](#release-packaging) · [Development scripts](#development-scripts)
 
 ## Prerequisites
@@ -243,19 +243,23 @@ changing such text, run `script/dev.sh strings` and commit the catalog; CI fails
 when it is out of date. Command names, configuration keys, logs, and CLI output
 stay in English.
 
-## Removed configuration keys
+## Changing configuration keys
 
-When a change renames or replaces a configuration key, Defi refuses a file that
-still sets the old key instead of silently ignoring it:
+An update must leave the configuration people already have working as it did:
 
-1. List the old key in `removedConfigKeys` in
+1. A renamed or replaced key gets a migration in
+   `Sources/DefiConfig/ConfigMigration.swift`. Defi runs it on launch and on reload,
+   rewrites the file in place with its comments, and keeps the previous file beside
+   it as `config.toml.bak`. Migrations stay until the first stable release.
+2. List the old key in `removedConfigKeys` in
    `Sources/DefiConfig/RemovedConfigKeys.swift` with a one-line replacement hint.
-   A path through an array of tables matches any of its entries.
-2. List the old and new keys under `### Configuration changes` in the
+   A file Defi cannot rewrite, such as a read-only one, fails to load with that hint
+   instead of losing the setting silently. A path through an array of tables matches
+   any of its entries.
+3. A new default, or a new meaning for an existing value, must not change what an
+   existing file does. Add a key for the new behavior instead, or ask the maintainer.
+4. List the old and new keys under `### Configuration changes` in the
    [release highlights](#release-highlights).
-
-A file that still sets a removed key fails to load with that hint. Defi never
-rewrites the file itself. Empty `removedConfigKeys` at the first stable release.
 
 ## Release packaging
 

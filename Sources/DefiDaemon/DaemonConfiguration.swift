@@ -70,10 +70,12 @@ extension Daemon {
     let url = configURL
     configReloadTask = Task { [weak self] in
       do {
-        let (nextConfig, unknownKeys) = try await Task.detached {
-          (try Config.load(from: url), Config.unknownKeys(at: url))
+        let (nextConfig, unknownKeys, migrationNotice) = try await Task.detached {
+          let migrationNotice = Self.migrateConfiguration(at: url)
+          return (try Config.load(from: url), Config.unknownKeys(at: url), migrationNotice)
         }.value
         guard !Task.isCancelled, let self, !shouldShutdown else { return }
+        if let migrationNotice { log(migrationNotice) }
         noteUnknownConfigKeys(unknownKeys)
         let recovered = configError != nil
         configError = nil
@@ -87,6 +89,17 @@ extension Daemon {
         publishConfigReload(error: configError)
         log("config reload failed; keeping previous configuration: \(error)")
       }
+    }
+  }
+
+  /// Returns what to log: nothing when the file already uses the keys of today.
+  nonisolated static func migrateConfiguration(at url: URL) -> String? {
+    do {
+      return try Config.migrateFile(at: url).map {
+        "renamed old config keys in \(url.path); the previous file is \($0.path)"
+      }
+    } catch {
+      return "could not rename old config keys in \(url.path): \(error)"
     }
   }
 

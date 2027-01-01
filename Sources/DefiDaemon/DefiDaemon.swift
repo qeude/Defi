@@ -330,6 +330,7 @@ final class Daemon {
     self.desktopSnapshotOverviewUpdater = desktopSnapshotOverviewUpdater
     instanceLock = try DaemonInstanceLock(url: instanceLockURL)
     configURL = options.configURL ?? Config.defaultURL
+    let migrationNotice = Self.migrateConfiguration(at: configURL)
     config = try Config.load(from: configURL)
     server = try UnixSocketServer(url: options.socketURL)
     self.topologyStore = topologyStore
@@ -355,6 +356,7 @@ final class Daemon {
       state.nativeFullscreenWindowIDs.subtracting(windowsClosedWhileStopped).compactMap { id in state.windows[id]?.processID.map { (id, $0) } }))
     platform.restoreHiddenWindows(Set(state.hiddenWindows.map(\.window.id)))
     platform.resumeWindows(state.windows.filter { !windowsClosedWhileStopped.contains($0.key) }.compactMapValues(\.processID))
+    if let migrationNotice { log(migrationNotice) }
     if let topologyLoadError {
       log("workspace topology restore failed; starting without it: \(topologyLoadError)")
     }

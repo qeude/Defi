@@ -2845,6 +2845,17 @@ struct SimulatedDaemonJourneyTests {
   }
 
   @Test @NavigationActor
+  func `A config from an older version works at launch and when it comes back later`() async throws {
+    try await withDesktop(config: "default_key_modifier = \"cmd-shift\"\n") { desktop in
+      let daemon = desktop.daemon
+      #expect(daemon.config.mod == "shift+cmd")
+      try desktop.updateConfig("default_key_modifier = \"ctrl-shift\"\n")
+      await desktop.reloadConfig()
+      #expect(daemon.config.mod == "ctrl+shift" && daemon.configError == nil)
+    }
+  }
+
+  @Test @NavigationActor
   func `With the button held, Settings changes colors at once but leaves a reflow to the watcher`() async throws {
     try await withDesktop(config: "[layout]\ngaps = 8\n") { desktop in
       desktop.openWindow()
