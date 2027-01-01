@@ -1,4 +1,5 @@
 import AppKit
+import DefiMacOS
 import DefiCore
 import DefiIPC
 import DefiModel
@@ -100,6 +101,7 @@ extension Daemon {
         guard let processID = window.processID else { return nil }
         if let name = applicationNames[processID] { return name }
         let name = NSRunningApplication(processIdentifier: processID)?.localizedName
+        applicationNames = applicationNames.filter { processIsRunning($0.key) }
         applicationNames[processID] = name
         return name
       },

@@ -143,9 +143,7 @@ final class AXFrameCoordinator: @unchecked Sendable {
   var liveBorderWindowID: WindowID?
   var writeReadbacksByGeneration: [UInt64: [WindowID: WriteReadback]] = [:]
   /// A terminated app has no interface left to restore.
-  var processIsAlive: @Sendable (pid_t) -> Bool = { processID in
-    processID > 0 && (kill(processID, 0) == 0 || errno == EPERM)
-  }
+  var processIsAlive: @Sendable (pid_t) -> Bool = processIsRunning
 
   func updateLiveBorderWindowID(_ windowID: WindowID?) {
     lock.withLock { liveBorderWindowID = windowID }
@@ -446,6 +444,7 @@ final class AXFrameCoordinator: @unchecked Sendable {
       completedSizes = completedSizes.filter { windowIDs.contains($0.key) }
       refusedSizes = refusedSizes.filter { windowIDs.contains($0.key) }
       unansweredSizes.formIntersection(windowIDs)
+      latestWriteSucceededByWindowID = latestWriteSucceededByWindowID.filter { windowIDs.contains($0.key) }
     }
   }
 

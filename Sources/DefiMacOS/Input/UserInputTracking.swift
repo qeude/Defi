@@ -79,6 +79,8 @@ public final class UserInputTracker: @unchecked Sendable {
         guard let newValue, newValue != latestActiveProcessID else { return }
         (replacedProcessID, latestActiveProcessID) = (latestActiveProcessID, newValue)
         replacedAt = ProcessInfo.processInfo.systemUptime
+        // The app that quit still says since when it was active.
+        activeSince = activeSince.filter { $0.key == replacedProcessID || processIsRunning($0.key) }
         activeSince[newValue] = replacedAt
       }
     }

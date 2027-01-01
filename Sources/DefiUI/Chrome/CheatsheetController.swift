@@ -148,6 +148,14 @@ public final class CheatsheetController {
     }
   }
 
+  /// AppKit keeps a panel that was ordered out but never closed.
+  public func dismantle() {
+    closingEnd?.cancel()
+    idleRelease?.cancel()
+    for panel in [panel, closingPanel, idle?.panel] { panel?.close() }
+    (panel, closingPanel, idle) = (nil, nil, nil)
+  }
+
   private func finishClosing() {
     guard let closingPanel else { return }
     self.closingPanel = nil

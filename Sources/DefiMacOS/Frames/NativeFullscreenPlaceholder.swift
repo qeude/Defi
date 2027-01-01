@@ -298,6 +298,12 @@ final class NativeFullscreenPlaceholderManager {
     for windowID in removedWindowIDs {
       panels.removeValue(forKey: windowID)?.close()
     }
+    NativeFullscreenPlaceholderCards.shared.keep(only: desiredWindowIDs.union(fullscreenWindows.keys))
+    for monitorID in anchors.keys where !screenIDs.contains(monitorID) {
+      anchors.removeValue(forKey: monitorID)?.close()
+      anchorMismatchSince[monitorID] = nil
+      leaveRequests[monitorID] = nil
+    }
 
     var surfacesChanged = !removedWindowIDs.isEmpty
     let onscreenHostWindowIDs = Set(onScreen.compactMap { info -> WindowID? in
@@ -347,6 +353,7 @@ final class NativeFullscreenPlaceholderManager {
     panels.removeAll(keepingCapacity: true)
     anchors.values.forEach { $0.close() }
     anchors.removeAll()
+    NativeFullscreenPlaceholderCards.shared.keep(only: [])
   }
 }
 

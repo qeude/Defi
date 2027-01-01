@@ -131,6 +131,7 @@ extension Daemon {
     handleCheatsheetInput(.dismiss)
     closeRecentWindows()
     DispatchQueue.main.async { [self] in
+      cheatsheetController?.dismantle()
       cheatsheetController = nil
       if !nextConfig.workspaces.showNameOnSwitch { workspaceNameController?.close() }
     }

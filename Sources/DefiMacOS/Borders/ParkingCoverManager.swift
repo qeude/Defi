@@ -711,6 +711,7 @@ final class ParkingCoverManager {
     knownLights = []
     guardedPicture = nil
     for (key, strip) in strips where next[key.display] == nil { strip.close(); strips[key] = nil }
+    forgetClosedStrips()
     ParkingEdgeLineManager.shared.refresh()
     update()
   }
@@ -810,8 +811,14 @@ final class ParkingCoverManager {
       strip.close()
       return false
     }
+    forgetClosedStrips()
     refreshWallpaper()
     update()
+  }
+
+  private func forgetClosedStrips() {
+    prepared = prepared.filter { strips[$0.key] != nil }
+    lifted = lifted.filter { strips[$0.key] != nil }
   }
 }
 

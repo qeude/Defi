@@ -523,6 +523,7 @@ final class RibbonProxyPresenter {
     if !managedWindowIDs.isEmpty {
       cornerRadii = cornerRadii.filter { managed.contains($0.key) }
       Self.screenFittedWindowIDs.formIntersection(managed)
+      store.retainSettles(managed)
     }
     // Whole frames: the capture returns the whole window and the root layer clips it.
     let candidates = onScreen.filter {
@@ -1590,6 +1591,7 @@ final class RibbonProxyPresenter {
     closingCards = []
     pinCovers.forEach { $0.removeFromSuperlayer() }
     pinCovers = []
+    slides = [:]
     ribbonProxyCommit(#line)
     // Held, the modifier may send the next step.
     if Self.modifierHeld { warm() }

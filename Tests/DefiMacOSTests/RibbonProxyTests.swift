@@ -558,6 +558,20 @@ struct RibbonProxyTests {
     #expect(windowOpenedBefore(shownFirst, processID: 1))
   }
 
+  @Test func aBubbleShownAgainAndAgainOutlivesTheWindowsForgotten() {
+    var opened = OpenedWindowNumbers()
+    _ = opened.note(1, processID: 1, shown: true)
+    for number in 2...CGWindowID(5 * OpenedWindowNumbers.limit) {
+      _ = opened.note(number, processID: 1, shown: true)
+      guard number.isMultiple(of: 100) else { continue }
+      let known = opened.note(1, processID: 1, shown: true)
+      #expect(known)
+    }
+    #expect(opened.count <= OpenedWindowNumbers.limit)
+    opened.forget(1)
+    #expect(opened.count == 0)
+  }
+
   @Test func openedWindowLandsAtItsSlotHeightNotItsSpawnHeight() {
     let previous = WindowID(rawValue: 1), opened = WindowID(rawValue: 2)
     func column(_ x: Double) -> Rect { Rect(x: x, y: 37, width: 744, height: 895) }

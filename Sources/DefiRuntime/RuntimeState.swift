@@ -559,6 +559,24 @@ public struct RuntimeState: Equatable, Sendable {
     }
     applyPendingDisplayRules(keyboardWindowID: keyboardWindowID)
     maintainWorkspaceLifecycle()
+    forgetReplacedDisplayIDs()
+  }
+
+  /// macOS can give a display a new identifier each time it connects.
+  private mutating func forgetReplacedDisplayIDs() {
+    let connected = Set(monitors.map(\.id))
+    for monitorID in connected {
+      guard let stableID = monitorStableIDs[monitorID],
+        monitors.count(where: { monitorStableIDs[$0.id] == stableID }) == 1 else { continue }
+      for oldID in monitorStableIDs.filter({ $0.value == stableID && !connected.contains($0.key) }).keys {
+        for index in hiddenWindows.indices where hiddenWindows[index].monitorID == oldID {
+          hiddenWindows[index].monitorID = monitorID
+        }
+        monitorStableIDs[oldID] = nil
+        monitorNames[oldID] = nil
+        disconnectedMonitors[oldID] = nil
+      }
+    }
   }
 
   public mutating func maintainWorkspaceLifecycle() {

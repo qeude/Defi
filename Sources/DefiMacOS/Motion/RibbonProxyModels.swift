@@ -316,6 +316,7 @@ final package class RibbonProxyStore: @unchecked Sendable {
   private var onScreenCache: [RibbonProxyOnScreenWindow] = []
   private var settles: [WindowID: RibbonProxySettle] = [:]
   var settled: [WindowID: RibbonProxySettle] { locked { settles } }
+  func retainSettles(_ ids: Set<WindowID>) { locked { settles = settles.filter { ids.contains($0.key) } } }
   func learnSettles(targets: [WindowID: Rect], native: [WindowID: Rect]) {
     locked {
       for (id, target) in targets {

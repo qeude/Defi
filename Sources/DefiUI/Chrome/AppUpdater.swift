@@ -204,10 +204,10 @@ public final class AppUpdater {
     Task {
       do {
         let (archive, response) = try await URLSession.shared.download(from: release.archiveURL)
+        defer { try? FileManager.default.removeItem(at: archive) }
         guard (response as? HTTPURLResponse)?.statusCode == 200 else {
           throw AppUpdateError.unexpectedResponse
         }
-        defer { try? FileManager.default.removeItem(at: archive) }
         try await Task.detached {
           try launchAppUpdateSwap(
             archive: archive, release: release, installed: installed, processID: processID)

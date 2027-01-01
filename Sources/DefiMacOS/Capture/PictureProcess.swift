@@ -17,7 +17,8 @@ final class PictureProcess: Sendable {
     var isLeaving = false
   }
 
-  nonisolated(unsafe) private let connection: NSXPCConnection
+  private let serviceName: String
+  private let connection: Mutex<UncheckedSendable<NSXPCConnection>>
   private let use = Mutex(Use())
   private let colorSpace = Mutex<(profile: Data, space: CGColorSpace)?>(nil)
 
@@ -25,9 +26,15 @@ final class PictureProcess: Sendable {
     guard let name = bundle.bundleIdentifier.map({ $0 + ".pictures" }),
       FileManager.default.fileExists(atPath: bundle.bundlePath + "/Contents/XPCServices/\(name).xpc")
     else { return nil }
-    connection = NSXPCConnection(serviceName: name)
+    serviceName = name
+    connection = Mutex(UncheckedSendable(value: Self.connect(name)))
+  }
+
+  private static func connect(_ name: String) -> NSXPCConnection {
+    let connection = NSXPCConnection(serviceName: name)
     connection.remoteObjectInterface = NSXPCInterface(with: PictureService.self)
     connection.resume()
+    return connection
   }
 
   /// The process replaces `direct`, which stays the way when it cannot be reached.
@@ -48,12 +55,19 @@ final class PictureProcess: Sendable {
 
   /// A process that left is started again by the next message, so one lost message is sent twice.
   private func ask(_ message: (any PictureService) -> Void) -> Bool {
+    let connection = connection.withLock { $0.value }
     for _ in 0..<2 {
       let failed = Atomic(false)
       let service = connection.synchronousRemoteObjectProxyWithErrorHandler { _ in failed.store(true, ordering: .relaxed) }
       guard let service = service as? any PictureService else { return false }
       message(service)
       if !failed.load(ordering: .relaxed) { return true }
+    }
+    // One that macOS invalidated never answers again.
+    self.connection.withLock { current in
+      guard current.value === connection else { return }
+      connection.invalidate()
+      current = UncheckedSendable(value: Self.connect(serviceName))
     }
     ribbonProxyLogger.error("picture-process-unreachable")
     return false
@@ -83,15 +97,15 @@ final class PictureProcess: Sendable {
   /// Starting takes about 70 ms, so a new process starts before anyone needs it, while nobody uses the Mac.
   private func replace() {
     let isIdle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!) >= 5
-    let leaves = isIdle && use.withLock { $0.running == 0 }
-    if leaves {
-      (connection.synchronousRemoteObjectProxyWithErrorHandler { _ in } as? any PictureService)?.leave {}
-      _ = ask { $0.start {} }
+    guard isIdle, use.withLock({ $0.running == 0 }) else {
+      // Asked again on its own: nothing may be captured while nobody uses the Mac.
+      DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 5) { self.replace() }
+      return
     }
-    use.withLock { use in
-      use.isLeaving = false
-      if leaves { (use.made, use.since) = (0, .now) }
-    }
+    let connection = connection.withLock { $0.value }
+    (connection.synchronousRemoteObjectProxyWithErrorHandler { _ in } as? any PictureService)?.leave {}
+    _ = ask { $0.start {} }
+    use.withLock { ($0.isLeaving, $0.made, $0.since) = (false, 0, .now) }
   }
 }
 

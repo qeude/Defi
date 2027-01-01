@@ -99,6 +99,14 @@ struct DynamicWorkspaceTests {
     state.retainMonitors([primary, replacement], stableIDs: [primary: "display-a", replacement: "display-b"])
     #expect(state.monitors[1].activeWorkspace == ws && state.monitors[1].workspaces.contains { $0.id == ws })
 
+    // macOS can give another identifier at each connection.
+    for id in UInt64(4)...8 {
+      state.retainMonitors([primary], stableIDs: [primary: "display-a"])
+      state.retainMonitors([primary, mid(id)], stableIDs: [primary: "display-a", mid(id): "display-b"])
+      #expect(state.monitors[1].activeWorkspace == ws)
+    }
+    #expect(state.monitorStableIDs == [primary: "display-a", mid(8): "display-b"] && state.disconnectedMonitors.isEmpty)
+
     var legacy = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
     for key in ["monitorStableIDs", "workspaceMonitorIDs", "workspaceMonitorPositions"] { legacy.removeValue(forKey: key) }
     let legacyTopology = try JSONDecoder().decode(

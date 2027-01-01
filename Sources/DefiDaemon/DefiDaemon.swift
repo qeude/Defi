@@ -122,7 +122,7 @@ final class Daemon {
   let diagnostics: DiagnosticRecorder
   let readResponseCache = DaemonReadResponseCache()
   let eventStreamHub = EventStreamHub()
-  /// shortcut: never pruned, so a reused process ID keeps a stale name until restart.
+  /// Pruned as a name is added: a process ID reused before that keeps the old name.
   var applicationNames: [Int32: String] = [:]
   var focus = FocusState()
   var state: RuntimeState
