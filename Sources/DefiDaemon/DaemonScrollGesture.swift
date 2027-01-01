@@ -292,8 +292,11 @@ extension Daemon {
       dimension = 0.05 * height
       stiffness = 0.5
       moving.formUnion(workspace.floatingWindows)
-      let pinned = ColumnPin.allCases.compactMap { pinnedColumnIndices(workspace.columns)[$0] }.map { workspace.columns[$0] }
-      let pinnedWindows = pinnedWindowIDs(workspace.columns)
+      // A workspace's own pinned columns leave with it; the display's stay.
+      let pinnedWindows = displayPinnedWindowIDs(workspace.columns)
+      moving.formUnion(pinnedWindowIDs(workspace.columns).subtracting(pinnedWindows)
+        .subtracting(inactiveTabWindowIDs(workspace.columns)))
+      let pinned = ColumnPin.display.compactMap { pinnedColumnIndices(workspace.columns)[$0] }.map { workspace.columns[$0] }
       for neighbor in [lowest, highest] where neighbor != index {
         var other = monitor.workspaces[neighbor]
         // Laid out as it will show, beside the pinned columns that stay put.

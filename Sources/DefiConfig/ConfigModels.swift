@@ -692,7 +692,7 @@ public struct Rule: Codable, Equatable, Sendable {
     includeInitialWidthInCycle =
       try values.decodeIfPresent(Bool.self, forKey: .includeInitialWidthInCycle) ?? false
     if values.contains(.pin) {
-      guard let pin = try? values.decode(ColumnPin.self, forKey: .pin) else {
+      guard let pin = try? values.decode(ColumnPin.self, forKey: .pin), !pin.staysOnWorkspace else {
         throw ConfigError.invalidValue("rules.pin takes \"left\" or \"right\"")
       }
       self.pin = pin

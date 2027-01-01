@@ -316,7 +316,14 @@ public let commandSpecs: [CommandSpec] = [
   layout("center-visible-columns", .column) { _, _ in .centerVisibleColumns },
   layout("pin-column", .column, .keywords(["left", "right"])) { arguments, _ in
     let value = try argument(arguments, label: "edge")
-    guard arguments.count == 1, let edge = ColumnPin(rawValue: value) else {
+    guard arguments.count == 1, let edge = ColumnPin(rawValue: value), !edge.staysOnWorkspace else {
+      throw CommandParseError.invalidDirection(value)
+    }
+    return .pinColumn(edge)
+  },
+  layout("pin-column-to-workspace", .column, .keywords(["left", "right"])) { arguments, _ in
+    let value = try argument(arguments, label: "edge")
+    guard arguments.count == 1, let edge = ColumnPin(rawValue: "workspace-" + value) else {
       throw CommandParseError.invalidDirection(value)
     }
     return .pinColumn(edge)

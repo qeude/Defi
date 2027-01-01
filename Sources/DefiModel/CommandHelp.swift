@@ -121,6 +121,7 @@ private let commandSummaries: [String: (summary: String, usage: String?)] = [
   "center-column": ("Center the focused column or floating window.", nil),
   "center-visible-columns": ("Scroll the strip to center the columns on screen.", nil),
   "pin-column": ("Pin the focused column to the left or right edge, or unpin it.", nil),
+  "pin-column-to-workspace": ("Pin the focused column to an edge on this workspace only, or unpin it.", nil),
   "toggle-column-tabbed-display": ("Show the focused column's windows as tabs, or stacked again.", nil),
   "toggle-floating": ("Float the focused window, or tile it again.", nil),
   "toggle-scratchpad": ("Show or hide the scratchpad.", nil),

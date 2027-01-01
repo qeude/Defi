@@ -64,6 +64,7 @@ struct ModelTests {
     ("center-visible-columns", Command.centerVisibleColumns),
     ("pin-column left", Command.pinColumn(.left)),
     ("pin-column right", Command.pinColumn(.right)),
+    ("pin-column-to-workspace left", Command.pinColumn(.workspaceLeft)),
     ("toggle-column-tabbed-display", Command.toggleColumnTabbedDisplay),
     ("toggle-floating", Command.toggleFloating),
     ("toggle-scratchpad", Command.toggleScratchpad),

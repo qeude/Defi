@@ -31,4 +31,15 @@ struct WorkspaceTopologyStoreTests {
     try JSONSerialization.data(withJSONObject: json).write(to: store.url)
     #expect(try store.load(sessionID: "session-a") == nil, "another version's file is not read")
   }
+
+  /// A build that knows only the display's pins refuses a session where `pin` holds anything else.
+  @Test(arguments: [ColumnPin.left, .right, .workspaceLeft, .workspaceRight])
+  func `An older build still reads a session with a workspace's pinned column`(pin: ColumnPin) throws {
+    var column = Column(window: WindowID(rawValue: 1), width: .fraction(0.5))
+    column.pin = pin
+    let data = try JSONEncoder().encode(column)
+    #expect(try JSONDecoder().decode(Column.self, from: data) == column)
+    let json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    #expect(json["pin"] as? String == (pin.staysOnWorkspace ? nil : pin.rawValue))
+  }
 }

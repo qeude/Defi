@@ -26,7 +26,7 @@ public struct WindowSnapshot: Codable, Equatable, Sendable {
   public let floating: Bool
   /// In the scratchpad, shown as a floating window or parked until the scratchpad shows.
   public let scratchpad: Bool
-  /// In the monitor's pinned column, shown on every workspace; listed under the active one.
+  /// In a pinned column. One shown on every workspace is listed under the active one.
   public let pinned: Bool
   public let nativeFullscreen: Bool
   /// In a tabbed column: "shown" for the tab on screen, "hidden" for the others.
@@ -37,6 +37,8 @@ public struct WindowSnapshot: Codable, Equatable, Sendable {
   public var windowHeight: String? = nil
   /// `left` or `right` in the pinned column, as `pin-column` takes it.
   public var pinEdge: String? = nil
+  /// `display` when the pinned column shows on every workspace, `workspace` when on its own only.
+  public var pinScope: String? = nil
   public let focused: Bool
   /// Where Defi lays the window out, in global points from the top-left of the main display.
   /// Only `list-windows --json` reports geometry; the event stream omits it.
@@ -114,6 +116,7 @@ public func makeWindowListSnapshot(
           columnWidth: presentation?.columnWidth,
           windowHeight: presentation?.windowHeight,
           pinEdge: presentation?.pinEdge,
+          pinScope: presentation?.pinScope,
           focused: windowID == focusedWindowID
         )
         if let geometry {
@@ -217,6 +220,7 @@ public func streamEvents(from old: EventStreamState, to new: EventStreamState) -
         || previous.pinned != window.pinned || previous.nativeFullscreen != window.nativeFullscreen
         || previous.tab != window.tab || previous.columnWidth != window.columnWidth
         || previous.windowHeight != window.windowHeight || previous.pinEdge != window.pinEdge
+        || previous.pinScope != window.pinScope
       {
         name = "window-changed"
       } else {

@@ -238,6 +238,14 @@ func attribute(_ marks: [Mark], _ windows: [Span], _ renders: [Double], _ hitche
       append(&entry, "timelines", .array(gaps.map { .double(pyRound($0.offset, 1)) }))
     }
     for (gap, offset) in gaps {
+      if timelines, gap > lateMS {
+        // [from, to, "cause from-to", ...] in ms after the motion began.
+        let end = start + offset / 1e3, begin = end - gap / 1e3
+        let during = (causes ?? []).filter { $0.begin <= end && $0.end >= begin }.map {
+          JSON.string("\($0.name) \(Int((($0.begin - start) * 1e3).rounded()))-\(Int((($0.end - start) * 1e3).rounded()))")
+        }
+        append(&entry, "late", .array([.double(pyRound(offset - gap, 1)), .double(pyRound(offset, 1))] + during))
+      }
       if gap > lateMS {
         entry["hitch_time_ms"] = .double(pyRound(entry["hitch_time_ms"]!.number! + gap - frameMS, 2))
       }

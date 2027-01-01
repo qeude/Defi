@@ -158,6 +158,10 @@ struct RibbonProxyStretch {
   let ribbon: [(CALayer, Rect)]
   /// Set when the held window is pinned: the whole strip follows its inner edge.
   var pin: PinnedColumnReach?
+  /// The workspace's own pinned columns when the held one is the display's: they keep against it and yield to it.
+  var yielding: [(pin: ColumnPin, window: RibbonProxyStretchSibling)] = []
+  /// The wallpaper around the pinned columns on the held one's side, which grows and shrinks with them.
+  var cover: RibbonProxyPinCover?
   let borderStyle: WindowBorderStyle?
   /// The captured picture's size and edge colour, read once: a frame pulled wider than the
   /// picture shows the edge colour beyond it, never the wallpaper.
@@ -171,11 +175,34 @@ struct RibbonProxyStretch {
   var anchor: (pointerX: Double, frame: Rect, movesLeft: Bool)?
 }
 
+struct RibbonProxyPinCover {
+  let layer: CALayer
+  let span: ClosedRange<Double>
+  let bounds: CGSize
+  let wallpaper: CGRect
+
+  func place(_ span: ClosedRange<Double>) {
+    layer.frame = CGRect(x: span.lowerBound, y: 0, width: span.upperBound - span.lowerBound, height: bounds.height)
+    layer.contentsRect = CGRect(
+      x: wallpaper.minX + wallpaper.width * layer.frame.minX / bounds.width, y: wallpaper.minY,
+      width: wallpaper.width * layer.frame.width / bounds.width, height: wallpaper.height)
+  }
+
+  /// Follows the inner edge, `shift` points from where the drag began.
+  func follow(_ shift: Double, left: Bool) {
+    place(left ? 0...max(span.upperBound + shift, 0)
+      : min(span.lowerBound + shift, span.upperBound)...span.upperBound)
+  }
+}
+
+func ribbonInnerEdgeShift(_ pin: PinnedColumnReach, held: Rect, originalBase: Rect) -> Double {
+  pin.edge.isLeft ? held.x + held.width - originalBase.x - originalBase.width : held.x - originalBase.x
+}
+
 /// Computes how another window in the strip reacts when `originalBase` stretches horizontally to `held`.
 func ribbonStretchWindowRect(_ window: Rect, held: Rect, originalBase: Rect, pin: PinnedColumnReach? = nil) -> Rect {
   if let pin {
-    let shift = pin.stripShift(innerEdge: pin.edge == .left
-      ? held.x + held.width - originalBase.x - originalBase.width : held.x - originalBase.x)
+    let shift = pin.stripShift(innerEdge: ribbonInnerEdgeShift(pin, held: held, originalBase: originalBase))
     return Rect(x: window.x + shift, y: window.y, width: window.width, height: window.height)
   }
   if abs(window.x - originalBase.x) < 1 && abs(window.width - originalBase.width) < 1 {
@@ -392,6 +419,14 @@ final class RibbonProxyPointerTrack: @unchecked Sendable {
           applyStretched(sibling.layer,
             rect: ribbonStretchWindowRect(sibling.base, held: held, originalBase: stretch.base),
             pictureSize: sibling.pictureSize, edgeColor: sibling.edgeColor)
+        }
+        if let pin = stretch.pin {
+          let shift = ribbonInnerEdgeShift(pin, held: held, originalBase: stretch.base)
+          stretch.cover?.follow(pin.innermostShift(innerEdge: shift), left: pin.edge.isLeft)
+          for (place, window) in stretch.yielding {
+            applyStretched(window.layer, rect: pin.yieldingFrame(window.base, at: place, innerEdge: shift),
+              pictureSize: window.pictureSize, edgeColor: window.edgeColor)
+          }
         }
         for (layer, base) in stretch.ribbon {
           let moved = ribbonProxyLocal(ribbonStretchWindowRect(base, held: held, originalBase: stretch.base,

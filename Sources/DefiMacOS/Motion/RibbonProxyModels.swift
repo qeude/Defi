@@ -23,8 +23,8 @@ struct RibbonProxyWindow {
   let id: WindowID
   let appID: String
   let processID: Int32
-  let from: Rect
-  let to: Rect
+  var from: Rect
+  var to: Rect
   /// Just opened: it grows in its slot while its app draws it there under the overlay.
   var appears = false
   /// The size macOS gave a window just opened: it waits, unseen, for its app to draw it at another one.
@@ -33,6 +33,8 @@ struct RibbonProxyWindow {
   var card: NativeFullscreenPlaceholderCard? = nil
   /// In a pinned column: drawn above the strip scrolling beneath it.
   var pinned = false
+  /// That column stands on the right: a wide one at the left edge puts its neighbor past the middle.
+  var pinnedRight = false
   /// Just pinned or unpinned: it presses into place, and leans this many points.
   var dockingLean: CGFloat? = nil
   /// A scratchpad sliding in or out: above the strip, as its native windows are.

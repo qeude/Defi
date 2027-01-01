@@ -9,9 +9,24 @@ public struct Column: Equatable, Codable, Sendable {
   /// `nil` splits the column evenly; a window missing here takes the mean of the others.
   public var windowHeights: [WindowID: Double]?
   /// The screen edge the column stays at while the rest of the strip scrolls.
-  public var pin: ColumnPin?
+  public var pin: ColumnPin? {
+    get { workspacePin ?? displayPin }
+    set {
+      (displayPin, workspacePin) = ColumnPin.saved(newValue)
+      crampedPin = nil
+    }
+  }
+  private var displayPin: ColumnPin?
+  private var workspacePin: ColumnPin?
+  /// The pin a smaller display took away, and that display's width: a wider one gives it back.
+  public var crampedPin: CrampedPin?
   /// Optional so stores written before it existed still decode; nil shows every window.
   public var display: ColumnDisplay?
+
+  private enum CodingKeys: String, CodingKey {
+    case windows, focusedWindow, width, preMaximizedWidth, windowHeights, workspacePin, crampedPin, display
+    case displayPin = "pin"
+  }
 
   /// One window shows at a time, at the full column height; the others are parked.
   public var isTabbed: Bool { display == .tabbed }
@@ -51,9 +66,37 @@ public enum ColumnDisplay: String, Equatable, Codable, Sendable, CaseIterable {
   case tabbed
 }
 
+public struct CrampedPin: Equatable, Codable, Sendable {
+  public var pin: ColumnPin
+  public var displayWidth: Double
+
+  public init(pin: ColumnPin, displayWidth: Double) {
+    self.pin = pin
+    self.displayWidth = displayWidth
+  }
+}
+
 public enum ColumnPin: String, Equatable, Codable, Sendable, CaseIterable {
+  /// At the edge of the display, on every workspace.
   case left
   case right
+  /// On one workspace only, just inside the display's own pinned column.
+  case workspaceLeft = "workspace-left"
+  case workspaceRight = "workspace-right"
+
+  /// A session saves a workspace's pin under a key of its own: a build older than these pins refuses
+  /// the whole session over a `pin` it does not know.
+  public static func saved(_ pin: ColumnPin?) -> (display: ColumnPin?, workspace: ColumnPin?) {
+    pin?.staysOnWorkspace == true ? (nil, pin) : (pin, nil)
+  }
+
+  /// The pins that ride the active workspace.
+  public static let display: [ColumnPin] = [.left, .right]
+
+  public var isLeft: Bool { self == .left || self == .workspaceLeft }
+  public var staysOnWorkspace: Bool { self == .workspaceLeft || self == .workspaceRight }
+  /// `left` or `right`, as the pin commands take it.
+  public var edgeName: String { isLeft ? "left" : "right" }
 }
 
 /// The selected window a scroll target was last resolved for, and whether it

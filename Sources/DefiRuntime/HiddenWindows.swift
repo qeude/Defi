@@ -48,7 +48,7 @@ extension RuntimeState {
     let returning = hiddenWindows.filter { $0.window.processID == processID }
     guard let hidden = returning.last, !windows.values.contains(where: { $0.processID == processID }),
       returning.allSatisfy({
-        $0.workspaceID == hidden.workspaceID && !$0.inScratchpad && $0.column?.pin == nil
+        $0.workspaceID == hidden.workspaceID && !$0.inScratchpad && $0.column?.pin?.staysOnWorkspace != false
       })
     else { return nil }
     let (monitorIndex, workspaceIndex) = destination(for: hidden)
@@ -147,7 +147,8 @@ extension RuntimeState {
       ).apply(to: &column)
       // One pinned column per edge: one pinned meanwhile keeps it.
       if let pin = column.pin,
-        monitors[monitorIndex].workspaces.contains(where: { pinnedColumnIndices($0.columns)[pin] != nil })
+        (pin.staysOnWorkspace ? [monitors[monitorIndex].workspaces[workspaceIndex]] : monitors[monitorIndex].workspaces)
+          .contains(where: { pinnedColumnIndices($0.columns)[pin] != nil })
       {
         column.pin = nil
       }
@@ -185,9 +186,9 @@ extension RuntimeState {
     {
       return location
     }
-    // The scratchpad and pinned columns belong to the monitor, not to a workspace.
+    // The scratchpad and the display's pinned columns belong to no workspace.
     var ridesActiveWorkspace = hidden.inScratchpad
-    if let column = hidden.column, let pin = column.pin {
+    if let column = hidden.column, let pin = column.pin, !pin.staysOnWorkspace {
       let pinned = monitor.workspaces.flatMap(\.columns).first { $0.pin == pin }
       ridesActiveWorkspace = pinned.map { $0.windows.contains(where: column.windows.contains) } ?? true
     }

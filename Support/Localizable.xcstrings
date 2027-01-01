@@ -5147,6 +5147,26 @@
         }
       }
     },
+    "Pin left on this workspace" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仅在此工作区固定在左侧"
+          }
+        }
+      }
+    },
+    "Pin right on this workspace" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仅在此工作区固定在右侧"
+          }
+        }
+      }
+    },
     "Pinch to zoom" : {
       "localizations" : {
         "zh-Hans" : {
