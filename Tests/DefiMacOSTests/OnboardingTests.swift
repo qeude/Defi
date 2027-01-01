@@ -112,6 +112,26 @@ struct OnboardingTests {
     #expect(defaults.bool(forKey: OnboardingState.completedKey))
   }
 
+  /// macOS quits Defi to grant Screen Recording, which closes the walkthrough before its last step.
+  @Test
+  func onlyFinishingTheWalkthroughCompletesIt() {
+    let (defaults, suite) = isolatedDefaults()
+    defer { defaults.removePersistentDomain(forName: suite) }
+
+    let state = OnboardingState(
+      defaults: defaults,
+      checkAccessibility: { .denied },
+      checkScreenRecording: { false },
+      onRequestAccessibility: {},
+      onRequestScreenRecording: {}
+    )
+    let controller = OnboardingController(state: state, onDismiss: nil)
+    controller.windowWillClose(Notification(name: NSWindow.willCloseNotification))
+    #expect(!defaults.bool(forKey: OnboardingState.completedKey))
+    controller.finishAndClose()
+    #expect(defaults.bool(forKey: OnboardingState.completedKey))
+  }
+
   @Test
   func permissionRequestsNeverPromptWhenAlreadyGranted() {
     let (defaults, suite) = isolatedDefaults()

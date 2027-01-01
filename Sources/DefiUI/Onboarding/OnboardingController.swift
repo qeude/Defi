@@ -37,8 +37,8 @@ public final class OnboardingController: NSObject, NSWindowDelegate {
     controller.present()
   }
 
-  private init(onDismiss: (() -> Void)?) {
-    self.state = OnboardingState()
+  init(state: OnboardingState = OnboardingState(), onDismiss: (() -> Void)?) {
+    self.state = state
     self.onDismiss = onDismiss
     super.init()
   }
@@ -175,7 +175,7 @@ public final class OnboardingController: NSObject, NSWindowDelegate {
     state.stopTasks()
   }
 
-  private func finishAndClose() {
+  func finishAndClose() {
     state.markCompleted()
     window?.close()
   }
