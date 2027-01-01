@@ -194,7 +194,7 @@ window whose Space slides is frozen. The hidden set lags a landing by up to 75 m
 showing one point counts as parked too, and the overlay lifts only once the covers are placed
 under it. Without the symbols, the cover is put back at the next layout pass. macOS announces no change of the desktop
 picture, so Defi compares the covered corners with the desktop: every frame or two after a
-hint, then less and less often, down to every 2 seconds. WindowServer never frees 16 KB of each picture
+hint, then less and less often, down to every 2 seconds, or 10 while nobody uses the Mac. WindowServer never frees 16 KB of each picture
 made from a list of windows (macOS 27.3), and this check alone cost it over 2 GB a day: each capture names one
 window, and Defi stacks the pictures over the desktop it already has. Each costs about 16 ms, one after the other, so only
 windows near the edge are read, and parked windows of one app at the same place once. Without Screen Recording there is

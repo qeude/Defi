@@ -78,6 +78,11 @@ jobs:
             echo "::error::DefiMacOS must not depend on DefiRuntime; Defi's own windows live in DefiUI."
             exit 1
           fi
+          # Each such picture costs WindowServer 16 KB until the Mac restarts: see WindowCaptureBackend.swift.
+          if grep -rnE '^[^/]*(CGWindowListCreateImageFromArray|HWCaptureWindowList)' Sources; then
+            echo "::error::Capture one window at a time: WindowServer never frees a picture made from a list of windows."
+            exit 1
+          fi
 
       - name: Toolchain
         id: toolchain

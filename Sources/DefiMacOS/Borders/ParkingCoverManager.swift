@@ -745,7 +745,7 @@ final class ParkingCoverManager {
         }
         changes = changed ? changes + 1 : 0
         // Followed frame by frame for a fade; a picture that never rests is worth ten reads a second.
-        pause = !changed || lacksWallpaper ? min(pause * 1.25, 2) : changes < 120 ? 0.016 : 0.1
+        pause = !changed || lacksWallpaper ? min(pause * 1.25, parkingLongestPause()) : changes < 120 ? 0.016 : 0.1
       }
     }
   }
@@ -857,6 +857,12 @@ private func captureParkingWallpaper(_ display: Rect, _ reads: [WindowAreaRead])
   let images = Dictionary(uniqueKeysWithValues: zip(edges, read)).compactMapValues { $0 }
   guard images.count == edges.count else { return nil }
   return ParkingWallpaper(display: display, images: images, isBlack: images.values.allSatisfy(ribbonProxyImageIsBlack))
+}
+
+/// Each capture also costs Defi 176 bytes macOS never frees (27.3), so the desktop is read less while nobody is there.
+private func parkingLongestPause() -> TimeInterval {
+  let anyInput = CGEventType(rawValue: ~0)!
+  return CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: anyInput) < 30 ? 2 : 10
 }
 
 /// The desktop reads black up to 85 ms before macOS says that a full-screen Space is in front (macOS 27.3).
