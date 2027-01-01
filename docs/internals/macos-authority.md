@@ -189,8 +189,12 @@ under it. Without the symbols, the cover is put back at the next layout pass. ma
 picture, so Defi compares the covered corners with the desktop: every frame or two after a
 hint, then less and less often, down to every 2 seconds. Without Screen Recording there is
 no wallpaper to draw, and a 1 pt black line covers the sliver but not the shadow. While
-the daemon restarts, nothing covers either. A process that exits while it reads the screen makes
-macOS ask the user about direct access to the screen, so Defi stops reading it first when it quits.
+the daemon restarts, nothing covers either.
+
+A process that exits during a screen or window capture makes macOS ask the user about direct
+access to the screen, even with Screen Recording granted: `replayd` checks the process after it
+is gone. When Defi quits, it starts no capture and waits up to 0.5 s for those under way. A crash,
+a forced quit, or a longer stall can still bring the alert up.
 
 Defi reads the fingers of a swipe from the event itself. AppKit gives them only for a
 trackpad in its own list, and waking the Mac can drop the trackpad from it: every

@@ -45,6 +45,37 @@ struct WindowCaptureStallTests {
     #expect(resumed == [], "Captures resume once the stalled ones return")
   }
 
+  /// macOS asks the user about direct access to the screen when a process exits during a capture.
+  @Test func `Quitting waits for a window capture its caller gave up on, and starts no other`() {
+    let reads = ScreenReads(), release = DispatchSemaphore(value: 0), calls = Mutex(0)
+    let capture = ribbonProxyBoundedCapture(deadline: 0.01, reads: reads) { _ in
+      calls.withLock { $0 += 1 }
+      release.wait()
+      return []
+    }
+    #expect(capture([1]) == nil)
+    #expect(!reads.stopAndWait(atMost: 0), "The process would exit during the capture")
+    release.signal()
+    #expect(reads.stopAndWait(atMost: 5))
+    let other = ribbonProxyBoundedCapture(deadline: 5, reads: reads) { _ in
+      calls.withLock { $0 += 1 }
+      return []
+    }
+    #expect(other([2]) == nil)
+    #expect(calls.withLock { $0 } == 1)
+  }
+
+  @MainActor @Test func `Quitting waits for a ScreenCaptureKit capture, and starts no other`() async throws {
+    let reads = ScreenReads()
+    try await withOverviewCaptureTimeout(reads: reads) {
+      #expect(!reads.stopAndWait(atMost: 0), "The process would exit during the capture")
+    }
+    #expect(reads.stopAndWait(atMost: 0))
+    await #expect(throws: CancellationError.self) {
+      try await withOverviewCaptureTimeout(reads: reads) { Issue.record("Started while quitting") }
+    }
+  }
+
   @Test func `An area that stalls leaves those read before it`() throws {
     let context = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 0,
       space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)

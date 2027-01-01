@@ -67,20 +67,32 @@ private let windowCaptureAreaRaw: (@Sendable ([CGWindowID], CGRect) -> CGImage?)
     // Raw window numbers, not boxed objects.
     var numbers = windowIDs.map { UnsafeRawPointer(bitPattern: Int($0)) }
     guard let list = CFArrayCreate(nil, &numbers, numbers.count, nil) else { return nil }
-    return windowAreaReads.read { capture(area, list, bestResolution)?.takeRetainedValue() }
+    return capture(area, list, bestResolution)?.takeRetainedValue()
   }
 }()
 
-/// The area captures under way, which must end before the process does (see `ParkingCoverManager.stopReading`).
+/// The captures under way. macOS asks the user about direct access to the screen when a process exits during
+/// one (macOS 27.3): it no longer finds which app asked for the picture.
 final class ScreenReads: Sendable {
   private let stopped = Mutex(false)
   private let running = DispatchGroup()
 
+  var isStopped: Bool { stopped.withLock { $0 } }
+
   func read<Output>(_ capture: () -> Output?) -> Output? {
-    guard stopped.withLock({ if !$0 { running.enter() }; return !$0 }) else { return nil }
+    guard enter() else { return nil }
     defer { running.leave() }
     return capture()
   }
+
+  @MainActor
+  func readAsync<Output>(_ capture: @MainActor () async throws -> Output) async throws -> Output {
+    guard enter() else { throw CancellationError() }
+    defer { running.leave() }
+    return try await capture()
+  }
+
+  private func enter() -> Bool { stopped.withLock { if !$0 { running.enter() }; return !$0 } }
 
   func stop() { stopped.withLock { $0 = true } }
 
@@ -92,7 +104,10 @@ final class ScreenReads: Sendable {
   }
 }
 
-let windowAreaReads = ScreenReads()
+let screenReads = ScreenReads()
+
+/// Right before the process exits.
+public func endScreenReads() { screenReads.stopAndWait(atMost: windowCaptureDeadline * 2) }
 
 /// A capture takes tens of milliseconds; one still running past this has stalled.
 let windowCaptureDeadline: TimeInterval = 0.25
@@ -116,10 +131,10 @@ struct WindowAreaRead: Sendable { let windows: [CGWindowID], area: CGRect }
 let windowCaptureAreas = windowCaptureAreaRaw.map { boundedAreaCaptures(deadline: windowCaptureDeadline, $0) }
 
 /// `deadline` is for one area. An area that stalls costs the ones after it, never those already read.
-func boundedAreaCaptures(deadline: TimeInterval,
+func boundedAreaCaptures(deadline: TimeInterval, reads: ScreenReads = screenReads,
   _ capture: @escaping @Sendable ([CGWindowID], CGRect) -> CGImage?) -> @Sendable ([WindowAreaRead]) -> [CGImage?] {
-  let bounded = boundedCapture(deadline: { deadline * Double($0.reads.count) }) { (batch: WindowAreaBatch) -> Void? in
-    for (index, read) in batch.reads.enumerated() where !read.windows.isEmpty {
+  let bounded = boundedCapture(deadline: { deadline * Double($0.reads.count) }, reads: reads) { (batch: WindowAreaBatch) -> Void? in
+    for (index, read) in batch.reads.enumerated() where !read.windows.isEmpty && !reads.isStopped {
       let image = capture(read.windows, read.area)
       batch.images.withLock { $0[index] = image }
     }
@@ -161,14 +176,14 @@ private func boundedCompositeCapture(
 /// threads; blocked there, they starved the threads IPC and window discovery run on.
 /// Each call runs on its own thread and is abandoned (nil) past `deadline`; while an
 /// abandoned call is still running, every call returns nil at once, so callers fall back.
-func ribbonProxyBoundedCapture(deadline: TimeInterval,
+func ribbonProxyBoundedCapture(deadline: TimeInterval, reads: ScreenReads = screenReads,
   _ capture: @escaping @Sendable ([CGWindowID]) -> [CGImage]?) -> @Sendable ([CGWindowID]) -> [CGImage]? {
-  let bounded = boundedCapture(deadline: { _ in deadline }) { (windowIDs: [CGWindowID]) in capture(windowIDs) }
+  let bounded = boundedCapture(deadline: { _ in deadline }, reads: reads) { (windowIDs: [CGWindowID]) in capture(windowIDs) }
   return { windowIDs in bounded(windowIDs) }
 }
 
 private func boundedCapture<Input: Sendable, Output: Sendable>(
-  deadline: @escaping @Sendable (Input) -> TimeInterval,
+  deadline: @escaping @Sendable (Input) -> TimeInterval, reads: ScreenReads = screenReads,
   _ capture: @escaping @Sendable (Input) -> Output?
 ) -> @Sendable (Input) -> Output? {
   let stalled = Mutex(0)
@@ -178,7 +193,7 @@ private func boundedCapture<Input: Sendable, Output: Sendable>(
     let done = DispatchSemaphore(value: 0)
     // A plain thread, not a worker: a stalled one never counts against any pool.
     let thread = Thread {
-      let output = capture(input)
+      let output = reads.read { capture(input) }
       let abandoned = call.withLock { state in
         state.finished = true
         state.output = output

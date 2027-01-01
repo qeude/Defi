@@ -15,7 +15,7 @@ struct UncheckedSendable<Value>: @unchecked Sendable { let value: Value }
 // restart. Abandon it after the deadline so the next overview session can capture.
 @MainActor
 func withOverviewCaptureTimeout<Value>(
-  seconds: Double = 5,
+  seconds: Double = 5, reads: ScreenReads = screenReads,
   _ operation: @escaping @MainActor () async throws -> Value
 ) async throws -> Value {
   let outcome: UncheckedSendable<Result<Value, Error>> = await withCheckedContinuation { continuation in
@@ -28,7 +28,7 @@ func withOverviewCaptureTimeout<Value>(
       if first { continuation.resume(returning: UncheckedSendable(value: result)) }
     }
     Task {
-      do { finish(.success(try await operation())) } catch { finish(.failure(error)) }
+      do { finish(.success(try await reads.readAsync(operation))) } catch { finish(.failure(error)) }
     }
     Task {
       try? await Task.sleep(for: .seconds(seconds))

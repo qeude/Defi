@@ -41,6 +41,9 @@ private struct LaunchedDaemon {
     // macOS 15 aborts on a status item created before NSApplication connects to the WindowServer.
     _ = NSApplication.shared
     Self.migrateLegacyPreferences()
+    // Quit in the app menu, and a logout, end the process without `finishShutdown`.
+    NotificationCenter.default.addObserver(
+      forName: NSApplication.willTerminateNotification, object: nil, queue: nil) { _ in endScreenReads() }
     do {
       let options = try DaemonOptions(arguments: Array(CommandLine.arguments.dropFirst()))
       let menuBar = MenuBarState()
