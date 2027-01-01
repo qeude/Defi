@@ -873,7 +873,7 @@ final package class WindowCaptureCache {
     if landing, !windowCaptureService.canCaptureDirect {
       for window in windows where window.distance == 0 { fallbackFailures[window.id] = nil }
     }
-    queue.requestOverview(windows, landing: landing)
+    queue.requestOverview(windows, landing: landing, followsSizes: !RibbonProxyRenderer.shared.enabled)
     for screen in RibbonProxyStore.shared.allScreens where displays.contains(screen.displayID) {
       pendingDisplays[screen.displayID] = screen
     }

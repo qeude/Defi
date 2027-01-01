@@ -6,9 +6,9 @@ import Testing
 struct WindowCaptureQueueTests {
   private let near = WindowID(rawValue: 1), far = WindowID(rawValue: 2), unseen = WindowID(rawValue: 3)
 
-  private func window(_ id: WindowID, distance: Double) -> RibbonProxyRefresh {
+  private func window(_ id: WindowID, distance: Double, width: Double = 100) -> RibbonProxyRefresh {
     RibbonProxyRefresh(id: id, appID: "app", processID: 42,
-      frame: Rect(x: 0, y: 0, width: 100, height: 50), distance: distance)
+      frame: Rect(x: 0, y: 0, width: width, height: 50), distance: distance)
   }
 
   private func picture(at time: TimeInterval) -> WindowPicture {
@@ -38,5 +38,13 @@ struct WindowCaptureQueueTests {
     queue.requestOverview([window(near, distance: 0)], landing: true)
     #expect(due(at: 101).isEmpty, "A card one second old is fresh enough")
     #expect(due(at: 110, afterLanding: false).isEmpty, "And nothing is left to capture once it ages")
+  }
+
+  /// With animations off, only the Overview's idle warming notes the windows.
+  @Test func aResizedWindowIsNotCapturedAtEveryWarming() {
+    var queue = WindowCaptureQueue(canCaptureDirect: true)
+    queue.requestOverview([window(near, distance: 1, width: 40)], landing: false, followsSizes: true)
+    queue.requestOverview([window(near, distance: 1)], landing: false, followsSizes: true)
+    #expect(queue.due(at: 101, afterLanding: false, warm: []) { _ in picture(at: 100) }.isEmpty)
   }
 }
