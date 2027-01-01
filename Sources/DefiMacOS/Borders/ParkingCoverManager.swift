@@ -85,11 +85,10 @@ final class ParkingCoverManager {
     wallpaperStore = source
   }
 
-  /// Defi is quitting: the covers stay to the end, without reading the screen again. A process that exits during
-  /// a read makes macOS ask the user about direct access to the screen (macOS 27.3).
+  /// Defi is quitting: the covers stay to the end, without reading the screen again (see `ScreenReads`).
   func stopReading() {
     reads = false
-    windowAreaReads.stop()
+    screenReads.stop()
     wallpaperWatch?.cancel()
     disarmGuards()
     dropGuards()
