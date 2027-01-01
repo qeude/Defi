@@ -75,7 +75,9 @@ extension SnapshotEngine {
     let dueCGWindowRetryProcessIDs = self.cgWindowDiscoveryRetries.dueProcessIDs(
       now: snapshotStartedAt
     )
+    let returningProcessIDs = self.desktopWindowsReturn?.processIDs ?? []
     let dueWindowRetryProcessIDs = dueCGWindowRetryProcessIDs.union(dueProcessWindowRetryIDs(now: snapshotStartedAt))
+      .union(returningProcessIDs)
     let observations = consumeObservations()
     let hadDeferredFreshReads = !self.deferredFreshReadProcessIDs.isEmpty
     let explicitlyDestroyedWindowIDs = observations.destroyedWindowIDs
@@ -163,7 +165,8 @@ extension SnapshotEngine {
     // A hung app waits for its own retry or event, not for every other app's pass.
     let backingOffProcessIDs = self.unresponsiveRetries.filter { $0.value.retryAt > snapshotStartedAt }.keys
     let urgentProcessIDs = eventProcessIDs.union(
-      urgentRetentionProcessIDs(at: ProcessInfo.processInfo.systemUptime).subtracting(backingOffProcessIDs)
+      urgentRetentionProcessIDs(at: ProcessInfo.processInfo.systemUptime).union(returningProcessIDs)
+        .subtracting(backingOffProcessIDs)
     )
     let chunkedFullActive =
       !applications.isEmpty
@@ -429,9 +432,29 @@ extension SnapshotEngine {
       monitors: monitors,
       fullscreenSpaceWindowIDs: spaceFullscreenCandidates
     )
-    let windows = companionFullscreenIDs.isEmpty
+    // All at once, whichever apps were read: a window left behind would take the keyboard, and macOS
+    // would go back to its desktop.
+    let knownWindowIDs = Set(previousElements.keys).union(discovery.windows.map(\.id))
+    let spaces = self.discoveryMeasurementAccess == nil ? .live : self.discoveryMeasurementAccess?.spaces
+    self.otherDesktopWindowIDs.formIntersection(self.hiddenWindowIDs)
+    let otherDesktopWindowIDs = currentCGWindows == nil || knownWindowIDs.isSubset(of: onscreenCGWindowIDs)
+      && knownWindowIDs.isDisjoint(with: self.otherDesktopWindowIDs)
+      ? [] : spaces?.windowIDsOnOtherDesktops(among: knownWindowIDs) ?? []
+    // Apps are read over several passes: windows placed as each is read would move the strip back and forth.
+    let desktopReturn = desktopWindowsReturn(
+      previous: self.desktopWindowsReturn,
+      expected: self.otherDesktopWindowIDs.subtracting(otherDesktopWindowIDs)
+        .subtracting(discovery.minimizedWindowIDs).subtracting(explicitlyDestroyedWindowIDs),
+      listed: discovery.windows, cgWindows: fullscreenCGWindows, now: snapshotStartedAt
+    )
+    self.desktopWindowsReturn = desktopReturn.pending
+    self.otherDesktopWindowIDs.formUnion(otherDesktopWindowIDs.intersection(
+      self.hiddenWindowIDs.union(previousElements.keys)))
+    self.otherDesktopWindowIDs.subtract(desktopReturn.returnedWindowIDs)
+    let unmanagedWindowIDs = companionFullscreenIDs.union(otherDesktopWindowIDs).union(desktopReturn.withheldWindowIDs)
+    let windows = unmanagedWindowIDs.isEmpty
       ? discovery.windows
-      : discovery.windows.filter { !companionFullscreenIDs.contains($0.id) }
+      : discovery.windows.filter { !unmanagedWindowIDs.contains($0.id) }
     let discoveredWindowIDs = Set(windows.map(\.id))
     let windowServerClosedWindowIDs = missingWindowIDs(
       Set(previousElements.keys)
@@ -442,7 +465,7 @@ extension SnapshotEngine {
       cgWindows: currentCGWindows
     )
     let confirmedRemovedWindowIDs = explicitlyDestroyedWindowIDs.union(windowServerClosedWindowIDs)
-    for id in companionFullscreenIDs {
+    for id in unmanagedWindowIDs {
       nextElements[id] = nil
       nextProcessIDs[id] = nil
     }
@@ -525,10 +548,10 @@ extension SnapshotEngine {
     )
     self.nativeFullscreenExitDeadlines = stabilizedNativeFullscreen.exitDeadlines
     let nativeFullscreenWindowIDs = stabilizedNativeFullscreen.windowIDs
-    // WindowServer keeps the surface of some closed windows, so only a minimized window or a
-    // hidden app counts, not mere absence.
+    // WindowServer keeps the surface of some closed windows, so only a minimized window, a
+    // hidden app, or a window on another desktop counts, not mere absence.
     let leftScreenWindowIDs = Set(previousElements.keys.filter { id in
-      discovery.minimizedWindowIDs.contains(id)
+      discovery.minimizedWindowIDs.contains(id) || otherDesktopWindowIDs.contains(id)
         || previousProcessIDs[id].flatMap { discovery.ignoredProcessReasonsByProcess[$0] } == applicationHiddenReason
     }).subtracting(nativeFullscreenWindowIDs)
     let maskedWindowIDs = fullscreenMaskedWindowIDs(
@@ -671,7 +694,7 @@ extension SnapshotEngine {
     }
     self.cgWindowDiscoveryDiagnostics = diagnostics
     self.cgWindowDiscoveryTraceSignatures = nextSignatures
-    let nextRetainedWindowIDs = discovery.nextRetainedWindowIDs
+    let nextRetainedWindowIDs = discovery.nextRetainedWindowIDs.subtracting(otherDesktopWindowIDs)
     let cachedSnapshotWindowIDs = discovery.cachedSnapshotWindowIDs
     let previouslyManagedApplicationWindows =
       discovery.previouslyManagedApplicationWindows
@@ -1169,7 +1192,8 @@ extension SnapshotEngine {
       cachedWindowIDs: cachedSnapshotWindowIDs,
       targetMismatches: targetMismatches,
       pendingWindowIDs: self.cgWindowDiscoveryRetries.pendingWindowIDs
-        .union(maskedWindowIDs.subtracting(discoveredWindowIDs)),
+        .union(maskedWindowIDs.subtracting(discoveredWindowIDs))
+        .subtracting(self.hiddenWindowIDs),
       hiddenWindowIDs: self.hiddenWindowIDs,
       frontmostProcessID: frontmostProcessID
     )

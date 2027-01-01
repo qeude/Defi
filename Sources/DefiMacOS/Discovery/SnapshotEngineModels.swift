@@ -113,6 +113,9 @@ struct Storage {
   var minimizedWindowElementsByProcess: [pid_t: [AXUIElement]] = [:]
   /// Known windows minimized or of a hidden app, until discovery lists them again or they close.
   var hiddenWindowIDs = Set<WindowID>()
+  /// The hidden windows whose display shows another desktop, until they return.
+  var otherDesktopWindowIDs = Set<WindowID>()
+  var desktopWindowsReturn: DesktopWindowsReturn?
   /// Managed windows the session store knew, until discovery lists them again or they close.
   var resumedWindowProcessIDs: [WindowID: pid_t] = [:]
   var transientGeometryWindowElementsByProcess: [pid_t: [AXUIElement]] = [:]

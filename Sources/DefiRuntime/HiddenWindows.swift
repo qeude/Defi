@@ -17,10 +17,14 @@ public struct HiddenWindow: Equatable, Codable, Sendable {
   var columnOrder: [[WindowID]]
   var inScratchpad: Bool
   var parkedInScratchpad: Bool
+  /// The workspace's selection and scroll, given back when it returns from empty. Nil in older stores.
+  var selectedWindowID: WindowID?
+  var scrollOffset: Double?
 
   mutating func replaceWindowID(_ previousID: WindowID, with replacementID: WindowID) {
     func mapIDs(_ ids: [WindowID]) -> [WindowID] { ids.map { $0 == previousID ? replacementID : $0 } }
     columnOrder = columnOrder.map(mapIDs)
+    if selectedWindowID == previousID { selectedWindowID = replacementID }
     if let windows = column?.windows { column?.windows = mapIDs(windows) }
     if let height = column?.windowHeights?.removeValue(forKey: previousID) {
       column?.windowHeights?[replacementID] = height
@@ -85,19 +89,45 @@ extension RuntimeState {
       column: column,
       columnOrder: workspace.columns.map(\.windows),
       inScratchpad: scratchpadWindowIDs.contains(windowID),
-      parkedInScratchpad: workspace.scratchpadWindows?.contains(windowID) == true))
+      parkedInScratchpad: workspace.scratchpadWindows?.contains(windowID) == true,
+      selectedWindowID: workspace.selectedWindowID,
+      scrollOffset: workspace.targetScrollOffset))
   }
 
   /// Puts back the hidden windows discovery lists again, without moving the view or the focus.
   mutating func restoreHiddenWindows(from discovered: [Window], viewports: [MonitorID: Rect]) {
     guard !hiddenWindows.isEmpty else { return }
     let returningIDs = Set(discovered.filter(isReturningHiddenWindow).map(\.id))
-    for hidden in hiddenWindows.reversed()
-    where returningIDs.contains(hidden.window.id) && windows[hidden.window.id] == nil {
-      restore(hidden, viewports: viewports)
-    }
+    let returning = hiddenWindows.filter { returningIDs.contains($0.window.id) && windows[$0.window.id] == nil }
+    let occupiedWorkspaceIDs = Set(monitors.flatMap(\.workspaces).filter { !$0.columns.isEmpty }.map(\.id))
+    for hidden in returning.reversed() { restore(hidden, viewports: viewports) }
+    restoreSelections(of: returning.filter { !occupiedWorkspaceIDs.contains($0.workspaceID) }, viewports: viewports)
     let discoveredIDs = Set(discovered.map(\.id))
     hiddenWindows.removeAll { discoveredIDs.contains($0.window.id) }
+  }
+
+  /// Gives workspaces that were empty the selections and scroll they had. The first window to leave saw them whole.
+  private mutating func restoreSelections(of returned: [HiddenWindow], viewports: [MonitorID: Rect]) {
+    for hidden in returned.reversed() {
+      guard let location = workspaceLocation(for: hidden.workspaceID) else { continue }
+      let settings = layout(on: monitors[location.monitorIndex].id)
+      var workspace = monitors[location.monitorIndex].workspaces[location.workspaceIndex]
+      if let column = hidden.column, column.windows.indices.contains(column.focusedWindow),
+        let index = workspace.columns.firstIndex(where: { $0.windows.contains(hidden.window.id) }),
+        let selected = workspace.columns[index].windows.firstIndex(of: column.windows[column.focusedWindow])
+      {
+        workspace.columns[index].focusedWindow = selected
+      }
+      if let id = hidden.selectedWindowID, let index = workspace.columns.firstIndex(where: { $0.windows.contains(id) }) {
+        workspace.focusedColumn = index
+        if let offset = hidden.scrollOffset {
+          workspace.scrollOffset = offset
+          workspace.targetScrollOffset = offset
+          repairWorkspaceScroll(&workspace, settings: settings)
+        }
+      }
+      monitors[location.monitorIndex].workspaces[location.workspaceIndex] = workspace
+    }
   }
 
   private mutating func restore(_ hidden: HiddenWindow, viewports: [MonitorID: Rect]) {

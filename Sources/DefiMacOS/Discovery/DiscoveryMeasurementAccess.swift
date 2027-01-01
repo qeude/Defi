@@ -10,6 +10,7 @@ struct DiscoveryMeasurementAccess: Sendable {
   var batchedAttributeReadError: (@Sendable (AXUIElement) -> AXError)? = nil
   var closeButton: (@Sendable (AXUIElement) -> WindowButtonRead)? = nil
   var leftMouseButtonDown: (@Sendable () -> Bool)? = nil
+  var spaces: SkyLightSpaceObserver? = nil
   var now: @Sendable () -> TimeInterval
   var applicationWindows: @Sendable (AXUIElement, pid_t) -> [AXUIElement]?
   var windowAttributes: @Sendable (AXUIElement, pid_t) -> AXWindowAttributes

@@ -1297,11 +1297,13 @@ extension SnapshotEngine {
     let owners = self.processIDs, ownerRetries = self.transientOwnerResolutionRetryAfter
     let deadlines = Array(synchronizeProcessWindowRetryDeadlines(now: now))
       + ownerRetries.compactMap { id, deadline in owners[id].map { ($0, deadline) } }
-    return Set(deadlines.compactMap { processID, deadline in deadline <= now + 0.000001 ? processID : nil })
+    let returning = self.desktopWindowsReturn.flatMap { $0.retryAt <= now ? $0.processIDs : nil } ?? []
+    return Set(deadlines.compactMap { processID, deadline in deadline <= now + 0.000001 ? processID : nil }).union(returning)
   }
 
   func nextProcessWindowRetryAt(now: TimeInterval) -> TimeInterval? {
     let ownerRetries = self.transientOwnerResolutionRetryAfter
-    return (Array(synchronizeProcessWindowRetryDeadlines(now: now).values) + ownerRetries.values).min()
+    return (Array(synchronizeProcessWindowRetryDeadlines(now: now).values) + ownerRetries.values
+      + [self.desktopWindowsReturn?.retryAt].compactMap { $0 }).min()
   }
 }

@@ -70,6 +70,13 @@ which displays show a native fullscreen Space and which windows live in one
 before any surface frame shows it. When those symbols are missing or the data
 is malformed, the same decision comes from public WindowServer surface frames.
 
+Accessibility also stops listing the windows of a desktop once another one shows, as if they
+had closed. Space metadata tells them apart: a window there keeps its Space, and a closed
+window whose surface WindowServer keeps has none. Defi sets all of them aside in one
+snapshot, since focusing one left behind would bring its desktop back. On return they come back
+listed one by one, so Defi waits up to a second for all those on screen: placing each as it comes
+would move the strip back and forth. Without the metadata, they are dropped as closed.
+
 On a display with a notch, WebKit's fullscreen video window stops below it. A tiled
 window can have that same frame, so Defi also asks for a fullscreen Space or the
 `AXDialog` subrole. Without Space metadata, such a video can go undetected.
