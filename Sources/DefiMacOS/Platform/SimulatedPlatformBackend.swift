@@ -4,7 +4,7 @@ import DefiModel
 import Foundation
 
 /// In-process OS boundary for headless daemon tests. When attached to `MacOSPlatform`,
-/// frame writes, focus mutations, close-button presses, drag previews, and scroll-pan detents
+/// frame writes, focus mutations, close-button presses, quit requests, drag previews, and scroll-pan detents
 /// run against a simulated desktop instead of Accessibility, WindowServer, or AppKit panels.
 @NavigationActor
 package protocol SimulatedPlatformBackend: AnyObject {
@@ -27,6 +27,8 @@ package protocol SimulatedPlatformBackend: AnyObject {
   func warpCursor(toCenterOf frame: Rect)
 
   func pressCloseButton(_ windowID: WindowID) -> Bool
+
+  func quitApplication(_ processID: pid_t) -> Bool
 
   func askWidth(
     _ width: Double, for windowID: WindowID,

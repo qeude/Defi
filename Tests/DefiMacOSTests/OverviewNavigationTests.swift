@@ -542,12 +542,13 @@ struct OverviewNavigationTests {
     private(set) var time = 0.0
     private(set) var focused: [WindowID] = []
     private(set) var drops: [OverviewDropTarget] = []
+    private(set) var quits: [WindowID] = []
     /// Work the controller asked to run later: the test decides when.
     private(set) var scheduled: [@MainActor () -> Void] = []
     private(set) var controller: OverviewController!
     private let screen: NSScreen
     private let monitorID: MonitorID
-    private let windows: [Window]
+    private var windows: [Window]
     private let columnsPerWorkspace: Int
 
     init(
@@ -566,7 +567,8 @@ struct OverviewNavigationTests {
         activateMonitor: { _ in },
         openStateChanged: { _ in }, waitsForNativeSelectionCommit: waitsForNativeSelectionCommit,
         scheduleAfter: { [weak self] _, work in self?.scheduled.append(work) },
-        notificationCenter: NotificationCenter(), commitScrollOffsets: { _ in })
+        notificationCenter: NotificationCenter(),
+        quitApp: { [weak self] id, _, _ in self?.quits.append(id) }, commitScrollOffsets: { _ in })
       controller.offscreenClock = { [weak self] in self?.time ?? 0 }
     }
 
@@ -576,6 +578,15 @@ struct OverviewNavigationTests {
     }
     func activate(_ index: Int, carrying carried: Carried? = nil) {
       controller.update(snapshot: snapshot(index, carrying: carried), layout: LayoutSettings())
+    }
+
+    func destroy(_ indices: Int...) {
+      let ids = indices.map { WindowID(rawValue: UInt64($0 + 1)) }
+      windows.removeAll { ids.contains($0.id) }
+      activate(0)
+    }
+    func selectedCard() throws -> String? {
+      cards(try view()).first { $0.isAccessibilitySelected() }?.accessibilityLabel()
     }
 
     /// Draws every refresh of a 120 Hz display for `seconds`.
@@ -627,6 +638,7 @@ struct OverviewNavigationTests {
           columns: windows[first..<min(first + columnsPerWorkspace, windows.count)]
             .map { Column(window: $0.id, width: .fraction(0.5)) })
       }
+      if workspaces.isEmpty { workspaces = [Workspace(id: WorkspaceID(rawValue: "offscreen-0"))] }
       if let carried {
         var window = Window(id: WindowID(rawValue: 100), appID: "test", title: "Carried window",
           frame: Rect(x: 100, y: 100, width: 300, height: 300), processID: getpid())
@@ -810,6 +822,33 @@ struct OverviewNavigationTests {
     #expect(controller.isOpen == !choice.closesAtOnce)
     for work in overview.scheduled { work() }
     #expect(!controller.isOpen)
+  }
+
+  @Test func commandQQuitsTheSelectedCardsAppAndMovesToANeighborOnceItsWindowsAreGone() throws {
+    let overview = try OffscreenOverview(windowCount: 5, columnsPerWorkspace: 5, on: try #require(NSScreen.main))
+    let controller = overview.controller!
+    overview.open(active: 0)
+    defer { controller.close(); controller.close() }
+    controller.handleKey(.right)
+    controller.handleKey(.quitApp)
+    #expect(overview.quits == [WindowID(rawValue: 2)] && overview.focused.isEmpty)
+    overview.activate(0)
+    #expect(try overview.selectedCard() == "Offscreen window 1", "An app that asks to save first keeps its card selected")
+    overview.destroy(1, 2)
+    #expect(try overview.selectedCard() == "Offscreen window 3", "The next card of another app follows")
+    controller.handleKey(.filter(.text("window 4")))
+    controller.handleKey(.quitApp)
+    #expect(overview.quits.last == WindowID(rawValue: 5), "A search moves the selection, and Command-Q follows it")
+    #expect(controller.isOpen && overview.quits.count == 2)
+  }
+
+  @Test func commandQOnAnEmptyWorkspaceQuitsNothing() throws {
+    let overview = try OffscreenOverview(windowCount: 1, on: try #require(NSScreen.main)), controller = overview.controller!
+    overview.open(active: 0)
+    defer { controller.close(); controller.close() }
+    overview.destroy(0)
+    controller.handleKey(.quitApp)
+    #expect(controller.isOpen && overview.quits.isEmpty)
   }
 
   @Test func filterFieldShowsTheQueryAndDimsOtherCards() throws {

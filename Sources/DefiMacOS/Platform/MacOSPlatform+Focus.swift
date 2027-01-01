@@ -802,6 +802,17 @@ extension MacOSPlatform {
     return true
   }
 
+  /// Sends the quit request off the input path, never a forced one: the app may ask to save, or refuse.
+  public func quitApplication(_ processID: pid_t) -> Bool {
+    if let simulatedBackend { return simulatedBackend.quitApplication(processID) }
+    guard let application = NSRunningApplication(processIdentifier: processID), !application.isTerminated else { return false }
+    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+      let sent = application.terminate()
+      NavigationActor.enqueue { self?.recordPerformanceTrace("quit-app pid=\(processID) sent=\(sent)") }
+    }
+    return true
+  }
+
   // An app still handling a frame change or launch answers cannotComplete; a later press lands.
   private func pressCloseButton(_ window: PreparedAXWindowElement, retries: ArraySlice<TimeInterval>) {
     DispatchQueue.global(qos: .userInitiated).async { [weak self] in

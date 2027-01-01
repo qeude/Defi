@@ -1083,7 +1083,7 @@ and Escape clears the search.
 Drag a card beside a column to give it a column of its own, or onto a column to
 stack it. Hold it at an edge of the screen to scroll to columns or workspaces out of
 view. Drop it between two workspaces to make a new one. Command-W closes the selected
-window.
+window, and Command-Q quits its app, with all its windows. Finder and Defi stay open.
 
 **Scroll and zoom**
 
