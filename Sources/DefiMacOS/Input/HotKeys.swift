@@ -1064,6 +1064,10 @@ final class InputMonitor: @unchecked Sendable {
       return interceptScroll(event, modifierBits: bits)
     }
     guard type == .keyDown else { return Unmanaged.passUnretained(event) }
+    let code = CGKeyCode(event.getIntegerValueField(.keyboardEventKeycode))
+    // Held, Command-Q quits one app: its repeats reach neither the next card nor, once the Overview closes, an app.
+    if code == heldOverviewQuitKey, event.getIntegerValueField(.keyboardEventAutorepeat) != 0 { return nil }
+    heldOverviewQuitKey = nil
     // Before the shortcut: it acts from the column the strip shows.
     releaseWheel(at: Double(event.timestamp) / 1_000_000_000, flags: event.flags)
     if let record = ShortcutCapture.captureHandler.withLock({ $0 }) {
@@ -1075,16 +1079,12 @@ final class InputMonitor: @unchecked Sendable {
     }
     let targetPID = pid_t(exactly: event.getIntegerValueField(.eventTargetUnixProcessID))
     if targetPID == getpid(), textInputFocused() { return Unmanaged.passUnretained(event) }
-    let code = CGKeyCode(event.getIntegerValueField(.keyboardEventKeycode))
     if code == 53, lock.withLock({ modDrag?.moving == true && modDrag?.cancelled == false }) {
       capturedModifierReleaseState.reset()
       recordGeneralUserInput(type: type, event: event, isDefiTextInput: false)
       cancelModDrag()
       return nil
     }
-    // Held, Command-Q quits one app: its repeats reach neither the next card nor, once the Overview closes, an app.
-    if code == heldOverviewQuitKey, event.getIntegerValueField(.keyboardEventAutorepeat) != 0 { return nil }
-    heldOverviewQuitKey = nil
     let key = boundKey(code, event.flags)
     let (overview, cheatsheet, bindings, closeWindowKeyCodes) = lock.withLock {
       (overviewModeEnabled, cheatsheetVisible, self.bindings, closeWindowKeyCodes)

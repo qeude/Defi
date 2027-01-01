@@ -421,12 +421,14 @@ struct OverviewHotKeyTests {
   func heldCommandQInTheOverviewQuitsOneAppAndNeverReachesAnother() throws {
     let actions = Mutex<[OverviewKeyAction]>([]), closes = Mutex(0)
     let context = makeInputMonitor(deliverOverview: { action in actions.withLock { $0.append(action) } },
-      closeIntent: { _, _ in closes.withLock { $0 += 1 } }, overviewTextInputFocused: { true }, registered: true)
+      closeIntent: { _, _ in closes.withLock { $0 += 1 } },
+      textInputFocused: { true }, overviewTextInputFocused: { true }, registered: true)
     // Q sits on the A key of a French keyboard.
     context.setBindings([:], closeWindowKeyCodes: CloseWindowKeyCodes(quit: 0, close: 6))
-    func reachesApp(held: Bool) throws -> Bool {
+    func reachesApp(held: Bool, settings: Bool = false) throws -> Bool {
       let event = try keyEvent(0, flags: .maskCommand)
       event.setIntegerValueField(.keyboardEventAutorepeat, value: held ? 1 : 0)
+      if settings { event.setIntegerValueField(.eventTargetUnixProcessID, value: Int64(getpid())) }
       return context.intercept(type: .keyDown, event: event) != nil
     }
     #expect(try reachesApp(held: false), "Closed, the Overview leaves Command-Q to the app in front")
@@ -437,6 +439,7 @@ struct OverviewHotKeyTests {
     for _ in 0..<3 { #expect(try !reachesApp(held: true)) }
     context.setOverviewModeEnabled(false)
     #expect(try !reachesApp(held: true), "Still held as the Overview closes, it must not quit the app in front")
+    #expect(try !reachesApp(held: true, settings: true), "Nor Defi, from a text field in its Settings")
     #expect(actions.withLock { $0 } == [.quitApp] && closes.withLock { $0 } == 1)
     #expect(try reachesApp(held: false))
   }
