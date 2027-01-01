@@ -49,18 +49,6 @@ package func pictureSurface(_ image: CGImage) -> (IOSurface, Data)? {
   return (surface, profile)
 }
 
-/// Reads the surface in place: no second copy of the picture.
-package func pictureImage(_ surface: IOSurface, _ space: CGColorSpace) -> CGImage? {
-  CGDataProvider(dataInfo: Unmanaged.passRetained(surface).toOpaque(), data: surface.baseAddress,
-    size: surface.bytesPerRow * surface.height, releaseData: { surface, _, _ in
-      surface.map { Unmanaged<IOSurface>.fromOpaque($0).release() }
-    }).flatMap {
-      CGImage(width: surface.width, height: surface.height, bitsPerComponent: 8, bitsPerPixel: 32,
-        bytesPerRow: surface.bytesPerRow, space: space, bitmapInfo: pictureBitmapInfo, provider: $0, decode: nil,
-        shouldInterpolate: true, intent: .defaultIntent)
-    }
-}
-
 private let pictureBitmapInfo = CGBitmapInfo(
   rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
 

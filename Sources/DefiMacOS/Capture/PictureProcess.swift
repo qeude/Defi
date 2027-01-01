@@ -1,4 +1,5 @@
 import CoreGraphics
+import CoreVideo
 import DefiPictureCapture
 import Foundation
 import IOSurface
@@ -111,6 +112,16 @@ final class PictureProcess: Sendable {
     _ = ask { $0.start {} }
     use.withLock { ($0.isLeaving, $0.made, $0.since) = (false, 0, .now) }
   }
+}
+
+/// Layers show the surface itself. Around a plain data provider, Core Animation copied the whole picture in the first commit
+/// that showed it: 20 ms of a motion's start for a 5K window (macOS 27.3).
+func pictureImage(_ surface: IOSurface, _ space: CGColorSpace) -> CGImage? {
+  var buffer: Unmanaged<CVPixelBuffer>?
+  CVPixelBufferCreateWithIOSurface(nil, surface, nil, &buffer)
+  guard let buffer = buffer?.takeRetainedValue() else { return nil }
+  CVBufferSetAttachment(buffer, kCVImageBufferCGColorSpaceKey, space, .shouldPropagate)
+  return ribbonProxyTaggedImage(buffer)
 }
 
 /// launchd waits 10 s before it restarts a process that lived less than that.
