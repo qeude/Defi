@@ -920,7 +920,7 @@ struct OverviewPreviewTests {
     let whole = try #require(overviewBlurredRows(image, rows: 0...1))
     let same = try #require(whole.cropping(to: CGRect(x: 0, y: (CGFloat(whole.height) * rows.lowerBound).rounded(.down),
       width: CGFloat(band.width), height: CGFloat(band.height))))
-    let space = try #require(band.colorSpace)
+    let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
     let copy = try #require(CGContext(data: nil, width: band.width, height: band.height, bitsPerComponent: 8,
       bytesPerRow: band.width * 4, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
     func drawn(_ image: CGImage) throws -> [UInt8] {
