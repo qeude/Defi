@@ -970,6 +970,8 @@ final class InputMonitor: @unchecked Sendable {
 
   private func dispatch(_ command: String, modifierBits: UInt64, timestamp: TimeInterval,
     sourceProcessID: Int32?, mouseButton: Int? = nil) {
+    // A shortcut without Command, Control or Option passed for typing until here.
+    noteInputOtherThanTyping()
     lock.withLock { captured += 1 }
     capturedModifierReleaseState.capture(modifierBits: modifierBits)
     if case .recentWindows(let action) = try? parseCommand(command) {
