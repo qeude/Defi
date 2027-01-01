@@ -112,6 +112,26 @@ struct OnboardingTests {
     #expect(defaults.bool(forKey: OnboardingState.completedKey))
   }
 
+  /// macOS quits Defi to grant Screen Recording, which closes the walkthrough before its last step.
+  @Test
+  func onlyFinishingTheWalkthroughCompletesIt() {
+    let (defaults, suite) = isolatedDefaults()
+    defer { defaults.removePersistentDomain(forName: suite) }
+
+    let state = OnboardingState(
+      defaults: defaults,
+      checkAccessibility: { .denied },
+      checkScreenRecording: { false },
+      onRequestAccessibility: {},
+      onRequestScreenRecording: {}
+    )
+    let controller = OnboardingController(state: state, onDismiss: nil)
+    controller.windowWillClose(Notification(name: NSWindow.willCloseNotification))
+    #expect(!defaults.bool(forKey: OnboardingState.completedKey))
+    controller.finishAndClose()
+    #expect(defaults.bool(forKey: OnboardingState.completedKey))
+  }
+
   @Test
   func permissionRequestsNeverPromptWhenAlreadyGranted() {
     let (defaults, suite) = isolatedDefaults()
@@ -130,6 +150,30 @@ struct OnboardingTests {
     state.requestScreenRecording()
     #expect(axPromptCount == 0)
     #expect(srPromptCount == 0)
+  }
+
+  /// macOS confirms direct screen access at the first capture, which otherwise waits for the walkthrough to end.
+  @Test
+  func screenRecordingIsUsedOnceAsSoonAsGranted() {
+    let (defaults, suite) = isolatedDefaults()
+    defer { defaults.removePersistentDomain(forName: suite) }
+
+    var granted = false
+    var uses = 0
+    let state = OnboardingState(
+      defaults: defaults,
+      checkAccessibility: { .denied },
+      checkScreenRecording: { granted },
+      onRequestAccessibility: {},
+      onRequestScreenRecording: {}
+    )
+    state.onScreenRecordingUsable = { uses += 1 }
+    state.refreshPermissions()
+    #expect(uses == 0)
+    granted = true
+    state.refreshPermissions()
+    state.refreshPermissions()
+    #expect(uses == 1)
   }
 
   @Test
