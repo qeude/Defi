@@ -105,6 +105,7 @@ public final class OnboardingState {
   private let onRequestScreenRecording: () -> Void
   private let onQuitConflictingWindowManager: (ConflictingWindowManager) -> Void
   public var onAccessibilityBecameGranted: (() -> Void)?
+  var onScreenRecordingUsable: (() -> Void)?
   private var holdTask: Task<Void, Never>?
 
   public init(
@@ -171,6 +172,10 @@ public final class OnboardingState {
     conflictingWindowManagers = checkConflictingWindowManagers()
     if !wasGranted && accessibilityGranted {
       onAccessibilityBecameGranted?()
+    }
+    if screenRecordingGranted, let usable = onScreenRecordingUsable {
+      onScreenRecordingUsable = nil
+      usable()
     }
   }
 

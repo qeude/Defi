@@ -132,6 +132,30 @@ struct OnboardingTests {
     #expect(srPromptCount == 0)
   }
 
+  /// macOS confirms direct screen access at the first capture, which otherwise waits for the walkthrough to end.
+  @Test
+  func screenRecordingIsUsedOnceAsSoonAsGranted() {
+    let (defaults, suite) = isolatedDefaults()
+    defer { defaults.removePersistentDomain(forName: suite) }
+
+    var granted = false
+    var uses = 0
+    let state = OnboardingState(
+      defaults: defaults,
+      checkAccessibility: { .denied },
+      checkScreenRecording: { granted },
+      onRequestAccessibility: {},
+      onRequestScreenRecording: {}
+    )
+    state.onScreenRecordingUsable = { uses += 1 }
+    state.refreshPermissions()
+    #expect(uses == 0)
+    granted = true
+    state.refreshPermissions()
+    state.refreshPermissions()
+    #expect(uses == 1)
+  }
+
   @Test
   func limitedChooseAppsAccessIsNotGranted() {
     let (defaults, suite) = isolatedDefaults()

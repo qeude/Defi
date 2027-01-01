@@ -120,6 +120,13 @@ let screenReads = ScreenReads()
 /// Right before the process exits.
 public func endScreenReads() { screenReads.stopAndWait(atMost: windowCaptureDeadline * 2) }
 
+/// macOS asks the user to confirm direct access to the screen at the first capture after Screen Recording is
+/// granted (macOS 27.3). Reading one point of the desktop under Defi's window asks while the user still knows
+/// why; a picture of that window alone asks nothing.
+package func askForDirectScreenAccess(below window: CGWindowID) {
+  _ = windowCaptureComposite?(window, CGRect(x: 0, y: 0, width: 1, height: 1))
+}
+
 /// A capture takes tens of milliseconds; one still running past this has stalled.
 let windowCaptureDeadline: TimeInterval = 0.25
 

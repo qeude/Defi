@@ -1,4 +1,5 @@
 import AppKit
+import DefiMacOS
 import Foundation
 import SwiftUI
 
@@ -93,6 +94,11 @@ public final class OnboardingController: NSObject, NSWindowDelegate {
     OnboardingController.onVisibilityChanged?(true)
     NSApplication.shared.activate(ignoringOtherApps: true)
     window.makeKeyAndOrderFront(nil)
+    // Also granted from the start: macOS restarts Defi to grant it.
+    let number = CGWindowID(window.windowNumber)
+    state.onScreenRecordingUsable = {
+      Task.detached(priority: .utility) { askForDirectScreenAccess(below: number) }
+    }
   }
 
   private func startMonitors() {
@@ -175,7 +181,7 @@ public final class OnboardingController: NSObject, NSWindowDelegate {
   }
 
   public func windowWillClose(_ notification: Notification) {
-    state.markCompleted()
+    // Quitting closes the window too, and macOS restarts Defi before the walkthrough ends: only its buttons end it.
     stopMonitors()
     window = nil
     if OnboardingController.shared === self {
