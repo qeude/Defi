@@ -99,7 +99,9 @@ extension RuntimeState {
     guard !hiddenWindows.isEmpty else { return }
     let returningIDs = Set(discovered.filter(isReturningHiddenWindow).map(\.id))
     let returning = hiddenWindows.filter { returningIDs.contains($0.window.id) && windows[$0.window.id] == nil }
-    let occupiedWorkspaceIDs = Set(monitors.flatMap(\.workspaces).filter { !$0.columns.isEmpty }.map(\.id))
+    let occupiedWorkspaceIDs = Set(monitors.flatMap(\.workspaces).filter {
+      !$0.columns.isEmpty || !$0.floatingWindows.isEmpty
+    }.map(\.id))
     for hidden in returning.reversed() { restore(hidden, viewports: viewports) }
     restoreSelections(of: returning.filter { !occupiedWorkspaceIDs.contains($0.workspaceID) }, viewports: viewports)
     let discoveredIDs = Set(discovered.map(\.id))

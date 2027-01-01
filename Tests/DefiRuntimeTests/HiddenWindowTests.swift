@@ -199,6 +199,13 @@ struct HiddenWindowTests {
     let after = try #require(desk.workspace("a"))
     #expect(after.selectedWindowID == wid(3) && after.focusedLayer == .floating)
     #expect(after.targetScrollOffset == before.targetScrollOffset)
+
+    // A floating window that stayed keeps the selection.
+    _ = focusWindow(wid(1), state: &desk.state)
+    desk.hide(1, 2)
+    _ = focusWindow(wid(3), state: &desk.state)
+    desk.restore(1, 2)
+    #expect(desk.workspace("a")?.selectedWindowID == wid(3) && desk.workspace("a")?.focusedLayer == .floating)
   }
 
   @Test
