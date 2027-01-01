@@ -1241,7 +1241,10 @@ final package class WindowCaptureCache {
     guard await overviewCaptureLimiter.acquire() else { return nil }
     do {
       let sample = try await withOverviewCaptureTimeout {
-        try await SCScreenshotManager.captureSampleBuffer(contentFilter: filter, configuration: configuration)
+        try await screenReads.read {
+          SCScreenshotManager.captureSampleBuffer(contentFilter: filter, configuration: configuration,
+            completionHandler: $0)
+        }.value
       }
       await overviewCaptureLimiter.release()
       guard let buffer = CMSampleBufferGetImageBuffer(sample),

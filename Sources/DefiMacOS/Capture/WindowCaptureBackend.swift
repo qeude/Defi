@@ -85,11 +85,22 @@ final class ScreenReads: Sendable {
     return capture()
   }
 
+  /// The capture ends in its own handler: a quit that waits on the main thread holds up every main actor task.
   @MainActor
-  func readAsync<Output>(_ capture: @MainActor () async throws -> Output) async throws -> Output {
-    guard enter() else { throw CancellationError() }
-    defer { running.leave() }
-    return try await capture()
+  func read<Output>(
+    _ capture: (@escaping @Sendable (Output?, (any Error)?) -> Void) -> Void
+  ) async throws -> UncheckedSendable<Output> {
+    try await withCheckedThrowingContinuation { continuation in
+      guard enter() else { return continuation.resume(throwing: CancellationError()) }
+      capture { [running] output, error in
+        running.leave()
+        if let output {
+          continuation.resume(returning: UncheckedSendable(value: output))
+        } else {
+          continuation.resume(throwing: error ?? CancellationError())
+        }
+      }
+    }
   }
 
   private func enter() -> Bool { stopped.withLock { if !$0 { running.enter() }; return !$0 } }
