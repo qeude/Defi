@@ -575,6 +575,9 @@ public struct RuntimeState: Equatable, Sendable {
         monitorStableIDs[oldID] = nil
         monitorNames[oldID] = nil
         disconnectedMonitors[oldID] = nil
+        if let edges = reservedEdgesByMonitor.removeValue(forKey: oldID) {
+          reservedEdgesByMonitor[monitorID] = reservedEdgesByMonitor[monitorID] ?? edges
+        }
       }
     }
   }

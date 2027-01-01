@@ -797,6 +797,8 @@ final class ParkingCoverManager {
     strips = [:]
     wallpapers = [:]
     prepared = [:]
+    lifted = [:]
+    knownGuards = []
     knownLights = []
   }
 

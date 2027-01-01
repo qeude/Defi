@@ -1572,7 +1572,7 @@ final class RibbonProxyPresenter {
     holdUntil = 0
     expectedTargets = [:]; requestedTargets = [:]
     releasePointerTrack()
-    drag = .idle; panRelease = nil; ownSlot = nil; previewSlot = nil; previewHint = nil; hasResizedVisible = false; resizingIDs = []; veiled = []; refreshing = []; openings = [:]; unopened = []; standIns = []
+    drag = .idle; panRelease = nil; panAnchor = nil; ownSlot = nil; previewSlot = nil; previewHint = nil; hasResizedVisible = false; resizingIDs = []; veiled = []; refreshing = []; openings = [:]; unopened = []; standIns = []
     removeRejection()
     guard presenting, let layers else { return }
     removePlaceholder()

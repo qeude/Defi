@@ -148,7 +148,6 @@ public final class CheatsheetController {
     }
   }
 
-  /// AppKit keeps a panel that was ordered out but never closed.
   public func dismantle() {
     closingEnd?.cancel()
     idleRelease?.cancel()
