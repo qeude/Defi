@@ -21,6 +21,8 @@ APP_RESOURCES="$APP_CONTENTS/Resources"
 ICON_INFO_PLIST="$STAGING_ROOT/assetcatalog-generated-info.plist"
 APP_BINARY="$APP_MACOS/$PROCESS_NAME"
 CLI_BINARY="$APP_MACOS/defi"
+PICTURES_BUNDLE="$APP_CONTENTS/XPCServices/$BUNDLE_ID.pictures.xpc"
+PICTURES_BINARY="$PICTURES_BUNDLE/Contents/MacOS/defi-pictures"
 INSTALLED_BINARY="$INSTALL_BUNDLE/Contents/MacOS/$PROCESS_NAME"
 INSTALLED_CLI="$INSTALL_BUNDLE/Contents/MacOS/defi"
 INFO_PLIST_SOURCE="$ROOT_DIR/Support/Defi-Info.plist"
@@ -61,14 +63,16 @@ SIGNING_IDENTITY="$("$ROOT_DIR/script/resolve_signing_identity.sh")"
 BIN_DIR="$(swift build "${BUILD_ARGUMENTS[@]}" --show-bin-path)"
 
 rm -rf "$STAGING_BUNDLE"
-mkdir -p "$APP_MACOS" "$APP_RESOURCES"
+mkdir -p "$APP_MACOS" "$APP_RESOURCES" "$(dirname "$PICTURES_BINARY")"
 cp "$BIN_DIR/$PROCESS_NAME" "$APP_BINARY"
 cp "$BIN_DIR/defi" "$CLI_BINARY"
+cp "$BIN_DIR/defi-pictures" "$PICTURES_BINARY"
+cp "$ROOT_DIR/Support/DefiPictures-Info.plist" "$PICTURES_BUNDLE/Contents/Info.plist"
 if [[ "$BUILD_CONFIGURATION" == release ]]; then
   # Local symbols are half of the binaries. The dSYM keeps them for crash reports.
   rm -rf "$STAGING_BUNDLE.dSYM"
-  /usr/bin/xcrun dsymutil "$APP_BINARY" "$CLI_BINARY" -o "$STAGING_BUNDLE.dSYM"
-  /usr/bin/strip -x -S "$APP_BINARY" "$CLI_BINARY"
+  /usr/bin/xcrun dsymutil "$APP_BINARY" "$CLI_BINARY" "$PICTURES_BINARY" -o "$STAGING_BUNDLE.dSYM"
+  /usr/bin/strip -x -S "$APP_BINARY" "$CLI_BINARY" "$PICTURES_BINARY"
 fi
 cp "$INFO_PLIST_SOURCE" "$APP_CONTENTS/Info.plist"
 # `defi version` and `defi doctor` compare this to tell two builds of one version apart.
@@ -80,7 +84,7 @@ cp "$ROOT_DIR/.github/triage/PLAYBOOK.md" "$APP_RESOURCES/triage-playbook.md"
 # Both MIT licenses require their notice in every copy.
 cat "$ROOT_DIR/LICENSE" <(printf '\n---\n\nTOMLDecoder\n\n') "$SCRATCH/checkouts/TOMLDecoder/LICENSE.md" \
   > "$APP_RESOURCES/LICENSES.txt"
-chmod +x "$APP_BINARY" "$CLI_BINARY"
+chmod +x "$APP_BINARY" "$CLI_BINARY" "$PICTURES_BINARY"
 # The English keys are the source text, so only translations compile to files; en.lproj keeps
 # English the match for users whose first language Defi does not ship.
 mkdir -p "$APP_RESOURCES/en.lproj"
@@ -112,6 +116,11 @@ codesign --force \
   --identifier "$BUNDLE_ID.cli" \
   --sign "$SIGNING_IDENTITY" \
   "$CLI_BINARY"
+codesign --force \
+  --options runtime \
+  --timestamp=none \
+  --sign "$SIGNING_IDENTITY" \
+  "$PICTURES_BUNDLE"
 codesign --force \
   --options runtime \
   --timestamp=none \

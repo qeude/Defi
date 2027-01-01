@@ -12,7 +12,7 @@ typealias WindowCaptureComposite = @Sendable (CGWindowID, CGRect) -> CGImage?
 /// window's own buffer in tens of milliseconds where a ScreenCaptureKit screenshot costs about a second here.
 /// Each picture made from a list of windows, by `CGWindowListCreateImageFromArray` or SkyLight's window capture,
 /// costs WindowServer 16 KB it never frees (macOS 27.3): always name one window, and stack the pictures here.
-private let windowListImage: (@Sendable (CGRect, CGWindowListOption, CGWindowID, CGWindowImageOption) -> CGImage?)? = {
+let windowListImageDirect: WindowListImage? = {
   typealias Capture = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
   guard let coreGraphics = dlopen(
     "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", RTLD_LAZY),
@@ -23,6 +23,11 @@ private let windowListImage: (@Sendable (CGRect, CGWindowListOption, CGWindowID,
     capture(rect, windows.rawValue, windowID, image.rawValue)?.takeRetainedValue()
   }
 }()
+
+private let windowListImage: WindowListImage? = windowListImageDirect.map { direct in
+  guard let process = PictureProcess.shared else { return direct }
+  return { process.picture($0, $1, $2, $3, otherwise: direct) }
+}
 
 private let windowCaptureDirectRaw: (@Sendable ([CGWindowID]) -> [CGImage]?)? = windowListImage.map { capture in
   { @Sendable (windowIDs: [CGWindowID]) -> [CGImage]? in

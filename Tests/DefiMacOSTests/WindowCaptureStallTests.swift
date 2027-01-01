@@ -117,6 +117,29 @@ struct WindowCaptureStallTests {
     #expect(twice.read == [2] && (60...68).contains(twice.level))
     #expect(try picture([3, 2], over: .from(9)).level == 0)
   }
+
+  @Test func `A picture from the other process keeps its pixels, transparency and colours`() throws {
+    let space = try #require(CGColorSpace(name: CGColorSpace.displayP3))
+    // 3 points wide: the rows of a surface are longer than the picture.
+    let context = try #require(CGContext(data: nil, width: 3, height: 2, bitsPerComponent: 8, bytesPerRow: 12, space: space,
+      bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue))
+    for (x, alpha) in [0.0, 0.5, 1].enumerated() {
+      context.setFillColor(red: 0.9, green: 0.4, blue: 0.1, alpha: alpha)
+      context.fill(CGRect(x: x, y: 0, width: 1, height: 1))
+    }
+    let sent = try #require(context.makeImage()), (surface, profile) = try #require(pictureSurface(sent))
+    let received = try #require(CGColorSpace(iccData: profile as CFData).flatMap { pictureImage(surface, $0) })
+    #expect(received.colorSpace?.copyICCData() == space.copyICCData())
+    let wanted = try #require(sent.dataProvider?.data as Data?), bytes = try #require(received.dataProvider?.data as Data?)
+    for row in 0..<2 {
+      #expect(bytes[row * received.bytesPerRow..<row * received.bytesPerRow + 12] == wanted[row * 12..<row * 12 + 12])
+    }
+  }
+
+  @Test(arguments: [(999, 60, false), (1000, 60, true), (5000, 14, false)])
+  func `The picture process is replaced once worn, never sooner than launchd restarts it`(made: Int, seconds: Int, isWorn: Bool) {
+    #expect(pictureProcessIsWorn(made: made, age: .seconds(seconds)) == isWorn)
+  }
 }
 
 private func pixel(_ gray: CGFloat, alpha: CGFloat = 1) -> CGImage? {

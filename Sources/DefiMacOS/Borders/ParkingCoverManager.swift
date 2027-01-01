@@ -859,7 +859,6 @@ private func captureParkingWallpaper(_ display: Rect, _ reads: [WindowAreaRead])
   return ParkingWallpaper(display: display, images: images, isBlack: images.values.allSatisfy(ribbonProxyImageIsBlack))
 }
 
-/// Each capture also costs Defi 176 bytes macOS never frees (27.3), so the desktop is read less while nobody is there.
 private func parkingLongestPause() -> TimeInterval {
   let anyInput = CGEventType(rawValue: ~0)!
   return CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: anyInput) < 30 ? 2 : 10

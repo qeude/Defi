@@ -52,6 +52,7 @@ let package = Package(
     .library(name: "DefiUI", targets: ["DefiUI"]),
     .executable(name: "defi-daemon", targets: ["DefiDaemon"]),
     .executable(name: "defi", targets: ["DefiCLI"]),
+    .executable(name: "defi-pictures", targets: ["DefiPictures"]),
   ],
   dependencies: [
     .package(url: "https://github.com/dduan/TOMLDecoder.git", from: "0.4.5"),
@@ -97,6 +98,10 @@ let package = Package(
         "DefiUI",
       ],
       linkerSettings: sdkLinkerFlags.isEmpty ? [] : [.unsafeFlags(sdkLinkerFlags)]
+    ),
+    .executableTarget(
+      name: "DefiPictures",
+      dependencies: ["DefiMacOS"]
     ),
     .executableTarget(
       name: "DefiCLI",
