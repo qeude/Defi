@@ -57,11 +57,18 @@ private let windowCaptureCompositeRaw: (@Sendable (CGWindowID, CGRect) -> CGImag
   }
 }
 
-/// Lights no recording indicator.
-private let windowCaptureAreaRaw: (@Sendable (WindowAreaRead) -> CGImage?)? = windowListImage.map { capture in
-  { @Sendable (read: WindowAreaRead) -> CGImage? in
-    windowAreaPicture(read, window: { capture(read.area, .optionIncludingWindow, $0, .bestResolution) },
-      from: { capture(read.area, [.optionOnScreenBelowWindow, .optionIncludingWindow], $0, .bestResolution) })
+/// A reader for the areas of one batch, which reads a window they share once. Lights no recording indicator.
+private let windowCaptureAreaReader: (@Sendable () -> (WindowAreaRead) -> CGImage?)? = windowListImage.map { capture in
+  { @Sendable () -> (WindowAreaRead) -> CGImage? in
+    var known: [CGRect: [CGWindowID: CGImage]] = [:]
+    return { read in
+      windowAreaPicture(read, window: { windowID in
+        if let picture = known[read.area]?[windowID] { return picture }
+        let picture = capture(read.area, .optionIncludingWindow, windowID, .bestResolution)
+        known[read.area, default: [:]][windowID] = picture
+        return picture
+      }, from: { capture(read.area, [.optionOnScreenBelowWindow, .optionIncludingWindow], $0, .bestResolution) })
+    }
   }
 }
 
@@ -178,14 +185,15 @@ struct WindowAreaRead: @unchecked Sendable {
 }
 
 /// One thread for several areas: each new one opens its own connection to WindowServer.
-let windowCaptureAreas = windowCaptureAreaRaw.map { boundedAreaCaptures(deadline: windowCaptureDeadline, $0) }
+let windowCaptureAreas = windowCaptureAreaReader.map { boundedAreaCaptures(deadline: windowCaptureDeadline, $0) }
 
 /// `deadline` is for one window of an area. An area that stalls costs the ones after it, never those already read.
 func boundedAreaCaptures(deadline: TimeInterval, reads: ScreenReads = screenReads,
-  _ capture: @escaping @Sendable (WindowAreaRead) -> CGImage?) -> @Sendable ([WindowAreaRead]) -> [CGImage?] {
+  _ reader: @escaping @Sendable () -> (WindowAreaRead) -> CGImage?) -> @Sendable ([WindowAreaRead]) -> [CGImage?] {
   let bounded = boundedCapture(
     deadline: { deadline * Double($0.reads.reduce(0) { $0 + max($1.captures, 1) }) }, reads: reads
   ) { (batch: WindowAreaBatch) -> Void? in
+    let capture = reader()
     for (index, read) in batch.reads.enumerated() where !read.isEmpty && !reads.isStopped {
       let image = capture(read)
       batch.images.withLock { $0[index] = image }

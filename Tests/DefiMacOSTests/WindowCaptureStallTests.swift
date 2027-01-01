@@ -89,9 +89,11 @@ struct WindowCaptureStallTests {
       space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
     let image = try #require(context?.makeImage()), release = DispatchSemaphore(value: 0)
     defer { release.signal() }
-    let capture = boundedAreaCaptures(deadline: 0.1) { read in
-      if read.windows == [2] { release.wait() }
-      return image
+    let capture = boundedAreaCaptures(deadline: 0.1) {
+      { read in
+        if read.windows == [2] { release.wait() }
+        return image
+      }
     }
     let images = capture([1, 2, 3].map { WindowAreaRead(windows: [$0], area: .zero) })
     #expect(images.map { $0 != nil } == [true, false, false])
