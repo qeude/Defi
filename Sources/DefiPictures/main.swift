@@ -1,3 +1,0 @@
-import DefiMacOS
-
-servePictures()

@@ -1,17 +1,8 @@
 import CoreGraphics
+import DefiPictureCapture
 import Foundation
 import IOSurface
 import Synchronization
-
-typealias WindowListImage = @Sendable (CGRect, CGWindowListOption, CGWindowID, CGWindowImageOption) -> CGImage?
-
-@objc private protocol PictureService {
-  func picture(_ rect: CGRect, windows: UInt32, window: UInt32, image: UInt32,
-    reply: @escaping @Sendable (IOSurface?, Data?) -> Void)
-  /// Ends the process, without a reply, unless a capture is under way.
-  func leave(reply: @escaping @Sendable () -> Void)
-  func start(reply: @escaping @Sendable () -> Void)
-}
 
 /// macOS leaks 176 bytes into the process that asks for each picture of a window (27.3). The XPC service in Defi's
 /// bundle asks instead, with Defi's Screen Recording permission, and is replaced now and then: the leak goes with it.
@@ -106,78 +97,3 @@ final class PictureProcess: Sendable {
 
 /// launchd waits 10 s before it restarts a process that lived less than that.
 func pictureProcessIsWorn(made: Int, age: Duration) -> Bool { made >= 1000 && age > .seconds(15) }
-
-func pictureSurface(_ image: CGImage) -> (IOSurface, Data)? {
-  let space = image.colorSpace.flatMap { $0.model == .rgb ? $0 : nil } ?? CGColorSpace(name: CGColorSpace.sRGB)!
-  guard let profile = space.copyICCData() as Data?,
-    let surface = IOSurface(properties: [
-      .width: image.width, .height: image.height, .bytesPerElement: 4, .pixelFormat: 0x4247_5241, // BGRA
-    ])
-  else { return nil }
-  surface.lock(options: [], seed: nil)
-  defer { surface.unlock(options: [], seed: nil) }
-  guard let context = CGContext(data: surface.baseAddress, width: image.width, height: image.height, bitsPerComponent: 8,
-    bytesPerRow: surface.bytesPerRow, space: space, bitmapInfo: pictureBitmapInfo.rawValue)
-  else { return nil }
-  context.setBlendMode(.copy)
-  context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
-  return (surface, profile)
-}
-
-/// Reads the surface in place: no second copy of the picture.
-func pictureImage(_ surface: IOSurface, _ space: CGColorSpace) -> CGImage? {
-  CGDataProvider(dataInfo: Unmanaged.passRetained(surface).toOpaque(), data: surface.baseAddress,
-    size: surface.bytesPerRow * surface.height, releaseData: { surface, _, _ in
-      surface.map { Unmanaged<IOSurface>.fromOpaque($0).release() }
-    }).flatMap {
-      CGImage(width: surface.width, height: surface.height, bitsPerComponent: 8, bitsPerPixel: 32,
-        bytesPerRow: surface.bytesPerRow, space: space, bitmapInfo: pictureBitmapInfo, provider: $0, decode: nil,
-        shouldInterpolate: true, intent: .defaultIntent)
-    }
-}
-
-private let pictureBitmapInfo = CGBitmapInfo(
-  rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
-
-private final class PictureServer: NSObject, PictureService, NSXPCListenerDelegate, Sendable {
-  private let running = Mutex(0)
-
-  func listener(_ listener: NSXPCListener, shouldAcceptNewConnection connection: NSXPCConnection) -> Bool {
-    connection.exportedInterface = NSXPCInterface(with: PictureService.self)
-    connection.exportedObject = self
-    connection.resume()
-    return true
-  }
-
-  func picture(_ rect: CGRect, windows: UInt32, window: UInt32, image: UInt32,
-    reply: @escaping @Sendable (IOSurface?, Data?) -> Void) {
-    running.withLock { $0 += 1 }
-    // A connection delivers one message at a time: a stalled capture would hold the others.
-    Thread.detachNewThread {
-      let picture = autoreleasepool {
-        windowListImageDirect?(rect, CGWindowListOption(rawValue: windows), window, CGWindowImageOption(rawValue: image))
-          .flatMap(pictureSurface)
-      }
-      self.running.withLock { $0 -= 1 }
-      reply(picture?.0, picture?.1)
-    }
-  }
-
-  /// A process that ends during a capture makes macOS ask the user about direct access to the screen.
-  func leave(reply: @escaping @Sendable () -> Void) {
-    if running.withLock({ $0 == 0 }) { exit(0) }
-    reply()
-  }
-
-  func start(reply: @escaping @Sendable () -> Void) { reply() }
-}
-
-/// The whole of the picture process.
-public func servePictures() -> Never {
-  // Opens the connection to WindowServer that the captures need.
-  _ = CGMainDisplayID()
-  let server = PictureServer(), listener = NSXPCListener.service()
-  listener.delegate = server
-  listener.resume()
-  dispatchMain()
-}

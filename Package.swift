@@ -78,9 +78,10 @@ let package = Package(
       name: "DefiIPC",
       dependencies: ["DefiModel", "DefiCore"]
     ),
+    .target(name: "DefiPictureCapture"),
     .target(
       name: "DefiMacOS",
-      dependencies: ["DefiModel", "DefiCore", "DefiConfig"]
+      dependencies: ["DefiModel", "DefiCore", "DefiConfig", "DefiPictureCapture"]
     ),
     .target(
       name: "DefiUI",
@@ -101,7 +102,7 @@ let package = Package(
     ),
     .executableTarget(
       name: "DefiPictures",
-      dependencies: ["DefiMacOS"]
+      dependencies: ["DefiPictureCapture"]
     ),
     .executableTarget(
       name: "DefiCLI",
@@ -139,6 +140,7 @@ let package = Package(
       name: "DefiMacOSTests",
       dependencies: [
         "DefiMacOS",
+        "DefiPictureCapture",
         "DefiUI",
         "DefiRuntime",
         "DefiConfig",

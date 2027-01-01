@@ -6,6 +6,7 @@ import Testing
 @testable import DefiMacOS
 import DefiRuntime
 import DefiModel
+import DefiPictureCapture
 @testable import DefiUI
 
 struct WindowCaptureStallTests {
