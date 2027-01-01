@@ -290,6 +290,7 @@ let ribbonProxyLeftGrace: TimeInterval = 0.08
 /// Screen and motion state shared between the main thread and the navigation
 /// presenter, so a navigation never waits for the main thread.
 final package class RibbonProxyStore: @unchecked Sendable {
+  var pictures = WindowCaptureStore.shared
   package static let shared = RibbonProxyStore()
   private let lock = NSLock()
   private var screens: [RibbonProxyScreen] = []
@@ -404,8 +405,8 @@ final package class RibbonProxyStore: @unchecked Sendable {
       self.screens = screens; self.authorized = authorized
       movingDisplays.formIntersection(ids)
     }
-    WindowCaptureStore.shared.retainBackgrounds(ids)
-    WindowCaptureStore.shared.fit(screens)
+    pictures.retainBackgrounds(ids)
+    pictures.fit(screens)
   }
 }
 
