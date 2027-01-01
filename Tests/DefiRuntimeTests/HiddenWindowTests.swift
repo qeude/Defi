@@ -189,6 +189,19 @@ struct HiddenWindowTests {
   }
 
   @Test
+  func `A workspace that emptied gets its floating selection and its scroll back`() throws {
+    var desk = Desk(windowCount: 3)
+    try desk.run(.toggleFloating)
+    let before = try #require(desk.workspace("a"))
+    #expect(before.selectedWindowID == wid(3) && before.focusedLayer == .floating)
+    desk.hide(1, 2, 3)
+    desk.restore(1, 2, 3)
+    let after = try #require(desk.workspace("a"))
+    #expect(after.selectedWindowID == wid(3) && after.focusedLayer == .floating)
+    #expect(after.targetScrollOffset == before.targetScrollOffset)
+  }
+
+  @Test
   func `A floating window returns floating, and a scratchpad window to the scratchpad`() throws {
     var desk = Desk(windowCount: 3)
     try desk.run(.toggleFloating)

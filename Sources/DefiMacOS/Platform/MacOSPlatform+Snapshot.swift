@@ -435,11 +435,10 @@ extension SnapshotEngine {
     // All at once, whichever apps were read: a window left behind would take the keyboard, and macOS
     // would go back to its desktop.
     let knownWindowIDs = Set(previousElements.keys).union(discovery.windows.map(\.id))
-    let spaces = self.discoveryMeasurementAccess == nil ? .live : self.discoveryMeasurementAccess?.spaces
     self.otherDesktopWindowIDs.formIntersection(self.hiddenWindowIDs)
     let otherDesktopWindowIDs = currentCGWindows == nil || knownWindowIDs.isSubset(of: onscreenCGWindowIDs)
       && knownWindowIDs.isDisjoint(with: self.otherDesktopWindowIDs)
-      ? [] : spaces?.windowIDsOnOtherDesktops(among: knownWindowIDs) ?? []
+      ? [] : self.spaceObserver?.windowIDsOnOtherDesktops(among: knownWindowIDs) ?? []
     // Apps are read over several passes: windows placed as each is read would move the strip back and forth.
     let desktopReturn = desktopWindowsReturn(
       previous: self.desktopWindowsReturn,

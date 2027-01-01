@@ -118,13 +118,11 @@ extension RuntimeState {
       {
         workspace.columns[index].focusedWindow = selected
       }
-      if let id = hidden.selectedWindowID, let index = workspace.columns.firstIndex(where: { $0.windows.contains(id) }) {
-        workspace.focusedColumn = index
-        if let offset = hidden.scrollOffset {
-          workspace.scrollOffset = offset
-          workspace.targetScrollOffset = offset
-          repairWorkspaceScroll(&workspace, settings: settings)
-        }
+      restoreSelection(hidden.selectedWindowID, in: &workspace)
+      if let offset = hidden.scrollOffset {
+        workspace.scrollOffset = offset
+        workspace.targetScrollOffset = offset
+        repairWorkspaceScroll(&workspace, settings: settings)
       }
       monitors[location.monitorIndex].workspaces[location.workspaceIndex] = workspace
     }

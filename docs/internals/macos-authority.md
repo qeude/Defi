@@ -74,7 +74,7 @@ Accessibility also stops listing the windows of a desktop once another one shows
 had closed. Space metadata tells them apart: a window there keeps its Space, and a closed
 window whose surface WindowServer keeps has none. Defi sets all of them aside in one
 snapshot, since focusing one left behind would bring its desktop back. On return they come back
-listed one by one, so Defi waits up to a second for all those on screen: placing each as it comes
+listed one by one, so Defi waits about a second at most for all those on screen: placing each as it comes
 would move the strip back and forth. Without the metadata, they are dropped as closed.
 
 On a display with a notch, WebKit's fullscreen video window stops below it. A tiled

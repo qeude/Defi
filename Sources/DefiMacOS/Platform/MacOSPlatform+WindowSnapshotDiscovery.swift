@@ -777,10 +777,16 @@ extension SnapshotEngine {
           uniquingKeysWith: { first, _ in first }
         )
         let previousTabGroups = self.nativeTabHiddenMembersByWindowID.filter { previousProcessIDs[$0.key] == processID }
+        // Two windows of one app can share a frame on two desktops: changing desktop is not changing tab.
+        let arrives = listedFrames.keys.contains { previousProcessIDs[$0] == nil }
+        let otherDesktopWindowIDs = arrives
+          ? self.spaceObserver?.windowIDsOnOtherDesktops(among: Set(previousWindows.map(\.id))) ?? [] : []
         let tabTransition = nativeTabTransition(
           previousFrames: Dictionary(
             // A destroyed visible tab still hands its slot to the revealed one; a minimized window does not.
-            previousWindows.filter { ignoredWindowReasonsByID[$0.id] == nil }.map { ($0.id, $0.frame) },
+            previousWindows.filter {
+              ignoredWindowReasonsByID[$0.id] == nil && !otherDesktopWindowIDs.contains($0.id)
+            }.map { ($0.id, $0.frame) },
             uniquingKeysWith: { first, _ in first }
           ),
           listedFrames: listedFrames,

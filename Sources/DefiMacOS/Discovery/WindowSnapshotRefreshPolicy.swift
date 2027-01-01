@@ -505,7 +505,7 @@ func retainedFrameEventWindowIDs(
 
 /// Windows of a desktop that shows again, held back until each one WindowServer shows is listed.
 struct DesktopWindowsReturn: Equatable, Sendable {
-  /// A hung app must not hold the others back for longer.
+  /// A hung app must not hold the others back for longer, give or take the idle timer's 0.3 s.
   static let patience: TimeInterval = 1
   static let retryDelay: TimeInterval = 0.05
 

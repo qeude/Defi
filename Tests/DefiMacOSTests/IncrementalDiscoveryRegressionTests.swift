@@ -259,22 +259,23 @@ struct IncrementalDiscoveryRegressionTests {
   }
 
   /// Discussion #790: another desktop of Mission Control shows, then the first one again.
-  @MainActor @Test(arguments: [false, true])
-  func windowsKeepTheirPlacesWhileAnotherDesktopShows(stillSliding: Bool) throws {
+  @MainActor @Test(arguments: [false, true], [false, true])
+  func windowsKeepTheirPlacesWhileAnotherDesktopShows(stillSliding: Bool, sameApp: Bool) throws {
     let (platform, reads, _, _) = fixture()
     let engine = platform.snapshotEngine
     defer { withExtendedLifetime(platform) {} }
     let elements = (0..<5).map { AXUIElementCreateApplication(-61010 - pid_t($0)) }
-    // Four windows on the first desktop, and one on the second.
+    // Four windows on the first desktop, and one on the second, maybe of the same app and at the same frame.
     let all = (0..<5).map {
       Window(id: WindowID(rawValue: 4110 + UInt64($0)), appID: "measurement", title: "window \($0)", frame: reads.frame,
-        role: kAXWindowRole, subrole: kAXStandardWindowSubrole, processID: 41 + pid_t($0))
+        role: kAXWindowRole, subrole: kAXStandardWindowSubrole, processID: sameApp && $0 == 4 ? 41 : 41 + pid_t($0))
     }
     let first = Array(all[0..<4]), other = all[4]
     engine.primeCachedWindows(
       processIDs: Set(all.map { $0.processID! }), appID: { _ in "measurement" }, windows: first,
       elementsByID: Dictionary(uniqueKeysWithValues: zip(first.map(\.id), elements)),
-      applicationWindows: Dictionary(uniqueKeysWithValues: all.enumerated().map { ($1.processID!, $0 < 4 ? [elements[$0]] : []) }))
+      applicationWindows: Dictionary(grouping: zip(all, elements), by: { $0.0.processID! })
+        .mapValues { $0.filter { $0.0.id != other.id }.map(\.1) })
     engine.processIDs = Dictionary(uniqueKeysWithValues: first.map { ($0.id, $0.processID!) })
     for (window, element) in zip(all, elements) { reads.windowsByHash[CFHash(element)] = window }
     engine.readApplicationFacts = { _, _ in
@@ -298,9 +299,9 @@ struct IncrementalDiscoveryRegressionTests {
     func show(desktop: UInt64, sliding: Bool = false, unread: Set<WindowID> = [], now: Double) -> DesktopSnapshot {
       reads.state.withLock { $0.now = now }
       let shown = desktop == 1 ? first : [other]
-      reads.windowLists = Dictionary(uniqueKeysWithValues: zip(all, elements).map { window, element in
-        (window.processID!, shown.contains { $0.id == window.id } && !unread.contains(window.id) ? [element] : [])
-      })
+      reads.windowLists = Dictionary(grouping: zip(all, elements), by: { $0.0.processID! }).mapValues {
+        $0.filter { window, _ in shown.contains { $0.id == window.id } && !unread.contains(window.id) }.map(\.1)
+      }
       var access = reads.access()
       access.nativeFocus = { _ in nil }
       access.cachedWindowState = { _ in (.success, false) }
@@ -316,8 +317,9 @@ struct IncrementalDiscoveryRegressionTests {
       engine.discoveryMeasurementAccess = access
       for window in all { engine.recordObservation(.windows, processID: window.processID) }
       let snapshot = engine.snapshot(config: config, forceFullWindowRefresh: false, forceWindowListRefresh: true)
-      reconcileWindows(snapshot.windows, config: config, explicitlyRemovedWindowIDs: snapshot.explicitlyDestroyedWindowIDs,
-        pendingWindowIDs: snapshot.pendingWindowIDs, hiddenWindowIDs: snapshot.hiddenWindowIDs, state: &state)
+      reconcileWindows(snapshot.windows, config: config, windowIDReplacements: snapshot.windowIDReplacements,
+        explicitlyRemovedWindowIDs: snapshot.explicitlyDestroyedWindowIDs, pendingWindowIDs: snapshot.pendingWindowIDs,
+        hiddenWindowIDs: snapshot.hiddenWindowIDs, state: &state)
       return snapshot
     }
     for round in 0..<2 {

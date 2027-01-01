@@ -22,6 +22,10 @@ extension SnapshotEngine {
     self.discoveryMeasurementAccess?.now() ?? ProcessInfo.processInfo.systemUptime
   }
 
+  var spaceObserver: SkyLightSpaceObserver? {
+    self.discoveryMeasurementAccess == nil ? .live : self.discoveryMeasurementAccess?.spaces
+  }
+
   func readDiscoveryApplicationWindows(_ element: AXUIElement, processID: pid_t) -> [AXUIElement]? {
     if let access = self.discoveryMeasurementAccess {
       return readUnlessUnresponsive(processID) {
