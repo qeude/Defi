@@ -20,11 +20,13 @@ public struct HiddenWindow: Equatable, Codable, Sendable {
   /// The workspace's selection and scroll, given back when it returns from empty. Nil in older stores.
   var selectedWindowID: WindowID?
   var scrollOffset: Double?
+  var scrollFocus: ScrollFocus?
 
   mutating func replaceWindowID(_ previousID: WindowID, with replacementID: WindowID) {
     func mapIDs(_ ids: [WindowID]) -> [WindowID] { ids.map { $0 == previousID ? replacementID : $0 } }
     columnOrder = columnOrder.map(mapIDs)
     if selectedWindowID == previousID { selectedWindowID = replacementID }
+    if scrollFocus?.windowID == previousID { scrollFocus?.windowID = replacementID }
     if let windows = column?.windows { column?.windows = mapIDs(windows) }
     if let height = column?.windowHeights?.removeValue(forKey: previousID) {
       column?.windowHeights?[replacementID] = height
@@ -91,7 +93,8 @@ extension RuntimeState {
       inScratchpad: scratchpadWindowIDs.contains(windowID),
       parkedInScratchpad: workspace.scratchpadWindows?.contains(windowID) == true,
       selectedWindowID: workspace.selectedWindowID,
-      scrollOffset: workspace.targetScrollOffset))
+      scrollOffset: workspace.targetScrollOffset,
+      scrollFocus: workspace.scrollFocus))
   }
 
   /// Puts back the hidden windows discovery lists again, without moving the view or the focus.
@@ -124,6 +127,7 @@ extension RuntimeState {
       if let offset = hidden.scrollOffset {
         workspace.scrollOffset = offset
         workspace.targetScrollOffset = offset
+        workspace.scrollFocus = hidden.scrollFocus
         repairWorkspaceScroll(&workspace, settings: settings)
       }
       monitors[location.monitorIndex].workspaces[location.workspaceIndex] = workspace
