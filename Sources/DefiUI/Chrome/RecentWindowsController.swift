@@ -22,8 +22,11 @@ public struct RecentWindowsEntry: Equatable, Sendable {
 public final class RecentWindowsController {
   static let panelTitle = "Defi recent windows"
 
-  // Kept ordered out between uses, so a switch shows without creating a window.
+  // Kept ordered out between uses, so a switch shows without creating a window. Not for good: each opening makes a
+  // scroll view, and AppKit frees what it notes about one only with the window (macOS 27.3).
   private var panel: NSPanel?
+  private(set) var release: Task<Void, Never>?
+  static var releaseDelay = Duration.seconds(30)
   private(set) var hosting: NSHostingView<RecentWindowsView>?
   private let selection = RecentWindowsSelection()
   /// Tests keep the panel off the desktop.
@@ -52,6 +55,14 @@ public final class RecentWindowsController {
     // Drops the cards' pictures with the switcher.
     hosting?.rootView = RecentWindowsView(cards: [], selection: selection)
     shown = nil
+    guard panel != nil else { return }
+    release?.cancel()
+    release = Task { [weak self] in
+      try? await Task.sleep(for: Self.releaseDelay)
+      guard !Task.isCancelled, let self else { return }
+      panel?.close()
+      (panel, hosting) = (nil, nil)
+    }
   }
 
   private func build(_ entries: [RecentWindowsEntry], on monitorID: MonitorID?, previews: Bool) {
@@ -67,6 +78,7 @@ public final class RecentWindowsController {
     let frame = CGRect(
       x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2,
       width: size.width, height: size.height)
+    release?.cancel()
     let panel = panel ?? makePanel()
     hosting?.rootView = RecentWindowsView(cards: cards, selection: selection, generation: generation)
     panel.setFrame(frame, display: false)

@@ -102,7 +102,7 @@ struct DaemonRecentWindowsTests {
   }
 
   @Test(.enabled("needs a display") { await MainActor.run { NSScreen.main != nil } }) @MainActor
-  func titleChangeKeepsTheOpenSwitchersScrollView() throws {
+  func titleChangeKeepsTheOpenSwitchersScrollView() async throws {
     func entries(_ title: String, count: UInt64 = 30) -> [RecentWindowsEntry] {
       (1...count).map {
         RecentWindowsEntry(id: WindowID(rawValue: $0), title: $0 == 26 ? title : "Window \($0)",
@@ -128,5 +128,14 @@ struct DaemonRecentWindowsTests {
     let reopened = try render(entries("after", count: 29), selection: 0, in: controller)
     #expect(reopened.scrollView !== shorter.scrollView)
     #expect(reopened.scrollView.documentVisibleRect.minX == 0)
+
+    // At rest, the window goes with what AppKit keeps about each scroll view.
+    let delay = RecentWindowsController.releaseDelay
+    defer { RecentWindowsController.releaseDelay = delay }
+    RecentWindowsController.releaseDelay = .zero
+    controller.close()
+    await controller.release?.value
+    #expect(controller.hosting == nil)
+    _ = try render(entries("after"), selection: 0, in: controller)
   }
 }

@@ -892,6 +892,16 @@ struct OverviewPreviewTests {
     }
     let blurred = try #require(overviewBlurredPreview(image))
     #expect(blurred.width == 256 && blurred.height == 160)
+    // The band asked for, from the top, blurred across the edge.
+    let band = try #require(overviewBlurredPreview(
+      makeRGBImage(width: 1_600, height: 1_000) { context in
+        context.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1))
+        context.fill(CGRect(x: 0, y: 500, width: 800, height: 500))
+      }, rows: 0...0.25))
+    let color = NSBitmapImageRep(cgImage: band)
+    let (left, edge) = (try #require(color.colorAt(x: 40, y: 2)), try #require(color.colorAt(x: 128, y: 2)))
+    #expect(band.height == 40 && left.redComponent > 0.5 && left.alphaComponent == 1)
+    #expect(edge.redComponent > 0.3 && edge.redComponent < left.redComponent)
   }
 
   @Test
