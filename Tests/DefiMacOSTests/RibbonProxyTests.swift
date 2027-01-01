@@ -92,6 +92,20 @@ struct RibbonProxyTests {
     #expect(store.readUnlessOverviewOpens { true } == nil)
     store.setOverviewZooming(false, monitor)
     #expect(store.readUnlessOverviewOpens { true } == true)
+    // One that opens between two pictures of a read lets no more start, and the read gives nothing.
+    for opens in [false, true] {
+      let asked = Mutex<[CGWindowID]>([])
+      let made = picturesUnlessOverviewOpens({ _, _, window, _ in asked.withLock { $0.append(window) }; return nil }, store: store) { capture in
+        for window: CGWindowID in 1...3 {
+          _ = capture(.null, [], window, [])
+          if opens { store.setOverviewZooming(true, monitor) }
+        }
+        return true
+      }
+      #expect(made == (opens ? nil : true))
+      #expect(asked.withLock { $0 } == (opens ? [1] : [1, 2, 3]))
+    }
+    store.setOverviewZooming(false, monitor)
   }
 
   @Test func untilStillWakesOnTheLandingNotBefore() async {
@@ -631,6 +645,20 @@ struct RibbonProxyTests {
     #expect(windowOpenedBefore(announcedFirst, processID: 1, shown: true))
     #expect(!windowOpenedBefore(shownFirst, processID: 1, shown: true))
     #expect(windowOpenedBefore(shownFirst, processID: 1))
+  }
+
+  @Test func aBubbleShownAgainAndAgainOutlivesTheWindowsForgotten() {
+    var opened = OpenedWindowNumbers()
+    _ = opened.note(1, processID: 1, shown: true)
+    for number in 2...CGWindowID(5 * OpenedWindowNumbers.limit) {
+      _ = opened.note(number, processID: 1, shown: true)
+      guard number.isMultiple(of: 100) else { continue }
+      let known = opened.note(1, processID: 1, shown: true)
+      #expect(known)
+    }
+    #expect(opened.count <= OpenedWindowNumbers.limit)
+    opened.forget(1)
+    #expect(opened.count == 0)
   }
 
   @Test func openedWindowLandsAtItsSlotHeightNotItsSpawnHeight() {

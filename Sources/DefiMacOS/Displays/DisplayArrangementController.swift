@@ -247,6 +247,8 @@ public final class DisplayArrangementController {
 
   private func remember(_ desk: [MonitorID: Rect]) {
     let identities = identities(of: desk)
+    // A display back under a new ID makes a new set each time.
+    if savedArrangements.count >= 32 { savedArrangements = [:] }
     savedArrangements[Set(identities.values)] = Dictionary(
       uniqueKeysWithValues: desk.map { (identities[$0.key]!, $0.value) }
     )

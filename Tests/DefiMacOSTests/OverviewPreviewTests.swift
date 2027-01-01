@@ -892,6 +892,16 @@ struct OverviewPreviewTests {
     }
     let blurred = try #require(overviewBlurredPreview(image))
     #expect(blurred.width == 256 && blurred.height == 160)
+    // The band asked for, from the top, blurred across the edge.
+    let band = try #require(overviewBlurredPreview(
+      makeRGBImage(width: 1_600, height: 1_000) { context in
+        context.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1))
+        context.fill(CGRect(x: 0, y: 500, width: 800, height: 500))
+      }, rows: 0...0.25))
+    let color = NSBitmapImageRep(cgImage: band)
+    let (left, edge) = (try #require(color.colorAt(x: 40, y: 2)), try #require(color.colorAt(x: 128, y: 2)))
+    #expect(band.height == 40 && left.redComponent > 0.5 && left.alphaComponent == 1)
+    #expect(edge.redComponent > 0.3 && edge.redComponent < left.redComponent)
   }
 
   @Test(arguments: [0...0.25, 0.3...0.6, 0.8...1] as [ClosedRange<CGFloat>])
@@ -910,7 +920,7 @@ struct OverviewPreviewTests {
     let whole = try #require(overviewBlurredRows(image, rows: 0...1))
     let same = try #require(whole.cropping(to: CGRect(x: 0, y: (CGFloat(whole.height) * rows.lowerBound).rounded(.down),
       width: CGFloat(band.width), height: CGFloat(band.height))))
-    let space = try #require(band.colorSpace)
+    let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
     let copy = try #require(CGContext(data: nil, width: band.width, height: band.height, bitsPerComponent: 8,
       bytesPerRow: band.width * 4, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
     func drawn(_ image: CGImage) throws -> [UInt8] {

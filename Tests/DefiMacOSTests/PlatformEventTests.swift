@@ -1777,6 +1777,24 @@ struct PlatformEventTests {
   }
 
   @Test
+  func processesThatQuitAreForgotten() {
+    let engine = makeTestEngine(), own = ProcessInfo.processInfo.processIdentifier
+    // Past the largest process ID macOS gives.
+    for processID in pid_t(200_000)..<200_256 {
+      _ = engine.applicationFacts(processID, nil, refresh: false)
+      engine.recordObservation(.applicationTerminated, processID: processID + 1000)
+    }
+    _ = engine.applicationFacts(own, .current, refresh: false)
+    engine.withLockedStorage {
+      #expect(Set($0.applicationFacts.keys) == [own])
+      #expect($0.terminatedProcessIDs == [201_255])
+    }
+    let input = UserInputTracker()
+    for processID in [own, 200_001, 200_002, 200_003] { input.activeProcessID = processID }
+    #expect(Set(input.snapshot.activeSince.keys) == [own, 200_002, 200_003])
+  }
+
+  @Test
   func applicationFactsStayUntilAnEventNamesTheProcess() throws {
     let engine = makeTestEngine()
     let own = getpid()

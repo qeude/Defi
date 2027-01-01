@@ -37,6 +37,7 @@ struct SidebarSlidingSelection: NSViewRepresentable {
       indicator.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.1).cgColor
       outline.addSubview(indicator, positioned: .below, relativeTo: nil)
       let center = NotificationCenter.default
+      observers.forEach(center.removeObserver)
       observers = [
         center.addObserver(forName: NSOutlineView.selectionDidChangeNotification, object: outline, queue: .main) {
           [weak self] _ in MainActor.assumeIsolated { self?.update(animated: true) }

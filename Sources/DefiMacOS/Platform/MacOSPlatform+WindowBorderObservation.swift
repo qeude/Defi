@@ -9,16 +9,33 @@ import Synchronization
 
 /// Chromium's link URL bubble is one window, reported created again each time a hovered
 /// link shows it: holding the screen for it froze the page at every link.
-private let openedWindowNumbers = Mutex<[CGWindowID: (processID: pid_t, shown: Bool)]>([:])
+private let openedWindowNumbers = Mutex(OpenedWindowNumbers())
+
+/// Nothing says that a window Defi never managed closed, so the ones longest unseen are forgotten.
+struct OpenedWindowNumbers {
+  static let limit = 1024
+  private var windows: [CGWindowID: (processID: pid_t, shown: Bool, seen: UInt64)] = [:]
+  private var clock: UInt64 = 0
+  var count: Int { windows.count }
+
+  mutating func note(_ number: CGWindowID, processID: pid_t, shown: Bool) -> Bool {
+    let before = windows[number]
+    clock += 1
+    windows[number] = (processID, shown || before?.shown == true, clock)
+    if windows.count > Self.limit {
+      let oldest = windows.values.map(\.seen).sorted()[Self.limit / 2]
+      windows = windows.filter { $0.value.seen > oldest }
+    }
+    return shown ? before?.shown == true : before != nil
+  }
+
+  mutating func forget(_ processID: pid_t) { windows = windows.filter { $0.value.processID != processID } }
+}
 
 /// `shown`: WindowServer shows it now. Accessibility can announce a window first: its first showing still opens it.
 func windowOpenedBefore(_ number: CGWindowID?, processID: pid_t, shown: Bool = false) -> Bool {
   guard let number else { return false }
-  return openedWindowNumbers.withLock { opened in
-    let before = opened[number]
-    opened[number] = (processID, shown || before?.shown == true)
-    return shown ? before?.shown == true : before != nil
-  }
+  return openedWindowNumbers.withLock { $0.note(number, processID: processID, shown: shown) }
 }
 
 /// Switching native tabs orders one window out and shows another in its place: the ring stays for that one.
@@ -239,7 +256,7 @@ extension MacOSPlatform {
       [weak self] kind, processID, element in
       let processID = positiveProcessID(processID)
       if kind == .applicationTerminated, let processID {
-        openedWindowNumbers.withLock { $0 = $0.filter { $0.value.processID != processID } }
+        openedWindowNumbers.withLock { $0.forget(processID) }
       }
       // A helper or an app Defi never read quits with no window to drop.
       if kind == .applicationTerminated, let processID, let self,

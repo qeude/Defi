@@ -23,7 +23,8 @@ and chunking bounded single sections but could not remove the shared thread.
   the last screen update the main thread submitted, and holds a lock meanwhile.
   From another thread, that update may still sit in a commit which needs the same
   lock: both threads then stop for half a second, until SkyLight gives up. Snapshots
-  read there, through `SnapshotEngine.onMain`. Captures cannot, at 10 ms each.
+  read there, through `SnapshotEngine.onMain`. Captures cannot, at 10 ms each: the
+  list they need is read on the main thread first.
 - Accessibility writes run on per-process queues, and a newer frame starts without
   waiting for an application that has not answered the last one, so one slow
   application cannot delay writes to another.

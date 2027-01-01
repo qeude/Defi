@@ -148,6 +148,13 @@ public final class CheatsheetController {
     }
   }
 
+  public func dismantle() {
+    closingEnd?.cancel()
+    idleRelease?.cancel()
+    for panel in [panel, closingPanel, idle?.panel] { panel?.close() }
+    (panel, closingPanel, idle) = (nil, nil, nil)
+  }
+
   private func finishClosing() {
     guard let closingPanel else { return }
     self.closingPanel = nil

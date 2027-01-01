@@ -129,7 +129,10 @@ extension MacOSPlatform {
     // The layout opened it already, and took the hold over.
     guard !lastSnapshotWindows.contains(where: { $0.id.rawValue == UInt64(guess.number) && !$0.floating }) else { return }
     // An app launches once: its helper windows say nothing of the ones it makes later.
-    if !launching { wrongOpeningGuesses.insert(guess.processID) }
+    if !launching {
+      wrongOpeningGuesses = wrongOpeningGuesses.filter(processIsRunning)
+      wrongOpeningGuesses.insert(guess.processID)
+    }
     RibbonProxyPresenter.releaseHolds()
   }
 }

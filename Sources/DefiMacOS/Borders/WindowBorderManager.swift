@@ -418,6 +418,11 @@ final class WindowBorderManager {
     if radii != reportedRadii {
       reportedRadii = radii
       NavigationActor.enqueue {
+        // Each motion prunes them, and none runs without the overlay.
+        if !RibbonProxyPresenter.enabled {
+          RibbonProxyPresenter.cornerRadii = RibbonProxyPresenter.cornerRadii.filter { trackedWindowIDs.contains($0.key) }
+          RibbonProxyPresenter.screenFittedWindowIDs.formIntersection(trackedWindowIDs)
+        }
         RibbonProxyPresenter.cornerRadii.merge(radii) { $1 }
       }
     }

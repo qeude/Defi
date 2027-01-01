@@ -22,7 +22,7 @@ FLAGS=(-swift-version 6 -target "$(uname -m)-apple-macos15.4" -sdk "$(xcrun --sh
   -plugin-path "$DEVELOPER/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/host/plugins/testing")
 
 # Each module after those it imports, as in Package.swift; the modules of a line do not import each other.
-LEVELS=("DefiModel" "DefiCore DefiConfig" "DefiRuntime DefiIPC DefiMacOS" "DefiUI DefiCLI" "DefiDaemon"
+LEVELS=("DefiModel DefiPictureCapture" "DefiCore DefiConfig" "DefiRuntime DefiIPC DefiMacOS" "DefiUI DefiCLI DefiPictures" "DefiDaemon"
   "DefiModelTests DefiCoreTests DefiConfigTests DefiRuntimeTests DefiIPCTests DefiCLITests DefiMacOSTests DefiDaemonTests")
 imports() { sources "$1" | xargs grep -hoE '^(@testable |package |public )*import Defi[A-Za-z]+' | grep -oE 'Defi[A-Za-z]+$' | sort -u; }
 

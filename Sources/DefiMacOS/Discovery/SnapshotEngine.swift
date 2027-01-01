@@ -49,7 +49,10 @@ final class SnapshotEngine: @unchecked Sendable {
     let facts = readApplicationFacts(processID, application)
     // An event that named the process during the read makes this read stale: do not keep it.
     withLockedStorage {
-      if $0.applicationFactsGeneration == generation { $0.applicationFacts[processID] = .some(facts) }
+      guard $0.applicationFactsGeneration == generation else { return }
+      // Not every process that owns a window is announced when it quits.
+      if $0.applicationFacts.count >= 256 { $0.applicationFacts = $0.applicationFacts.filter { processIsRunning($0.key) } }
+      $0.applicationFacts[processID] = .some(facts)
     }
     return facts
   }
@@ -175,7 +178,11 @@ final class SnapshotEngine: @unchecked Sendable {
       default: break
       }
       if let processID { storage.unresponsiveRetries[processID] = nil }
-      if let processID, kind == .applicationTerminated { storage.terminatedProcessIDs.insert(processID) }
+      if let processID, kind == .applicationTerminated {
+        // Only what was read of a process can still name it.
+        storage.terminatedProcessIDs = storage.terminatedProcessIDs.filter { storage.applications[$0] != nil }
+        storage.terminatedProcessIDs.insert(processID)
+      }
       if let processID, kind == .application { storage.terminatedProcessIDs.remove(processID) }
       if kind == .applicationTerminated || (kind == .windows && windowID != nil) {
         let invalidated = kind == .applicationTerminated

@@ -27,7 +27,9 @@ DEFI_CODESIGN_IDENTITY="$IDENTITY" \
   "$ROOT_DIR/script/build_and_run.sh" --stage
 
 [[ "$(lipo -archs "$APP_BUNDLE/Contents/MacOS/defi-daemon")" == "arm64" ]] || exit 1
+PICTURES_BINARY="$APP_BUNDLE/Contents/XPCServices/com.qeude.defi.pictures.xpc/Contents/MacOS/defi-pictures"
 [[ "$(lipo -archs "$APP_BUNDLE/Contents/MacOS/defi")" == "arm64" ]] || exit 1
+[[ "$(lipo -archs "$PICTURES_BINARY")" == "arm64" ]] || exit 1
 codesign --verify --deep --strict --verbose=2 "$APP_BUNDLE"
 codesign -dvv "$APP_BUNDLE" 2>&1 \
   | grep -F "Authority=$IDENTITY" >/dev/null
@@ -41,7 +43,7 @@ if find "$APP_BUNDLE" -type f \( \
 fi
 
 if strings "$APP_BUNDLE/Contents/MacOS/defi-daemon" \
-    "$APP_BUNDLE/Contents/MacOS/defi" \
+    "$APP_BUNDLE/Contents/MacOS/defi" "$PICTURES_BINARY" \
   | grep -Ei '/Users/|[[:alnum:]._%+-]+@[[:alnum:].-]+\.[[:alpha:]]{2,}' \
     >/dev/null; then
   echo "Release binaries contain a personal path or email address" >&2
@@ -59,8 +61,8 @@ unlink "$CHECKSUM_PATH" >/dev/null 2>&1 || true
 
 # What ships has no local symbols: this names the functions of a crash report.
 uuids() { /usr/bin/xcrun dwarfdump --uuid "$@" | cut -d ' ' -f 2 | sort; }
-[[ "$(uuids "$APP_BUNDLE/Contents/MacOS/defi-daemon" "$APP_BUNDLE/Contents/MacOS/defi")" == "$(uuids "$APP_BUNDLE.dSYM")" ]] || {
-  echo "$APP_BUNDLE.dSYM does not hold the symbols of both binaries" >&2
+[[ "$(uuids "$APP_BUNDLE/Contents/MacOS/defi-daemon" "$APP_BUNDLE/Contents/MacOS/defi" "$PICTURES_BINARY")" == "$(uuids "$APP_BUNDLE.dSYM")" ]] || {
+  echo "$APP_BUNDLE.dSYM does not hold the symbols of every binary" >&2
   exit 1
 }
 unlink "$SYMBOLS_PATH" >/dev/null 2>&1 || true

@@ -201,7 +201,16 @@ window whose Space slides is frozen. The hidden set lags a landing by up to 75 m
 showing one point counts as parked too, and the overlay lifts only once the covers are placed
 under it. Without the symbols, the cover is put back at the next layout pass. macOS announces no change of the desktop
 picture, so Defi compares the covered corners with the desktop: every frame or two after a
-hint, then less and less often, down to every 2 seconds. Without Screen Recording there is
+hint, then less and less often, down to every 2 seconds, or 10 while nobody uses the Mac. WindowServer never frees 16 KB of each picture
+made from a list of windows (macOS 27.3), and this check alone cost it over 2 GB a day: each capture names one
+window, and Defi stacks the pictures over the desktop it already has. Each costs about 16 ms, one after the other, so only
+windows near the edge are read, and parked windows of one app at the same place once. Each picture
+of a window also leaks 176 bytes into the process that asks for it, whichever CoreGraphics or
+SkyLight function makes it. ScreenCaptureKit does not, but takes four times as long and failed for
+34 pictures out of 200 asked for in a row. So an XPC service in the bundle, `defi-pictures`, asks
+for them, linking nothing of Defi but the module `DefiPictureCapture`, and is replaced every 1000 pictures or more, while nobody uses the Mac. It has Defi's
+Screen Recording permission, and needs `JoinExistingSession` to capture anything. Defi captures by
+itself when the service does not answer. Without Screen Recording there is
 no wallpaper to draw, and a 1 pt black line covers the sliver but not the shadow. While
 the daemon restarts, nothing covers either.
 

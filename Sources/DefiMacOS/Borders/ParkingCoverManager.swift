@@ -590,6 +590,7 @@ final class ParkingCoverManager {
     let arrangement = arrangement, hidden = currentHidden(), drops = guardDrops, focused = focused?.window
     let windows = arrangement.windows.filter { !hidden.contains(WindowID(rawValue: UInt64($0))) }
     let areas = arrangement.shown.compactMap { key in strips[key]?.area.map { (key, $0) } }
+    let infos = onScreenWindowInfos(), desktops = Dictionary(uniqueKeysWithValues: areas.map { ($0.0, desktop($0.0, in: $0.1)) })
     let shaded = arrangement.shaded, reach = arrangement.reach, guards = strips.compactMapValues(\.guardID)
     let known = knownLights
     // What the desktop shows otherwise, `wallpaperChanged` finds.
@@ -600,15 +601,18 @@ final class ParkingCoverManager {
       }
     }
     let own = Set(strips.values.flatMap(\.windowIDs)).union(hidden.compactMap { CGWindowID(exactly: $0.rawValue) })
+    // What prepares the light, or gives it back, also needs the screen as it is.
+    let lit = !parkingLiveFilters ? [] : areas.map(\.0).filter { key in
+      shaded[key].map { !$0.openings.isEmpty } ?? (prepares && reach[key].map { !$0.openings.isEmpty && !$0.parked.isEmpty } == true)
+    }
+    let reads = settled == nil ? areas : []
+    let guardReads = reads.map { stackRead(windows, in: $0.1, over: desktops[$0.0] ?? nil, among: infos) }
+      + areas.filter { lit.contains($0.0) }.map { screenRead($0.1, under: guards[$0.0], over: desktops[$0.0] ?? nil, without: own, among: infos) }
+    let shadowReads = Dictionary(uniqueKeysWithValues: areas.compactMap { key, area in
+      (shaded[key] ?? reach[key]).map { (key, shadowRead($0.parked, in: area, among: infos)) }
+    })
     let (pictures, lifts, ready) = await Task.detached(priority: priority) {
-      let infos = onScreenWindowInfos()
-      // What prepares the light, or gives it back, also needs the screen as it is.
-      let lit = !parkingLiveFilters ? [] : areas.map(\.0).filter { key in
-        shaded[key].map { !$0.openings.isEmpty } ?? (prepares && reach[key].map { !$0.openings.isEmpty && !$0.parked.isEmpty } == true)
-      }
-      let reads = settled == nil ? areas : []
-      let images = windowCaptureAreas?(reads.map { desktopRead($0.1, under: windows, among: infos) }
-        + areas.filter { lit.contains($0.0) }.map { screenRead($0.1, under: guards[$0.0], without: own, among: infos) }) ?? []
+      let images = windowCaptureAreas?(guardReads) ?? []
       let pictures = settled.map { settled in areas.compactMap { key, area in settled.pictures[key].map { (key, area, $0.0) } } }
         ?? zip(reads, images).compactMap { area, image in image.map { (area.0, area.1, $0) } }
       let screens = Dictionary(uniqueKeysWithValues: zip(areas.map(\.0).filter(lit.contains), images.dropFirst(reads.count)))
@@ -618,13 +622,13 @@ final class ParkingCoverManager {
       for (key, area, _) in pictures where parkingLiveFilters && shaded[key] == nil && prepares {
         guard let shade = reach[key], let screen = screens[key] else { continue }
         if let light = known.last(where: { $0.shade == shade })?.light { ready[key] = (shade, light, screen); continue }
-        guard let shadows = windowCaptureArea?(shade.parked, area), let light = parkingShadowLift(screen, shadows: shadows, shapes: nil,
+        guard let shadows = shadowReads[key].flatMap(parkingRead), let light = parkingShadowLift(screen, shadows: shadows, shapes: nil,
           over: shade.openings.map { $0.offsetBy(dx: -area.minX, dy: -area.minY) }, size: area.size) else { continue }
         ready[key] = (shade, light, screen)
       }
       for (key, area, picture) in pictures {
-        guard parkingLiveFilters, let shade = shaded[key], !shade.openings.isEmpty, let shadows = windowCaptureArea?(shade.parked, area),
-          let shapes = windowCaptureArea?(shade.windows, area) else { continue }
+        guard parkingLiveFilters, let shade = shaded[key], !shade.openings.isEmpty, let shadows = shadowReads[key].flatMap(parkingRead),
+          let shapes = parkingRead(WindowAreaRead(windows: shade.windows, area: area)) else { continue }
         func local(_ frames: [CGRect]) -> [CGRect] { frames.map { $0.offsetBy(dx: -area.minX, dy: -area.minY) } }
         let screen = screens[key]
         lifts[key] = parkingShadowLift(screen ?? picture, shadows: shadows, shapes: shapes, over: local(shade.openings), under: local(shade.front),
@@ -674,7 +678,7 @@ final class ParkingCoverManager {
           arrangement.shaded[key].flatMap { shade in strips[key]?.area.map { ($0, shade.windows, content) } }
         }
         let changed = await Task.detached(priority: .utility) {
-          shown.contains { area, windows, content in windowCaptureArea?(windows, area).map { !parkingImagesMatch($0, content) } == true }
+          shown.contains { area, windows, content in parkingRead(WindowAreaRead(windows: windows, area: area)).map { !parkingImagesMatch($0, content) } == true }
         }.value
         if changed { await drawGuards(priority: .userInitiated) }
         if leavesBuried, !liftIsBrief, ProcessInfo.processInfo.systemUptime >= expectedUntil { for strip in strips.values { strip.boundLift(false) } }
@@ -707,9 +711,13 @@ final class ParkingCoverManager {
     }
     let desktopSpace = parkingCoverSpaces()
     let granted = ScreenCaptureAccess.shared.isGranted()
+    let infos = granted ? onScreenWindowInfos() : []
+    let edges = displays.map { display, bounds in
+      (display, bounds, ParkingCoverEdge.allCases.map { desktopRead(parkingCoverStrip($0, of: bounds), among: infos) })
+    }
     let captured: [CGDirectDisplayID: ParkingWallpaper] = !granted ? [:] : await Task.detached(priority: .userInitiated) {
       var result: [CGDirectDisplayID: ParkingWallpaper] = [:]
-      for (display, bounds) in displays { result[display] = captureParkingWallpaper(bounds) }
+      for (display, bounds, reads) in edges { result[display] = captureParkingWallpaper(bounds, reads) }
       return result
     }.value
     guard enabled else { return }
@@ -733,6 +741,7 @@ final class ParkingCoverManager {
     knownLights = []
     guardedPicture = nil
     for (key, strip) in strips where next[key.display] == nil { strip.close(); strips[key] = nil }
+    forgetClosedStrips()
     ParkingEdgeLineManager.shared.refresh()
     update()
   }
@@ -767,10 +776,13 @@ final class ParkingCoverManager {
         }
         changes = changed ? changes + 1 : 0
         // Followed frame by frame for a fade; a picture that never rests is worth ten reads a second.
-        pause = !changed || lacksWallpaper ? min(pause * 1.25, 2) : changes < 120 ? 0.016 : 0.1
+        pause = !changed || lacksWallpaper ? min(pause * 1.25, parkingLongestPause()) : changes < 120 ? 0.016 : 0.1
       }
     }
   }
+
+  /// The desktop under a guard, from the picture the covers show: `wallpaperChanged` keeps that one right.
+  private func desktop(_ key: Key, in area: CGRect) -> CGImage? { wallpapers[key.display]?.part(key.edge, in: area) }
 
   private func wallpaperChanged() async -> Bool {
     guard reads, !RibbonProxyStore.shared.isMoving else { return false }
@@ -788,15 +800,15 @@ final class ParkingCoverManager {
       let area = parkingCoverStrip(.left, of: wallpaper.display)
       if let part = wallpaper.part(.left, in: area) { samples.append((area, part)) }
     }
-    let guards = strips.compactMap { key, strip in
-      spaces(key.display) == key.space ? strip.guarded.map { ($0, strip.area ?? .zero) } : nil
+    let infos = onScreenWindowInfos(), windows = arrangement.windows, armed = guardArming
+    let guards = strips.compactMap { key, strip -> (CGImage, WindowAreaRead)? in
+      guard spaces(key.display) == key.space, let guarded = strip.guarded, let area = strip.area else { return nil }
+      return (guarded, stackRead(windows, in: area, over: desktop(key, in: area), among: infos))
     }
-    let windows = arrangement.windows, armed = guardArming
+    let reads = guards.map(\.1) + samples.map { desktopRead($0.0, among: infos) }
     // No event reports a window Defi does not watch.
     let (stale, changed) = await Task.detached(priority: .utility) { [samples] in
-      let infos = onScreenWindowInfos()
-      let images = windowCaptureAreas?(guards.map { desktopRead($0.1, under: windows, among: infos) }
-        + samples.map { desktopRead($0.0, among: infos) }) ?? []
+      let images = windowCaptureAreas?(reads) ?? []
       func differs(_ shown: [CGImage], _ read: ArraySlice<CGImage?>) -> Bool {
         zip(shown, read).contains { shown, read in read.map { !parkingImagesMatch($0, shown) } == true }
       }
@@ -818,6 +830,8 @@ final class ParkingCoverManager {
     strips = [:]
     wallpapers = [:]
     prepared = [:]
+    lifted = [:]
+    knownGuards = []
     knownLights = []
   }
 
@@ -832,8 +846,14 @@ final class ParkingCoverManager {
       strip.close()
       return false
     }
+    forgetClosedStrips()
     refreshWallpaper()
     update()
+  }
+
+  private func forgetClosedStrips() {
+    prepared = prepared.filter { strips[$0.key] != nil }
+    lifted = lifted.filter { strips[$0.key] != nil }
   }
 }
 
@@ -874,12 +894,16 @@ func parkingCoverStrip(_ edge: ParkingCoverEdge, of display: Rect) -> CGRect {
     width: parkingCoverWidth, height: display.height)
 }
 
-private func captureParkingWallpaper(_ display: Rect) -> ParkingWallpaper? {
-  let infos = onScreenWindowInfos(), edges = ParkingCoverEdge.allCases
-  let read = windowCaptureAreas?(edges.map { desktopRead(parkingCoverStrip($0, of: display), among: infos) }) ?? []
+private func captureParkingWallpaper(_ display: Rect, _ reads: [WindowAreaRead]) -> ParkingWallpaper? {
+  let edges = ParkingCoverEdge.allCases, read = windowCaptureAreas?(reads) ?? []
   let images = Dictionary(uniqueKeysWithValues: zip(edges, read)).compactMapValues { $0 }
   guard images.count == edges.count else { return nil }
   return ParkingWallpaper(display: display, images: images, isBlack: images.values.allSatisfy(ribbonProxyImageIsBlack))
+}
+
+private func parkingLongestPause() -> TimeInterval {
+  let anyInput = CGEventType(rawValue: ~0)!
+  return CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: anyInput) < 30 ? 2 : 10
 }
 
 /// The desktop reads black up to 85 ms before macOS says that a full-screen Space is in front (macOS 27.3).
@@ -888,30 +912,46 @@ func parkingBlackIsWallpaper(space: UInt64, seenFor seconds: TimeInterval) -> Bo
 }
 
 /// Every window on screen, desktop included. WindowServer describes them all at each call: one for all the areas
-/// of a read.
-private func onScreenWindowInfos() -> [ScreenWindow] {
-  RibbonProxyStore.shared.readUnlessOverviewOpens { screenWindows(includingDesktop: true) } ?? []
-}
+/// of a read, on the main thread (see docs/internals/runtime-isolation.md).
+@MainActor private func onScreenWindowInfos() -> [ScreenWindow] { screenWindows(includingDesktop: true) }
 
 private func isWindowManager(_ processID: pid_t) -> Bool {
   var name = [CChar](repeating: 0, count: 64)
   return proc_name(processID, &name, UInt32(name.count)) > 0 && strcmp(name, "WindowManager") == 0
 }
 
-/// The desktop in an area, with some windows over it, front to back.
-private func desktopRead(_ area: CGRect, under windows: [CGWindowID] = [], among infos: [ScreenWindow]) -> WindowAreaRead {
-  let ids = infos.filter { $0.layer < 0 && $0.bounds.intersects(area) }.map(\.id)
-  return WindowAreaRead(windows: ids.isEmpty ? [] : windows + ids, area: area)
+private func parkingRead(_ read: WindowAreaRead) -> CGImage? { windowCaptureAreas?([read])[0] }
+
+/// The desktop in an area.
+private func desktopRead(_ area: CGRect, among infos: [ScreenWindow]) -> WindowAreaRead {
+  WindowAreaRead(area: area, desktop: infos.first { $0.layer < 0 && $0.bounds.intersects(area) }.map { .from($0.id) })
+}
+
+/// Some windows over the desktop, front to back: those that reach the area, shadow included.
+private func stackRead(_ windows: [CGWindowID], in area: CGRect, over desktop: CGImage?, among infos: [ScreenWindow]) -> WindowAreaRead {
+  let near = Set(infos.filter { $0.bounds.intersects(area.insetBy(dx: -64, dy: -64)) }.map(\.id))
+  return WindowAreaRead(windows: windows.filter(near.contains), area: area,
+    desktop: desktop.map { .picture($0) } ?? desktopRead(area, among: infos).desktop)
 }
 
 /// What the screen shows in an area under a guard, dims and rings included, without some windows.
-private func screenRead(_ area: CGRect, under guardID: CGWindowID?, without: Set<CGWindowID>,
+private func screenRead(_ area: CGRect, under guardID: CGWindowID?, over desktop: CGImage?, without: Set<CGWindowID>,
   among infos: [ScreenWindow]) -> WindowAreaRead {
-  let near = area.insetBy(dx: -64, dy: -64)
   let below = guardID.flatMap { id in infos.firstIndex { $0.id == id } }.map { infos[($0 + 1)...] } ?? infos[...]
-  let ids = below.filter { $0.layer <= elevatedWindowDimLevel && $0.bounds.intersects(near) }.map(\.id)
-    .filter { !without.contains($0) }
-  return WindowAreaRead(windows: ids, area: area)
+  let ids = below.filter { (0...elevatedWindowDimLevel).contains($0.layer) }.map(\.id).filter { !without.contains($0) }
+  return stackRead(ids, in: area, over: desktop, among: infos)
+}
+
+/// The shadows of parked windows. Those of one app parked at the same place cast the same one: read once.
+private func shadowRead(_ parked: [CGWindowID], in area: CGRect, among infos: [ScreenWindow]) -> WindowAreaRead {
+  let known = Dictionary(infos.map { ($0.id, $0) }) { first, _ in first }
+  var alike: [[AnyHashable]: CGWindowID] = [:]
+  return WindowAreaRead(windows: parked.map { number in
+    guard let window = known[number] else { return number }
+    let key: [AnyHashable] = [window.processID, window.bounds]
+    alike[key] = alike[key] ?? number
+    return alike[key]!
+  }, area: area)
 }
 
 private func parkingImagesMatch(_ first: CGImage, _ second: CGImage) -> Bool {

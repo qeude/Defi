@@ -52,6 +52,7 @@ let package = Package(
     .library(name: "DefiUI", targets: ["DefiUI"]),
     .executable(name: "defi-daemon", targets: ["DefiDaemon"]),
     .executable(name: "defi", targets: ["DefiCLI"]),
+    .executable(name: "defi-pictures", targets: ["DefiPictures"]),
   ],
   dependencies: [
     .package(url: "https://github.com/dduan/TOMLDecoder.git", from: "0.4.5"),
@@ -77,9 +78,10 @@ let package = Package(
       name: "DefiIPC",
       dependencies: ["DefiModel", "DefiCore"]
     ),
+    .target(name: "DefiPictureCapture"),
     .target(
       name: "DefiMacOS",
-      dependencies: ["DefiModel", "DefiCore", "DefiConfig"]
+      dependencies: ["DefiModel", "DefiCore", "DefiConfig", "DefiPictureCapture"]
     ),
     .target(
       name: "DefiUI",
@@ -97,6 +99,10 @@ let package = Package(
         "DefiUI",
       ],
       linkerSettings: sdkLinkerFlags.isEmpty ? [] : [.unsafeFlags(sdkLinkerFlags)]
+    ),
+    .executableTarget(
+      name: "DefiPictures",
+      dependencies: ["DefiPictureCapture"]
     ),
     .executableTarget(
       name: "DefiCLI",
@@ -134,6 +140,7 @@ let package = Package(
       name: "DefiMacOSTests",
       dependencies: [
         "DefiMacOS",
+        "DefiPictureCapture",
         "DefiUI",
         "DefiRuntime",
         "DefiConfig",

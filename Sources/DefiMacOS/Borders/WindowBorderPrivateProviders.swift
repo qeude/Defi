@@ -442,6 +442,7 @@ final class WindowCornerRadiusProvider {
     square = square.filter { windowIDs.contains($0.key) || now - $0.value.retainedAt < 120 }
     cache = cache.filter { windowIDs.contains($0.key) || now - $0.value.retainedAt < 120 }
     fitted = fitted.filter { windowIDs.contains($0.key) || now - $0.value < 120 }
+    radiusByProcess = radiusByProcess.filter { processIsRunning($0.key) }
     for windowID in windowIDs {
       if fitted[windowID] != nil { fitted[windowID] = now }
       cache[windowID]?.retainedAt = now

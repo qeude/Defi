@@ -189,6 +189,14 @@ final class OverviewView: NSView {
     outgoingPreviews.removeAll(keepingCapacity: false)
     previewOpacities.removeAll()
     revealing.removeAll()
+    drag = nil
+    dragLayer.isHidden = true
+    dragTitle.string = nil
+    dragPreview.contents = nil
+    if let snapshot {
+      let apps = Set(snapshot.windows.values.map(\.appID))
+      iconCache = iconCache.filter { apps.contains($0.key) }
+    }
     // Titles and icons stay: bounded (4 MB, current windows only), and drawing them again cost
     // every opening ~15 ms.
     titleCache.trim()

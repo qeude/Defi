@@ -151,10 +151,7 @@ private func windowCaptureFrameFullyOnScreen(_ frame: Rect) -> Bool {
 }
 
 private func windowCaptureShownFrame(_ id: WindowID) -> Rect? {
-  RibbonProxyStore.shared.readUnlessOverviewOpens {
-    CGWindowID(exactly: id.rawValue)
-      .flatMap { ribbonProxyWindowDescriptions([$0]).first { $0.cgWindowIsOnscreen }?.cgWindowRect }
-  }
+  CGWindowID(exactly: id.rawValue).flatMap(windowShownFrame)
 }
 
 let windowCaptureService = WindowCaptureService(

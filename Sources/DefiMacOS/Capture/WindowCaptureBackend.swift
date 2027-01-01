@@ -1,6 +1,7 @@
 import CoreGraphics
 import Darwin
 import DefiModel
+import DefiPictureCapture
 import Dispatch
 import Foundation
 import Synchronization
@@ -8,68 +9,101 @@ import Synchronization
 typealias WindowCaptureDirect = @Sendable ([CGWindowID]) -> [CGImage]?
 typealias WindowCaptureComposite = @Sendable (CGWindowID, CGRect) -> CGImage?
 
-// Private, read-only and optional: SkyLight's window capture reads the window's
-// own buffer in tens of milliseconds where a ScreenCaptureKit screenshot costs
-// about a second here. Missing symbols leave ScreenCaptureKit as the only path.
-private let windowCaptureDirectRaw: (@Sendable ([CGWindowID]) -> [CGImage]?)? = {
-  typealias Capture = @convention(c) (Int32, UnsafeMutablePointer<CGWindowID>, UInt32, UInt32)
-    -> Unmanaged<CFArray>?
-  guard let connection = SkyLight.mainConnectionID,
-    let capture: Capture = SkyLight.symbol("CGSHWCaptureWindowList", "SLSHWCaptureWindowList")
-  else { return nil }
-  let connectionID = connection()
-  return { windowIDs in
+private let windowListImage: WindowListImage? = windowListImageDirect.map { direct in
+  guard let process = PictureProcess.shared else { return direct }
+  return { process.picture($0, $1, $2, $3, otherwise: direct) }
+}
+
+/// What several pictures make, or nothing once the Overview opens: none starts during its zoom, which waits for the one
+/// under way, and a result that misses some of them is worse than none.
+func picturesUnlessOverviewOpens<Output>(_ capture: @escaping WindowListImage, store: RibbonProxyStore = .shared,
+  _ make: (WindowListImage) -> Output?) -> Output? {
+  let isRefused = Atomic(false)
+  let output = make { rect, windows, windowID, image in
+    let picture: CGImage?? = isRefused.load(ordering: .relaxed) ? nil
+      : store.readUnlessOverviewOpens { .some(capture(rect, windows, windowID, image)) }
+    if picture == nil { isRefused.store(true, ordering: .relaxed) }
+    return picture ?? nil
+  }
+  return isRefused.load(ordering: .relaxed) ? nil : output
+}
+
+private let windowCaptureDirectRaw: (@Sendable ([CGWindowID]) -> [CGImage]?)? = windowListImage.map { capture in
+  { @Sendable (windowIDs: [CGWindowID]) -> [CGImage]? in
     // Only windows WindowServer shows: macOS 27 draws an alert through a separate host
     // window, and capturing the alert's own hidden window blanks it until it redraws.
-    var windowIDs = ribbonProxyWindowDescriptions(windowIDs)
-      .filter { ($0[kCGWindowIsOnscreen as String] as? Bool) == true }
-      .compactMap { ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value }
-    guard !windowIDs.isEmpty else { return nil }
-    // Ignore the global clip shape; bit 15 keeps the parts beyond the display, so a
-    // parked window comes whole rather than as its one-point strip.
-    // Full backing resolution (no nominal-resolution flag): crisp text on Retina.
+    let shown = onMainThread { ribbonProxyWindowDescriptions(windowIDs).filter(\.cgWindowIsOnscreen).compactMap(\.cgWindowID) }
+    guard !shown.isEmpty else { return nil }
     return MotionSignpost.cause("capture") {
-      capture(connectionID, &windowIDs, UInt32(windowIDs.count), 1 << 11 | 1 << 15)?
-        .takeRetainedValue() as? [CGImage]
+      picturesUnlessOverviewOpens(capture) { capture in
+        // Without a rect, a parked window comes whole rather than as its one-point strip.
+        shown.compactMap { capture(.null, .optionIncludingWindow, $0, [.boundsIgnoreFraming, .bestResolution]) }
+      }
     }
   }
-}()
+}
 
-// Public CoreGraphics capture, resolved dynamically because newer SDKs mark the symbol
-// unavailable. Including the window with the onscreen content below it gives Liquid Glass
+/// SkyLight holds a lock while the main thread's last screen update is under way: see docs/internals/runtime-isolation.md.
+/// Only from a thread whose caller waits with a deadline.
+private func onMainThread<Output: Sendable>(_ read: @Sendable () -> Output) -> Output {
+  Thread.isMainThread ? read() : DispatchQueue.main.sync(execute: read)
+}
+
+/// Where WindowServer shows a window, nil while it does not.
+let windowShownFrame: @Sendable (CGWindowID) -> Rect? = boundedCapture(deadline: { _ in windowCaptureDeadline }) { number in
+  onMainThread { ribbonProxyWindowDescriptions([number]).first { $0.cgWindowIsOnscreen }?.cgWindowRect }
+}
+
+// Including the window with the onscreen content below it gives Liquid Glass
 // its real backdrop; capturing the window alone flattens it to an opaque grey.
-private let windowCaptureCompositeRaw: (@Sendable (CGWindowID, CGRect) -> CGImage?)? = {
-  typealias Capture = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
-  guard let coreGraphics = dlopen(
-    "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", RTLD_LAZY),
-    let symbol = dlsym(coreGraphics, "CGWindowListCreateImage")
-  else { return nil }
-  let capture = unsafeBitCast(symbol, to: Capture.self)
-  let listOptions: UInt32 = (1 << 2) | (1 << 3)
-  let imageOptions: UInt32 = (1 << 0) | (1 << 3)
-  return { windowID, rect in
+private let windowCaptureCompositeRaw: (@Sendable (CGWindowID, CGRect) -> CGImage?)? = windowListImage.map { capture in
+  { @Sendable (windowID: CGWindowID, rect: CGRect) -> CGImage? in
     guard rect.width >= 1, rect.height >= 1 else { return nil }
-    return capture(rect, listOptions, windowID, imageOptions)?.takeRetainedValue()
+    return capture(rect, [.optionOnScreenBelowWindow, .optionIncludingWindow], windowID, [.boundsIgnoreFraming, .bestResolution])
   }
-}()
+}
 
-/// The windows given, front to back, as WindowServer composes them in an area: pixel for pixel what the
-/// screen shows without the others. Public CoreGraphics too, and it lights no recording indicator.
-private let windowCaptureAreaRaw: (@Sendable ([CGWindowID], CGRect) -> CGImage?)? = {
-  typealias Capture = @convention(c) (CGRect, CFArray, UInt32) -> Unmanaged<CGImage>?
-  guard let coreGraphics = dlopen(
-    "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", RTLD_LAZY),
-    let symbol = dlsym(coreGraphics, "CGWindowListCreateImageFromArray")
-  else { return nil }
-  let capture = unsafeBitCast(symbol, to: Capture.self)
-  let bestResolution: UInt32 = 1 << 3
-  return { windowIDs, area in
-    // Raw window numbers, not boxed objects.
-    var numbers = windowIDs.map { UnsafeRawPointer(bitPattern: Int($0)) }
-    guard let list = CFArrayCreate(nil, &numbers, numbers.count, nil) else { return nil }
-    return RibbonProxyStore.shared.readUnlessOverviewOpens { capture(area, list, bestResolution)?.takeRetainedValue() }
+/// A reader for the areas of one batch, which reads a window they share once. Lights no recording indicator.
+private let windowCaptureAreaReader: (@Sendable () -> (WindowAreaRead) -> CGImage?)? = windowListImage.map { capture in
+  { @Sendable () -> (WindowAreaRead) -> CGImage? in
+    var known: [CGRect: [CGWindowID: CGImage]] = [:]
+    return { read in
+      picturesUnlessOverviewOpens(capture) { capture in
+        windowAreaPicture(read, window: { windowID in
+          if let picture = known[read.area]?[windowID] { return picture }
+          let picture = capture(read.area, .optionIncludingWindow, windowID, .bestResolution)
+          known[read.area, default: [:]][windowID] = picture
+          return picture
+        }, from: { capture(read.area, [.optionOnScreenBelowWindow, .optionIncludingWindow], $0, .bestResolution) })
+      }
+    }
   }
-}()
+}
+
+/// What the screen shows in an area without the rest, shadows included, within 4 levels out of 255 of what
+/// WindowServer composes itself.
+func windowAreaPicture(_ read: WindowAreaRead, window: (CGWindowID) -> CGImage?, from: (CGWindowID) -> CGImage?) -> CGImage? {
+  var desktop: CGImage?
+  switch read.desktop {
+  case .picture(let picture): desktop = picture
+  case .from(let windowID):
+    desktop = from(windowID)
+    // Windows over nothing are no picture of the screen. One that just closed is only left out.
+    if desktop == nil { return nil }
+  case nil: break
+  }
+  guard !read.windows.isEmpty else { return desktop }
+  var pictures: [CGWindowID: CGImage] = [:]
+  for windowID in Set(read.windows) { pictures[windowID] = window(windowID) }
+  let layers = (read.windows.map { pictures[$0] } + [desktop]).compactMap { $0 }
+  guard let first = layers.first, layers.count > 1 else { return layers.first }
+  let bounds = CGRect(x: 0, y: 0, width: first.width, height: first.height)
+  let context = CGContext(data: nil, width: first.width, height: first.height, bitsPerComponent: 8, bytesPerRow: 0,
+    space: first.colorSpace ?? CGColorSpaceCreateDeviceRGB(),
+    bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+  for layer in layers.reversed() { context?.draw(layer, in: bounds) }
+  return context?.makeImage()
+}
 
 /// The captures under way. macOS asks the user about direct access to the screen when a process exits during
 /// one (macOS 27.3): it no longer finds which app asked for the picture.
@@ -130,17 +164,13 @@ package func askForDirectScreenAccess(below window: CGWindowID) {
 /// A capture takes tens of milliseconds; one still running past this has stalled.
 let windowCaptureDeadline: TimeInterval = 0.25
 
-let windowCaptureDirect = windowCaptureDirectRaw.map { capture in
-  ribbonProxyBoundedCapture(deadline: windowCaptureDeadline) { windows in
-    RibbonProxyStore.shared.readUnlessOverviewOpens { capture(windows) }
-  }
+let windowCaptureDirect = windowCaptureDirectRaw.map {
+  ribbonProxyBoundedCapture(deadline: windowCaptureDeadline, $0)
 }
 
 /// Runs on the navigation actor: a busy WindowServer must not hold key intake.
-let windowCaptureDirectSpawned = windowCaptureDirectRaw.map { capture in
-  ribbonProxyBoundedCapture(deadline: 0.035) { windows in
-    RibbonProxyStore.shared.readUnlessOverviewOpens { capture(windows) }
-  }
+let windowCaptureDirectSpawned = windowCaptureDirectRaw.map {
+  ribbonProxyBoundedCapture(deadline: 0.035, $0)
 }
 
 let windowCaptureComposite: (@Sendable (CGWindowID, CGRect) -> CGImage?)? = windowCaptureCompositeRaw.map { capture in
@@ -149,17 +179,37 @@ let windowCaptureComposite: (@Sendable (CGWindowID, CGRect) -> CGImage?)? = wind
   }
 }
 
-struct WindowAreaRead: Sendable { let windows: [CGWindowID], area: CGRect }
+struct WindowAreaRead: @unchecked Sendable {
+  enum Desktop {
+    case picture(CGImage)
+    /// That window, the frontmost of the desktop, and all under it.
+    case from(CGWindowID)
+  }
+  /// Front to back; one named twice is read once and drawn twice.
+  var windows: [CGWindowID] = []
+  let area: CGRect
+  var desktop: Desktop?
+
+  /// About 16 ms each: WindowServer serves them one at a time.
+  var captures: Int {
+    let readsDesktop = if case .from = desktop { true } else { false }
+    return Set(windows).count + (readsDesktop ? 1 : 0)
+  }
+  var isEmpty: Bool { windows.isEmpty && desktop == nil }
+}
 
 /// One thread for several areas: each new one opens its own connection to WindowServer.
-let windowCaptureAreas = windowCaptureAreaRaw.map { boundedAreaCaptures(deadline: windowCaptureDeadline, $0) }
+let windowCaptureAreas = windowCaptureAreaReader.map { boundedAreaCaptures(deadline: windowCaptureDeadline, $0) }
 
-/// `deadline` is for one area. An area that stalls costs the ones after it, never those already read.
+/// `deadline` is for one window of an area. An area that stalls costs the ones after it, never those already read.
 func boundedAreaCaptures(deadline: TimeInterval, reads: ScreenReads = screenReads,
-  _ capture: @escaping @Sendable ([CGWindowID], CGRect) -> CGImage?) -> @Sendable ([WindowAreaRead]) -> [CGImage?] {
-  let bounded = boundedCapture(deadline: { deadline * Double($0.reads.count) }, reads: reads) { (batch: WindowAreaBatch) -> Void? in
-    for (index, read) in batch.reads.enumerated() where !read.windows.isEmpty && !reads.isStopped {
-      let image = capture(read.windows, read.area)
+  _ reader: @escaping @Sendable () -> (WindowAreaRead) -> CGImage?) -> @Sendable ([WindowAreaRead]) -> [CGImage?] {
+  let bounded = boundedCapture(
+    deadline: { deadline * Double($0.reads.reduce(0) { $0 + max($1.captures, 1) }) }, reads: reads
+  ) { (batch: WindowAreaBatch) -> Void? in
+    let capture = reader()
+    for (index, read) in batch.reads.enumerated() where !read.isEmpty && !reads.isStopped {
+      let image = capture(read)
       batch.images.withLock { $0[index] = image }
     }
     return ()
@@ -179,10 +229,6 @@ private final class WindowAreaBatch: Sendable {
     self.reads = reads
     images = Mutex(.init(repeating: nil, count: reads.count))
   }
-}
-
-let windowCaptureArea: (@Sendable ([CGWindowID], CGRect) -> CGImage?)? = windowCaptureAreas.map { capture in
-  { @Sendable (windowIDs: [CGWindowID], area: CGRect) -> CGImage? in capture([WindowAreaRead(windows: windowIDs, area: area)])[0] }
 }
 
 private func boundedCompositeCapture(

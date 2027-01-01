@@ -442,6 +442,9 @@ extension Daemon {
   /// always moves workspaces vertically, in their stacking order.
   func consumeWorkspaceSwitchShifts(source: String) -> [MonitorID: Double] {
     var shifts: [MonitorID: Double] = [:]
+    let connected = Set(state.monitors.map(\.id))
+    proxyActiveWorkspaces = proxyActiveWorkspaces.filter { connected.contains($0.key) }
+    proxyWorkspaceOrders = proxyWorkspaceOrders.filter { connected.contains($0.key) }
     for monitor in state.monitors {
       let previous = proxyActiveWorkspaces[monitor.id]
       proxyActiveWorkspaces[monitor.id] = monitor.activeWorkspace

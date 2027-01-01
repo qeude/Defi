@@ -297,6 +297,12 @@ final class NativeFullscreenPlaceholderManager {
     }
     for windowID in removedWindowIDs {
       panels.removeValue(forKey: windowID)?.close()
+      panelMismatchSince[windowID] = nil
+    }
+    for monitorID in anchors.keys where !screenIDs.contains(monitorID) {
+      anchors.removeValue(forKey: monitorID)?.close()
+      anchorMismatchSince[monitorID] = nil
+      leaveRequests[monitorID] = nil
     }
 
     var surfacesChanged = !removedWindowIDs.isEmpty
@@ -345,6 +351,8 @@ final class NativeFullscreenPlaceholderManager {
       panel.close()
     }
     panels.removeAll(keepingCapacity: true)
+    panelMismatchSince = [:]
+    anchorMismatchSince = [:]
     anchors.values.forEach { $0.close() }
     anchors.removeAll()
   }

@@ -362,7 +362,9 @@ final class PlatformEventMonitor {
     }
     unansweredProcesses = unansweredProcesses.filter { activeProcessIDs.contains($0.key) }
     for processID in observers.keys where !activeProcessIDs.contains(processID) {
-      observers[processID] = nil
+      if let observer = observers.removeValue(forKey: processID) {
+        CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
+      }
       topologyObservedProcessIDs.remove(processID)
       observedWindows[processID] = nil
       topologyRequiredWindows[processID] = nil

@@ -637,15 +637,17 @@ final package class WindowCaptureStore: @unchecked Sendable {
     locked {
       pictures = pictures.filter { ids.contains($0.key) }
       shown = shown.filter { ids.contains($0.key) }
-      // Keyed by process: a quit app's icon would otherwise stay for the whole session.
-      icons = icons.filter { kill($0.key, 0) == 0 || errno == EPERM }
+      icons = icons.filter { processIsRunning($0.key) }
     }
   }
   package func background(_ id: CGDirectDisplayID) -> CGImage? { locked { backgrounds[id] } }
   package func setBackground(_ image: CGImage, for id: CGDirectDisplayID) { locked { backgrounds[id] = image } }
   package func retainBackgrounds(_ ids: Set<CGDirectDisplayID>) { locked { backgrounds = backgrounds.filter { ids.contains($0.key) } } }
   package func icon(_ processID: Int32) -> CGImage? { locked { icons[processID] } }
-  package func setIcon(_ icon: CGImage, for processID: Int32) { locked { icons[processID] = icon } }
+  package func setIcon(_ icon: CGImage, for processID: Int32) {
+    // Here too: without Screen Recording no picture is taken.
+    locked { icons = icons.filter { processIsRunning($0.key) }; icons[processID] = icon }
+  }
   package func clear() { locked { pictures = [:]; backgrounds = [:]; reducing = [] } }
 
   /// Warning quarters the cap, but never below twice the displays' own pixels: the windows
@@ -1085,6 +1087,8 @@ final package class WindowCaptureCache {
     ribbon.onScreen = onScreen
     store.retainPictures(alive)
     queue.retain(alive)
+    urgent.formIntersection(alive)
+    fallbackFailures = fallbackFailures.filter { alive.contains($0.key) }
     // A sheet opened since the last landing gets its picture before it first slides.
     let managed = Set(queue.windows.map(\.id)), processes = Set(queue.windows.map(\.processID))
     let unpictured = onScreen.filter { window in
@@ -1118,12 +1122,13 @@ final package class WindowCaptureCache {
     // ScreenCaptureKit lights the recording indicator and pays a privacy check (tccd,
     // systemstatusd) per call: the WindowServer capture covers the wallpaper and every
     // window, parked ones included, and ScreenCaptureKit is only its fallback.
-    if let capture = windowCaptureService.direct {
+    if let capture = windowCaptureAreas {
       for shown in displays {
-        let image = ribbon.isMoving ? nil : await Task.detached(priority: .userInitiated, operation: {
-          ribbonProxyDesktopImage(CGRect(x: shown.frame.x, y: shown.frame.y,
-            width: shown.frame.width, height: shown.frame.height), capture)
-        }).value
+        let area = CGRect(x: shown.frame.x, y: shown.frame.y, width: shown.frame.width, height: shown.frame.height)
+        var image: CGImage?
+        if !ribbon.isMoving, let read = ribbonProxyDesktopRead(area) {
+          image = await Task.detached(priority: .userInitiated) { capture([read])[0] }.value
+        }
         if image == nil, ribbon.isMoving {
           // Kept for the next pass, never handed to ScreenCaptureKit.
           let left = Set(displays.map(\.displayID))

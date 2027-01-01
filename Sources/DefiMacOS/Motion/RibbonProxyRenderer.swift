@@ -536,6 +536,7 @@ final class RibbonProxyPresenter {
     if !managedWindowIDs.isEmpty {
       cornerRadii = cornerRadii.filter { managed.contains($0.key) }
       Self.screenFittedWindowIDs.formIntersection(managed)
+      store.retainSettles(managed)
     }
     // Whole frames: the capture returns the whole window and the root layer clips it.
     let candidates = onScreen.filter {
@@ -1605,7 +1606,7 @@ final class RibbonProxyPresenter {
     holdUntil = 0
     expectedTargets = [:]; requestedTargets = [:]
     releasePointerTrack()
-    drag = .idle; panRelease = nil; ownSlot = nil; previewSlot = nil; previewHint = nil; hasResizedVisible = false; resizingIDs = []; veiled = []; refreshing = []; openings = [:]; unopened = []; standIns = []
+    drag = .idle; panRelease = nil; panAnchor = nil; ownSlot = nil; previewSlot = nil; previewHint = nil; hasResizedVisible = false; resizingIDs = []; veiled = []; refreshing = []; openings = [:]; unopened = []; standIns = []
     removeRejection()
     guard presenting, let layers else { return }
     removePlaceholder()
@@ -1624,6 +1625,7 @@ final class RibbonProxyPresenter {
     closingCards = []
     pinCovers.forEach { $0.removeFromSuperlayer() }
     pinCovers = []
+    slides = [:]
     ribbonProxyCommit(#line)
     // Held, the modifier may send the next step.
     if Self.modifierHeld { warm() }
@@ -2489,19 +2491,10 @@ let ribbonProxyClearEventShape: (@Sendable (Int) -> Void)? = {
   }
 }()
 
-/// The wallpaper and desktop icons of a display (`area` in global top-left points),
-/// one capture of its desktop-level windows.
-func ribbonProxyDesktopImage(_ area: CGRect,
-  _ capture: @Sendable ([CGWindowID]) -> [CGImage]?) -> CGImage? {
-  let windows = RibbonProxyStore.shared.readUnlessOverviewOpens { screenWindows(includingDesktop: true) } ?? []
-  let ids = windows.filter { $0.layer < 0 && area.contains($0.bounds) }.map(\.id)
-  // The composite spans the windows given: anything but the whole screen falls back.
-  guard !ids.isEmpty, let images = capture(ids), images.count == 1, let image = images.first
-  else { return nil }
-  let scale = (Double(image.width) / area.width).rounded()
-  guard scale >= 1, image.width == Int(area.width * scale), image.height == Int(area.height * scale)
-  else { return nil }
-  return image
+/// The wallpaper and desktop icons of a display (`area` in global top-left points).
+@MainActor func ribbonProxyDesktopRead(_ area: CGRect) -> WindowAreaRead? {
+  screenWindows(includingDesktop: true).first { $0.layer < 0 && area.contains($0.bounds) }
+    .map { WindowAreaRead(area: area, desktop: .from($0.id)) }
 }
 
 /// A full-screen Space, or the slide to one, shows no wallpaper: captured then, it is all black.
