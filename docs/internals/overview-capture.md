@@ -42,6 +42,12 @@ capture sessions, no disk cache, and no frame history. Persistent per-window
 streams kept the capture badge on captured windows and disrupted ribbon motion,
 so every capture is one-shot.
 
+While someone uses the Mac, a timer recaptures the windows in view as they age, so a motion departs with recent
+pictures. It spares those taken since the last input other than typing: macOS 15 may light its indicator for each
+capture (issue #778). That next input captures the aged ones at once, in time for the motion it may start, and a
+script's command waits for the front window, 50 ms at most. A capture or window read on another thread that starts as
+the Overview is ordered in freezes both for half a second: none starts during its zoom.
+
 When another app shares a whole display, it shares the Overview and ribbon
 overlay too, so other workspaces' windows can appear in the share.
 `NSWindow.sharingType = .none` cannot guarantee exclusion, because the capturing

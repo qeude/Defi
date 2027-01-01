@@ -74,6 +74,26 @@ struct RibbonProxyTests {
     #expect(!store.isMoving)
   }
 
+  @Test func theOverviewOpensOnceWindowReadsEndAndLetsNoneStart() {
+    let store = RibbonProxyStore(), monitor = MonitorID(rawValue: 3)
+    let ended = Mutex(false), reading = DispatchSemaphore(value: 0), opening = DispatchSemaphore(value: 0)
+    Thread.detachNewThread {
+      _ = store.readUnlessOverviewOpens { () -> Bool? in
+        reading.signal()
+        opening.wait()
+        ended.withLock { $0 = true }
+        return true
+      }
+    }
+    reading.wait()
+    opening.signal()
+    store.setOverviewZooming(true, monitor)
+    #expect(ended.withLock { $0 }, "The Overview was shown over a read under way")
+    #expect(store.readUnlessOverviewOpens { true } == nil)
+    store.setOverviewZooming(false, monitor)
+    #expect(store.readUnlessOverviewOpens { true } == true)
+  }
+
   @Test func untilStillWakesOnTheLandingNotBefore() async {
     let store = RibbonProxyStore(), display: CGDirectDisplayID = 3
     await store.untilStill()

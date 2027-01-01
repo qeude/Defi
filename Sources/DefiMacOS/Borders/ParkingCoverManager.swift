@@ -889,7 +889,9 @@ func parkingBlackIsWallpaper(space: UInt64, seenFor seconds: TimeInterval) -> Bo
 
 /// Every window on screen, desktop included. WindowServer describes them all at each call: one for all the areas
 /// of a read.
-private func onScreenWindowInfos() -> [ScreenWindow] { screenWindows(includingDesktop: true) }
+private func onScreenWindowInfos() -> [ScreenWindow] {
+  RibbonProxyStore.shared.readUnlessOverviewOpens { screenWindows(includingDesktop: true) } ?? []
+}
 
 private func isWindowManager(_ processID: pid_t) -> Bool {
   var name = [CChar](repeating: 0, count: 64)

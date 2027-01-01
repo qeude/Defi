@@ -378,7 +378,17 @@ final package class RibbonProxyStore: @unchecked Sendable {
   /// The Overview's opening zoom is a motion too, kept apart so neither clears the other.
   package func setOverviewZooming(_ zooming: Bool, _ monitorID: MonitorID) {
     change { if zooming { zoomingOverviews.insert(monitorID) } else { zoomingOverviews.remove(monitorID) } }
+    if zooming { _ = serverReads.wait(timeout: .now() + 0.05) }
   }
+  /// Captures and window reads off the main thread. One that starts as the Overview is ordered in waits for the main thread's
+  /// transaction, which waits for it: both froze for half a second, until WindowServer gave up (macOS 27.3). So none starts
+  /// during the zoom, and the zoom first lets those under way end.
+  func readUnlessOverviewOpens<Output>(_ read: () -> Output?) -> Output? {
+    guard locked({ if zoomingOverviews.isEmpty { serverReads.enter() }; return zoomingOverviews.isEmpty }) else { return nil }
+    defer { serverReads.leave() }
+    return read()
+  }
+  private let serverReads = DispatchGroup()
   package func setOverviewMoving(_ moving: Bool, _ monitorID: MonitorID) {
     change { if moving { movingOverviews.insert(monitorID) } else { movingOverviews.remove(monitorID) } }
   }

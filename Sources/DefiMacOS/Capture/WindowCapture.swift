@@ -721,6 +721,47 @@ func wakeKeepWarmOnInput() {
   DispatchQueue.main.async { MainActor.assumeIsolated { WindowCaptureCache.shared.keepWarm() } }
 }
 
+/// Whether someone has only typed since they last did anything else. Nothing moves meanwhile: pictures taken since show all
+/// but the text, so they wait for the typing to end. macOS 15 may light its recording indicator for each capture (issue #778).
+struct TypingSpell {
+  private var typed = false, otherInputAt: CFTimeInterval = 0
+
+  mutating func noteKey() { typed = true }
+  /// Anything else may move a window. Returns whether it ends a spell long enough to age the picture of the window typed in.
+  mutating func noteOther(at now: CFTimeInterval) -> Bool {
+    defer { (typed, otherInputAt) = (false, now) }
+    return typed && now - otherInputAt > 2.5
+  }
+  /// A second later, the focus and its title bars have settled.
+  func spares(pictureAt capturedAt: CFTimeInterval) -> Bool { typed && capturedAt > otherInputAt + 1 }
+}
+private let typingSpell = Mutex(TypingSpell())
+
+/// A letter, a new line or a capital, and letting go of any key; what Command, Control or Option starts may move a window.
+func isTyping(_ type: CGEventType, _ event: CGEvent) -> Bool {
+  type == .keyUp || (type == .keyDown || type == .flagsChanged) && event.flags.isDisjoint(with: [.maskCommand, .maskControl, .maskAlternate])
+}
+
+/// Event tap thread, for each input event.
+func noteTyping(_ type: CGEventType, _ event: CGEvent) {
+  guard isTyping(type, event) else { return noteInputOtherThanTyping() }
+  if type == .keyDown { typingSpell.withLock { $0.noteKey() } }
+}
+
+func noteInputOtherThanTyping() {
+  guard typingSpell.withLock({ $0.noteOther(at: CACurrentMediaTime()) }) else { return }
+  DispatchQueue.main.async { MainActor.assumeIsolated { WindowCaptureCache.shared.captureTyped() } }
+}
+
+/// When the end of a typing spell last had each window captured: the motion shows the picture as it comes.
+private let windowCapturesUnderWay = Mutex<[WindowID: CFTimeInterval]>([:])
+func windowCaptureIsUnderWay(_ id: WindowID) -> Bool {
+  windowCapturesUnderWay.withLock { started in
+    started = started.filter { CACurrentMediaTime() - $0.value < 0.3 }
+    return started[id] != nil
+  }
+}
+
 /// Main-thread side: decides what to capture and when, for every consumer.
 @MainActor
 final package class WindowCaptureCache {
@@ -852,7 +893,7 @@ final package class WindowCaptureCache {
         else { continue }
         // Checked here, in memory, against the last pass's WindowServer list: a pass only
         // starts when a capture is due. Not `distance`: a staircase offsets it from the screen.
-        let now = CACurrentMediaTime(), store = WindowCaptureStore.shared
+        let now = CACurrentMediaTime()
         // Wallpaper and desktop icons change without any signal: recaptured when aged,
         // aged from the attempt so a failing capture never retries every tick.
         let staleScreens = RibbonProxyStore.shared.allScreens.filter {
@@ -863,17 +904,66 @@ final package class WindowCaptureCache {
           agedBackgrounds.insert(screen.displayID)
           backgroundCapturedAt[screen.displayID] = now
         }
-        let shown = Set(RibbonProxyStore.shared.onScreen.filter { ribbonProxyVisibleOnScreen($0.frame) }.map(\.id))
-        // The app worked in keeps fresh pictures; static windows beside it age longer.
-        let frontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier
-        let due = queue.windows.filter { window in
-          let maximumAge: CFTimeInterval = window.processID == frontmost ? 2.5 : 6
-          return shown.contains(window.id) && store.picture(window.id).map { now - $0.capturedAt > maximumAge } == true
-        }.map(\.id)
+        let due = agedWindows(at: now).map(\.id)
         guard !due.isEmpty || !staleScreens.isEmpty else { continue }
         warmIDs = Set(due)
         scheduleRefresh(after: 0, afterLanding: false)
       }
+    }
+  }
+
+  /// Nothing announces a script's command: after typing, it waits here for the picture its motion departs with, or the old one
+  /// blinks out the text. Called on the connection's queue, never on the navigation actor. One at a time keeps commands in order.
+  package nonisolated static func awaitPicturesForCommand() {
+    commandPictures.sync {
+      guard typingSpell.withLock({ $0.noteOther(at: CACurrentMediaTime()) }) else { return }
+      let captures = DispatchGroup()
+      captures.enter()
+      DispatchQueue.main.async {
+        MainActor.assumeIsolated { shared.captureTyped(command: captures) }
+        captures.leave()
+      }
+      _ = captures.wait(timeout: .now() + 0.05)
+    }
+  }
+  private nonisolated static let commandPictures = DispatchQueue(label: "com.qeude.defi.command-pictures", qos: .userInteractive)
+
+  /// The Overview's cards take their own pictures, and its closing would wait for these.
+  package var overviewIsOpen = false
+
+  /// The typing ended, and a motion may follow at once: outside the passes, which wait out a motion.
+  fileprivate func captureTyped(command: DispatchGroup? = nil) {
+    guard !overviewIsOpen, RibbonProxyRenderer.shared.enabled, RibbonProxyStore.shared.isAuthorized,
+      windowCaptureService.canCaptureDirect, !RibbonProxyStore.shared.isMoving else { return }
+    let now = CACurrentMediaTime(), service = windowCaptureService
+    // Only a command's motion follows at once: another capture could delay its first frame.
+    let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+    let due = agedWindows(at: now).sorted { $0.processID == front && $1.processID != front }.filter { command == nil || $0.processID == front }
+    let frames = Dictionary(RibbonProxyStore.shared.onScreen.map { ($0.id, $0.frame) }) { first, _ in first }
+    windowCapturesUnderWay.withLock { started in for window in due { started[window.id] = now } }
+    command?.enter()
+    DispatchQueue.global(qos: .userInteractive).async {
+      defer { command?.leave() }
+      for window in due {
+        guard let number = CGWindowID(exactly: window.id.rawValue),
+          case .image(let captured) = service.captureNearMotion(number: number, id: window.id, processID: window.processID,
+            fallbackFrame: frames[window.id] ?? window.frame, isMoving: { RibbonProxyStore.shared.isMoving }),
+          let picture = windowPicture(captured) else { continue }
+        WindowCaptureStore.shared.setPicture(picture, for: RibbonProxyRefresh(id: window.id, appID: window.appID,
+          processID: window.processID, frame: captured.frame, distance: 0))
+        NavigationActor.enqueue { RibbonProxyPresenter.picturesArrived() }
+      }
+    }
+  }
+
+  /// Windows in view whose picture is old. The app worked in keeps fresh pictures; static windows beside it age longer.
+  private func agedWindows(at now: CFTimeInterval) -> [RibbonProxyRefresh] {
+    let shown = Set(RibbonProxyStore.shared.onScreen.filter { ribbonProxyVisibleOnScreen($0.frame) }.map(\.id))
+    let frontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier, spell = typingSpell.withLock { $0 }
+    return queue.windows.filter { window in
+      shown.contains(window.id) && WindowCaptureStore.shared.picture(window.id).map {
+        now - $0.capturedAt > (window.processID == frontmost ? 2.5 : 6) && !spell.spares(pictureAt: $0.capturedAt)
+      } == true
     }
   }
 
@@ -1030,7 +1120,11 @@ final package class WindowCaptureCache {
     // window, parked ones included, and ScreenCaptureKit is only its fallback.
     if let capture = windowCaptureService.direct {
       for shown in displays {
-        if ribbon.isMoving {
+        let image = ribbon.isMoving ? nil : await Task.detached(priority: .userInitiated, operation: {
+          ribbonProxyDesktopImage(CGRect(x: shown.frame.x, y: shown.frame.y,
+            width: shown.frame.width, height: shown.frame.height), capture)
+        }).value
+        if image == nil, ribbon.isMoving {
           // Kept for the next pass, never handed to ScreenCaptureKit.
           let left = Set(displays.map(\.displayID))
           forcedBackgrounds.formUnion(left.intersection(forced))
@@ -1039,10 +1133,7 @@ final package class WindowCaptureCache {
           requeueForMotion(afterLanding: afterLanding)
           break
         }
-        guard let image = await Task.detached(priority: .userInitiated, operation: {
-          ribbonProxyDesktopImage(CGRect(x: shown.frame.x, y: shown.frame.y,
-            width: shown.frame.width, height: shown.frame.height), capture)
-        }).value, image.width == Int(shown.frame.width * shown.scale) else { continue }
+        guard let image, image.width == Int(shown.frame.width * shown.scale) else { continue }
         // A black wallpaper stays black; a black capture of a lit one came from a full-screen Space.
         let unlit = ribbonProxyImageIsBlack(image)
           && store.background(shown.displayID).map(ribbonProxyImageIsBlack) == false

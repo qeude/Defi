@@ -776,6 +776,7 @@ final class InputMonitor: @unchecked Sendable {
     }
     let timestamp = Double(event.timestamp) / 1_000_000_000
     wakeKeepWarmOnInput()
+    noteTyping(type, event)
     if eventTracksPhysicalPointerMotion(type) {
       pointerMotionTracker.record(timestamp: timestamp)
       if type == .mouseMoved, tracksPointerWindowTransitions {
@@ -969,6 +970,8 @@ final class InputMonitor: @unchecked Sendable {
 
   private func dispatch(_ command: String, modifierBits: UInt64, timestamp: TimeInterval,
     sourceProcessID: Int32?, mouseButton: Int? = nil) {
+    // A shortcut without Command, Control or Option passed for typing until here.
+    noteInputOtherThanTyping()
     lock.withLock { captured += 1 }
     capturedModifierReleaseState.capture(modifierBits: modifierBits)
     if case .recentWindows(let action) = try? parseCommand(command) {
@@ -1180,6 +1183,7 @@ final class InputMonitor: @unchecked Sendable {
     _ = lock.withLock { capturedMouseButtons.insert(button) }
     let timestamp = Double(event.timestamp) / 1_000_000_000
     wakeKeepWarmOnInput()
+    noteInputOtherThanTyping()
     if modifierBits != 0 || lock.withLock({ cheatsheetVisible }) {
       deliverCheatsheet(.keyDown(modifiersHeld: modifierBits != 0))
     }
@@ -1213,6 +1217,7 @@ final class InputMonitor: @unchecked Sendable {
       lock.withLock { modDrag = (event.location, false, false) }
       // The passive tap and the mouse monitor never see this press: what they record happens here.
       wakeKeepWarmOnInput()
+      noteInputOtherThanTyping()
       capturedModifierReleaseState.reset()
       event.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: Int64(windowID.rawValue))
       recordGeneralUserInput(type: type, event: event, isDefiTextInput: false)
@@ -1341,7 +1346,10 @@ final class InputMonitor: @unchecked Sendable {
     (swipeLocation, swipeTimestamp) = (event.location, Double(event.timestamp) / 1_000_000_000)
     let counts = [modifierBits == nil ? nil : scrollGestureFingers, overviewSwipe?.fingers].compactMap { $0 }
     let (touches, began) = restingTouches.swiping(touches, at: event.timestamp, counts: counts)
-    if restingTouches.landedAt == event.timestamp { landed = (event.flags, announcedModifierBits) }
+    if restingTouches.landedAt == event.timestamp {
+      landed = (event.flags, announcedModifierBits)
+      noteInputOtherThanTyping()
+    }
     // The swipe was theirs since they landed, unless one was already under way.
     if let began, scrollGestures.pan == nil, !overviewStripSwipe.isPanning, overviewSwipe?.isActive != true,
       let landing = event.copy() {

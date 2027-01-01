@@ -207,6 +207,7 @@ final class RibbonProxyPresenter {
   static var tabProcessIDs: [WindowID: Int32] = [:]
   static func setDimFocus(_ windowID: WindowID?) {
     guard dimFocus.current != windowID else { return }
+    noteInputOtherThanTyping()
     dimFocus = (windowID, dimFocus.current)
     dimFocusChangedAt = CACurrentMediaTime()
   }
@@ -914,6 +915,8 @@ final class RibbonProxyPresenter {
       window.appID != "" && window.card == nil && !veiled.contains(window.id) && window.to.ribbonIntersects(area)
         && pictures.picture(window.id).map { veiledSince - $0.capturedAt > ribbonProxyPictureFreshness } == true
     }.map(\.id))
+    // Its capture did not come in time: shown as soon as it does.
+    refreshing.formUnion(shown.map(\.id).filter { !veiled.contains($0) && windowCaptureIsUnderWay($0) })
     let unpictured = shown.filter { pictures.picture($0.id) == nil }.map(\.id.rawValue)
     // Pictures that do not match their window's size or are old: the landing shows the
     // live content reflowed or changed, which reads as a zoom or resize.
@@ -1322,6 +1325,9 @@ final class RibbonProxyPresenter {
         !ribbonProxyPictureMatches(captured: $0.size, native: window.frame)
       } == true
     })
+    // A picture that came with the landing is drawn first: the fills below are taken from it, and a card still
+    // waiting to show it went clear, onto the desktop.
+    picturesArrived()
     // Always a cross-fade, never a cut: stale or resized pictures dissolve smoothly
     // directly into the live windows already in place below, without stalling to recapture.
     if let layers {
@@ -1339,7 +1345,7 @@ final class RibbonProxyPresenter {
           abs(to.width - from.width) < 40, abs(to.height - from.height) < 40 else { continue }
         let starts = Dictionary(sublayerFrames(layer, size: from.size).map { (ObjectIdentifier($0.0), $0.1) }) { a, _ in a }
         ribbonProxyGlide(layer, from: from, to: to, duration: duration, timing: easing)
-        if let content = layer.sublayers?.first(where: { $0.name == "content" }),
+        if let content = layer.sublayers?.first(where: { $0.name == "content" }), content.contents != nil,
           let picture = WindowCaptureStore.shared.picture(id) {
           content.backgroundColor = ribbonProxyEdgeFill(picture, drawn: ribbonProxyDrawnSize(content), covering: CGSize(
             width: max(from.width, to.width), height: max(from.height, to.height)))
@@ -1473,6 +1479,7 @@ final class RibbonProxyPresenter {
       show(picture, in: content, dissolve: 0.13)
       if matchesSlot { resizingIDs.remove(id) }
     }
+    let workedIn = CACurrentMediaTime() - Self.dimFocusChangedAt < 0.5 ? Self.dimFocus.previous : Self.dimFocus.current
     // A fresh picture lifts the veil and icon in one smooth dissolve.
     CATransaction.begin(); CATransaction.setAnimationDuration(0.22)
     CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeInEaseOut))
@@ -1482,7 +1489,10 @@ final class RibbonProxyPresenter {
       for sublayer in layer.sublayers ?? [] {
         switch sublayer.name {
         case "content":
-          show(picture, in: sublayer, dissolve: 0.22)
+          // In the first frames a cut passes for the departure, where a dissolve would keep the text typed in view. In
+          // another window it flashes the title bar.
+          let departs = id == workedIn && !veiled.contains(id) && CACurrentMediaTime() - veiledSince < 0.1
+          show(picture, in: sublayer, dissolve: departs ? nil : 0.22)
         case "icon": sublayer.opacity = 0
         default: break
         }
@@ -2446,7 +2456,8 @@ let ribbonProxyClearEventShape: (@Sendable (Int) -> Void)? = {
 /// one capture of its desktop-level windows.
 func ribbonProxyDesktopImage(_ area: CGRect,
   _ capture: @Sendable ([CGWindowID]) -> [CGImage]?) -> CGImage? {
-  let ids = screenWindows(includingDesktop: true).filter { $0.layer < 0 && area.contains($0.bounds) }.map(\.id)
+  let windows = RibbonProxyStore.shared.readUnlessOverviewOpens { screenWindows(includingDesktop: true) } ?? []
+  let ids = windows.filter { $0.layer < 0 && area.contains($0.bounds) }.map(\.id)
   // The composite spans the windows given: anything but the whole screen falls back.
   guard !ids.isEmpty, let images = capture(ids), images.count == 1, let image = images.first
   else { return nil }

@@ -67,7 +67,7 @@ private let windowCaptureAreaRaw: (@Sendable ([CGWindowID], CGRect) -> CGImage?)
     // Raw window numbers, not boxed objects.
     var numbers = windowIDs.map { UnsafeRawPointer(bitPattern: Int($0)) }
     guard let list = CFArrayCreate(nil, &numbers, numbers.count, nil) else { return nil }
-    return capture(area, list, bestResolution)?.takeRetainedValue()
+    return RibbonProxyStore.shared.readUnlessOverviewOpens { capture(area, list, bestResolution)?.takeRetainedValue() }
   }
 }()
 
@@ -130,17 +130,23 @@ package func askForDirectScreenAccess(below window: CGWindowID) {
 /// A capture takes tens of milliseconds; one still running past this has stalled.
 let windowCaptureDeadline: TimeInterval = 0.25
 
-let windowCaptureDirect = windowCaptureDirectRaw.map {
-  ribbonProxyBoundedCapture(deadline: windowCaptureDeadline, $0)
+let windowCaptureDirect = windowCaptureDirectRaw.map { capture in
+  ribbonProxyBoundedCapture(deadline: windowCaptureDeadline) { windows in
+    RibbonProxyStore.shared.readUnlessOverviewOpens { capture(windows) }
+  }
 }
 
 /// Runs on the navigation actor: a busy WindowServer must not hold key intake.
-let windowCaptureDirectSpawned = windowCaptureDirectRaw.map {
-  ribbonProxyBoundedCapture(deadline: 0.035, $0)
+let windowCaptureDirectSpawned = windowCaptureDirectRaw.map { capture in
+  ribbonProxyBoundedCapture(deadline: 0.035) { windows in
+    RibbonProxyStore.shared.readUnlessOverviewOpens { capture(windows) }
+  }
 }
 
-let windowCaptureComposite: (@Sendable (CGWindowID, CGRect) -> CGImage?)? = windowCaptureCompositeRaw.map {
-  boundedCompositeCapture(deadline: windowCaptureDeadline, $0)
+let windowCaptureComposite: (@Sendable (CGWindowID, CGRect) -> CGImage?)? = windowCaptureCompositeRaw.map { capture in
+  boundedCompositeCapture(deadline: windowCaptureDeadline) { window, area in
+    RibbonProxyStore.shared.readUnlessOverviewOpens { capture(window, area) }
+  }
 }
 
 struct WindowAreaRead: Sendable { let windows: [CGWindowID], area: CGRect }
