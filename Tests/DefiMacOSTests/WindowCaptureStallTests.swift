@@ -89,13 +89,40 @@ struct WindowCaptureStallTests {
       space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
     let image = try #require(context?.makeImage()), release = DispatchSemaphore(value: 0)
     defer { release.signal() }
-    let capture = boundedAreaCaptures(deadline: 0.1) { windows, _ in
-      if windows == [2] { release.wait() }
+    let capture = boundedAreaCaptures(deadline: 0.1) { read in
+      if read.windows == [2] { release.wait() }
       return image
     }
     let images = capture([1, 2, 3].map { WindowAreaRead(windows: [$0], area: .zero) })
     #expect(images.map { $0 != nil } == [true, false, false])
   }
+
+  /// WindowServer never frees 16 KB of a picture made from several windows.
+  @Test func `Windows are read one by one, each once, and stacked over the desktop`() throws {
+    let clear = try #require(pixel(0, alpha: 0)), white = try #require(pixel(1)), black = try #require(pixel(0))
+    let shade = try #require(pixel(0, alpha: 0.5))
+    func picture(_ windows: [CGWindowID], over desktop: WindowAreaRead.Desktop?) throws -> (read: [CGWindowID], level: UInt8) {
+      var read: [CGWindowID] = []
+      let image = windowAreaPicture(WindowAreaRead(windows: windows, area: .zero, desktop: desktop),
+        window: { read.append($0); return [1: clear, 2: shade, 3: black][$0] }, from: { _ in white })
+      let bytes = try #require(image?.dataProvider?.data as Data?)
+      return (read.sorted(), bytes[1])
+    }
+    #expect(try picture([], over: .from(9)) == ([], 255))
+    let once = try picture([1, 2], over: .picture(white))
+    #expect(once.read == [1, 2] && (120...135).contains(once.level))
+    let twice = try picture([2, 2], over: .from(9))
+    #expect(twice.read == [2] && (60...68).contains(twice.level))
+    #expect(try picture([3, 2], over: .from(9)).level == 0)
+  }
+}
+
+private func pixel(_ gray: CGFloat, alpha: CGFloat = 1) -> CGImage? {
+  let context = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 0,
+    space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+  context?.setFillColor(CGColor(red: gray, green: gray, blue: gray, alpha: alpha))
+  context?.fill(CGRect(x: 0, y: 0, width: 1, height: 1))
+  return context?.makeImage()
 }
 
 private func statusAnswers(within seconds: Double) -> Bool {

@@ -2442,23 +2442,11 @@ let ribbonProxyClearEventShape: (@Sendable (Int) -> Void)? = {
   }
 }()
 
-/// The wallpaper and desktop icons of a display (`area` in global top-left points),
-/// one capture of its desktop-level windows.
-func ribbonProxyDesktopImage(_ area: CGRect,
-  _ capture: @Sendable ([CGWindowID]) -> [CGImage]?) -> CGImage? {
-  let ids = (cgWindowInfoList(options: .optionOnScreenOnly) ?? []).compactMap { info -> CGWindowID? in
-    guard let id = info.cgWindowID, let layer = info.cgWindowLayer, layer < 0,
-      let rect = info.cgWindowBounds, area.contains(rect)
-    else { return nil }
-    return id
-  }
-  // The composite spans the windows given: anything but the whole screen falls back.
-  guard !ids.isEmpty, let images = capture(ids), images.count == 1, let image = images.first
-  else { return nil }
-  let scale = (Double(image.width) / area.width).rounded()
-  guard scale >= 1, image.width == Int(area.width * scale), image.height == Int(area.height * scale)
-  else { return nil }
-  return image
+/// The wallpaper and desktop icons of a display (`area` in global top-left points).
+@MainActor func ribbonProxyDesktopRead(_ area: CGRect) -> WindowAreaRead? {
+  (cgWindowInfoList(options: .optionOnScreenOnly) ?? []).first { info in
+    (info.cgWindowLayer ?? 0) < 0 && info.cgWindowBounds.map(area.contains) == true
+  }?.cgWindowID.map { WindowAreaRead(area: area, desktop: .from($0)) }
 }
 
 /// A full-screen Space, or the slide to one, shows no wallpaper: captured then, it is all black.

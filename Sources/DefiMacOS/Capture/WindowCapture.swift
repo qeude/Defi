@@ -1014,7 +1014,7 @@ final package class WindowCaptureCache {
     // ScreenCaptureKit lights the recording indicator and pays a privacy check (tccd,
     // systemstatusd) per call: the WindowServer capture covers the wallpaper and every
     // window, parked ones included, and ScreenCaptureKit is only its fallback.
-    if let capture = windowCaptureService.direct {
+    if let capture = windowCaptureAreas {
       for shown in displays {
         if ribbon.isMoving {
           // Kept for the next pass, never handed to ScreenCaptureKit.
@@ -1025,10 +1025,10 @@ final package class WindowCaptureCache {
           requeueForMotion(afterLanding: afterLanding)
           break
         }
-        guard let image = await Task.detached(priority: .userInitiated, operation: {
-          ribbonProxyDesktopImage(CGRect(x: shown.frame.x, y: shown.frame.y,
-            width: shown.frame.width, height: shown.frame.height), capture)
-        }).value, image.width == Int(shown.frame.width * shown.scale) else { continue }
+        guard let read = ribbonProxyDesktopRead(CGRect(x: shown.frame.x, y: shown.frame.y,
+            width: shown.frame.width, height: shown.frame.height)),
+          let image = await Task.detached(priority: .userInitiated, operation: { capture([read])[0] }).value,
+          image.width == Int(shown.frame.width * shown.scale) else { continue }
         // A black wallpaper stays black; a black capture of a lit one came from a full-screen Space.
         let unlit = ribbonProxyImageIsBlack(image)
           && store.background(shown.displayID).map(ribbonProxyImageIsBlack) == false
