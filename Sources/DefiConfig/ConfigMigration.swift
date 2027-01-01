@@ -44,11 +44,12 @@ func migratingLegacyModifierKeys(in source: String) -> String? {
   if let table = try? root.table(forKey: "modifier_combinations") {
     for key in table.keys { aliases[key.lowercased()] = try? table.string(forKey: key) }
   }
-  // Modifier names in display order, or nil for an invalid prefix.
+  // Modifier names in display order, or nil for an invalid prefix or one that names a side of the keyboard.
   func modifiers(_ prefix: String) -> [String]? {
     guard let normalized = normalizedAccelerator("\(prefix)-a", aliases: aliases) else { return nil }
     let names = Set(normalized.split(separator: "-").dropLast().map(String.init))
-    return ["ctrl", "alt", "shift", "cmd"].filter(names.contains)
+    let sideless = ["ctrl", "alt", "shift", "cmd"].filter(names.contains)
+    return sideless.count == names.count ? sideless : nil
   }
   let oldDefault = (try? root.string(forKey: "default_key_modifier")) ?? "ctrl-alt"
   // A `mod` the user already wrote wins over the old prefix.
@@ -105,7 +106,7 @@ extension Config {
       let migrated = migratingLegacyConfiguration(in: source), (try? decode(Data(migrated.utf8))) != nil
     else { return nil }
     let copy = unusedCopyURL(for: target)
-    try data.write(to: copy, options: .withoutOverwriting)
+    try FileManager.default.copyItem(at: target, to: copy)
     do {
       try Data(migrated.utf8).write(to: target, options: .atomic)
     } catch {

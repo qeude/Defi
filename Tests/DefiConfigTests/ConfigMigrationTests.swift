@@ -95,6 +95,22 @@ struct ConfigMigrationTests {
   }
 
   @Test
+  func `An alias never becomes a mod that also needs one side of the keyboard`() throws {
+    let source = """
+      mod = "lctrl+alt"
+
+      [modifier_combinations]
+      opt = "alt"
+
+      [keys]
+      "opt-d" = "diagnostic-mark"
+
+      """
+    let migrated = try #require(migratingLegacyModifierKeys(in: source))
+    #expect(try Config.decode(Data(migrated.utf8)).keyOverrides == ["alt-d": "diagnostic-mark"])
+  }
+
+  @Test
   func `A renamed shortcut never takes the place of one still to rename`() throws {
     let source = """
       default_key_modifier = "hyper"
@@ -131,6 +147,7 @@ struct ConfigMigrationTests {
 
       """
     let url = try temporaryFile(source)
+    try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
     defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
 
     let copy = try #require(try Config.migrateFile(at: url))
@@ -140,6 +157,8 @@ struct ConfigMigrationTests {
     #expect(config.keys["mod-d"] == "diagnostic-mark")
     #expect(config.rules.first?.window == .forceFloating)
     #expect(try String(contentsOf: copy, encoding: .utf8) == source)
+    #expect(try FileManager.default.attributesOfItem(atPath: copy.path)[.posixPermissions] as? Int == 0o600)
+    #expect(try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int == 0o600)
     #expect(try Config.migrateFile(at: url) == nil)
   }
 
