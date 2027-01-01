@@ -1050,14 +1050,17 @@ struct RibbonProxyTests {
     #expect(ribbonProxyLandingFadeDuration(veiled: true, resized: true) == 0.18)
   }
 
-  @Test func landingMicroAdjustmentMatchesFadeDuration() throws {
-    let layer = CALayer()
+  @Test func landingMicroAdjustmentMatchesFadeDuration() {
+    // A commit on any other thread removes the animations of a layer on no screen: note them as they are added.
+    final class RecordingLayer: CALayer {
+      var durations: [String: CFTimeInterval] = [:]
+      override func add(_ animation: CAAnimation, forKey key: String?) { durations[key ?? ""] = animation.duration }
+    }
+    let layer = RecordingLayer()
     let from = CGRect(x: 10, y: 40, width: 800, height: 900)
     let to = CGRect(x: 10, y: 44, width: 800, height: 896)
     ribbonProxyGlide(layer, from: from, to: to, duration: 0.11, timing: .easeOut)
-    let pos = try #require(layer.animation(forKey: "position") as? CABasicAnimation)
-    let size = try #require(layer.animation(forKey: "bounds.size") as? CABasicAnimation)
-    #expect(pos.duration == 0.11 && size.duration == 0.11)
+    #expect(layer.durations == ["position": 0.11, "bounds.size": 0.11])
   }
 
   @Test(arguments: [16.0, 26]) @NavigationActor
