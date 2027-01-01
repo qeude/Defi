@@ -276,6 +276,7 @@ final class DesktopE2ETests: XCTestCase {
     }
     // The monitor registers an unretained display callback; it must not outlive this platform.
     defer { platform.eventMonitor?.stop() }
+    XCTAssertTrue(pumpRunLoop(until: { platform.eventMonitor != nil }, timeout: 2), "The monitor must watch before the focus moves")
     onNavigation { platform.focus(tiled) }
     XCTAssertTrue(pumpRunLoop(until: { events.value > 0 && focused() == tiled }, timeout: 2),
       "Native focus must emit a platform event and converge on the target")
