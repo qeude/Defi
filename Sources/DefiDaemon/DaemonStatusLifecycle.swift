@@ -550,6 +550,14 @@ func desktopSyncWait(
   return max(desktopSyncCommandQuietPeriod - max(sinceLatestCommand, 0), 0.001)
 }
 
+/// How long the native focus events that follow a focus Defi asked for wait for each other, or nil when there is
+/// nothing to wait for: an app answers a read some 35 ms late while it takes the focus, and the events of
+/// meanwhile then cost a second one. Under the 50 ms of `nativeFocusRefreshDelays`, which asks for a read too.
+func focusEchoWait(sinceCommandFocus: TimeInterval, newerHumanIntent: Bool) -> TimeInterval? {
+  let wait = 0.045 - sinceCommandFocus
+  return newerHumanIntent || sinceCommandFocus < 0 || wait <= 0 ? nil : max(wait, 0.001)
+}
+
 func desktopTimerFrequency(requested: Double, sessionActive: Bool) -> Double {
   sessionActive ? min(max(requested, 1), 240) : 0
 }

@@ -23,6 +23,15 @@ struct DaemonDesktopSynchronizationTests {
     return monitor
   }
 
+  @Test("The native events that follow a focus Defi asked for share one read")
+  func focusEchoesWaitForEachOther() throws {
+    let wait = try #require(focusEchoWait(sinceCommandFocus: 0.01, newerHumanIntent: false))
+    #expect(abs(wait - 0.035) < 0.001)
+    #expect(focusEchoWait(sinceCommandFocus: 0.045, newerHumanIntent: false) == nil, "a slow app waits no longer")
+    #expect(focusEchoWait(sinceCommandFocus: 0.01, newerHumanIntent: true) == nil, "a click came since")
+    #expect(focusEchoWait(sinceCommandFocus: -1, newerHumanIntent: false) == nil)
+  }
+
   @Test(arguments: [
     (CenterFocusedColumn.always, UInt64(2), 0.25),
     (CenterFocusedColumn.always, UInt64(3), 0.75),
