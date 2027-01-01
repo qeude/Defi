@@ -299,7 +299,6 @@ final class NativeFullscreenPlaceholderManager {
       panels.removeValue(forKey: windowID)?.close()
       panelMismatchSince[windowID] = nil
     }
-    NativeFullscreenPlaceholderCards.shared.keep(only: desiredWindowIDs.union(fullscreenWindows.keys))
     for monitorID in anchors.keys where !screenIDs.contains(monitorID) {
       anchors.removeValue(forKey: monitorID)?.close()
       anchorMismatchSince[monitorID] = nil
@@ -356,7 +355,6 @@ final class NativeFullscreenPlaceholderManager {
     anchorMismatchSince = [:]
     anchors.values.forEach { $0.close() }
     anchors.removeAll()
-    NativeFullscreenPlaceholderCards.shared.keep(only: [])
   }
 }
 
