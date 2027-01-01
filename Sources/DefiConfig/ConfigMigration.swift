@@ -97,15 +97,21 @@ func migratingLegacyModifierKeys(in source: String) -> String? {
 
 extension Config {
   /// Rewrites a file that still uses renamed keys, keeping the user's own text in `<file>.bak` beside it,
-  /// and returns where that copy is. Leaves the file alone when the result would not load.
+  /// and returns where that copy is. Leaves a read-only file alone, and one that would not load afterwards.
   public static func migrateFile(at url: URL) throws -> URL? {
     let target = url.resolvingSymlinksInPath()
-    guard let data = try? Data(contentsOf: target), let source = String(data: data, encoding: .utf8),
+    guard FileManager.default.isWritableFile(atPath: target.path),
+      let data = try? Data(contentsOf: target), let source = String(data: data, encoding: .utf8),
       let migrated = migratingLegacyConfiguration(in: source), (try? decode(Data(migrated.utf8))) != nil
     else { return nil }
     let copy = unusedCopyURL(for: target)
     try data.write(to: copy, options: .withoutOverwriting)
-    try Data(migrated.utf8).write(to: target, options: .atomic)
+    do {
+      try Data(migrated.utf8).write(to: target, options: .atomic)
+    } catch {
+      try? FileManager.default.removeItem(at: copy)
+      throw error
+    }
     return copy
   }
 

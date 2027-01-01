@@ -158,6 +158,18 @@ struct ConfigMigrationTests {
   }
 
   @Test
+  func `A read-only file stays as the user wrote it`() throws {
+    let source = "default_key_modifier = \"cmd-shift\"\n"
+    let url = try temporaryFile(source)
+    defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+    try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: url.path)
+
+    #expect(try Config.migrateFile(at: url) == nil)
+    #expect(try String(contentsOf: url, encoding: .utf8) == source)
+    #expect(try FileManager.default.contentsOfDirectory(atPath: url.deletingLastPathComponent().path).count == 1)
+  }
+
+  @Test
   func `A linked file is rewritten where it lives and an earlier copy is kept`() throws {
     let url = try temporaryFile("default_key_modifier = \"cmd-shift\"\n")
     let directory = url.deletingLastPathComponent()
