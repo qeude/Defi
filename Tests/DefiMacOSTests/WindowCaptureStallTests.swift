@@ -117,6 +117,13 @@ struct WindowCaptureStallTests {
     let twice = try picture([2, 2], over: .from(9))
     #expect(twice.read == [2] && (60...68).contains(twice.level))
     #expect(try picture([3, 2], over: .from(9)).level == 0)
+    #expect(windowAreaPicture(WindowAreaRead(windows: [3], area: .zero, desktop: .from(9)), window: { _ in black }, from: { _ in nil }) == nil,
+      "A desktop that could not be read")
+  }
+
+  @Test func `Defi captures by itself when the picture process cannot be reached`() throws {
+    let image = try #require(pixel(1)), process = PictureProcess(serviceName: "com.qeude.defi.absent")
+    #expect(process.picture(.zero, [], 1, [], otherwise: { _, _, _, _ in image }) === image)
   }
 
   @Test func `A picture from the other process keeps its pixels, transparency and colours`() throws {

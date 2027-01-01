@@ -22,12 +22,16 @@ final class PictureProcess: Sendable {
   private let use = Mutex(Use())
   private let colorSpace = Mutex<(profile: Data, space: CGColorSpace)?>(nil)
 
-  private init?(bundle: Bundle) {
+  private convenience init?(bundle: Bundle) {
     guard let name = bundle.bundleIdentifier.map({ $0 + ".pictures" }),
       FileManager.default.fileExists(atPath: bundle.bundlePath + "/Contents/XPCServices/\(name).xpc")
     else { return nil }
-    serviceName = name
-    connection = Mutex(UncheckedSendable(value: Self.connect(name)))
+    self.init(serviceName: name)
+  }
+
+  init(serviceName: String) {
+    self.serviceName = serviceName
+    connection = Mutex(UncheckedSendable(value: Self.connect(serviceName)))
   }
 
   private static func connect(_ name: String) -> NSXPCConnection {

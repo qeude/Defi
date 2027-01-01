@@ -83,10 +83,14 @@ private let windowCaptureAreaReader: (@Sendable () -> (WindowAreaRead) -> CGImag
 /// What the screen shows in an area without the rest, shadows included, within 4 levels out of 255 of what
 /// WindowServer composes itself.
 func windowAreaPicture(_ read: WindowAreaRead, window: (CGWindowID) -> CGImage?, from: (CGWindowID) -> CGImage?) -> CGImage? {
-  let desktop: CGImage? = switch read.desktop {
-  case .picture(let picture): picture
-  case .from(let windowID): from(windowID)
-  case nil: nil
+  var desktop: CGImage?
+  switch read.desktop {
+  case .picture(let picture): desktop = picture
+  case .from(let windowID):
+    desktop = from(windowID)
+    // Windows over nothing are no picture of the screen. One that just closed is only left out.
+    if desktop == nil { return nil }
+  case nil: break
   }
   guard !read.windows.isEmpty else { return desktop }
   var pictures: [CGWindowID: CGImage] = [:]
