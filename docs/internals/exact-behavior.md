@@ -110,9 +110,19 @@ every display. This works like Niri's per-output `layout` and `struts`.
 - Each edge holds one pinned column. Pinning at a taken edge sends the column
   there to the place the newly pinned one leaves, in the strip or at the other
   edge. The other edge keeps its column.
+- `pin-column-to-workspace` pins the column on its workspace only. Each edge of a
+  workspace holds one such column, beside the display's and further in. Pinning
+  a column with the other scope changes its scope. Everything below holds for
+  both, except where it says otherwise.
 - A pinned column takes half the usable width at most, or a third when both
-  edges have one, so the strip always keeps room to scroll.
-- It cannot move to another workspace. `move-workspace-to-monitor` leaves it on
+  edges have one, so the strip always keeps room to scroll. A workspace's pinned
+  columns share what the display's leave of two thirds of the width. A pin or a
+  resize that would leave one of them less than 15%, on any workspace of the
+  display, is refused or stops there.
+- A column pinned on its workspace slides with it during a switch, and goes with
+  it to another display. Moving the column to another workspace pins it there,
+  unless that workspace already has its own at that edge.
+- One pinned on the display cannot move to another workspace. `move-workspace-to-monitor` leaves it on
   its display, and `move-column-to-monitor` pins it on the other display unless
   that edge already has a pinned column there.
 - It cannot be maximized. The widths of the other columns stay fractions of the

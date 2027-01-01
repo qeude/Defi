@@ -104,7 +104,7 @@ public func applyOverviewLayoutCommand(
   // monitor's pinned columns and shown scratchpad there; they stay where they were.
   let originalWindows = Set(
     original.columns.flatMap(\.windows) + original.floatingWindows + (original.scratchpadWindows ?? []))
-  for edge in ColumnPin.allCases {
+  for edge in ColumnPin.display {
     if let pinned = pinnedColumnIndices(edited.columns)[edge],
       !edited.columns[pinned].windows.contains(where: { originalWindows.contains($0) || $0 == intent.windowID })
     {
@@ -124,7 +124,7 @@ public func applyOverviewLayoutCommand(
   if original.id != state.monitors[source.monitorIndex].activeWorkspace,
     let active = state.workspaceLocation(for: state.monitors[source.monitorIndex].activeWorkspace)
   {
-    for edge in pinnedColumnIndices(edited.columns).keys {
+    for edge in pinnedColumnIndices(edited.columns).keys where !edge.staysOnWorkspace {
       if let pinned = pinnedColumnIndices(
         state.monitors[active.monitorIndex].workspaces[active.workspaceIndex].columns)[edge]
       {

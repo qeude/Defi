@@ -73,9 +73,10 @@ stack of tiled windows.
 _Avoid_: Tile, pane
 
 **Pinned column**:
-A column held at the left or right edge of its monitor, on every workspace of
-that monitor, while the rest of the scrolling strip scrolls beside it. A monitor
-has one at most at each edge.
+A column held at the left or right edge of its monitor while the rest of the
+scrolling strip scrolls beside it. Its _scope_ is the display, on every
+workspace of that monitor, or its workspace only. A monitor and each of its
+workspaces have one at most at each edge; the workspace's stands further in.
 _Avoid_: Sticky window, center pin (`center-column`)
 
 **Tabbed column**:

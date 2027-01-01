@@ -79,6 +79,17 @@ for the lifecycle. Since it is the same window in the same frame before and
 after a switch, the vertical motion leaves it still with no special case.
 Moving the active workspace to another monitor must take it out first.
 
+A column pinned on its workspace only (`ColumnPin.workspaceLeft`,
+`workspaceRight`) belongs to the workspace like any other column and stands just
+inside the monitor's. It gives way on width: the monitor's pinned columns keep
+the same width on every workspace, since a switch that resized them would write
+a size during the motion. So a pin or a resize of theirs is checked against
+every workspace of the monitor (`displayPinRoom`), not the visible one alone,
+and `releaseCrampedPins` returns a workspace's pin to the strip when a change no
+command controls, such as a smaller display, leaves it no room. The column
+remembers that pin (`Column.crampedPin`) and takes it back on a wider display,
+until a pin command replaces it.
+
 A strip column passes under a pinned one, really overlapping it: macOS cannot
 clip windows, so the pinned window has to stay above. Each focus change brings
 the activated app's windows forward, so the focus writer then raises the pinned
@@ -100,7 +111,10 @@ resizing them, so no width write lands on a window whose picture the overlay is
 sliding in. Resizing the pinned column changes what a scroll offset means, so
 `followPinnedColumnResize` converts it; the overlay moves the strip by the same
 `PinnedColumnReach` while the mouse holds the edge. During motion the overlay
-draws it above the strip, so columns slide beneath it as in a compositor.
+draws it above the strip, so columns slide beneath it as in a compositor. A
+workspace's pinned column slides with its strip during a vertical switch, where
+a still cover cannot hide what passes under it: the overlay crops those cards at
+its inner edge (`clipStrip`).
 `ScrollFocus.pinned` is unrelated: it records `center-column`.
 
 ## Scratchpad

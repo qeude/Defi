@@ -1,6 +1,7 @@
 // Test-only observer for the glitch bench (script/tools/glitch_bench), run under the desktop reservation: logs what the screen shows.
 // Usage: GlitchCamera OUT.jsonl HUE,HUE,...   records until stdin closes
 //        GlitchCamera click X Y               a real left click at CG coordinates
+//        GlitchCamera swipe X Y DX DY         a two-finger trackpad swipe with Control-Option held, DX DY per 8 ms step
 //        GlitchCamera key PID KEYCODE         one key press delivered to that process only
 //        GlitchCamera cmdtab                  a real Command-Tab, to the previous app
 // Each changed frame logs the runs of fixture colours on three rows of every display ("w<index>",
@@ -142,6 +143,35 @@ func click(_ x: Double, _ y: Double) {
   }
 }
 
+func swipe(at point: CGPoint, dx: Int32, dy: Int32) {
+  CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
+  usleep(120_000)
+  var steps: [(phase: Int64, momentum: Int64, share: Double)] = [(1, 0, 0)]
+  for _ in 0..<24 { steps.append((2, 0, 1)) }
+  steps += [(4, 0, 0), (0, 1, 0.8)]
+  for index in 1...12 { steps.append((0, 2, 0.8 - Double(index) * 0.06)) }
+  steps.append((0, 3, 0))
+  for step in steps {
+    let x = Int32(Double(dx) * step.share), y = Int32(Double(dy) * step.share)
+    guard let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: y, wheel2: x, wheel3: 0)
+    else { continue }
+    event.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+    event.setIntegerValueField(.scrollWheelEventScrollPhase, value: step.phase)
+    event.setIntegerValueField(.scrollWheelEventMomentumPhase, value: step.momentum)
+    event.setIntegerValueField(.scrollWheelEventPointDeltaAxis1, value: Int64(y))
+    event.setIntegerValueField(.scrollWheelEventPointDeltaAxis2, value: Int64(x))
+    event.flags = [.maskControl, .maskAlternate]
+    event.post(tap: .cghidEventTap)
+    usleep(8_000)
+  }
+  // Defi reads a key released while the landing takes the keyboard as a newer intent.
+  usleep(600_000)
+  let release = CGEvent(keyboardEventSource: CGEventSource(stateID: .hidSystemState), virtualKey: 59, keyDown: false)
+  release?.type = .flagsChanged
+  release?.flags = []
+  release?.post(tap: .cghidEventTap)
+}
+
 func key(_ pid: pid_t, _ code: CGKeyCode) {
   for down in [true, false] {
     CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down)?.postToPid(pid)
@@ -194,6 +224,11 @@ if arguments.count == 2, arguments[1] == "cmdtab" {
 if arguments.count == 4, arguments[1] == "click" {
   requireFixture(application(at: CGPoint(x: Double(arguments[2])!, y: Double(arguments[3])!)))
   click(Double(arguments[2])!, Double(arguments[3])!)
+  exit(0)
+}
+if arguments.count == 6, arguments[1] == "swipe" {
+  requireFixture(application(at: CGPoint(x: Double(arguments[2])!, y: Double(arguments[3])!)))
+  swipe(at: CGPoint(x: Double(arguments[2])!, y: Double(arguments[3])!), dx: Int32(arguments[4])!, dy: Int32(arguments[5])!)
   exit(0)
 }
 if arguments.count == 4, arguments[1] == "key" {

@@ -58,6 +58,7 @@ public func synchronizeScrollOffsets(
   // Every command, snapshot, display and config reconciliation passes here, so
   // stacks converge everywhere without touching each caller.
   separateInfeasibleStacks(state: &state, viewports: viewports)
+  releaseCrampedPins(state: &state, viewports: viewports)
   for monitorIndex in state.monitors.indices {
     let monitorID = state.monitors[monitorIndex].id
     guard let viewport = viewports[monitorID] else { continue }
@@ -122,8 +123,11 @@ public func learnTiledWindowWidth(
   ) else { return false }
   state.windows[windowID]?.tiledSizeAcceptance = nil
   let previous = state.monitors[learned.monitorIndex].workspaces[learned.workspaceIndex]
+  let pinRoom = viewports[state.monitors[learned.monitorIndex].id].flatMap {
+    state.displayPinRoom(previous.columns[learned.columnIndex], viewport: $0)
+  }
   state.monitors[learned.monitorIndex].workspaces[learned.workspaceIndex]
-    .columns[learned.columnIndex].width = .pixels(learned.width)
+    .columns[learned.columnIndex].width = .pixels(min(learned.width, pinRoom ?? .infinity))
   // A dragged edge ends the maximize: the user chose this width.
   state.monitors[learned.monitorIndex].workspaces[learned.workspaceIndex]
     .columns[learned.columnIndex].preMaximizedWidth = nil

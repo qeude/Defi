@@ -30,10 +30,10 @@ public func insertNewWindow(
     return
   }
 
-  // A new column joins the strip, never past the column pinned to the right.
+  // A new column joins the strip, between the pinned ones.
   let focused = workspace.focusedColumn
-  var index = workspace.columns.indices.contains(focused) && workspace.columns[focused].pin == .right
-    ? focused : min(focused + 1, workspace.columns.count)
+  let sides = pinnedColumnSides(workspace.columns)
+  var index = min(max(focused + 1, sides.left.count), sides.right.first ?? workspace.columns.count)
   // Windows opened together line up in their opening order, even one found after a later one.
   let later = firstColumnOpenedLater(than: windowID, among: recentlyOpened, in: workspace)
   if let later { index = later }
@@ -68,7 +68,7 @@ public func focusColumn(
   guard !workspace.columns.isEmpty else {
     throw LayoutError.emptyWorkspace
   }
-  let pins = pinnedColumnIndices(workspace.columns)
+  let sides = pinnedColumnSides(workspace.columns)
   // Leaving a pinned column enters the strip where it shows, not at its far end.
   let current = workspace
   let visible = { visibleStripColumns(
@@ -76,9 +76,9 @@ public func focusColumn(
     windowsByID: Dictionary(uniqueKeysWithValues: windows.map { ($0.id, $0) }), settings: settings) }
 
   switch direction {
-  case .right where pins[.left] == workspace.focusedColumn:
+  case .right where sides.left.last == workspace.focusedColumn:
     workspace.focusedColumn = visible()?.first ?? min(workspace.focusedColumn + 1, workspace.columns.count - 1)
-  case .left where pins[.right] == workspace.focusedColumn:
+  case .left where sides.right.first == workspace.focusedColumn:
     workspace.focusedColumn = visible()?.last ?? max(workspace.focusedColumn - 1, 0)
   case .left, .previous:
     workspace.focusedColumn = max(workspace.focusedColumn - 1, 0)
@@ -482,10 +482,9 @@ public func unjoinFocusedWindow(
     throw LayoutError.unsupportedDirection
   }
   // A window leaving a pinned stack joins the strip beside it, never past its edge.
-  switch workspace.columns[columnIndex].pin {
-  case .left: insertionIndex = columnIndex + 1
-  case .right: insertionIndex = columnIndex
-  case nil: break
+  if let pin = workspace.columns[columnIndex].pin {
+    let sides = pinnedColumnSides(workspace.columns)
+    insertionIndex = pin.isLeft ? sides.left.count : sides.right.first ?? columnIndex
   }
   guard workspace.columns[columnIndex].windows.count > 1 else { return }
 

@@ -612,7 +612,7 @@ public struct RuntimeState: Equatable, Sendable {
     }
   }
 
-  /// Pinned columns belong to their monitor, so they ride the active workspace. Any other
+  /// A display's pinned columns ride its active workspace; a workspace's own stay in it. Any other
   /// workspace's pin, such as one migrated after display loss, joins the strip when the
   /// active workspace already has one at that edge.
   private mutating func carryPinnedColumns(on monitorIndex: Int) {
@@ -621,7 +621,7 @@ public struct RuntimeState: Equatable, Sendable {
     }) else { return }
     let settings = layout(on: monitors[monitorIndex].id)
     for workspaceIndex in monitors[monitorIndex].workspaces.indices where workspaceIndex != activeIndex {
-      for edge in ColumnPin.allCases {
+      for edge in ColumnPin.display {
         if let kept = pinnedColumnIndices(monitors[monitorIndex].workspaces[workspaceIndex].columns)[edge],
           pinnedColumnIndices(monitors[monitorIndex].workspaces[activeIndex].columns)[edge] != nil
         {
@@ -665,7 +665,7 @@ public struct RuntimeState: Equatable, Sendable {
   /// True when the workspace holds nothing but what rides the active workspace: its monitor's
   /// pinned columns and scratchpad windows. The lifecycle counts such a workspace as empty.
   public func holdsOnlyCarriedWindows(_ workspace: Workspace) -> Bool {
-    workspace.columns.allSatisfy { $0.pin != nil }
+    workspace.columns.allSatisfy { $0.pin?.staysOnWorkspace == false }
       && workspace.floatingWindows.allSatisfy(scratchpadWindowIDs.contains)
   }
 
