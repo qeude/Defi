@@ -334,7 +334,8 @@ struct OverviewHotKeyTests {
     (38, hyper, "focus-window down", .down), (40, hyper, "focus-window up", .up),
     (36, 0, nil, .select), (36, hyper, "focus-column left", .left), (53, 0, nil, .escape), (0, 0, nil, nil),
     (13, hotKeyModifierBits(.maskCommand), nil, .layout(.closeWindow(nil))), (13, 0, nil, nil),
-    (12, hotKeyModifierBits(.maskCommand), nil, nil), (13, hyper, nil, nil),
+    (12, hotKeyModifierBits(.maskCommand), nil, .quitApp), (13, hyper, nil, nil), (12, 0, nil, nil),
+    (12, hotKeyModifierBits([.maskCommand, .maskShift]), nil, nil), (12, hotKeyModifierBits(.maskCommand), "toggle-overview", .cancel),
     (31, hyper, "close-window", .layout(.closeWindow(nil))),
     (13, hotKeyModifierBits(.maskCommand), "toggle-overview", .cancel),
   ] as [(CGKeyCode, UInt64, String?, OverviewKeyAction?)])
@@ -414,6 +415,30 @@ struct OverviewHotKeyTests {
     #expect(try intercepted(0, "a"))
     #expect(try intercepted(53, "\u{1B}"))
     #expect(actions.withLock { $0 }.suffix(2) == [.filter(.text("a")), .escape])
+  }
+
+  @Test
+  func heldCommandQInTheOverviewQuitsOneAppAndNeverReachesAnother() throws {
+    let actions = Mutex<[OverviewKeyAction]>([]), closes = Mutex(0)
+    let context = makeInputMonitor(deliverOverview: { action in actions.withLock { $0.append(action) } },
+      closeIntent: { _, _ in closes.withLock { $0 += 1 } }, overviewTextInputFocused: { true }, registered: true)
+    // Q sits on the A key of a French keyboard.
+    context.setBindings([:], closeWindowKeyCodes: CloseWindowKeyCodes(quit: 0, close: 6))
+    func reachesApp(held: Bool) throws -> Bool {
+      let event = try keyEvent(0, flags: .maskCommand)
+      event.setIntegerValueField(.keyboardEventAutorepeat, value: held ? 1 : 0)
+      return context.intercept(type: .keyDown, event: event) != nil
+    }
+    #expect(try reachesApp(held: false), "Closed, the Overview leaves Command-Q to the app in front")
+    context.setOverviewModeEnabled(true)
+    #expect(try !reachesApp(held: true))
+    #expect(actions.withLock { $0 }.isEmpty, "Held since before the Overview opened, it quits no card")
+    #expect(try !reachesApp(held: false))
+    for _ in 0..<3 { #expect(try !reachesApp(held: true)) }
+    context.setOverviewModeEnabled(false)
+    #expect(try !reachesApp(held: true), "Still held as the Overview closes, it must not quit the app in front")
+    #expect(actions.withLock { $0 } == [.quitApp] && closes.withLock { $0 } == 1)
+    #expect(try reachesApp(held: false))
   }
 
   @Test

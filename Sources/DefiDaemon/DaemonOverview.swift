@@ -325,6 +325,12 @@ extension Daemon {
             sourceMonitorID: monitorID, sourceWorkspaceID: workspaceID))
         }
       },
+      quitApp: { [weak self] windowID, appID, generation in
+        NavigationActor.enqueue { [weak self] in
+          guard let self, overviewToggleState.isCurrentSession(generation) else { return }
+          _ = quitAppFromOverview(windowID, expectedAppID: appID)
+        }
+      },
       commitScrollOffsets: { [weak self] offsets in
         NavigationActor.enqueue { [weak self] in
           guard let self else { return }
@@ -369,6 +375,21 @@ extension Daemon {
       updateOverviewIfOpen()
       return .failure(String(describing: error))
     }
+  }
+
+  /// Asks the app of a card to quit, as its own Command-Q does. Its windows leave the model only once macOS
+  /// destroys them, so an app that asks to save first keeps its cards and the selection.
+  func quitAppFromOverview(_ windowID: WindowID, expectedAppID: String) -> Bool {
+    guard overviewState.isOpen, !overviewExitPreparationActive,
+      let window = state.windows[windowID], window.appID == expectedAppID, let processID = window.processID,
+      // Defi's Settings has a card too. Finder ignores Command-Q, but would obey this and take the desktop icons away.
+      processID != getpid(), window.appID.lowercased() != "com.apple.finder",
+      platform.quitApplication(processID)
+    else { return false }
+    let timestamp = ProcessInfo.processInfo.systemUptime
+    platform.userInputTracker.record(timestamp: timestamp, closeIntent: true)
+    refreshAfterWindowClose(processID: processID, timestamp: timestamp, trackedWindowID: windowID)
+    return true
   }
 
   /// After an edit of a window, wherever it is: its old and new workspace may both be out of sight.

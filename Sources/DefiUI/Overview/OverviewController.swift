@@ -22,6 +22,7 @@ public final class OverviewController: NSObject {
   private let focusWorkspaceHandler: WorkspaceHandler
   private let dropHandler: DropHandler
   private let layoutCommandHandler: @MainActor @Sendable (Command, WindowID, String, MonitorID, WorkspaceID, UInt64) -> Void
+  private let quitAppHandler: @MainActor @Sendable (WindowID, String, UInt64) -> Void
   private let activateMonitorHandler: MonitorHandler
   private let presentationChanged: @MainActor @Sendable () -> Void
   private var idlePreparationRetry: Task<Void, Never>?
@@ -191,12 +192,14 @@ public final class OverviewController: NSObject {
     },
     notificationCenter: NotificationCenter = NSWorkspace.shared.notificationCenter,
     layoutCommand: @escaping @MainActor @Sendable (Command, WindowID, String, MonitorID, WorkspaceID, UInt64) -> Void = { _, _, _, _, _, _ in },
+    quitApp: @escaping @MainActor @Sendable (WindowID, String, UInt64) -> Void = { _, _, _ in },
     commitScrollOffsets: @escaping ScrollCommitHandler
   ) {
     focusWindowHandler = focusWindow
     focusWorkspaceHandler = focusWorkspace
     dropHandler = drop
     layoutCommandHandler = layoutCommand
+    quitAppHandler = quitApp
     activateMonitorHandler = activateMonitor
     openStateHandler = openStateChanged
     self.presentationChanged = presentationChanged
@@ -992,6 +995,10 @@ public final class OverviewController: NSObject {
       moveSelectionToMonitor(direction)
     case .layout(let command):
       _ = applyLayoutCommand(command)
+    case .quitApp:
+      // Any card whose window can close can quit its app.
+      guard let target = layoutCommandTarget(.closeWindow(nil)) else { return }
+      quitAppHandler(target.windowID, target.appID, sessionGeneration)
     }
   }
 
@@ -1439,7 +1446,7 @@ public final class OverviewController: NSObject {
       let adjacentIndex = workspaceIndex + delta
       guard monitor.workspaces.indices.contains(adjacentIndex) else { return selection }
       return rememberedOrFirstSelection(in: monitor.workspaces[adjacentIndex], on: monitor.id, snapshot: snapshot)
-    case .moveUp, .moveDown, .moveToMonitor, .select, .cancel, .escape, .layout, .filter:
+    case .moveUp, .moveDown, .moveToMonitor, .select, .cancel, .escape, .layout, .quitApp, .filter:
       return selection
     }
   }

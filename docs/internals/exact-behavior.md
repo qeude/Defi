@@ -819,6 +819,9 @@ turn them on in Settings › Overview:
   without moving the view.
 - After Command-W or `close-window`, the selection moves to the neighbor once the
   window is gone; if the app asks to save first, the card stays selected.
+- Command-Q asks the selected card's app to quit, which closes its windows on every
+  workspace and display. The selection moves as after Command-W. Holding the keys quits
+  one app. Finder ignores Command-Q, as it does outside the Overview, and so does Defi.
 
 - The outer quarter of a column makes a new column beside it; its middle half adds
   the card to the stack, at the height of the pointer. The Overview shows the

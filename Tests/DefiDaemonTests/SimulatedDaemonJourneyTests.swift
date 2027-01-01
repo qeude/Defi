@@ -1008,6 +1008,38 @@ struct SimulatedDaemonJourneyTests {
   }
 
   @Test @NavigationActor
+  func `Command-Q in Overview quits the card's whole app and spares a refusing app, Finder, and Defi`() async throws {
+    let left = monitor(1, name: "Left"), right = monitor(2, x: 1_440, name: "Right")
+    try await withDesktop(monitors: [left, right]) { desktop in
+      let app: pid_t = 4_001
+      let keeper = desktop.openWindow(refusesClose: true, on: left.id)
+      let card = desktop.openWindow(appID: "app", on: left.id, processID: app)
+      let finder = desktop.openWindow(appID: "com.apple.finder", on: left.id)
+      let settings = desktop.openWindow(appID: "com.qeude.defi", on: left.id, processID: getpid())
+      let elsewhere = desktop.openWindow(appID: "app", on: right.id, processID: app)
+      try desktop.run("focus-window-id \(card.rawValue)")
+      try desktop.run("move-window-to-workspace down")
+      let front = desktop.openWindow(on: left.id)
+      @NavigationActor func quit(_ id: WindowID) -> Bool {
+        desktop.daemon.quitAppFromOverview(id, expectedAppID: desktop.windows[id]?.appID ?? "app")
+      }
+      #expect(!quit(card) && desktop.quitRequests.isEmpty, "Closed, the Overview quits nothing")
+      try desktop.run("toggle-overview")
+      #expect(!quit(finder) && !quit(settings) && desktop.quitRequests.isEmpty)
+      #expect(!desktop.daemon.quitAppFromOverview(card, expectedAppID: "other"), "A reused window ID quits no other app")
+
+      #expect(quit(card) && desktop.quitRequests == [app])
+      desktop.sync()
+      #expect(Set(desktop.daemon.state.windows.keys) == [keeper, finder, settings, front])
+      #expect(desktop.windows[elsewhere] == nil && !quit(card), "A card already gone quits nothing more")
+
+      #expect(quit(keeper))
+      desktop.sync()
+      #expect(desktop.daemon.state.windows[keeper] != nil && desktop.daemon.overviewState.isOpen)
+    }
+  }
+
+  @Test @NavigationActor
   func `Column move carries focused floating window across workspaces, Overview, and monitors`() async throws {
     let left = monitor(1, name: "Left"), right = monitor(2, x: 1_440, name: "Right")
     try await withDesktop(config: "[workspaces]\nnames = [\"a\", \"b\"]\n", monitors: [left, right]) { desktop in
