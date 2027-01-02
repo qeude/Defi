@@ -114,6 +114,29 @@ struct MenuBarTests {
     #expect(active.marks.map(\.workspaceID) == ["web"] && active.marks[0].knockout && active.dividers.isEmpty)
   }
 
+  @Test(arguments: ["curlybraces", "hammer", "wrench.and.screwdriver", "terminal", "envelope", "square.grid.2x2", nil])
+  func circleKeepsItsContentOffTheRim(icon: String?) throws {
+    let workspace = MenuWorkspace(id: "a", label: "a", icon: icon, position: 12)
+    let layout = menuBarLayout([MenuMonitor(id: 1, isFocused: true, activeWorkspace: "a", workspaces: [workspace])],
+      config: MenuBarConfig(workspaceStyle: .icon, indicator: .circle))
+    let rect = try #require(layout.marks.first).rect
+    let scale: CGFloat = 4
+    let bitmap = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(layout.size.width * scale),
+      pixelsHigh: Int(layout.size.height * scale), bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+      isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+    bitmap.size = layout.size
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+    menuBarImage(layout).draw(in: CGRect(origin: .zero, size: layout.size))
+    NSGraphicsContext.restoreGraphicsState()
+    let radius = rect.width / 2 - 0.75
+    let rim = stride(from: 0, to: 2 * CGFloat.pi, by: .pi / 60).map { angle in
+      bitmap.colorAt(x: Int((rect.midX + radius * cos(angle)) * scale),
+        y: Int((rect.midY + radius * sin(angle)) * scale))?.alphaComponent ?? 0
+    }
+    #expect(rim.allSatisfy { $0 > 0.95 })
+  }
+
   @Test(arguments: [
     (WorkspaceLabelStyle.name, "Code" as String?, nil as String?),
     (.icon, nil, "terminal"),

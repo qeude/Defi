@@ -157,6 +157,8 @@ struct MenuBarMark: Equatable {
   var knockout: Bool
   /// Content the mark had before a morph, fading out while the new content fades in.
   var outgoing: Outgoing? = nil
+  /// The longest side its content may take; larger content shrinks to it.
+  var contentLimit: CGFloat = .infinity
 
   struct Outgoing: Equatable {
     var label: String?
@@ -183,6 +185,8 @@ struct MenuBarLayout: Equatable {
 private let menuBarUpdateID = "defi update"
 private let menuBarHeight: CGFloat = 18
 private let menuBarCapsuleHeight: CGFloat = 15
+private let menuBarCircle: CGFloat = 18
+private let menuBarCircleContent: CGFloat = 12
 private let menuBarDot: CGFloat = 6
 private let menuBarSpacing: CGFloat = 5
 private let menuBarGroupGap: CGFloat = 8
@@ -213,7 +217,7 @@ func menuBarLayout(_ monitors: [MenuMonitor], config: MenuBarConfig, updateAvail
       let content = menuBarContentWidth(label: label, icon: icon)
       let size: CGSize = switch config.indicator {
       case .dot where !active: CGSize(width: menuBarDot, height: menuBarDot)
-      case .circle: CGSize(width: menuBarCapsuleHeight, height: menuBarCapsuleHeight)
+      case .circle: CGSize(width: menuBarCircle, height: menuBarCircle)
       case .box: CGSize(width: max(menuBarCapsuleHeight + 1, content + 10), height: menuBarCapsuleHeight)
       case .dot, .pill: CGSize(width: max(menuBarCapsuleHeight + 5, content + 12), height: menuBarCapsuleHeight)
       }
@@ -245,7 +249,8 @@ func menuBarLayout(_ monitors: [MenuMonitor], config: MenuBarConfig, updateAvail
         radius: config.indicator == .box ? 4 : size.height / 2,
         fill: fill * spec.dim, stroke: stroke * spec.dim, label: spec.label, icon: spec.icon,
         contentAlpha: config.indicator == .dot && !spec.active ? 0 : content * spec.dim,
-        knockout: spec.active || filled))
+        knockout: spec.active || filled,
+        contentLimit: config.indicator == .circle ? menuBarCircleContent : .infinity))
       x += size.width + menuBarSpacing
     }
   }
@@ -299,7 +304,7 @@ func interpolate(_ from: MenuBarLayout, _ to: MenuBarLayout, _ t: CGFloat) -> Me
       contentAlpha: contentAlpha,
       knockout: outgoing == nil && source.contentAlpha > 0 && (t < 0.5 || target.contentAlpha == 0)
         ? source.knockout : target.knockout,
-      outgoing: outgoing)
+      outgoing: outgoing, contentLimit: target.contentLimit)
   }
   let dividers = from.dividers.count == to.dividers.count
     ? zip(from.dividers, to.dividers).map { mix($0, $1) } : to.dividers
@@ -367,7 +372,7 @@ func menuBarImage(_ layout: MenuBarLayout) -> NSImage {
         context.clip(to: mark.rect)
         context.setBlendMode(content.knockout ? .destinationOut : .normal)
         drawMenuBarContent(label: content.label, icon: content.icon, alpha: content.alpha,
-          knockout: content.knockout, in: mark.rect)
+          knockout: content.knockout, limit: mark.contentLimit, in: mark.rect)
         context.restoreGState()
       }
     }
@@ -377,9 +382,18 @@ func menuBarImage(_ layout: MenuBarLayout) -> NSImage {
 }
 
 @MainActor
-private func drawMenuBarContent(label: String?, icon name: String?, alpha: CGFloat, knockout: Bool, in rect: CGRect) {
+private func drawMenuBarContent(
+  label: String?, icon name: String?, alpha: CGFloat, knockout: Bool, limit: CGFloat, in rect: CGRect
+) {
   let icon = name.flatMap(menuBarSymbol)
   let width = menuBarContentWidth(label: label, icon: name)
+  let longestSide = max(width, icon?.size.height ?? 0)
+  if longestSide > limit, let context = NSGraphicsContext.current?.cgContext {
+    let scale = limit / longestSide
+    context.translateBy(x: rect.midX, y: rect.midY)
+    context.scaleBy(x: scale, y: scale)
+    context.translateBy(x: -rect.midX, y: -rect.midY)
+  }
   var x = rect.midX - width / 2
   if let icon {
     let iconRect = CGRect(x: x, y: rect.midY - icon.size.height / 2, width: icon.size.width, height: icon.size.height)
