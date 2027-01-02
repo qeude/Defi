@@ -157,8 +157,8 @@ struct MenuBarMark: Equatable {
   var knockout: Bool
   /// Content the mark had before a morph, fading out while the new content fades in.
   var outgoing: Outgoing? = nil
-  /// The longest side its content may take; larger content shrinks to it.
-  var contentLimit: CGFloat = .infinity
+  /// Centers the content by its ink and shrinks its longest side to this; without it, the content keeps its size.
+  var inkLimit: CGFloat? = nil
 
   struct Outgoing: Equatable {
     var label: String?
@@ -186,7 +186,7 @@ private let menuBarUpdateID = "defi update"
 private let menuBarHeight: CGFloat = 18
 private let menuBarCapsuleHeight: CGFloat = 15
 private let menuBarCircle: CGFloat = 18
-private let menuBarCircleContent: CGFloat = 12
+private let menuBarCircleContent: CGFloat = 10
 private let menuBarDot: CGFloat = 6
 private let menuBarSpacing: CGFloat = 5
 private let menuBarGroupGap: CGFloat = 8
@@ -250,7 +250,7 @@ func menuBarLayout(_ monitors: [MenuMonitor], config: MenuBarConfig, updateAvail
         fill: fill * spec.dim, stroke: stroke * spec.dim, label: spec.label, icon: spec.icon,
         contentAlpha: config.indicator == .dot && !spec.active ? 0 : content * spec.dim,
         knockout: spec.active || filled,
-        contentLimit: config.indicator == .circle ? menuBarCircleContent : .infinity))
+        inkLimit: config.indicator == .circle ? menuBarCircleContent : nil))
       x += size.width + menuBarSpacing
     }
   }
@@ -304,7 +304,7 @@ func interpolate(_ from: MenuBarLayout, _ to: MenuBarLayout, _ t: CGFloat) -> Me
       contentAlpha: contentAlpha,
       knockout: outgoing == nil && source.contentAlpha > 0 && (t < 0.5 || target.contentAlpha == 0)
         ? source.knockout : target.knockout,
-      outgoing: outgoing, contentLimit: target.contentLimit)
+      outgoing: outgoing, inkLimit: target.inkLimit)
   }
   let dividers = from.dividers.count == to.dividers.count
     ? zip(from.dividers, to.dividers).map { mix($0, $1) } : to.dividers
@@ -372,7 +372,7 @@ func menuBarImage(_ layout: MenuBarLayout) -> NSImage {
         context.clip(to: mark.rect)
         context.setBlendMode(content.knockout ? .destinationOut : .normal)
         drawMenuBarContent(label: content.label, icon: content.icon, alpha: content.alpha,
-          knockout: content.knockout, limit: mark.contentLimit, in: mark.rect)
+          knockout: content.knockout, inkLimit: mark.inkLimit, in: mark.rect)
         context.restoreGState()
       }
     }
@@ -381,18 +381,50 @@ func menuBarImage(_ layout: MenuBarLayout) -> NSImage {
   return image
 }
 
+@MainActor private var menuBarInks: [[String?]: CGImage] = [:]
+private let menuBarInkScale: CGFloat = 8
+
+/// The content cropped to its visible pixels. Symbols have uneven margins and snap to whole pixels when drawn,
+/// which puts them visibly off center in a circle; a picture does not.
+@MainActor
+private func menuBarInk(label: String?, icon: String?) -> CGImage? {
+  if let cached = menuBarInks[[label, icon]] { return cached }
+  let scale = menuBarInkScale
+  let size = CGSize(width: menuBarContentWidth(label: label, icon: icon).rounded(.up), height: menuBarHeight)
+  let width = Int(size.width * scale), height = Int(size.height * scale)
+  guard width > 0, let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+    bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+  else { return nil }
+  context.scaleBy(x: scale, y: scale)
+  NSGraphicsContext.saveGraphicsState()
+  NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+  drawMenuBarContent(label: label, icon: icon, alpha: 1, knockout: false, in: CGRect(origin: .zero, size: size))
+  NSGraphicsContext.restoreGraphicsState()
+  guard let pixels = context.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
+  var ink = CGRect.null
+  for y in 0..<height {
+    for x in 0..<width where pixels[(y * width + x) * 4 + 3] > 25 {
+      ink = ink.union(CGRect(x: x, y: y, width: 1, height: 1))
+    }
+  }
+  guard !ink.isNull, let image = context.makeImage()?.cropping(to: ink) else { return nil }
+  menuBarInks[[label, icon]] = image
+  return image
+}
+
 @MainActor
 private func drawMenuBarContent(
-  label: String?, icon name: String?, alpha: CGFloat, knockout: Bool, limit: CGFloat, in rect: CGRect
+  label: String?, icon name: String?, alpha: CGFloat, knockout: Bool, inkLimit: CGFloat? = nil, in rect: CGRect
 ) {
   let icon = name.flatMap(menuBarSymbol)
   let width = menuBarContentWidth(label: label, icon: name)
-  let longestSide = max(width, icon?.size.height ?? 0)
-  if longestSide > limit, let context = NSGraphicsContext.current?.cgContext {
-    let scale = limit / longestSide
-    context.translateBy(x: rect.midX, y: rect.midY)
-    context.scaleBy(x: scale, y: scale)
-    context.translateBy(x: -rect.midX, y: -rect.midY)
+  if let inkLimit, let ink = menuBarInk(label: label, icon: name), let context = NSGraphicsContext.current?.cgContext {
+    let scale = min(1 / menuBarInkScale, inkLimit / CGFloat(max(ink.width, ink.height)))
+    let size = CGSize(width: CGFloat(ink.width) * scale, height: CGFloat(ink.height) * scale)
+    context.setAlpha(alpha)
+    context.interpolationQuality = .high
+    context.draw(ink, in: CGRect(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2, width: size.width, height: size.height))
+    return
   }
   var x = rect.midX - width / 2
   if let icon {

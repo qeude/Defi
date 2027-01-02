@@ -114,8 +114,8 @@ struct MenuBarTests {
     #expect(active.marks.map(\.workspaceID) == ["web"] && active.marks[0].knockout && active.dividers.isEmpty)
   }
 
-  @Test(arguments: ["curlybraces", "hammer", "wrench.and.screwdriver", "terminal", "envelope", "square.grid.2x2", nil])
-  func circleKeepsItsContentOffTheRim(icon: String?) throws {
+  @Test(arguments: ["curlybraces", "hammer", "wrench.and.screwdriver", "terminal", "envelope", "square.grid.2x2", "globe", nil])
+  func circleCentersItsContentOffTheRim(icon: String?) throws {
     let workspace = MenuWorkspace(id: "a", label: "a", icon: icon, position: 12)
     let layout = menuBarLayout([MenuMonitor(id: 1, isFocused: true, activeWorkspace: "a", workspaces: [workspace])],
       config: MenuBarConfig(workspaceStyle: .icon, indicator: .circle))
@@ -135,6 +135,15 @@ struct MenuBarTests {
         y: Int((rect.midY + radius * sin(angle)) * scale))?.alphaComponent ?? 0
     }
     #expect(rim.allSatisfy { $0 > 0.95 })
+    // The cut-out content, as pixels: its box must share the circle's center.
+    let holes = (0..<bitmap.pixelsHigh).flatMap { y in (0..<bitmap.pixelsWide).map { (x: $0, y: y) } }.filter {
+      let x = (CGFloat($0.x) + 0.5) / scale, y = (CGFloat($0.y) + 0.5) / scale
+      return hypot(x - rect.midX, y - rect.midY) < radius && (bitmap.colorAt(x: $0.x, y: $0.y)?.alphaComponent ?? 1) < 0.5
+    }
+    let xs = holes.map(\.x), ys = holes.map(\.y)
+    let centerX = CGFloat(try #require(xs.min()) + (try #require(xs.max())) + 1) / 2 / scale
+    let centerY = CGFloat(try #require(ys.min()) + (try #require(ys.max())) + 1) / 2 / scale
+    #expect(abs(centerX - rect.midX) < 0.2 && abs(centerY - rect.midY) < 0.2)
   }
 
   @Test(arguments: [
