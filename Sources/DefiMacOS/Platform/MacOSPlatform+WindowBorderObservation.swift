@@ -78,6 +78,7 @@ extension MacOSPlatform {
     // Only the latest window's check may release the hold: an earlier one timing out
     // would cut short the hold a later window still waits on.
     let hold: @Sendable (CGWindowID?) -> Void = { [weak self] number in
+      let title = self?.openingWindowTitle(number)
       NavigationActor.enqueue { [weak self] in
         // Held after a slow read, a window the layout already opened would only freeze the screen.
         guard let self, opening >= latestOpening,
@@ -85,7 +86,7 @@ extension MacOSPlatform {
         else { return }
         latestOpening = opening
         openingGuess = nil
-        holdWindowProxiesForOpening(processID, windowNumber: number, named: number)
+        holdWindowProxiesForOpening(processID, windowNumber: number, title: title)
       }
     }
     let checksOwnWindow = (previousWindowCount ?? 0) > 0, started = ProcessInfo.processInfo.systemUptime
@@ -144,9 +145,10 @@ extension MacOSPlatform {
       }
       if let frame = ownFrame {
         verdict = "own-window"
-        NavigationActor.enqueue { [weak self, number] in
+        let title = self?.openingWindowTitle(number)
+        NavigationActor.enqueue { [weak self] in
           guard let self, latestOpening == opening else { return }
-          releaseOpeningHoldUnlessOwnWindow(processID, number: number, at: frame)
+          releaseOpeningHoldUnlessOwnWindow(processID, title: title, at: frame)
         }
         return
       }

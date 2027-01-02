@@ -859,7 +859,8 @@ extension MacOSPlatform {
       || windowProxyDisplayMoves(monitor, displayCount: windowProxyMonitors.count,
       ribbonTargets: ribbonTargets, previousRibbonFrames: previousRibbonFrames, opened: opened,
       dropped: windowProxyDroppedWindowID, skipped: skippedWindowIDs, movedFloats: movedFloats, docked: docked,
-      isLifecycle: isLifecycle))
+      // A motion already drawn goes on without the closed window's picture.
+      isLifecycle: isLifecycle && !presenter.coversScreen))
     // A plain layout landing mid-motion (scroll to keep focus visible, a drop settling)
     // continues the running motion toward its targets instead of cutting it.
     let duration = moves ? duration ?? (!ribbonFrames.isEmpty
@@ -1006,9 +1007,9 @@ extension MacOSPlatform {
 
   /// The display a new window lands on: the selected window's, as Defi places it there.
   /// Refused when a picture was taken before `picturedSince`.
-  /// `windowNumber` is nil when the window may already show; `named` still tells its title.
-  func holdWindowProxiesForOpening(_ processID: pid_t, windowNumber: CGWindowID?, named: CGWindowID?, picturedSince: TimeInterval = 0) {
-    guard !opensFloatingByRule(named, processID: processID) else {
+  /// `windowNumber` is nil when the window may already show; `title` comes from `openingWindowTitle`.
+  func holdWindowProxiesForOpening(_ processID: pid_t, windowNumber: CGWindowID?, title: String?, picturedSince: TimeInterval = 0) {
+    guard !opensFloatingByRule(title, processID: processID) else {
       return ribbonProxyLogger.notice("open-hold-skipped pid=\(processID) rule floats")
     }
     // shortcut: an app rule sending the window to another display holds
@@ -1019,10 +1020,15 @@ extension MacOSPlatform {
     holdWindowProxies(on: monitor, for: processID, opening: windowNumber, picturedSince: picturedSince)
   }
 
+  /// Read before the navigation actor takes over: WindowServer's list belongs on the main thread.
+  nonisolated func openingWindowTitle(_ number: CGWindowID?) -> String? {
+    guard let number, rulesFloatWindows.load(ordering: .relaxed) else { return nil }
+    return onMainThread { ribbonProxyWindowDescriptions([number]).first?.cgWindowValue(kCGWindowName) as? String }
+  }
+
   /// A window without a title yet matches only the rules that ask for none.
-  private func opensFloatingByRule(_ number: CGWindowID?, processID: pid_t) -> Bool {
-    guard windowRules.contains(where: { $0.window == .forceFloating }) else { return false }
-    let title = number.flatMap { ribbonProxyWindowDescriptions([$0]).first?.cgWindowValue(kCGWindowName) as? String }
+  private func opensFloatingByRule(_ title: String?, processID: pid_t) -> Bool {
+    guard rulesFloatWindows.load(ordering: .relaxed) else { return false }
     return newWindowFloatsByRule(title: title ?? "",
       appID: applicationIDsByProcess[processID] ?? NSRunningApplication(processIdentifier: processID)?.bundleIdentifier ?? "",
       rules: windowRules, displays: windowRuleDisplays)
@@ -1093,8 +1099,8 @@ extension MacOSPlatform {
 
   /// `frame` is nil for a dialog, a panel or a tab. A new native tab can also show
   /// first without its tab bar, over its group's window: it takes that slot, nothing moves.
-  func releaseOpeningHoldUnlessOwnWindow(_ processID: pid_t, number: CGWindowID?, at frame: Rect?) {
-    let opensColumn = !opensFloatingByRule(number, processID: processID) && frame.map { frame in
+  func releaseOpeningHoldUnlessOwnWindow(_ processID: pid_t, title: String?, at frame: Rect?) {
+    let opensColumn = !opensFloatingByRule(title, processID: processID) && frame.map { frame in
       !lastSnapshotWindows.contains { window in
         window.processID == processID
           && frameDistance(latestObservedFrames[window.id] ?? window.frame, frame) <= 2

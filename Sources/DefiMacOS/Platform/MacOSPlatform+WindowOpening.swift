@@ -34,7 +34,7 @@ extension MacOSPlatform {
       return
     }
     guard !windowOpenedBefore(number, processID: processID, shown: true) else { return }
-    let provider = windowIDProvider
+    let provider = windowIDProvider, title = openingWindowTitle(number)
     NavigationActor.enqueue { [weak self] in
       guard let self, opening >= latestOpening, !lastSnapshotWindows.contains(where: { window in
         // Known already, or a new tab showing over its group's window: nothing opens.
@@ -45,15 +45,16 @@ extension MacOSPlatform {
       openingGuess = nil
       wrongOpeningGuesses.remove(processID)
       // Without its number: shown a frame ago, it is not too late to hide.
-      holdWindowProxiesForOpening(processID, windowNumber: nil, named: number)
+      holdWindowProxiesForOpening(processID, windowNumber: nil, title: title)
       // The window opens a column: an app busy launching can take longer than a hold lasts to say so.
       RibbonProxyPresenter.extendHolds(to: 0.8)
       DispatchQueue.global(qos: .userInteractive).async { [weak self] in
         while ProcessInfo.processInfo.systemUptime - opening < 0.8 {
           if let answer = shownWindowFrame(number, processID: processID, provider: provider) {
+            let title = self?.openingWindowTitle(number)
             return NavigationActor.enqueue { [weak self] in
               guard let self, latestOpening == opening else { return }
-              releaseOpeningHoldUnlessOwnWindow(processID, number: number, at: answer)
+              releaseOpeningHoldUnlessOwnWindow(processID, title: title, at: answer)
             }
           }
           usleep(20_000)
@@ -83,8 +84,9 @@ extension MacOSPlatform {
         DispatchQueue.main.sync { newestWindows(of: processID, including: followed) }
       }, report: { window, coming, next in
         guard guesses || coming != .made else { return }
+        let title = coming == .made ? self?.openingWindowTitle(window) : nil
         NavigationActor.enqueue { [weak self] in
-          self?.guessOpening(from: coming, window, next: next, processID: processID, opening: opening, launching: launching)
+          self?.guessOpening(from: coming, window, title: title, next: next, processID: processID, opening: opening, launching: launching)
         }
       })
       // Its own event reports it from here.
@@ -101,7 +103,7 @@ extension MacOSPlatform {
 
 extension MacOSPlatform {
   @NavigationActor
-  private func guessOpening(from coming: ComingWindow, _ number: CGWindowID, next: CGWindowID?, processID: pid_t,
+  private func guessOpening(from coming: ComingWindow, _ number: CGWindowID, title: String?, next: CGWindowID?, processID: pid_t,
     opening: TimeInterval, launching: Bool) {
     ribbonProxyLogger.notice("open-coming pid=\(processID) window=\(number) \(String(describing: coming), privacy: .public)")
     if coming == .other, openingGuess?.number == number {
@@ -111,7 +113,7 @@ extension MacOSPlatform {
       !RibbonProxyPresenter.isHoldingAny else { return }
     // Let go for a dialog, a hold on older pictures would blink out what was typed or scrolled since.
     let scrolled = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .scrollWheel)
-    holdWindowProxiesForOpening(processID, windowNumber: nil, named: number,
+    holdWindowProxiesForOpening(processID, windowNumber: nil, title: title,
       picturedSince: max(userInputTracker.snapshot.latestTyping, ProcessInfo.processInfo.systemUptime - scrolled))
     guard RibbonProxyPresenter.isHoldingAny else { return }
     latestOpening = opening
