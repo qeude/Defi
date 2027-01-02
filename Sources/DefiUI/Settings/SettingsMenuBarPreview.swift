@@ -21,30 +21,27 @@ struct SettingsMenuBarPreview: View {
       increaseContrast: contrast == .increased)
     VStack(spacing: 0) {
       HStack(spacing: 14) {
-        Image(systemName: "applelogo").font(.system(size: 14, weight: .semibold))
-        Text(verbatim: "Finder").fontWeight(.bold)
-        Text("File")
-        Text("Edit")
-        Text("View")
-        Spacer(minLength: 12)
-        if menuBar.columns {
-          let columns = menuBarColumnsImage(menuBarColumnsLayout(Self.sampleMonitors(config, displays: 1).first,
-            maxWidth: menuBar.columnsWidth, style: menuBar.columnsStyle, appColors: menuBar.columnsAppColors,
-            increaseContrast: contrast == .increased))
-          Image(nsImage: columns)
-            .resizable()
-            .renderingMode(columns.isTemplate ? .template : .original)
-            .environment(\.colorScheme, .dark)
-            .frame(width: columns.size.width * 1.35, height: columns.size.height * 1.35)
-            .transition(.scale.combined(with: .opacity))
+        // Like macOS, app menus give way to a wide item.
+        ViewThatFits(in: .horizontal) {
+          appMenus(["File", "Edit", "View"])
+          appMenus([])
+          Image(systemName: "applelogo").font(.system(size: 14, weight: .semibold))
         }
-        if menuBar.enabled {
-          MenuBarPreviewItem(from: from ?? target, to: target, progress: progress)
-            .transition(.scale.combined(with: .opacity))
+        Spacer(minLength: 0)
+        MenuBarPreviewItems(
+          columns: menuBar.columns
+            ? menuBarColumnsImage(menuBarColumnsLayout(Self.sampleMonitors(config, displays: 1).first,
+              maxWidth: menuBar.columnsWidth, style: menuBar.columnsStyle, appColors: menuBar.columnsAppColors,
+              increaseContrast: contrast == .increased)) : nil,
+          showsWorkspaces: menuBar.enabled, from: from ?? target, to: target, progress: progress)
+          .layoutPriority(1)
+        Group {
+          Image(systemName: "wifi")
+          Image(systemName: "battery.75percent")
+          Text(Self.sampleTime, format: .dateTime.weekday(.abbreviated).hour(.defaultDigits(amPM: .omitted)).minute())
         }
-        Image(systemName: "wifi")
-        Image(systemName: "battery.75percent")
-        Text(Self.sampleTime, format: .dateTime.weekday(.abbreviated).hour(.defaultDigits(amPM: .omitted)).minute())
+        .fixedSize()
+        .layoutPriority(2)
       }
       .font(.system(size: 13))
       .foregroundStyle(.white)
@@ -65,6 +62,15 @@ struct SettingsMenuBarPreview: View {
     }
     .accessibilityElement()
     .accessibilityLabel("Preview of the menu bar")
+  }
+
+  private func appMenus(_ titles: [LocalizedStringKey]) -> some View {
+    HStack(spacing: 14) {
+      Image(systemName: "applelogo").font(.system(size: 14, weight: .semibold))
+      Text(verbatim: "Finder").fontWeight(.bold)
+      ForEach(titles.indices, id: \.self) { Text(titles[$0]) }
+    }
+    .fixedSize()
   }
 
   /// The first apps with a Dock icon, so the preview shows icons the viewer knows.
@@ -94,10 +100,16 @@ struct SettingsMenuBarPreview: View {
   }
 }
 
-private struct MenuBarPreviewItem: View, Animatable {
+private struct MenuBarPreviewItems: View, Animatable {
+  let columns: NSImage?
+  let showsWorkspaces: Bool
   let from: MenuBarLayout
   let to: MenuBarLayout
   var progress: Double
+
+  /// Larger than the real items so they read at a glance; the images redraw at any size.
+  private static let maxScale = 1.35
+  private static let spacing = 10.0
 
   nonisolated var animatableData: Double {
     get { progress }
@@ -105,11 +117,34 @@ private struct MenuBarPreviewItem: View, Animatable {
   }
 
   var body: some View {
-    let image = menuBarImage(interpolate(from, to, progress))
-    // Larger than the real item so it reads at a glance; the image redraws at any size.
-    Image(nsImage: image)
-      .resizable()
-      .renderingMode(.template)
-      .frame(width: image.size.width * 1.35, height: image.size.height * 1.35)
+    let workspaces = menuBarImage(interpolate(from, to, progress))
+    // A morph's image keeps its widest size; the space it takes follows the marks.
+    let workspacesWidth = progress <= 0 || progress >= 1
+      ? workspaces.size.width : from.size.width + (to.size.width - from.size.width) * progress
+    let width = (columns?.size.width ?? 0) + (showsWorkspaces ? workspacesWidth : 0)
+      + (columns != nil && showsWorkspaces ? Self.spacing : 0)
+    GeometryReader { proxy in
+      let scale = width > 0 ? min(Self.maxScale, proxy.size.width / width) : Self.maxScale
+      HStack(spacing: Self.spacing * scale) {
+        if let columns {
+          Image(nsImage: columns)
+            .resizable()
+            .renderingMode(columns.isTemplate ? .template : .original)
+            .environment(\.colorScheme, .dark)
+            .frame(width: columns.size.width * scale, height: columns.size.height * scale)
+            .transition(.scale.combined(with: .opacity))
+        }
+        if showsWorkspaces {
+          Image(nsImage: workspaces)
+            .resizable()
+            .renderingMode(.template)
+            .frame(width: workspaces.size.width * scale, height: workspaces.size.height * scale)
+            .frame(width: workspacesWidth * scale, alignment: menuBarItemKeepsRightEdge ? .trailing : .leading)
+            .transition(.scale.combined(with: .opacity))
+        }
+      }
+      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+    }
+    .frame(maxWidth: width * Self.maxScale)
   }
 }
