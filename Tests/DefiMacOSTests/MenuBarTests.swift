@@ -1,6 +1,7 @@
 import Testing
 import AppKit
 import DefiConfig
+import class SwiftUI.NSHostingController
 import class SwiftUI.NSHostingMenu
 
 @testable import DefiMacOS
@@ -163,6 +164,20 @@ struct MenuBarTests {
     let active = try #require(marks.first)
     #expect(active.label == label && active.icon == icon && active.contentAlpha > 0)
     #expect(marks.dropFirst().map(\.label) == (style == .none ? [nil, nil] : ["2", "3"]))
+  }
+
+  @Test(arguments: [60.0, 300])
+  func settingsPreviewNeverWidensItsPage(columnsWidth: Double) {
+    var config = Config()
+    config.workspaces.names = ["dev", "web", "a-long-workspace-name"]
+    config.workspaces.icons = ["dev": "curlybraces", "web": "globe", "a-long-workspace-name": "hammer"]
+    config.menuBar.workspaceStyle = .iconAndName
+    config.menuBar.indicator = .box
+    config.menuBar.equalWidth = true
+    config.menuBar.columns = true
+    config.menuBar.columnsWidth = columnsWidth
+    let preview = NSHostingController(rootView: SettingsMenuBarPreview(config: config, displayCount: 1))
+    #expect(preview.sizeThatFits(in: CGSize(width: 600, height: 400)).width == 600)
   }
 
   @Test
