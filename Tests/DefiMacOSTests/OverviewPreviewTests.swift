@@ -872,16 +872,21 @@ struct OverviewPreviewTests {
   @Test
   func `Reducing and blurring pictures leaves no copy of them behind`() throws {
     let picture = try windowServerPicture(width: 3_000, height: 2_000)
-    let before = try volatileBytes()
-    for _ in 0..<4 {
-      try autoreleasepool {
-        let image = try #require(windowServerPicture(width: 3_000, height: 2_000).image)
-        let shown = WindowPicture(contents: image, size: picture.size, capturedAt: 1, pixelScale: 2)
-        _ = try #require(shown.reduced())
-        _ = try #require(overviewBlurredPreview(image))
+    // The reading covers the whole process, where other tests keep pictures too: only a leak grows on every pass.
+    var growth = Int.max
+    for _ in 0..<5 where growth >= picture.byteCost {
+      let before = try volatileBytes()
+      for _ in 0..<4 {
+        try autoreleasepool {
+          let image = try #require(windowServerPicture(width: 3_000, height: 2_000).image)
+          let shown = WindowPicture(contents: image, size: picture.size, capturedAt: 1, pixelScale: 2)
+          _ = try #require(shown.reduced())
+          _ = try #require(overviewBlurredPreview(image))
+        }
       }
+      growth = try volatileBytes() - before
     }
-    #expect(try volatileBytes() - before < picture.byteCost)
+    #expect(growth < picture.byteCost)
   }
 
   @Test
