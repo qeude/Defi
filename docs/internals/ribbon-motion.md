@@ -109,6 +109,10 @@ A hold that starts early uses the pictures it has: taking new ones waits 30 to 4
 the same busy WindowServer. It is refused when the user typed or scrolled since those
 pictures.
 
+A window an app rule floats gets no hold: nothing makes room for it, and the still picture hid
+it for 0.4 s. The title decides only once it exists, so when a rule floats a whole app but one
+title, a column of that app that names itself late shows macOS's placement first.
+
 ## Lead before a motion from rest
 
 The compositor drops frames in the first 50 ms after the commit, while the

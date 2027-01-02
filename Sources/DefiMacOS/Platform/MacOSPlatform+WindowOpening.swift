@@ -45,7 +45,7 @@ extension MacOSPlatform {
       openingGuess = nil
       wrongOpeningGuesses.remove(processID)
       // Without its number: shown a frame ago, it is not too late to hide.
-      holdWindowProxiesForOpening(processID, windowNumber: nil)
+      holdWindowProxiesForOpening(processID, windowNumber: nil, named: number)
       // The window opens a column: an app busy launching can take longer than a hold lasts to say so.
       RibbonProxyPresenter.extendHolds(to: 0.8)
       DispatchQueue.global(qos: .userInteractive).async { [weak self] in
@@ -53,7 +53,7 @@ extension MacOSPlatform {
           if let answer = shownWindowFrame(number, processID: processID, provider: provider) {
             return NavigationActor.enqueue { [weak self] in
               guard let self, latestOpening == opening else { return }
-              releaseOpeningHoldUnlessOwnWindow(processID, at: answer)
+              releaseOpeningHoldUnlessOwnWindow(processID, number: number, at: answer)
             }
           }
           usleep(20_000)
@@ -111,7 +111,7 @@ extension MacOSPlatform {
       !RibbonProxyPresenter.isHoldingAny else { return }
     // Let go for a dialog, a hold on older pictures would blink out what was typed or scrolled since.
     let scrolled = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .scrollWheel)
-    holdWindowProxiesForOpening(processID, windowNumber: nil,
+    holdWindowProxiesForOpening(processID, windowNumber: nil, named: number,
       picturedSince: max(userInputTracker.snapshot.latestTyping, ProcessInfo.processInfo.systemUptime - scrolled))
     guard RibbonProxyPresenter.isHoldingAny else { return }
     latestOpening = opening

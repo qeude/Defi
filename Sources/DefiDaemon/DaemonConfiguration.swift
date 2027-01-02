@@ -120,8 +120,9 @@ extension Daemon {
     )
     let requiresLayout = state.applyConfiguration(nextConfig)
     config = nextConfig
-    // The menu bar reads it before the next layout.
+    // The menu bar and a window about to open read these before the next layout.
     platform.windowProxySpring = nextConfig.animation
+    platform.windowRules = nextConfig.rules
     Task { @MainActor in
       DefiSettingsRuntimeStatus.shared.updateConfiguration(nextConfig)
     }

@@ -85,7 +85,7 @@ extension MacOSPlatform {
         else { return }
         latestOpening = opening
         openingGuess = nil
-        holdWindowProxiesForOpening(processID, windowNumber: number)
+        holdWindowProxiesForOpening(processID, windowNumber: number, named: number)
       }
     }
     let checksOwnWindow = (previousWindowCount ?? 0) > 0, started = ProcessInfo.processInfo.systemUptime
@@ -144,9 +144,9 @@ extension MacOSPlatform {
       }
       if let frame = ownFrame {
         verdict = "own-window"
-        NavigationActor.enqueue { [weak self] in
+        NavigationActor.enqueue { [weak self, number] in
           guard let self, latestOpening == opening else { return }
-          releaseOpeningHoldUnlessOwnWindow(processID, at: frame)
+          releaseOpeningHoldUnlessOwnWindow(processID, number: number, at: frame)
         }
         return
       }

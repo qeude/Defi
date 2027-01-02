@@ -37,6 +37,9 @@ public final class MacOSPlatform {
   public var windowProxiesEnabled = false {
     didSet { RibbonProxyPresenter.enabled = windowProxiesEnabled }
   }
+  /// The app rules, and the displays they can name, for windows about to open.
+  public var windowRules: [Rule] = []
+  public var windowRuleDisplays: [String] = []
   /// The overlay spring from `[animation]`.
   public var windowProxySpring = AnimationConfig() {
     didSet { if oldValue != windowProxySpring { RibbonProxyStore.shared.spring = windowProxySpring } }
