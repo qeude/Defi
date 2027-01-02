@@ -607,23 +607,31 @@ func windowProxyRibbonHistory(_ ribbonFrames: [FrameAssignment], previous: [Wind
   return history
 }
 
+/// Whether an app rule floats a standard window about to open: it gets no column, so the screen must not wait for one.
+func newWindowFloatsByRule(title: String, appID: String, rules: [Rule], displays: [String]) -> Bool {
+  Config.decision(appID: appID, title: title, role: kAXWindowRole, subrole: kAXStandardWindowSubrole,
+    rules: rules, displays: displays).window == .forceFloating
+}
+
 /// Whether a layout moves anything on one display. With several displays a command
 /// usually moves one of them: the others present nothing, so their borders and windows
 /// stay untouched.
 func windowProxyDisplayMoves(_ monitor: WindowProxyMonitor, displayCount: Int,
   ribbonTargets: [WindowID: Rect], previousRibbonFrames: [WindowID: Rect],
   opened: Set<WindowID>, dropped: WindowID?, skipped: Set<WindowID> = [],
-  movedFloats: Set<WindowID> = [], docked: Set<WindowID> = []) -> Bool {
+  movedFloats: Set<WindowID> = [], docked: Set<WindowID> = [], isLifecycle: Bool = false) -> Bool {
   let reflows = !monitor.windowIDs.isDisjoint(with: movedFloats.union(docked))
     || ribbonTargets.contains { id, to in previousRibbonFrames[id].map { !approximatelyEqual($0, to) } ?? true }
     || previousRibbonFrames.keys.contains {
-      monitor.windowIDs.contains($0) && ribbonTargets[$0] == nil && !skipped.contains($0)
+      // A closed column has left the monitor: with one display, it can only be from there.
+      (displayCount == 1 || monitor.windowIDs.contains($0)) && ribbonTargets[$0] == nil && !skipped.contains($0)
     }
   // A floating window opens where macOS placed it, over a still ribbon: an overlay
   // would only cover it with an empty card until its first capture.
   let openedHere = opened.intersection(monitor.windowIDs)
   if !reflows, !openedHere.isEmpty, monitor.workspaceShift == nil, dropped == nil { return false }
-  return displayCount == 1 || monitor.workspaceShift != nil
+  // Nor does a closed one leave anything to draw: a still overlay would flash old pictures over its display.
+  return displayCount == 1 && !isLifecycle || monitor.workspaceShift != nil
     || !monitor.windowIDs.isDisjoint(with: opened.union([dropped].compactMap { $0 })) || reflows
 }
 
@@ -850,7 +858,9 @@ extension MacOSPlatform {
     let moves = !returningBlocked && (returningMoves || presenter.releasesPan || !toggledScratchpad.isEmpty
       || windowProxyDisplayMoves(monitor, displayCount: windowProxyMonitors.count,
       ribbonTargets: ribbonTargets, previousRibbonFrames: previousRibbonFrames, opened: opened,
-      dropped: windowProxyDroppedWindowID, skipped: skippedWindowIDs, movedFloats: movedFloats, docked: docked))
+      dropped: windowProxyDroppedWindowID, skipped: skippedWindowIDs, movedFloats: movedFloats, docked: docked,
+      // A motion already drawn goes on without the closed window's picture.
+      isLifecycle: isLifecycle && !presenter.coversScreen))
     // A plain layout landing mid-motion (scroll to keep focus visible, a drop settling)
     // continues the running motion toward its targets instead of cutting it.
     let duration = moves ? duration ?? (!ribbonFrames.isEmpty
@@ -997,13 +1007,31 @@ extension MacOSPlatform {
 
   /// The display a new window lands on: the selected window's, as Defi places it there.
   /// Refused when a picture was taken before `picturedSince`.
-  func holdWindowProxiesForOpening(_ processID: pid_t, windowNumber: CGWindowID?, picturedSince: TimeInterval = 0) {
-    // shortcut: an app rule sending the window to another display or floating it holds
+  /// `windowNumber` is nil when the window may already show; `title` comes from `openingWindowTitle`.
+  func holdWindowProxiesForOpening(_ processID: pid_t, windowNumber: CGWindowID?, title: String?, picturedSince: TimeInterval = 0) {
+    guard !opensFloatingByRule(title, processID: processID) else {
+      return ribbonProxyLogger.notice("open-hold-skipped pid=\(processID) rule floats")
+    }
+    // shortcut: an app rule sending the window to another display holds
     // the screen still until the layout; read the app rules here if that shows up.
     guard let monitor = windowProxyMonitors.first(where: { monitor in
       desiredSelectedWindowID.map(monitor.windowIDs.contains) ?? false
     }) ?? windowProxyMonitors.first else { return }
     holdWindowProxies(on: monitor, for: processID, opening: windowNumber, picturedSince: picturedSince)
+  }
+
+  /// Read before the navigation actor takes over: WindowServer's list belongs on the main thread.
+  nonisolated func openingWindowTitle(_ number: CGWindowID?) -> String? {
+    guard let number, rulesFloatWindows.load(ordering: .relaxed) else { return nil }
+    return onMainThread { ribbonProxyWindowDescriptions([number]).first?.cgWindowValue(kCGWindowName) as? String }
+  }
+
+  /// A window without a title yet matches only the rules that ask for none.
+  private func opensFloatingByRule(_ title: String?, processID: pid_t) -> Bool {
+    guard rulesFloatWindows.load(ordering: .relaxed) else { return false }
+    return newWindowFloatsByRule(title: title ?? "",
+      appID: applicationIDsByProcess[processID] ?? NSRunningApplication(processIdentifier: processID)?.bundleIdentifier ?? "",
+      rules: windowRules, displays: windowRuleDisplays)
   }
 
   private func holdWindowProxies(on monitor: WindowProxyMonitor, for processID: pid_t, opening: CGWindowID? = nil,
@@ -1071,8 +1099,8 @@ extension MacOSPlatform {
 
   /// `frame` is nil for a dialog, a panel or a tab. A new native tab can also show
   /// first without its tab bar, over its group's window: it takes that slot, nothing moves.
-  func releaseOpeningHoldUnlessOwnWindow(_ processID: pid_t, at frame: Rect?) {
-    let opensColumn = frame.map { frame in
+  func releaseOpeningHoldUnlessOwnWindow(_ processID: pid_t, title: String?, at frame: Rect?) {
+    let opensColumn = !opensFloatingByRule(title, processID: processID) && frame.map { frame in
       !lastSnapshotWindows.contains { window in
         window.processID == processID
           && frameDistance(latestObservedFrames[window.id] ?? window.frame, frame) <= 2

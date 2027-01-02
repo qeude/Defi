@@ -44,8 +44,8 @@ private let windowCaptureDirectRaw: (@Sendable ([CGWindowID]) -> [CGImage]?)? = 
 }
 
 /// SkyLight holds a lock while the main thread's last screen update is under way: see docs/internals/runtime-isolation.md.
-/// Only from a thread whose caller waits with a deadline.
-private func onMainThread<Output: Sendable>(_ read: @Sendable () -> Output) -> Output {
+/// Never from the navigation actor, which must not wait for the main thread.
+func onMainThread<Output: Sendable>(_ read: @Sendable () -> Output) -> Output {
   Thread.isMainThread ? read() : DispatchQueue.main.sync(execute: read)
 }
 

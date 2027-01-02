@@ -361,15 +361,18 @@ struct RibbonProxyTests {
     let frame = Rect(x: 0, y: 0, width: 500, height: 800)
     let moved = Rect(x: -400, y: 0, width: 500, height: 800)
     func moves(_ monitor: WindowProxyMonitor, displays: Int = 2, targets: [WindowID: Rect],
-      previous: [WindowID: Rect], opened: Set<WindowID> = [], dropped: WindowID? = nil) -> Bool {
+      previous: [WindowID: Rect], opened: Set<WindowID> = [], dropped: WindowID? = nil, isLifecycle: Bool = false) -> Bool {
       windowProxyDisplayMoves(monitor, displayCount: displays, ribbonTargets: targets,
-        previousRibbonFrames: previous, opened: opened, dropped: dropped)
+        previousRibbonFrames: previous, opened: opened, dropped: dropped, isLifecycle: isLifecycle)
     }
     #expect(!moves(left, targets: [a: frame], previous: [a: frame, c: frame]))
     #expect(moves(left, displays: 1, targets: [a: frame], previous: [a: frame]))
     // A floating window opening over a still ribbon needs no overlay, on any display count.
     #expect(!moves(left, displays: 1, targets: [a: frame], previous: [a: frame], opened: [b]))
     #expect(moves(left, displays: 1, targets: [a: moved], previous: [a: frame], opened: [b]))
+    // Nor does one closing over it, unlike a column closing.
+    #expect(!moves(left, displays: 1, targets: [a: frame], previous: [a: frame], isLifecycle: true))
+    #expect(moves(left, displays: 1, targets: [a: frame], previous: [a: frame, c: frame], isLifecycle: true))
     // Tiled: it enters the ribbon, so the layout does move.
     #expect(moves(left, displays: 1, targets: [a: frame, b: frame], previous: [a: frame], opened: [b]))
     #expect(moves(left, targets: [a: moved], previous: [a: frame]))
@@ -385,6 +388,17 @@ struct RibbonProxyTests {
     var switched = left
     switched.workspaceShift = -800
     #expect(moves(switched, targets: [:], previous: [:]))
+  }
+
+  @Test func `An app rule that floats a new window keeps the screen from waiting for its column`() {
+    let rules = [Rule(appID: "com.chat", window: .forceFloating),
+      Rule(appID: "com.chat", titleRegex: "^Chat$", window: .forceTiled),
+      Rule(appID: "com.browser", title: "Picture", window: .forceFloating)]
+    func floats(_ appID: String, _ title: String) -> Bool {
+      newWindowFloatsByRule(title: title, appID: appID, rules: rules, displays: [])
+    }
+    #expect(floats("com.chat", "Image") && floats("com.chat", "") && floats("com.browser", "Picture"))
+    #expect(!floats("com.chat", "Chat") && !floats("com.browser", "") && !floats("com.other", "Image"))
   }
 
   @Test func aSkippedRibbonMoveIsDeferredToTheLayoutThatWritesIt() {

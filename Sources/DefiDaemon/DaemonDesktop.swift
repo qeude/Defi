@@ -267,6 +267,8 @@ extension Daemon {
     // Without animations (or with Reduce Motion), the overlay and its pictures are not needed.
     platform.windowProxiesEnabled = animationsEnabled
     platform.windowProxySpring = config.animation
+    platform.windowRules = config.rules
+    platform.windowRuleDisplays = latestMonitors.compactMap(\.name)
     platform.windowProxyHaptics = config.input.haptics
     platform.windowProxyDroppedWindowID =
       ["mouse-drop-animation", "command-layout-animation"].contains(source) ? proxyDroppedWindowID : nil
